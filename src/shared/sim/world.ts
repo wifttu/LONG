@@ -1,0 +1,1404 @@
+// The authoritative game simulation. Runs in the browser (offline mode with
+// bots) and on the Node server (multiplayer) unchanged.
+
+import {
+  AMMO_MAX, ARROW_MAX, BASE_SLOTS, BOAT_SPEED, CLAIM_RADIUS, DROP_DESPAWN, ENERGY_DRAIN_COLD, ENERGY_DRAIN_IDLE,
+  ENERGY_DRAIN_RUN, ENERGY_DRAIN_SWIM, ENERGY_FLOOR_NORMAL, ENERGY_HEAT_REGEN, FISH_SPOT_MAX, FISH_SPOT_REGEN,
+  HEAT_RANGE, MAX_ENERGY, MOUNT_SPEED, PICKUP_RANGE, PLAYER_RADIUS, RUN_SPEED, START_MK, SWIM_SPEED, TICK_DT,
+  TILE, VIEW_RADIUS, WALK_SPEED, WORLD_H, WORLD_W, CAMPFIRE_LIFETIME,
+} from '../constants';
+import type { ServerConfig } from '../config';
+import { CREATURES } from '../data/creatures';
+import { ITEMS, compendiumItems, type CompendiumCat } from '../data/items';
+import { LOOT, fameHouseBonus } from '../data/progress';
+import { MYSTERY_POOL, TRAVELER_POOL, VAULT_SLOTS } from '../data/shops';
+import { Rng } from '../rng';
+import { Biome, NODE_KINDS, T, generateWorld, isSolidTile, isWaterTile, type WorldMap } from '../world/mapgen';
+import { addItem, emptySlots, room } from './inventory';
+import type {
+  Buff, ClientMsg, CookJob, CrateState, EntSnap, Equip, FishingState, GameEvent, MeState, PlayerSave,
+  QuestProgress, Slot, Stack, Struct,
+} from './types';
+import { EntFlags } from './types';
+import type { BotBrain } from './ai';
+
+export interface Creature {
+  id: number;
+  type: string;
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  hp: number;
+  maxHp: number;
+  homeX: number;
+  homeY: number;
+  homeR: number;
+  spawn: number;       // index into map.spawns (-1 for event spawns)
+  state: 'idle' | 'wander' | 'flee' | 'chase' | 'return' | 'dead';
+  target: number;      // entity id
+  tx: number;
+  ty: number;
+  t: number;           // timer
+  face: number;
+  lastAttack: number;
+  angryUntil: number;
+  hurtUntil: number;
+  respawnAt: number;
+  sleeping: boolean;
+  lastHitBy: number;
+}
+
+export interface Proj {
+  id: number;
+  kind: 'bullet' | 'arrow' | 'throw';
+  x: number;
+  y: number;
+  sx: number;
+  sy: number;
+  vx: number;
+  vy: number;
+  owner: number;       // entity id (player or creature), 0 for world turrets
+  ownerPid: string;
+  dmg: number;
+  range: number;
+  falloff: number;
+  radius: number;      // explosion radius for throwables
+  structDmg: number;
+  pierce: boolean;     // town turret bullets ignore walls
+  fromCreature: boolean;
+  item: string;
+  landAt?: number;     // throwables: time they explode
+}
+
+export interface Drop {
+  id: number;
+  x: number;
+  y: number;
+  stack?: Stack;
+  mk?: number;
+  bag?: Slot[];
+  bagMk?: number;
+  ownerName?: string;
+  expires: number;
+  marker?: string;     // treasure marker etc.
+}
+
+export interface TravelerState {
+  town: string;
+  x: number;
+  y: number;
+  until: number;
+  stock: { id: string; price: number }[];
+}
+
+export interface WorldSave {
+  version: number;
+  time: number;
+  nextId: number;
+  players: PlayerSave[];
+  structs: Struct[];
+  economy: { demand: [string, number][]; general: { id: string; n: number; at: number }[] };
+}
+
+const SAVE_VERSION = 1;
+
+export class Player {
+  id: number;
+  pid: string;
+  name: string;
+  skin: string;
+  x = 0;
+  y = 0;
+  vx = 0;
+  vy = 0;
+  face = 0;
+  radius = PLAYER_RADIUS;
+  energy = MAX_ENERGY;
+  mk = START_MK;
+  inv: Slot[] = emptySlots(BASE_SLOTS);
+  equip: Equip = { hand: null, hat: null, back: null, gadget: null, belt: null };
+  ammo = 0;
+  arrows = 0;
+  fuel = 0;
+  buffs: Buff[] = [];
+  fullUntil = 0;
+  input = { mx: 0, my: 0, run: false, ax: 1, ay: 0, fire: false };
+  dead = false;
+  deadAt = 0;
+  inBoat = false;
+  riding = false;
+  hasMount = false;
+  fishing: FishingState | null = null;
+  cooking: CookJob | null = null;
+  typing = false;
+  emote = '';
+  emoteUntil = 0;
+  aggroUntil = 0;
+  turretHits = 0;
+  team = '';
+  comp: Record<CompendiumCat, string[]> = { fish: [], trophy: [], plant: [], cooking: [], blueprint: [] };
+  quests: QuestProgress[] = [];
+  questsDone: string[] = [];
+  ach: string[] = [];
+  stats: Record<string, number> = {};
+  blueprints: string[] = [];
+  known: string[] = [];
+  fame = 0;
+  houseSlots = 1;
+  vaultUnlocked = false;
+  vault: Slot[] = emptySlots(VAULT_SLOTS);
+  pins: number[] = [];
+  visited: string[] = [];
+  treasure: { x: number; y: number }[] = [];
+  unlocks: string[] = [];
+  lastAttack = -10;
+  burstLeft = 0;
+  nextBurst = 0;
+  fireWasDown = false;
+  lowEnergyFlag = false;
+  dirty = true;
+  bot: BotBrain | null = null;
+  admin = false;
+  hurtUntil = 0;
+  attackUntil = 0;
+  region = '';
+  climate = Biome.NORMAL;
+  sawUse = 0;
+  events: GameEvent[] = [];
+  lastChat = 0;
+  lastTable = 0;
+  swimming = false;
+  lastMoveAt = 0;
+
+  constructor(id: number, pid: string, name: string, skin: string) {
+    this.id = id;
+    this.pid = pid;
+    this.name = name;
+    this.skin = skin;
+  }
+
+  slotCount(): number {
+    const back = this.equip.back ? ITEMS[this.equip.back.id]?.slots ?? 0 : 0;
+    return BASE_SLOTS + back;
+  }
+
+  hatFx(key: string, def: number): number {
+    const h = this.equip.hat ? ITEMS[this.equip.hat.id]?.hat : undefined;
+    const v = h ? (h as Record<string, number | undefined>)[key] : undefined;
+    return v ?? def;
+  }
+
+  hasBuff(id: string, now: number): boolean {
+    return this.buffs.some((b) => b.id === id && b.until > now);
+  }
+
+  ammoMax(): number {
+    return this.equip.belt?.id === 'ammo_pouch' ? AMMO_MAX * 2 : AMMO_MAX;
+  }
+}
+
+export class World {
+  cfg: ServerConfig;
+  map: WorldMap;
+  rng: Rng;
+  time = 0;
+  tick = 0;
+  nextId = 1;
+  players = new Map<number, Player>();
+  creatures = new Map<number, Creature>();
+  drops = new Map<number, Drop>();
+  projs = new Map<number, Proj>();
+  structs = new Map<number, Struct>();
+  crates = new Map<number, CrateState>();
+  nodeHp = new Map<number, number>();
+  nodeDownUntil = new Map<number, number>();
+  fishLeft = new Map<number, number>();
+  fishRegenAt = new Map<number, number>();
+  demand = new Map<string, number>();
+  misc = new Map<string, number>(); // timers/accumulators that are not prices
+  general: { id: string; n: number; at: number }[] = [];
+  mystery: { id: string; price: number; n: number }[] = [];
+  mysteryNext = 0;
+  traveler: TravelerState | null = null;
+  travelerNext = 600;
+  airdrop: { x: number; y: number; at: number } | null = null;
+  airdropNext: number;
+  heliNext: number;
+  saves = new Map<string, PlayerSave>();
+  broadcast: GameEvent[] = [];
+  // spatial grid for nodes and structs
+  gridCell = 256;
+  gridW: number;
+  gridH: number;
+  nodeGrid: number[][];
+  structGrid: number[][];
+  // town turret aggression
+  townTurretLast = new Map<string, number>();
+  // hooks set by other modules (avoid circular imports at runtime)
+  hooks!: {
+    updateCombat: (w: World, dt: number) => void;
+    updateAI: (w: World, dt: number) => void;
+    handleAction: (w: World, p: Player, msg: ClientMsg) => void;
+    playerAttack: (w: World, p: Player) => void;
+    onEnterRegion: (w: World, p: Player, region: string) => void;
+    checkAchievements: (w: World, p: Player) => void;
+    botThink: (w: World, p: Player, dt: number) => void;
+  };
+
+  constructor(cfg: ServerConfig, save?: WorldSave) {
+    this.cfg = cfg;
+    this.map = generateWorld(cfg.Seed);
+    this.rng = new Rng(cfg.Seed ^ 0x5bd1e995);
+    this.gridW = Math.ceil(WORLD_W / this.gridCell);
+    this.gridH = Math.ceil(WORLD_H / this.gridCell);
+    this.nodeGrid = Array.from({ length: this.gridW * this.gridH }, () => []);
+    this.structGrid = Array.from({ length: this.gridW * this.gridH }, () => []);
+    for (const n of this.map.nodes) this.nodeGrid[this.cellOf(n.x, n.y)].push(n.id);
+    for (const c of this.map.crates) {
+      this.crates.set(c.id, { id: c.id, type: c.type, x: c.x, y: c.y, inv: [], mk: 0, ready: true, respawnAt: 0, unlockAt: 0, dynamic: false, expires: 0 });
+    }
+    this.nextId = 100000; // dynamic ids above map ids
+    this.airdropNext = cfg.AirdropIntervalMinutes * 60 * 0.5;
+    this.heliNext = cfg.HeliCrashIntervalMinutes * 60 * 0.6;
+    this.rotateMystery();
+    if (save) this.load(save);
+  }
+
+  // ---------------------------------------------------------------- utils
+  newId(): number {
+    return this.nextId++;
+  }
+  cellOf(x: number, y: number): number {
+    const cx = Math.max(0, Math.min(this.gridW - 1, Math.floor(x / this.gridCell)));
+    const cy = Math.max(0, Math.min(this.gridH - 1, Math.floor(y / this.gridCell)));
+    return cy * this.gridW + cx;
+  }
+  /** Ids in grid cells overlapping a circle. */
+  gridQuery(grid: number[][], x: number, y: number, r: number): number[] {
+    const out: number[] = [];
+    const x0 = Math.max(0, Math.floor((x - r) / this.gridCell));
+    const x1 = Math.min(this.gridW - 1, Math.floor((x + r) / this.gridCell));
+    const y0 = Math.max(0, Math.floor((y - r) / this.gridCell));
+    const y1 = Math.min(this.gridH - 1, Math.floor((y + r) / this.gridCell));
+    for (let cy = y0; cy <= y1; cy++) for (let cx = x0; cx <= x1; cx++) for (const id of grid[cy * this.gridW + cx]) out.push(id);
+    return out;
+  }
+  tileAt(x: number, y: number): T {
+    const tx = Math.floor(x / TILE);
+    const ty = Math.floor(y / TILE);
+    if (tx < 0 || ty < 0 || tx >= this.map.w || ty >= this.map.h) return T.DEEP;
+    return this.map.tiles[ty * this.map.w + tx] as T;
+  }
+  biomeAt(x: number, y: number): Biome {
+    const tx = Math.floor(x / TILE);
+    const ty = Math.floor(y / TILE);
+    if (tx < 0 || ty < 0 || tx >= this.map.w || ty >= this.map.h) return Biome.OCEAN;
+    return this.map.biome[ty * this.map.w + tx] as Biome;
+  }
+  dayTime(): number {
+    return ((this.time / (this.cfg.DayLengthMinutes * 60)) + 0.3) % 1;
+  }
+  isNight(): boolean {
+    const t = this.dayTime();
+    return t < 0.22 || t > 0.8;
+  }
+  nodeAlive(id: number): boolean {
+    const until = this.nodeDownUntil.get(id);
+    return until === undefined || until <= this.time;
+  }
+  townAt(x: number, y: number) {
+    for (const t of this.map.towns) if (Math.hypot(t.x - x, t.y - y) < t.r) return t;
+    return null;
+  }
+  onlineCount(): number {
+    let n = 0;
+    for (const p of this.players.values()) if (!p.bot) n++;
+    return n;
+  }
+
+  // ---------------------------------------------------------------- events
+  emitTo(p: Player, ev: GameEvent) {
+    p.events.push(ev);
+  }
+  emitAll(ev: GameEvent) {
+    this.broadcast.push(ev);
+    for (const p of this.players.values()) p.events.push(ev);
+  }
+  emitNear(x: number, y: number, ev: GameEvent, r = VIEW_RADIUS + 200) {
+    for (const p of this.players.values()) if (Math.abs(p.x - x) < r && Math.abs(p.y - y) < r) p.events.push(ev);
+  }
+  notice(p: Player, text: string, kind: 'info' | 'good' | 'bad' | 'event' = 'info') {
+    this.emitTo(p, { k: 'notice', text, kind });
+  }
+  noticeAll(text: string, kind: 'info' | 'good' | 'bad' | 'event' = 'event') {
+    this.emitAll({ k: 'notice', text, kind });
+  }
+  drainEvents(p: Player): GameEvent[] {
+    const e = p.events;
+    p.events = [];
+    return e;
+  }
+
+  // ---------------------------------------------------------------- players
+  addPlayer(join: { name: string; skin: string; pid: string }, opts: { bot?: BotBrain | null; admin?: boolean } = {}): Player {
+    const existing = [...this.players.values()].find((p) => p.pid === join.pid);
+    if (existing) return existing;
+    const p = new Player(this.newId(), join.pid, sanitizeName(join.name), join.skin || 'player_orange');
+    p.bot = opts.bot ?? null;
+    p.admin = !!opts.admin || this.cfg.AdminIDs.split(/\s+/).includes(join.pid);
+    const save = this.saves.get(join.pid);
+    if (save) {
+      this.applySave(p, save);
+      p.skin = join.skin || p.skin;
+    } else {
+      const spawn = this.startSpawn();
+      p.x = spawn.x;
+      p.y = spawn.y;
+      p.quests.push({ id: 'start', counters: {} });
+    }
+    if (this.cfg.CoopPlay) p.team = 'coop';
+    this.players.set(p.id, p);
+    if (!p.ach.includes('welcome')) this.unlockAch(p, 'welcome');
+    if (!p.bot) this.noticeAll(`${p.name} 님이 섬에 도착했습니다.`, 'info');
+    this.emitTo(p, { k: 'notice', text: this.cfg.ServerMOTD, kind: 'info' });
+    p.dirty = true;
+    return p;
+  }
+
+  startSpawn(): { x: number; y: number } {
+    const outs = this.map.startOutposts;
+    const id = this.cfg.CoopPlay ? outs[this.cfg.CoopSpawn % outs.length] : outs[this.rng.int(0, outs.length - 1)];
+    const town = this.map.towns.find((t) => t.id === id)!;
+    return { x: town.x + this.rng.range(-40, 40), y: town.y + this.rng.range(30, 60) };
+  }
+
+  removePlayer(id: number) {
+    const p = this.players.get(id);
+    if (!p) return;
+    this.saves.set(p.pid, this.savePlayer(p));
+    this.players.delete(id);
+    if (!p.bot) this.noticeAll(`${p.name} 님이 섬을 떠났습니다.`, 'info');
+  }
+
+  savePlayer(p: Player): PlayerSave {
+    return {
+      pid: p.pid, name: p.name, skin: p.skin, x: p.x, y: p.y, energy: p.energy, mk: p.mk, inv: clone(p.inv), equip: clone(p.equip),
+      ammo: p.ammo, arrows: p.arrows, fuel: p.fuel, comp: clone(p.comp), quests: clone(p.quests), questsDone: [...p.questsDone],
+      ach: [...p.ach], stats: { ...p.stats }, blueprints: [...p.blueprints], known: [...p.known], fame: p.fame, houseSlots: p.houseSlots,
+      vaultUnlocked: p.vaultUnlocked, vault: clone(p.vault), pins: [...p.pins], visited: [...p.visited], hasMount: p.hasMount,
+      treasure: clone(p.treasure), team: p.team, unlocks: [...p.unlocks], dead: p.dead,
+    };
+  }
+
+  applySave(p: Player, s: PlayerSave) {
+    p.name = s.name;
+    p.skin = s.skin;
+    p.x = s.x;
+    p.y = s.y;
+    p.energy = s.energy;
+    p.mk = s.mk;
+    p.inv = s.inv;
+    p.equip = s.equip;
+    p.ammo = s.ammo;
+    p.arrows = s.arrows;
+    p.fuel = s.fuel ?? 0;
+    p.comp = Object.assign({ fish: [], trophy: [], plant: [], cooking: [], blueprint: [] }, s.comp);
+    p.quests = s.quests;
+    p.questsDone = s.questsDone;
+    p.ach = s.ach;
+    p.stats = s.stats;
+    p.blueprints = s.blueprints;
+    p.known = s.known;
+    p.fame = s.fame;
+    p.houseSlots = s.houseSlots;
+    p.vaultUnlocked = s.vaultUnlocked;
+    p.vault = s.vault?.length ? s.vault : emptySlots(VAULT_SLOTS);
+    p.pins = s.pins;
+    p.visited = s.visited;
+    p.hasMount = s.hasMount;
+    p.treasure = s.treasure ?? [];
+    p.team = s.team ?? '';
+    p.unlocks = s.unlocks ?? [];
+    p.dead = s.dead;
+    if (p.dead) p.deadAt = this.time;
+    while (p.inv.length < p.slotCount()) p.inv.push(null);
+  }
+
+  // ---------------------------------------------------------------- input
+  handle(playerId: number, msg: ClientMsg) {
+    const p = this.players.get(playerId);
+    if (!p) return;
+    switch (msg.t) {
+      case 'in': {
+        const len = Math.hypot(msg.mx, msg.my);
+        const k = len > 1 ? 1 / len : 1;
+        p.input.mx = finite(msg.mx) * k;
+        p.input.my = finite(msg.my) * k;
+        p.input.run = !!msg.run;
+        const al = Math.hypot(msg.ax, msg.ay);
+        if (al > 0.01) {
+          p.input.ax = finite(msg.ax) / al;
+          p.input.ay = finite(msg.ay) / al;
+        }
+        p.input.fire = !!msg.fire;
+        break;
+      }
+      case 'typing':
+        p.typing = !!msg.on;
+        break;
+      default:
+        this.hooks.handleAction(this, p, msg);
+    }
+  }
+
+  // ---------------------------------------------------------------- main loop
+  step(dt = TICK_DT) {
+    this.time += dt;
+    this.tick++;
+    for (const p of this.players.values()) {
+      if (p.bot) this.hooks.botThink(this, p, dt);
+      this.updatePlayer(p, dt);
+    }
+    this.hooks.updateAI(this, dt);
+    this.hooks.updateCombat(this, dt);
+    if (this.tick % 10 === 0) this.slowUpdate();
+  }
+
+  // ---------------------------------------------------------------- collision
+  /** Is the circle at (x,y) blocked for this mover? */
+  blocked(x: number, y: number, r: number, who: Player | null, boat = false): boolean {
+    if (x < r || y < r || x > WORLD_W - r || y > WORLD_H - r) return true;
+    // tiles
+    const x0 = Math.floor((x - r) / TILE);
+    const x1 = Math.floor((x + r) / TILE);
+    const y0 = Math.floor((y - r) / TILE);
+    const y1 = Math.floor((y + r) / TILE);
+    for (let ty = y0; ty <= y1; ty++) {
+      for (let tx = x0; tx <= x1; tx++) {
+        const t = this.map.tiles[ty * this.map.w + tx] as T;
+        if (isSolidTile(t)) {
+          if (circleRect(x, y, r, tx * TILE, ty * TILE, TILE, TILE)) return true;
+        }
+        if (t === T.DEEP && !boat) {
+          // centre-based check so players can wade to the edge
+          const cx = Math.floor(x / TILE);
+          const cy = Math.floor(y / TILE);
+          if (cx === tx && cy === ty) return true;
+        }
+      }
+    }
+    // resource nodes
+    for (const id of this.gridQuery(this.nodeGrid, x, y, r + 20)) {
+      const n = this.map.nodes[id - 1];
+      const kind = NODE_KINDS[n.kind];
+      if (!kind.radius || !this.nodeAlive(id)) continue;
+      const dx = n.x - x;
+      const dy = n.y - y;
+      const rr = kind.radius + r;
+      if (dx * dx + dy * dy < rr * rr) return true;
+    }
+    // structures
+    for (const id of this.gridQuery(this.structGrid, x, y, r + 90)) {
+      const s = this.structs.get(id);
+      if (s && this.structBlocks(s, x, y, r, who)) return true;
+    }
+    // map gates
+    for (const g of this.map.gates) {
+      if (Math.abs(g.x - x) > 80 || Math.abs(g.y - y) > 80) continue;
+      if (circleRect(x, y, r, g.x - g.w / 2, g.y - g.h / 2, g.w, g.h) && !(who && this.gatePasses(who, g.req))) return true;
+    }
+    return false;
+  }
+
+  gatePasses(p: Player, req: WorldMap['gates'][number]['req']): boolean {
+    if (req.item) return [...p.inv, ...Object.values(p.equip)].some((s) => s && s.id === req.item);
+    if (req.comp) return this.compPct(p, req.comp as CompendiumCat) >= (req.pct ?? 0);
+    if (req.anyOf) return req.anyOf.some((r) => this.compPct(p, r.comp as CompendiumCat) >= r.pct);
+    return true;
+  }
+
+  compPct(p: Player, cat: CompendiumCat): number {
+    const all = compendiumItems(cat);
+    if (!all.length) return 0;
+    return Math.floor((p.comp[cat].filter((id) => all.includes(id)).length / all.length) * 100);
+  }
+
+  canAccess(p: Player, s: Struct): boolean {
+    if (!s.owner || s.owner === p.pid) return true;
+    if (s.team && s.team === p.team) return true;
+    const house = this.houseOf(s);
+    if (house) {
+      if (house.house?.shareTeam && house.team && house.team === p.team) return true;
+      if (p.pins.includes(house.id)) return true;
+    }
+    return false;
+  }
+
+  /** House or tent whose claim contains this structure. */
+  houseOf(s: Struct): Struct | null {
+    if (s.house) return s;
+    for (const id of this.gridQuery(this.structGrid, s.x, s.y, CLAIM_RADIUS + 10)) {
+      const h = this.structs.get(id);
+      if (h?.house && h.owner === s.owner && Math.hypot(h.x - s.x, h.y - s.y) <= CLAIM_RADIUS) return h;
+    }
+    return null;
+  }
+
+  structBlocks(s: Struct, x: number, y: number, r: number, who: Player | null): boolean {
+    const shape = structShape(s);
+    if (!shape) return false;
+    if (shape.type === 'circle') {
+      const rr = shape.r + r;
+      return (s.x - x) ** 2 + (s.y - y) ** 2 < rr * rr;
+    }
+    if (shape.type === 'rect') {
+      if ((s.kind === 'gate' || s.kind === 'lock_door') && who && this.canAccess(who, s)) return false;
+      return circleRect(x, y, r, s.x - shape.w / 2, s.y - shape.h / 2, shape.w, shape.h);
+    }
+    // house: four walls with a door gap at the bottom centre
+    const { w, h } = shape;
+    const L = s.x - w / 2;
+    const Tp = s.y - h / 2;
+    const th = 10;
+    if (circleRect(x, y, r, L, Tp, w, th)) return true;
+    if (circleRect(x, y, r, L, Tp, th, h)) return true;
+    if (circleRect(x, y, r, L + w - th, Tp, th, h)) return true;
+    const doorW = 40;
+    const doorOpen = s.house!.broken || (who !== null && this.canAccess(who, s));
+    if (circleRect(x, y, r, L, Tp + h - th, (w - doorW) / 2, th)) return true;
+    if (circleRect(x, y, r, L + (w + doorW) / 2, Tp + h - th, (w - doorW) / 2, th)) return true;
+    if (!doorOpen && circleRect(x, y, r, L + (w - doorW) / 2, Tp + h - th, doorW, th)) return true;
+    return false;
+  }
+
+  addStruct(s: Struct) {
+    this.structs.set(s.id, s);
+    this.structGrid[this.cellOf(s.x, s.y)].push(s.id);
+    this.emitAll({ k: 'struct', s });
+  }
+  updateStruct(s: Struct) {
+    this.emitAll({ k: 'struct', s });
+  }
+  removeStruct(id: number) {
+    const s = this.structs.get(id);
+    if (!s) return;
+    this.structs.delete(id);
+    const cell = this.structGrid[this.cellOf(s.x, s.y)];
+    const i = cell.indexOf(id);
+    if (i >= 0) cell.splice(i, 1);
+    this.emitAll({ k: 'unstruct', id });
+  }
+
+  // ---------------------------------------------------------------- player update
+  updatePlayer(p: Player, dt: number) {
+    const now = this.time;
+    if (p.dead) {
+      p.vx = p.vy = 0;
+      return;
+    }
+    p.buffs = p.buffs.filter((b) => b.until > now);
+    const tile = this.tileAt(p.x, p.y);
+    const water = isWaterTile(tile);
+    p.swimming = water && !p.inBoat;
+    if (p.riding && (water || p.inBoat)) p.riding = false;
+    if (p.inBoat && !water) p.inBoat = false;
+
+    // movement
+    let mx = p.input.mx;
+    let my = p.input.my;
+    if (p.typing || p.cooking) {
+      mx = 0;
+      my = 0;
+    }
+    const moving = Math.abs(mx) + Math.abs(my) > 0.05;
+    if (moving && p.fishing) {
+      p.fishing = null;
+      this.notice(p, '움직여서 낚시가 취소되었습니다.', 'bad');
+      p.dirty = true;
+    }
+    let speed = p.input.run ? RUN_SPEED : WALK_SPEED;
+    if (p.swimming) speed = SWIM_SPEED;
+    if (p.inBoat) speed = BOAT_SPEED;
+    else if (p.riding) speed = MOUNT_SPEED;
+    speed *= p.hatFx('speed', 1);
+    for (const b of p.buffs) {
+      if (b.id === 'speed_5') speed *= 1.05;
+      if (b.id === 'speed_15') speed *= 1.15;
+      if (b.id === 'speed_25') speed *= 1.25;
+      if (b.id === 'speed_35') speed *= 1.35;
+    }
+    const hand = p.equip.hand ? ITEMS[p.equip.hand.id] : undefined;
+    if (p.input.fire && hand?.id === 'chainsaw') speed *= 0.6;
+    p.vx = mx * speed;
+    p.vy = my * speed;
+    if (moving) {
+      p.lastMoveAt = now;
+      const nx = p.x + p.vx * dt;
+      const ny = p.y + p.vy * dt;
+      if (!this.blocked(nx, p.y, p.radius, p, p.inBoat)) p.x = nx;
+      if (!this.blocked(p.x, ny, p.radius, p, p.inBoat)) p.y = ny;
+      if (!p.input.fire) p.face = Math.atan2(my, mx);
+    }
+    if (p.input.fire || Math.hypot(p.input.ax, p.input.ay) > 0.1) {
+      if (p.input.fire) p.face = Math.atan2(p.input.ay, p.input.ax);
+    }
+
+    // energy
+    const climate = this.biomeAt(p.x, p.y);
+    p.climate = climate;
+    let drain = ENERGY_DRAIN_IDLE;
+    if (moving && p.input.run && !p.riding && !p.inBoat && !p.swimming) drain += ENERGY_DRAIN_RUN;
+    if (p.swimming) drain += ENERGY_DRAIN_SWIM;
+    if (climate === Biome.COLD && !this.isIndoors(p)) {
+      let cold = ENERGY_DRAIN_COLD * (this.isNight() ? 1.3 : 1);
+      let resist = 0;
+      for (const b of p.buffs) {
+        if (b.id === 'cold_resist_50') resist = Math.max(resist, 0.5);
+        if (b.id === 'cold_resist_60') resist = Math.max(resist, 0.6);
+        if (b.id === 'cold_resist_80') resist = Math.max(resist, 0.8);
+        if (b.id === 'cold_resist_90') resist = Math.max(resist, 0.9);
+      }
+      cold *= 1 - resist;
+      drain += cold;
+    }
+    const heat = this.nearHeat(p.x, p.y);
+    let regen = 0;
+    if (heat) regen += heat;
+    regen += p.hatFx('regen', 0);
+    if (p.hasBuff('regen', now)) regen += 1.2;
+    let delta = (regen - drain) * dt;
+    // In mild climate passive drain stops at the last segment.
+    if (delta < 0 && climate !== Biome.COLD && !p.swimming && p.energy <= ENERGY_FLOOR_NORMAL) delta = 0;
+    this.changeEnergy(p, delta, p.swimming ? 'drown' : climate === Biome.COLD ? 'cold' : 'drain');
+
+    // fishing & cooking timers
+    if (p.cooking && now >= p.cooking.until) this.finishCook(p);
+    if (p.fishing) this.updateFishing(p);
+
+    // pickups
+    for (const d of this.drops.values()) {
+      if (d.bag || d.marker) continue;
+      if (Math.abs(d.x - p.x) > PICKUP_RANGE || Math.abs(d.y - p.y) > PICKUP_RANGE) continue;
+      if (d.mk) {
+        p.mk += d.mk;
+        this.notice(p, `+${d.mk}mk`, 'good');
+        this.drops.delete(d.id);
+        p.dirty = true;
+      } else if (d.stack) {
+        const left = this.give(p, d.stack.id, d.stack.n, false);
+        if (left < d.stack.n) {
+          if (left === 0) this.drops.delete(d.id);
+          else d.stack.n = left;
+          p.dirty = true;
+        }
+      }
+    }
+
+    // region tracking (visit objectives, achievements)
+    if (this.tick % 10 === p.id % 10) {
+      let reg = '';
+      for (const r of this.map.regions) if (Math.hypot(r.x - p.x, r.y - p.y) < r.r) reg = r.id;
+      if (reg !== p.region) {
+        p.region = reg;
+        if (reg) this.hooks.onEnterRegion(this, p, reg);
+      }
+      if (climate === Biome.COLD && !p.ach.includes('long_winter')) this.unlockAch(p, 'long_winter');
+    }
+  }
+
+  isIndoors(p: Player): boolean {
+    for (const id of this.gridQuery(this.structGrid, p.x, p.y, 120)) {
+      const s = this.structs.get(id);
+      if (s?.house?.stage === 'house') {
+        const sh = structShape(s)!;
+        if (Math.abs(p.x - s.x) < sh.w! / 2 && Math.abs(p.y - s.y) < sh.h! / 2) return true;
+      }
+      if (s?.kind === 'sauna' && Math.hypot(s.x - p.x, s.y - p.y) < 40) return true;
+    }
+    return false;
+  }
+
+  /** Energy per second gained from nearby heat sources (0 if none). */
+  nearHeat(x: number, y: number): number {
+    for (const c of this.map.campfires) if (Math.abs(c.x - x) < HEAT_RANGE && Math.abs(c.y - y) < HEAT_RANGE) return ENERGY_HEAT_REGEN;
+    for (const id of this.gridQuery(this.structGrid, x, y, HEAT_RANGE + 10)) {
+      const s = this.structs.get(id);
+      if (!s) continue;
+      const heat = HEAT_SOURCES[s.kind];
+      if (heat && Math.hypot(s.x - x, s.y - y) < HEAT_RANGE) return heat;
+    }
+    return 0;
+  }
+
+  changeEnergy(p: Player, delta: number, cause: string, killer?: Player | null) {
+    if (p.dead || delta === 0) return;
+    const before = p.energy;
+    p.energy = Math.max(0, Math.min(MAX_ENERGY, p.energy + delta));
+    if (p.energy <= 1 && before > 0) p.lowEnergyFlag = true;
+    if (p.lowEnergyFlag && p.energy >= MAX_ENERGY) {
+      p.lowEnergyFlag = false;
+      this.unlockAch(p, 'not_done');
+    }
+    if (p.energy <= 0) this.killPlayer(p, cause, killer ?? null);
+  }
+
+  killPlayer(p: Player, cause: string, killer: Player | null) {
+    if (p.dead) return;
+    p.dead = true;
+    p.deadAt = this.time;
+    p.fishing = null;
+    p.cooking = null;
+    p.inBoat = false;
+    p.riding = false;
+    p.lowEnergyFlag = false;
+    // drop everything into a bag
+    const bag: Slot[] = [];
+    for (const s of p.inv) if (s) bag.push({ ...s });
+    for (const k of Object.keys(p.equip) as (keyof Equip)[]) {
+      const s = p.equip[k];
+      if (s) bag.push({ ...s });
+      p.equip[k] = null;
+    }
+    if (p.ammo > 0) bag.push({ id: 'ammo_box', n: p.ammo });
+    if (p.arrows > 0) bag.push({ id: 'arrow_box', n: p.arrows });
+    if (p.fuel > 0) bag.push({ id: 'fuel', n: Math.ceil(p.fuel) });
+    p.inv = emptySlots(BASE_SLOTS);
+    p.ammo = 0;
+    p.arrows = 0;
+    p.fuel = 0;
+    let bagMk = 0;
+    if (this.cfg.Hardcore && p.mk > 0) {
+      bagMk = Math.floor(p.mk * 0.3);
+      p.mk -= bagMk;
+    }
+    if (bag.length || bagMk) {
+      const d: Drop = { id: this.newId(), x: p.x, y: p.y, bag, bagMk, ownerName: p.name, expires: this.time + DROP_DESPAWN };
+      this.drops.set(d.id, d);
+    }
+    p.stats.deaths = (p.stats.deaths ?? 0) + 1;
+    this.unlockAch(p, 'wasted');
+    const causes: Record<string, string> = { drain: '기력이 다해', cold: '얼어서', drown: '익사로', kill: '/kill 명령어로', creature: '야생동물에게', poison: '독으로', turret: '마을 포탑에', pvp: '공격을 받아' };
+    let msg = `${p.name} 님이 ${causes[cause] ?? ''} 쓰러졌습니다.`;
+    if (killer && killer !== p) {
+      msg = `${killer.name} 님이 ${p.name} 님을 쓰러뜨렸습니다.`;
+      killer.stats.kills = (killer.stats.kills ?? 0) + 1;
+      const k = killer.stats.kills;
+      if (k >= 1) this.unlockAch(killer, 'kill1');
+      if (k >= 10) this.unlockAch(killer, 'kill10');
+      if (k >= 100) this.unlockAch(killer, 'kill100');
+    }
+    this.emitNear(p.x, p.y, { k: 'chat', from: '', text: msg, ch: 'system' }, 2000);
+    this.emitNear(p.x, p.y, { k: 'fx', fx: 'death', x: p.x, y: p.y, id: p.id });
+    p.dirty = true;
+  }
+
+  respawnOptions(p: Player): { id: string; name: string }[] {
+    const opts: { id: string; name: string }[] = [];
+    for (const d of this.map.docks) opts.push({ id: 'dock:' + d.id, name: d.name });
+    for (const s of this.structs.values()) {
+      if (!s.house) continue;
+      if (s.owner === p.pid) opts.push({ id: 'house:' + s.id, name: s.house.stage === 'house' ? '내 집' : '내 텐트' });
+      else if (p.pins.includes(s.id)) opts.push({ id: 'house:' + s.id, name: `${s.ownerName}의 집` });
+    }
+    return opts;
+  }
+
+  respawn(p: Player, choice: string) {
+    if (!p.dead) return;
+    let x = 0;
+    let y = 0;
+    if (choice.startsWith('house:')) {
+      const s = this.structs.get(Number(choice.slice(6)));
+      if (s?.house && (s.owner === p.pid || p.pins.includes(s.id))) {
+        x = s.x;
+        y = s.y + (s.house.stage === 'house' ? 20 : 40);
+      }
+    }
+    if (!x) {
+      const id = choice.startsWith('dock:') ? choice.slice(5) : '';
+      const d = this.map.docks.find((dd) => dd.id === id) ?? this.map.docks.find((dd) => dd.id === 'hq')!;
+      const town = this.map.towns.find((t) => t.id === d.id);
+      x = town ? town.x : d.x;
+      y = town ? town.y + 40 : d.y;
+    }
+    p.x = x + this.rng.range(-20, 20);
+    p.y = y + this.rng.range(-10, 10);
+    p.dead = false;
+    p.energy = 60;
+    p.aggroUntil = 0;
+    p.turretHits = 0;
+    while (p.inv.length < p.slotCount()) p.inv.push(null);
+    p.dirty = true;
+    this.emitNear(p.x, p.y, { k: 'fx', fx: 'respawn', x: p.x, y: p.y, id: p.id });
+  }
+
+  // ---------------------------------------------------------------- items
+  /** Give items to a player; overflow drops on the ground. Returns how many could not go in the backpack. */
+  give(p: Player, id: string, n: number, dropOverflow = true): number {
+    if (id === 'ammo_box' || id === 'arrow_box') {
+      // ammo goes straight to the ammo belt when there is room
+      const max = id === 'ammo_box' ? p.ammoMax() : ARROW_MAX;
+      const cur = id === 'ammo_box' ? p.ammo : p.arrows;
+      const k = Math.min(n, max - cur);
+      if (k > 0) {
+        if (id === 'ammo_box') p.ammo += k;
+        else p.arrows += k;
+        n -= k;
+        p.dirty = true;
+      }
+      if (n <= 0) return 0;
+    }
+    const left = addItem(p.inv, id, n);
+    if (left < n) {
+      p.dirty = true;
+      this.recordFind(p, id);
+    }
+    if (left > 0 && dropOverflow) {
+      this.dropItem(p.x, p.y, { id, n: left });
+      this.notice(p, '가방이 가득 차서 바닥에 떨어졌습니다.', 'bad');
+      return left;
+    }
+    return left;
+  }
+
+  dropItem(x: number, y: number, stack: Stack) {
+    const d: Drop = { id: this.newId(), x: x + this.rng.range(-14, 14), y: y + this.rng.range(-14, 14), stack: { ...stack }, expires: this.time + DROP_DESPAWN };
+    this.drops.set(d.id, d);
+    return d;
+  }
+
+  dropMk(x: number, y: number, mk: number) {
+    const d: Drop = { id: this.newId(), x: x + this.rng.range(-10, 10), y: y + this.rng.range(-10, 10), mk, expires: this.time + DROP_DESPAWN };
+    this.drops.set(d.id, d);
+  }
+
+  /** Compendium + lumberjack checks when an item enters the backpack. */
+  recordFind(p: Player, id: string) {
+    const def = ITEMS[id];
+    if (!def) return;
+    if (def.comp && def.comp !== 'blueprint' && !p.comp[def.comp].includes(id)) {
+      p.comp[def.comp].push(id);
+      this.notice(p, `도감에 새로 기록: ${def.name}`, 'good');
+      this.emitTo(p, { k: 'fx', fx: 'comp', x: p.x, y: p.y });
+      this.hooks.checkAchievements(this, p);
+    }
+    if ((id === 'wood' || id === 'juniper') && p.inv.every((s) => s && (s.id === 'wood' || s.id === 'juniper'))) this.unlockAch(p, 'lumberjack');
+  }
+
+  unlockAch(p: Player, id: string) {
+    if (p.ach.includes(id)) return;
+    p.ach.push(id);
+    p.dirty = true;
+    if (!p.bot) this.emitTo(p, { k: 'ach', id });
+  }
+
+  // ---------------------------------------------------------------- fishing
+  updateFishing(p: Player) {
+    const f = p.fishing!;
+    const now = this.time;
+    if (f.phase === 'wait' && now >= f.t) {
+      f.phase = 'bite';
+      f.t = now + 2.2;
+      p.dirty = true;
+      this.emitTo(p, { k: 'fx', fx: 'bite', x: p.x, y: p.y });
+    } else if (f.phase === 'bite' && now >= f.t) {
+      p.fishing = null;
+      this.notice(p, '물고기가 도망갔습니다.', 'bad');
+      p.dirty = true;
+    } else if (f.phase === 'reel') {
+      f.progress = Math.max(0, f.progress - f.decay * TICK_DT);
+      if (now >= f.t || f.progress <= 0) {
+        p.fishing = null;
+        this.notice(p, '줄이 풀려 물고기를 놓쳤습니다.', 'bad');
+        p.dirty = true;
+      }
+      if (this.tick % 4 === 0) p.dirty = true;
+    }
+  }
+
+  finishCook(p: Player) {
+    const job = p.cooking!;
+    this.give(p, job.out.id, job.out.n);
+    this.emitTo(p, { k: 'fx', fx: 'cooked', x: p.x, y: p.y });
+    if (job.left > 0) {
+      // repeat if ingredients are still there
+      const ok = job.inputs.every((s) => countAll(p.inv, s.id) >= s.n);
+      if (ok) {
+        for (const s of job.inputs) removeAll(p.inv, s.id, s.n);
+        job.left--;
+        job.until = this.time + this.cookTime(p, job.station);
+        p.dirty = true;
+        return;
+      }
+    }
+    p.cooking = null;
+    p.dirty = true;
+  }
+
+  cookTime(p: Player, station: number): number {
+    let base = 3.5;
+    if (station > 0) {
+      const s = this.structs.get(station);
+      if (s) base = COOK_SPEED[s.kind] ?? 3.5;
+    }
+    return base / p.hatFx('cookSpeed', 1);
+  }
+
+  // ---------------------------------------------------------------- slow update (every 0.5s)
+  slowUpdate() {
+    const now = this.time;
+    // drops expire
+    for (const d of this.drops.values()) if (d.expires < now) this.drops.delete(d.id);
+    // nodes regrow
+    for (const [id, until] of this.nodeDownUntil) {
+      if (until <= now) {
+        this.nodeDownUntil.delete(id);
+        this.nodeHp.delete(id);
+        this.emitAll({ k: 'node', id, up: true });
+      }
+    }
+    // fishing spots regenerate
+    for (const [id, at] of this.fishRegenAt) {
+      if (at <= now) {
+        const left = Math.min(FISH_SPOT_MAX, (this.fishLeft.get(id) ?? FISH_SPOT_MAX) + 1);
+        this.fishLeft.set(id, left);
+        if (left >= FISH_SPOT_MAX) this.fishRegenAt.delete(id);
+        else this.fishRegenAt.set(id, now + FISH_SPOT_REGEN);
+        this.emitAll({ k: 'fishspot', id, left });
+      }
+    }
+    // crates respawn; fewer players online = slower respawn
+    const online = Math.max(1, this.onlineCount() + [...this.players.values()].filter((p) => p.bot).length * 0.5);
+    for (const c of this.crates.values()) {
+      if (c.dynamic) {
+        if ((c.expires && c.expires < now) || (!c.ready && c.inv.every((s) => !s) && c.mk === 0)) {
+          this.crates.delete(c.id);
+          this.emitAll({ k: 'uncrate', id: c.id });
+        }
+        continue;
+      }
+      if (!c.ready && c.respawnAt > 0 && c.respawnAt <= now) {
+        c.ready = true;
+        c.inv = [];
+        c.mk = 0;
+        c.respawnAt = 0;
+        this.emitAll({ k: 'crate', id: c.id, ready: true });
+      }
+    }
+    void online;
+    // structures: decay, campfires, generators, greenhouses
+    for (const s of [...this.structs.values()]) this.updateStructSlow(s);
+    // economy recovery
+    for (const [k, v] of this.demand) {
+      const nv = Math.min(1, v + 0.004);
+      if (nv >= 1) this.demand.delete(k);
+      else this.demand.set(k, nv);
+    }
+    this.general = this.general.filter((g) => now - g.at < 12 * 3600 && g.n > 0);
+    if (now >= this.mysteryNext) this.rotateMystery();
+    // wandering trader
+    if (!this.cfg.DisableWanderingTraders) {
+      if (this.traveler && now > this.traveler.until) {
+        this.traveler = null;
+      }
+      if (!this.traveler && now >= this.travelerNext) this.spawnTraveler();
+    }
+    // world events
+    this.updateEvents();
+    // town turrets cool down aggro
+    for (const p of this.players.values()) {
+      if (p.aggroUntil && p.aggroUntil < now) {
+        p.aggroUntil = 0;
+        p.turretHits = 0;
+        p.dirty = true;
+      }
+    }
+    // money achievements & quest checks every few seconds
+    if (this.tick % 40 === 0) {
+      for (const p of this.players.values()) this.hooks.checkAchievements(this, p);
+      if (this.tick % 200 === 0) this.emitAll({ k: 'time', time: this.time });
+    }
+  }
+
+  updateStructSlow(s: Struct) {
+    const now = this.time;
+    if (s.expires && s.expires < now) {
+      this.removeStruct(s.id);
+      return;
+    }
+    if (s.house) {
+      const h = s.house;
+      if (h.stage === 'tent') {
+        if (this.cfg.TentDecay && now - h.placedAt > this.cfg.TentUpgradeHours * 3600) {
+          this.destroyHouse(s, '텐트를 제때 집으로 업그레이드하지 않아 사라졌습니다.');
+        }
+      } else {
+        const perWood = this.cfg.HouseDecayMinutesPerWood * 60;
+        // decay accrues continuously; integer wood is removed as time passes
+        const key = 'decay:' + s.id;
+        const acc = (this.misc.get(key) ?? 0) + 0.5 / perWood;
+        if (acc >= 1) {
+          h.wood = Math.max(0, h.wood - 1);
+          this.misc.set(key, acc - 1);
+          if (h.wood <= 0) {
+            this.misc.delete(key);
+            this.destroyHouse(s, '집에 나무가 떨어져 집이 부패해 사라졌습니다.');
+          }
+        } else this.misc.set(key, acc);
+      }
+    }
+    if (s.gh && s.gh.auto && s.gh.seed && s.gh.stored < 33 && now >= s.gh.next) {
+      s.gh.stored++;
+      s.gh.next = now + 90;
+    }
+  }
+
+  destroyHouse(s: Struct, reason: string) {
+    // remove the house and everything its owner placed in the claim
+    for (const o of [...this.structs.values()]) {
+      if (o.id !== s.id && o.owner === s.owner && Math.hypot(o.x - s.x, o.y - s.y) <= CLAIM_RADIUS) this.removeStruct(o.id);
+    }
+    this.removeStruct(s.id);
+    const owner = [...this.players.values()].find((p) => p.pid === s.owner);
+    if (owner) this.notice(owner, reason, 'bad');
+  }
+
+  rotateMystery() {
+    const pool = [...MYSTERY_POOL];
+    this.mystery = [];
+    for (let i = 0; i < 6 && pool.length; i++) {
+      const k = this.rng.int(0, pool.length - 1);
+      const id = pool.splice(k, 1)[0];
+      this.mystery.push({ id, price: Math.round(ITEMS[id].value * this.rng.range(1.1, 1.5)), n: this.rng.int(1, 3) });
+    }
+    this.mysteryNext = this.time + 1800;
+  }
+
+  rollTravelerItem(): { id: string; price: number } {
+    const id = this.rng.pick(TRAVELER_POOL);
+    return { id, price: Math.round(ITEMS[id].value * this.rng.range(0.9, 1.4)) };
+  }
+
+  spawnTraveler() {
+    const hubs = this.map.towns.filter((t) => !t.id.startsWith('start_') && t.id !== 'pix');
+    const town = this.rng.pick(hubs);
+    this.traveler = {
+      town: town.id, x: town.x - 60, y: town.y + 70, until: this.time + 1200,
+      stock: [this.rollTravelerItem(), this.rollTravelerItem(), this.rollTravelerItem(), this.rollTravelerItem()],
+    };
+    this.travelerNext = this.time + 2400;
+    this.noticeAll(`떠돌이 상인이 ${town.name}에 나타났습니다.`, 'event');
+  }
+
+  // ---------------------------------------------------------------- world events
+  randomLandPoint(): { x: number; y: number } {
+    for (let i = 0; i < 400; i++) {
+      const x = this.rng.range(TILE * 10, WORLD_W - TILE * 10);
+      const y = this.rng.range(TILE * 10, WORLD_H - TILE * 10);
+      const t = this.tileAt(x, y);
+      if ([T.GRASS, T.FOREST, T.SNOW, T.AUTUMN, T.SAND].includes(t) && !this.townAt(x, y) && this.biomeAt(x, y) !== Biome.SWAMP) {
+        if (!this.blocked(x, y, 20, null)) return { x, y };
+      }
+    }
+    return { x: this.map.towns[0].x + 300, y: this.map.towns[0].y };
+  }
+
+  updateEvents() {
+    const now = this.time;
+    const warn = this.cfg.EventWarningMinutes * 60;
+    if (!this.airdrop && now >= this.airdropNext) {
+      const pt = this.randomLandPoint();
+      this.airdrop = { x: pt.x, y: pt.y, at: now + warn };
+      this.noticeAll(`📦 ${Math.round(warn / 60)}분 뒤 공중 보급이 떨어집니다! 지도를 확인하세요.`, 'event');
+      this.emitAll({ k: 'marker', id: 'airdrop', x: pt.x, y: pt.y, label: '공중 보급', until: now + warn + 900 });
+    }
+    if (this.airdrop && now >= this.airdrop.at) {
+      this.spawnCrate('airdrop', this.airdrop.x, this.airdrop.y, 0, now + 1800);
+      this.emitAll({ k: 'fx', fx: 'airdrop', x: this.airdrop.x, y: this.airdrop.y });
+      this.noticeAll('📦 공중 보급이 도착했습니다!', 'event');
+      this.airdrop = null;
+      this.airdropNext = now + this.cfg.AirdropIntervalMinutes * 60;
+    }
+    if (now >= this.heliNext) {
+      const pt = this.randomLandPoint();
+      this.heliNext = now + this.cfg.HeliCrashIntervalMinutes * 60;
+      const lockFor = Math.min(600, warn);
+      this.spawnCrate('heli', pt.x, pt.y, now + lockFor, now + lockFor + 1800);
+      for (let i = 0; i < 3; i++) this.spawnCreature('soldier', pt.x + this.rng.range(-80, 80), pt.y + this.rng.range(-80, 80), -1);
+      this.emitAll({ k: 'fx', fx: 'heli', x: pt.x, y: pt.y });
+      this.emitAll({ k: 'marker', id: 'heli', x: pt.x, y: pt.y, label: '헬기 추락', until: now + lockFor + 1800 });
+      this.noticeAll(`🚁 헬기가 추락했습니다! 보급 상자는 ${Math.round(lockFor / 60)}분 뒤에 열립니다. 병사들을 조심하세요.`, 'event');
+    }
+  }
+
+  spawnCrate(type: string, x: number, y: number, unlockAt: number, expires: number): CrateState {
+    const c: CrateState = { id: this.newId(), type, x, y, inv: [], mk: 0, ready: true, respawnAt: 0, unlockAt, dynamic: true, expires };
+    this.crates.set(c.id, c);
+    this.emitAll({ k: 'crate', id: c.id, ready: true, x, y, type, unlockAt, dynamic: true });
+    return c;
+  }
+
+  fillCrate(c: CrateState, p: Player | null) {
+    const table = LOOT[c.type === 'heli' ? 'airdrop' : c.type] ?? LOOT.common;
+    c.inv = emptySlots(8);
+    const rolls = this.rng.int(table.rolls[0], table.rolls[1]);
+    const items = table.entries.map((e) => ({ w: e.w, v: e }));
+    const double = p ? p.hatFx('lootDouble', 0) : 0;
+    for (let i = 0; i < rolls; i++) {
+      const e = this.rng.weighted(items);
+      let n = this.rng.int(e.min, e.max);
+      if (double && this.rng.chance(double)) n *= 2;
+      addItem(c.inv, e.id, n);
+    }
+    c.mk = table.mk ? this.rng.int(table.mk[0], table.mk[1]) : 0;
+  }
+
+  crateRespawnTime(): number {
+    const online = this.onlineCount();
+    const factor = 1 + Math.max(0, 6 - online) * 0.15;
+    return this.cfg.ChestRespawnTime * this.rng.range(0.6, 1) * factor;
+  }
+
+  // ---------------------------------------------------------------- creatures
+  spawnCreature(type: string, x: number, y: number, spawn: number): Creature {
+    const def = CREATURES[type];
+    const c: Creature = {
+      id: this.newId(), type, x, y, vx: 0, vy: 0, hp: def.hp, maxHp: def.hp, homeX: x, homeY: y, homeR: 220, spawn,
+      state: 'idle', target: 0, tx: x, ty: y, t: this.rng.range(0, 3), face: 0, lastAttack: 0, angryUntil: 0, hurtUntil: 0,
+      respawnAt: 0, sleeping: false, lastHitBy: 0,
+    };
+    this.creatures.set(c.id, c);
+    return c;
+  }
+
+  // ---------------------------------------------------------------- snapshots
+  snapshotFor(p: Player): { t: 'snap'; tick: number; time: number; ents: EntSnap[]; me?: MeState; en: number; tr?: TravelerState | null } {
+    const ents: EntSnap[] = [];
+    const R = VIEW_RADIUS;
+    const now = this.time;
+    for (const o of this.players.values()) {
+      if (Math.abs(o.x - p.x) > R || Math.abs(o.y - p.y) > R) continue;
+      let st = 0;
+      if (o.dead) st |= EntFlags.DEAD;
+      if (o.swimming) st |= EntFlags.SWIM;
+      if (o.inBoat) st |= EntFlags.BOAT;
+      if (o.riding) st |= EntFlags.MOUNT;
+      if (o.typing) st |= EntFlags.TYPING;
+      if (o.fishing) st |= EntFlags.FISHING;
+      if (o.fishing?.phase === 'bite') st |= EntFlags.BITE;
+      if (o.aggroUntil > now) st |= EntFlags.AGGRO;
+      if (o.input.run && (o.vx || o.vy)) st |= EntFlags.RUN;
+      if (o.hurtUntil > now) st |= EntFlags.HURT;
+      if (o.attackUntil > now) st |= EntFlags.ATTACK;
+      ents.push({
+        id: o.id, k: 'p', x: Math.round(o.x), y: Math.round(o.y), s: o.skin, nm: o.name, f: Math.round(o.face * 100),
+        h: Math.round(o.energy), st, e: (o.emoteUntil > now ? 'emote:' + o.emote : '') || (o.equip.hand?.id ?? ''),
+        n: o.fame, tm: o.team || undefined,
+      });
+    }
+    for (const c of this.creatures.values()) {
+      if (Math.abs(c.x - p.x) > R || Math.abs(c.y - p.y) > R) continue;
+      if (c.state === 'dead' && now - c.respawnAt > -CREATURES[c.type].respawn + 1.5) continue;
+      let st = 0;
+      if (c.state === 'dead') st |= EntFlags.DEAD;
+      if (c.hurtUntil > now) st |= EntFlags.HURT;
+      if (c.state === 'chase' || c.state === 'flee') st |= EntFlags.RUN;
+      if (c.lastAttack > now - 0.3) st |= EntFlags.ATTACK;
+      ents.push({ id: c.id, k: 'c', x: Math.round(c.x), y: Math.round(c.y), s: c.type, f: Math.round(c.face * 100), h: Math.round((c.hp / c.maxHp) * 100), st });
+    }
+    for (const d of this.drops.values()) {
+      if (Math.abs(d.x - p.x) > R || Math.abs(d.y - p.y) > R) continue;
+      ents.push({ id: d.id, k: 'd', x: Math.round(d.x), y: Math.round(d.y), s: d.bag ? 'bag' : d.mk ? 'mk' : d.stack!.id, n: d.mk ?? d.stack?.n ?? 0, nm: d.ownerName });
+    }
+    for (const b of this.projs.values()) {
+      if (Math.abs(b.x - p.x) > R || Math.abs(b.y - p.y) > R) continue;
+      ents.push({ id: b.id, k: 'b', x: Math.round(b.x), y: Math.round(b.y), s: b.kind === 'throw' ? b.item : b.kind, vx: Math.round(b.vx), vy: Math.round(b.vy) });
+    }
+    const snap: { t: 'snap'; tick: number; time: number; ents: EntSnap[]; me?: MeState; en: number; tr?: TravelerState | null } = {
+      t: 'snap', tick: this.tick, time: this.time, ents, en: Math.round(p.energy * 10) / 10,
+    };
+    if (this.traveler && Math.abs(this.traveler.x - p.x) < R && Math.abs(this.traveler.y - p.y) < R) snap.tr = this.traveler;
+    if (p.dirty) {
+      snap.me = this.meState(p);
+      p.dirty = false;
+    }
+    return snap;
+  }
+
+  houseCount(p: Player): number {
+    let n = 0;
+    for (const s of this.structs.values()) if (s.house && s.owner === p.pid) n++;
+    return n;
+  }
+  houseMax(p: Player): number {
+    return Math.min(this.cfg.MaxTents, p.houseSlots + fameHouseBonus(p.fame));
+  }
+
+  meState(p: Player): MeState {
+    return {
+      id: p.id, pid: p.pid, name: p.name, energy: p.energy, mk: p.mk, inv: p.inv, equip: p.equip, ammo: p.ammo, arrows: p.arrows,
+      fuel: Math.ceil(p.fuel), ammoMax: p.ammoMax(), buffs: p.buffs, fullUntil: p.fullUntil, fishing: p.fishing,
+      cooking: p.cooking ? { until: p.cooking.until, out: p.cooking.out, left: p.cooking.left } : null,
+      comp: p.comp, quests: p.quests, questsDone: p.questsDone, ach: p.ach, blueprints: p.blueprints, known: p.known, fame: p.fame,
+      houseSlots: p.houseSlots, houseMax: this.houseMax(p), vaultUnlocked: p.vaultUnlocked, vault: p.vault, pins: p.pins,
+      hasMount: p.hasMount, riding: p.riding, inBoat: p.inBoat, treasure: p.treasure, team: p.team, dead: p.dead,
+      respawnOptions: p.dead ? this.respawnOptions(p) : [], aggro: p.aggroUntil > this.time ? Math.ceil(p.aggroUntil - this.time) : 0,
+      admin: p.admin, climate: p.climate, region: p.region, stats: p.stats, unlocks: p.unlocks,
+    };
+  }
+
+  /** Everything a client needs on connect besides the deterministic map. */
+  welcome(p: Player) {
+    const crates: { id: number; ready: boolean; x: number; y: number; type: string; unlockAt: number; dynamic: boolean }[] = [];
+    for (const c of this.crates.values()) if (c.dynamic || !c.ready) crates.push({ id: c.id, ready: c.ready, x: c.x, y: c.y, type: c.type, unlockAt: c.unlockAt, dynamic: c.dynamic });
+    const markers: GameEvent[] = [];
+    if (this.airdrop) markers.push({ k: 'marker', id: 'airdrop', x: this.airdrop.x, y: this.airdrop.y, label: '공중 보급', until: this.airdrop.at + 900 });
+    return {
+      t: 'welcome' as const,
+      you: p.id,
+      pid: p.pid,
+      seed: this.cfg.Seed,
+      time: this.time,
+      cfg: {
+        ServerName: this.cfg.ServerName, ServerMOTD: this.cfg.ServerMOTD, PVP: this.cfg.PVP, Hardcore: this.cfg.Hardcore,
+        DayLengthMinutes: this.cfg.DayLengthMinutes, MaxTents: this.cfg.MaxTents, TentDecay: this.cfg.TentDecay,
+        TentUpgradeHours: this.cfg.TentUpgradeHours, CommunityWebsite: this.cfg.CommunityWebsite, ServerTag: this.cfg.ServerTag,
+      },
+      structs: [...this.structs.values()],
+      nodesDown: [...this.nodeDownUntil.keys()],
+      fishLeft: [...this.fishLeft.entries()],
+      crates,
+      markers,
+    };
+  }
+
+  // ---------------------------------------------------------------- persistence
+  serialize(): WorldSave {
+    for (const p of this.players.values()) if (!p.bot) this.saves.set(p.pid, this.savePlayer(p));
+    return {
+      version: SAVE_VERSION,
+      time: this.time,
+      nextId: this.nextId,
+      players: [...this.saves.values()],
+      structs: [...this.structs.values()],
+      economy: { demand: [...this.demand.entries()], general: this.general },
+    };
+  }
+
+  load(s: WorldSave) {
+    if (!s || s.version !== SAVE_VERSION) return;
+    this.time = s.time;
+    this.nextId = Math.max(this.nextId, s.nextId);
+    for (const p of s.players) this.saves.set(p.pid, p);
+    for (const st of s.structs) {
+      this.structs.set(st.id, st);
+      this.structGrid[this.cellOf(st.x, st.y)].push(st.id);
+    }
+    this.demand = new Map(s.economy?.demand ?? []);
+    this.general = s.economy?.general ?? [];
+    this.airdropNext = this.time + this.cfg.AirdropIntervalMinutes * 60 * 0.5;
+    this.heliNext = this.time + this.cfg.HeliCrashIntervalMinutes * 60 * 0.6;
+  }
+}
+
+// ---------------------------------------------------------------- helpers
+
+export const HEAT_SOURCES: Record<string, number> = {
+  matches: ENERGY_HEAT_REGEN,
+  bonfire: ENERGY_HEAT_REGEN * 1.2,
+  fireplace: ENERGY_HEAT_REGEN * 1.4,
+  garden_firepit: ENERGY_HEAT_REGEN * 1.4,
+  sauna: ENERGY_HEAT_REGEN * 3,
+};
+
+export const COOK_SPEED: Record<string, number> = {
+  matches: 3.5,
+  bonfire: 3.5,
+  fireplace: 2.2,
+  garden_firepit: 2.2,
+  grill: 1.1,
+  gas_stove: 1.1,
+};
+
+export const COOK_STATIONS = Object.keys(COOK_SPEED);
+
+export type Shape = { type: 'circle'; r: number; w?: number; h?: number } | { type: 'rect'; w: number; h: number; r?: number } | { type: 'house'; w: number; h: number; r?: number };
+
+export function structShape(s: Struct): Shape | null {
+  if (s.house) return s.house.stage === 'house' ? { type: 'house', w: 160, h: 128 } : { type: 'circle', r: 22 };
+  switch (s.kind) {
+    case 'fence':
+    case 'fence_mint':
+    case 'fence_blush':
+    case 'stone_wall':
+    case 'gate':
+    case 'lock_door':
+    case 'shooting_plate':
+      return s.rot ? { type: 'rect', w: 12, h: 32 } : { type: 'rect', w: 32, h: 12 };
+    case 'container':
+    case 'cabinet':
+    case 'workbench':
+    case 'adv_workbench':
+    case 'vending':
+    case 'disassembler':
+    case 'portable_gen':
+    case 'fountain':
+    case 'elec_well':
+      return { type: 'circle', r: 13 };
+    case 'mini_turret':
+    case 'auto_defender':
+    case 'marksman':
+    case 'lamp_post':
+    case 'village_lamp':
+    case 'scarecrow':
+      return { type: 'circle', r: 9 };
+    case 'greenhouse':
+    case 'sauna':
+      return { type: 'rect', w: 64, h: 48 };
+    default:
+      return null;
+  }
+}
+
+export function circleRect(cx: number, cy: number, r: number, rx: number, ry: number, rw: number, rh: number): boolean {
+  const nx = Math.max(rx, Math.min(cx, rx + rw));
+  const ny = Math.max(ry, Math.min(cy, ry + rh));
+  const dx = cx - nx;
+  const dy = cy - ny;
+  return dx * dx + dy * dy < r * r;
+}
+
+function finite(v: number): number {
+  return Number.isFinite(v) ? Math.max(-1, Math.min(1, v)) : 0;
+}
+
+export function sanitizeName(name: string): string {
+  const n = String(name || '').replace(/[^\p{L}\p{N}_\- ]/gu, '').trim().slice(0, 14);
+  return n || '연구원';
+}
+
+function clone<T>(v: T): T {
+  return JSON.parse(JSON.stringify(v));
+}
+
+function countAll(slots: Slot[], id: string): number {
+  let n = 0;
+  for (const s of slots) if (s && s.id === id) n += s.n;
+  return n;
+}
+
+function removeAll(slots: Slot[], id: string, n: number) {
+  let left = n;
+  for (let i = slots.length - 1; i >= 0 && left > 0; i--) {
+    const s = slots[i];
+    if (s && s.id === id) {
+      const k = Math.min(left, s.n);
+      s.n -= k;
+      left -= k;
+      if (s.n <= 0) slots[i] = null;
+    }
+  }
+}
+
+export { room };

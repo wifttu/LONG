@@ -1,0 +1,1647 @@
+// Player actions: everything a client can ask the world to do besides moving
+// and shooting. All rules are enforced here so cheating clients cannot skip them.
+
+import { CAMPFIRE_LIFETIME, CLAIM_RADIUS, FISH_SPOT_MAX, FISH_SPOT_REGEN, INTERACT_RANGE, START_MK, TILE, BASE_SLOTS } from '../constants';
+import { CREATURES } from '../data/creatures';
+import { FISH, ITEMS, compendiumItems, type CompendiumCat, type EquipSlot, type Rarity } from '../data/items';
+import { ACHIEVEMENTS, FAME_COST, FAME_MAX, QUESTS, type Objective } from '../data/progress';
+import { RECIPES, matchCooking, recipe as getRecipe, type Recipe } from '../data/recipes';
+import { LRI_HOUSE_SLOT_PRICES, LRI_VAULT_PRICE, SHOPS, type ShopDef } from '../data/shops';
+import { Biome, FISH_TABLES, NODE_KINDS, T, isWaterTile } from '../world/mapgen';
+import { STRUCT_HP } from './combat';
+import { addItem, count, emptySlots, hasAll, removeItem, room } from './inventory';
+import type { ActionMsg, ClientMsg, Equip, Slot, Struct } from './types';
+import { COOK_STATIONS, HEAT_SOURCES, structShape, type Player, type World } from './world';
+
+const NEAR = INTERACT_RANGE + 30;
+
+function near(p: Player, x: number, y: number, r = NEAR): boolean {
+  return Math.hypot(p.x - x, p.y - y) <= r;
+}
+function num(v: unknown, def = 0): number {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : def;
+}
+function str(v: unknown): string {
+  return typeof v === 'string' ? v : '';
+}
+
+export function handleAction(w: World, p: Player, msg: ClientMsg) {
+  if (msg.t === 'chat') return chat(w, p, msg.text, msg.ch);
+  if (msg.t === 'join' || msg.t === 'ping') return;
+  if (msg.t !== 'act') return;
+  const m = msg as ActionMsg;
+  if (p.dead && m.a !== 'respawn') return;
+  if (p.typing && !['respawn', 'emote'].includes(m.a)) return;
+  try {
+    const fn = ACTIONS[m.a];
+    if (fn) fn(w, p, m);
+  } catch (err) {
+    // never let a bad message crash the world
+    console.error('action error', m.a, err);
+  }
+}
+
+type Handler = (w: World, p: Player, m: ActionMsg) => void;
+
+const ACTIONS: Record<string, Handler> = {
+  use: (w, p, m) => useItem(w, p, num(m.slot, -1)),
+  equip: (w, p, m) => equipFromSlot(w, p, num(m.slot, -1)),
+  unequip: (w, p, m) => unequip(w, p, str(m.slot) as EquipSlot),
+  drop: (w, p, m) => {
+    const i = num(m.slot, -1);
+    const s = p.inv[i];
+    if (!s) return;
+    const n = Math.max(1, Math.min(s.n, num(m.n, s.n)));
+    s.n -= n;
+    w.dropItem(p.x, p.y, { id: s.id, n });
+    if (s.n <= 0) p.inv[i] = null;
+    p.dirty = true;
+  },
+  dropMk: (w, p, m) => {
+    const n = Math.floor(Math.max(0, Math.min(p.mk, num(m.n))));
+    if (!n) return;
+    p.mk -= n;
+    w.dropMk(p.x, p.y, n);
+    p.dirty = true;
+  },
+  sort: (w, p) => {
+    const items = p.inv.filter((s): s is NonNullable<Slot> => !!s);
+    items.sort((a, b) => (ITEMS[a.id].cat + a.id).localeCompare(ITEMS[b.id].cat + b.id));
+    const merged: Slot[] = emptySlots(p.inv.length);
+    for (const s of items) addItem(merged, s.id, s.n);
+    p.inv = merged;
+    p.dirty = true;
+  },
+  open: (w, p, m) => openTarget(w, p, str(m.kind), m),
+  take: (w, p, m) => moveBetween(w, p, str(m.src), num(m.i, -1), 'inv', m),
+  put: (w, p, m) => moveBetween(w, p, 'inv', num(m.slot, -1), str(m.dst), m),
+  takeAll: (w, p, m) => {
+    const src = str(m.src);
+    const slots = containerSlots(w, p, src, m);
+    if (!slots) return;
+    for (let i = 0; i < slots.length; i++) if (slots[i]) moveBetween(w, p, src, i, 'inv', m);
+    collectCrateMk(w, p, src);
+    refreshContainer(w, p, src, m);
+  },
+  buy: (w, p, m) => buy(w, p, m),
+  sell: (w, p, m) => sell(w, p, m),
+  trade: (w, p, m) => trade(w, p, m),
+  travel: (w, p, m) => travel(w, p, str(m.dock)),
+  fly: (w, p, m) => fly(w, p, str(m.to)),
+  craft: (w, p, m) => craft(w, p, str(m.recipe), Math.max(1, Math.min(20, num(m.n, 1)))),
+  cook: (w, p, m) => cook(w, p, num(m.station), Array.isArray(m.slots) ? (m.slots as unknown[]).map((x) => num(x, -1)) : [], Math.max(1, Math.min(20, num(m.times, 1)))),
+  cancelCook: (w, p) => {
+    if (p.cooking) {
+      for (const s of p.cooking.inputs) w.give(p, s.id, s.n);
+      p.cooking = null;
+      p.dirty = true;
+    }
+  },
+  place: (w, p, m) => place(w, p, num(m.slot, -1), num(m.x), num(m.y), num(m.rot) ? 1 : 0),
+  pickup: (w, p, m) => pickupStruct(w, p, num(m.id)),
+  house: (w, p, m) => houseOp(w, p, num(m.id), str(m.op), m),
+  pin: (w, p, m) => enterPin(w, p, num(m.id), str(m.pin)),
+  plant: (w, p, m) => plantInPlanter(w, p, num(m.id), num(m.plot), num(m.slot, -1)),
+  harvest: (w, p, m) => harvest(w, p, num(m.id), num(m.plot)),
+  gather: (w, p, m) => gatherNode(w, p, num(m.id)),
+  fishCast: (w, p, m) => fishCast(w, p, num(m.spot)),
+  reel: (w, p) => reel(w, p),
+  fishStop: (w, p) => {
+    p.fishing = null;
+    p.dirty = true;
+  },
+  quest: (w, p, m) => questOp(w, p, str(m.op), str(m.id), m),
+  respawn: (w, p, m) => w.respawn(p, str(m.choice)),
+  emote: (w, p, m) => {
+    p.emote = str(m.e).slice(0, 12);
+    p.emoteUntil = w.time + 3;
+  },
+  fame: (w, p) => fameUp(w, p),
+  lri: (w, p, m) => lri(w, p, str(m.op), m),
+  vend: (w, p, m) => vendOp(w, p, num(m.id), str(m.op), m),
+  sign: (w, p, m) => {
+    const s = w.structs.get(num(m.id));
+    if (!s || s.kind !== 'sign' || s.owner !== p.pid || !near(p, s.x, s.y)) return;
+    s.text = filterText(str(m.text).slice(0, 60));
+    w.updateStruct(s);
+  },
+  paint: (w, p, m) => {
+    const s = w.structs.get(num(m.id));
+    const i = num(m.slot, -1);
+    const it = p.inv[i];
+    if (!s || !it || !ITEMS[it.id]?.paint || !w.canAccess(p, s) || !near(p, s.x, s.y, 120)) return;
+    s.color = ITEMS[it.id].paint;
+    removeItem(p.inv, it.id, 1);
+    p.dirty = true;
+    w.updateStruct(s);
+  },
+  gh: (w, p, m) => greenhouseOp(w, p, num(m.id), str(m.op), m),
+  disassemble: (w, p, m) => disassemble(w, p, num(m.slot, -1)),
+  mount: (w, p) => {
+    if (!p.hasMount) return w.notice(p, '탈것이 없습니다. 안장으로 야생 탈것 순록을 길들이세요.', 'bad');
+    if (p.swimming || p.inBoat) return;
+    p.riding = !p.riding;
+    p.dirty = true;
+  },
+  boat: (w, p) => toggleBoat(w, p),
+  fuelGen: (w, p, m) => {
+    const s = w.structs.get(num(m.id));
+    if (!s || s.kind !== 'portable_gen' || !w.canAccess(p, s) || !near(p, s.x, s.y)) return;
+    if (!removeItem(p.inv, 'fuel', 1)) return w.notice(p, '연료가 없습니다.', 'bad');
+    s.fuelUntil = Math.max(s.fuelUntil ?? 0, w.time) + 3600;
+    p.dirty = true;
+    w.updateStruct(s);
+  },
+  dig: (w, p) => {
+    const i = p.treasure.findIndex((t) => near(p, t.x, t.y, 56));
+    if (i < 0) return w.notice(p, '여기에는 보물이 없는 것 같습니다.', 'bad');
+    const t = p.treasure.splice(i, 1)[0];
+    w.spawnCrate('treasure', t.x, t.y, 0, w.time + 900);
+    w.notice(p, '보물 상자를 파냈습니다!', 'good');
+    p.dirty = true;
+  },
+  table: (w, p, m) => researchTable(w, p, num(m.i, -1)),
+};
+
+// ---------------------------------------------------------------- items
+function useItem(w: World, p: Player, i: number) {
+  const s = p.inv[i];
+  if (!s) return;
+  const def = ITEMS[s.id];
+  const now = w.time;
+  if (def.food) {
+    if (def.raw) return w.notice(p, '익혀서 먹어야 합니다. 모닥불에서 요리하세요.', 'bad');
+    if (p.fishing) return w.notice(p, '낚시 중에는 먹을 수 없습니다.', 'bad');
+    if (def.food.heavy && p.fullUntil > now) return w.notice(p, `아직 소화 중입니다. (${Math.ceil(p.fullUntil - now)}초)`, 'bad');
+    removeItem(p.inv, s.id, 1);
+    if (def.food.heavy) p.fullUntil = now + 25;
+    if (def.food.buff) {
+      p.buffs = p.buffs.filter((b) => b.id !== def.food!.buff!.id);
+      p.buffs.push({ id: def.food.buff.id, until: now + def.food.buff.dur });
+    }
+    w.changeEnergy(p, def.food.energy, def.food.energy < 0 ? 'poison' : 'drain');
+    w.emitNear(p.x, p.y, { k: 'fx', fx: 'eat', x: p.x, y: p.y, id: p.id });
+    p.dirty = true;
+    return;
+  }
+  if (def.equip) return equipFromSlot(w, p, i);
+  if (def.seed) return plantGround(w, p, i);
+  if (def.place) return w.emitTo(p, { k: 'ui', ui: 'place', data: { slot: i, kind: def.place } });
+  if (def.blueprint) {
+    if (p.blueprints.includes(def.blueprint)) return w.notice(p, '이미 배운 청사진입니다.', 'bad');
+    p.blueprints.push(def.blueprint);
+    if (!p.comp.blueprint.includes(def.id)) p.comp.blueprint.push(def.id);
+    removeItem(p.inv, s.id, 1);
+    w.notice(p, `청사진을 공부했습니다: ${def.name.replace('청사진: ', '')}`, 'good');
+    p.dirty = true;
+    return;
+  }
+  switch (def.tool) {
+    case 'ammo_box':
+    case 'arrow_box': {
+      const before = s.n;
+      p.inv[i] = null;
+      const left = w.give(p, s.id, before, false);
+      if (left > 0) p.inv[i] = { id: s.id, n: left };
+      if (left === before) w.notice(p, '더 이상 넣을 수 없습니다.', 'bad');
+      p.dirty = true;
+      return;
+    }
+    case 'hot_pack':
+      removeItem(p.inv, s.id, 1);
+      p.buffs = p.buffs.filter((b) => b.id !== 'cold_resist_90');
+      p.buffs.push({ id: 'cold_resist_90', until: now + 300 });
+      w.notice(p, '핫팩을 흔들었습니다. 5분 동안 따뜻합니다.', 'good');
+      p.dirty = true;
+      return;
+    case 'research_bp': {
+      const all = Object.values(ITEMS).filter((d) => d.blueprint).map((d) => d.blueprint!);
+      const unknown = all.filter((b) => !p.blueprints.includes(b));
+      if (!unknown.length) return w.notice(p, '더 배울 청사진이 없습니다.', 'bad');
+      const b = w.rng.pick(unknown);
+      p.blueprints.push(b);
+      const bpItem = Object.values(ITEMS).find((d) => d.blueprint === b)!;
+      if (!p.comp.blueprint.includes(bpItem.id)) p.comp.blueprint.push(bpItem.id);
+      removeItem(p.inv, s.id, 1);
+      w.notice(p, `연구 청사진에서 배웠습니다: ${bpItem.name.replace('청사진: ', '')}`, 'good');
+      p.dirty = true;
+      return;
+    }
+    case 'treasure': {
+      const pt = w.randomLandPoint();
+      p.treasure.push(pt);
+      removeItem(p.inv, s.id, 1);
+      w.emitTo(p, { k: 'marker', id: 'treasure:' + Math.round(pt.x) + ':' + Math.round(pt.y), x: pt.x, y: pt.y, label: '보물', until: now + 99999 });
+      w.notice(p, '보물 지도에 표시된 곳으로 가서 땅을 파세요!', 'good');
+      p.dirty = true;
+      return;
+    }
+    case 'boat':
+      return toggleBoat(w, p);
+    case 'saddle': {
+      let best = null;
+      for (const c of w.creatures.values()) if (c.type === 'mount_elk' && c.state !== 'dead' && near(p, c.x, c.y, 90)) best = c;
+      if (!best) return w.notice(p, '근처에 야생 탈것 순록이 없습니다.', 'bad');
+      best.state = 'dead';
+      best.respawnAt = now + CREATURES.mount_elk.respawn;
+      removeItem(p.inv, s.id, 1);
+      p.hasMount = true;
+      p.riding = true;
+      w.notice(p, '탈것 순록을 길들였습니다! 🦌 버튼으로 타고 내릴 수 있습니다.', 'good');
+      p.dirty = true;
+      return;
+    }
+    case 'map':
+      return w.emitTo(p, { k: 'ui', ui: 'map' });
+    case 'book_craft':
+    case 'book_cook':
+      return w.emitTo(p, { k: 'ui', ui: def.tool === 'book_craft' ? 'recipesCraft' : 'recipesCook' });
+  }
+  if (s.id === 'empty_bottle') {
+    const water = isWaterTile(w.tileAt(p.x + Math.cos(p.face) * 30, p.y + Math.sin(p.face) * 30)) || nearWater(w, p.x, p.y, 2);
+    const well = [...w.structs.values()].some((st) => st.kind === 'elec_well' && near(p, st.x, st.y));
+    if (!water && !well) return w.notice(p, '물가나 우물 근처에서 사용하세요.', 'bad');
+    const n = s.n;
+    p.inv[i] = null;
+    w.give(p, 'water_bottle', n);
+    p.dirty = true;
+    return;
+  }
+  w.notice(p, '사용할 수 없는 아이템입니다.', 'bad');
+}
+
+function nearWater(w: World, x: number, y: number, tiles: number): boolean {
+  for (let dy = -tiles; dy <= tiles; dy++) for (let dx = -tiles; dx <= tiles; dx++) if (isWaterTile(w.tileAt(x + dx * TILE, y + dy * TILE))) return true;
+  return false;
+}
+
+function toggleBoat(w: World, p: Player) {
+  if (p.inBoat) {
+    // leave the boat onto adjacent land
+    for (let a = 0; a < 16; a++) {
+      const ang = (a / 16) * Math.PI * 2;
+      for (const d of [36, 60]) {
+        const x = p.x + Math.cos(ang) * d;
+        const y = p.y + Math.sin(ang) * d;
+        if (!isWaterTile(w.tileAt(x, y)) && !w.blocked(x, y, p.radius, p)) {
+          p.inBoat = false;
+          p.x = x;
+          p.y = y;
+          p.dirty = true;
+          return;
+        }
+      }
+    }
+    return w.notice(p, '육지 가까이에서 내리세요.', 'bad');
+  }
+  if (count(p.inv, 'boat') < 1) return w.notice(p, '보트가 없습니다. 선장에게 살 수 있습니다.', 'bad');
+  for (let a = 0; a < 16; a++) {
+    const ang = (a / 16) * Math.PI * 2;
+    for (const d of [0, 30, 50]) {
+      const x = p.x + Math.cos(ang) * d;
+      const y = p.y + Math.sin(ang) * d;
+      if (isWaterTile(w.tileAt(x, y)) && !w.blocked(x, y, p.radius, p, true)) {
+        p.inBoat = true;
+        p.riding = false;
+        p.x = x;
+        p.y = y;
+        p.dirty = true;
+        return;
+      }
+    }
+  }
+  w.notice(p, '물가에서 사용하세요.', 'bad');
+}
+
+const EQUIP_ACH: Record<string, string> = { satcom: 'north' };
+
+function equipFromSlot(w: World, p: Player, i: number) {
+  const s = p.inv[i];
+  if (!s) return;
+  const def = ITEMS[s.id];
+  const slot = def.equip;
+  if (!slot) return;
+  if (p.fishing) p.fishing = null;
+  // master hats require a full compendium
+  const hatReq: Record<string, CompendiumCat> = { hat_fishing: 'fish', hat_hunting: 'trophy', hat_farming: 'plant' };
+  const cur = p.equip[slot];
+  if (slot === 'back' && cur) {
+    // swapping backpacks: extra slots must be empty
+    const extra = p.inv.slice(BASE_SLOTS);
+    if (extra.some((x, k) => x && BASE_SLOTS + k !== i)) return w.notice(p, '배낭 추가 칸을 먼저 비우세요.', 'bad');
+  }
+  if (slot === 'hand' && s.n > 1) {
+    // equip one from a stack (explosives)
+    p.equip.hand = { id: s.id, n: s.n };
+    p.inv[i] = cur ? { ...cur } : null;
+  } else {
+    p.equip[slot] = { id: s.id, n: s.n };
+    p.inv[i] = cur ? { ...cur } : null;
+  }
+  if (slot === 'back') resizeInv(w, p);
+  if (slot === 'hat') {
+    w.unlockAch(p, 'drip');
+    const req = hatReq[s.id];
+    if (req && w.compPct(p, req) >= 100) w.unlockAch(p, s.id === 'hat_fishing' ? 'fish_master' : s.id === 'hat_hunting' ? 'hunt_master' : 'farm_master');
+  }
+  if (def.cat === 'weapon' || def.cat === 'explosive') w.unlockAch(p, 'pacifist');
+  if (EQUIP_ACH[s.id]) w.unlockAch(p, EQUIP_ACH[s.id]);
+  p.dirty = true;
+}
+
+function resizeInv(w: World, p: Player) {
+  const n = p.slotCount();
+  while (p.inv.length < n) p.inv.push(null);
+  while (p.inv.length > n) {
+    const s = p.inv.pop();
+    if (s) w.give(p, s.id, s.n);
+  }
+}
+
+function unequip(w: World, p: Player, slot: EquipSlot) {
+  const s = p.equip[slot];
+  if (!s) return;
+  if (slot === 'back') {
+    const extra = p.inv.slice(BASE_SLOTS);
+    if (extra.some((x) => x)) return w.notice(p, '배낭 추가 칸을 먼저 비우세요.', 'bad');
+    p.equip.back = null;
+    resizeInv(w, p);
+    if (addItem(p.inv, s.id, s.n) > 0) {
+      p.equip.back = s;
+      resizeInv(w, p);
+      return w.notice(p, '가방에 빈 칸이 없습니다.', 'bad');
+    }
+    p.dirty = true;
+    return;
+  }
+  if (room(p.inv, s.id) < s.n) return w.notice(p, '가방에 빈 칸이 없습니다.', 'bad');
+  addItem(p.inv, s.id, s.n);
+  p.equip[slot] = null;
+  if (slot === 'hand') p.fishing = null;
+  p.dirty = true;
+}
+
+// ---------------------------------------------------------------- containers
+function containerSlots(w: World, p: Player, ref: string, m: ActionMsg): Slot[] | null {
+  if (ref === 'inv') return p.inv;
+  const [kind, idStr] = ref.split(':');
+  const id = Number(idStr);
+  if (kind === 'struct') {
+    const s = w.structs.get(id);
+    if (!s || !s.inv || !near(p, s.x, s.y, 110) || !w.canAccess(p, s)) return null;
+    return s.inv;
+  }
+  if (kind === 'crate') {
+    const c = w.crates.get(id);
+    if (!c || !near(p, c.x, c.y, 90)) return null;
+    return c.inv;
+  }
+  if (kind === 'bag') {
+    const d = w.drops.get(id);
+    if (!d || !d.bag || !near(p, d.x, d.y, 90)) return null;
+    return d.bag;
+  }
+  if (kind === 'vault') {
+    if (!p.vaultUnlocked || !nearShopKind(w, p, 'lri', m)) return null;
+    return p.vault;
+  }
+  return null;
+}
+
+function nearShopKind(w: World, p: Player, special: string, _m: ActionMsg): boolean {
+  return w.map.npcs.some((n) => (SHOPS[n.shop]?.special === special || n.shop === special) && near(p, n.x, n.y, 110));
+}
+
+function moveBetween(w: World, p: Player, src: string, i: number, dst: string, m: ActionMsg) {
+  const from = containerSlots(w, p, src, m);
+  const to = containerSlots(w, p, dst, m);
+  if (!from || !to || i < 0 || i >= from.length) return;
+  const s = from[i];
+  if (!s) return;
+  const n = Math.max(1, Math.min(s.n, num(m.n, s.n)));
+  if (dst === 'inv') {
+    const left = w.give(p, s.id, n, false);
+    const moved = n - left;
+    s.n -= moved;
+    if (s.n <= 0) from[i] = null;
+    if (moved === 0) w.notice(p, '가방이 가득 찼습니다.', 'bad');
+  } else {
+    if (src === 'inv' && dst.startsWith('crate')) return; // crates are take-only
+    const left = addItem(to, s.id, n);
+    const moved = n - left;
+    s.n -= moved;
+    if (s.n <= 0) from[i] = null;
+    if (moved === 0) w.notice(p, '보관함이 가득 찼습니다.', 'bad');
+  }
+  p.dirty = true;
+  if (src.startsWith('crate')) collectCrateMk(w, p, src);
+  refreshContainer(w, p, src.startsWith('inv') ? dst : src, m);
+}
+
+function collectCrateMk(w: World, p: Player, ref: string) {
+  if (ref.startsWith('crate:')) {
+    const c = w.crates.get(Number(ref.slice(6)));
+    if (c && c.mk) {
+      p.mk += c.mk;
+      w.notice(p, `+${c.mk}mk`, 'good');
+      c.mk = 0;
+      p.dirty = true;
+    }
+    if (c && c.inv.every((s) => !s) && !c.dynamic && c.respawnAt === 0) {
+      c.respawnAt = w.time + w.crateRespawnTime();
+    }
+  }
+  if (ref.startsWith('bag:')) {
+    const d = w.drops.get(Number(ref.slice(4)));
+    if (d && d.bagMk) {
+      p.mk += d.bagMk;
+      d.bagMk = 0;
+      p.dirty = true;
+    }
+    if (d && d.bag && d.bag.every((s) => !s)) w.drops.delete(d.id);
+  }
+}
+
+function refreshContainer(w: World, p: Player, ref: string, m: ActionMsg) {
+  const slots = containerSlots(w, p, ref, m);
+  if (ref.startsWith('struct:')) {
+    const s = w.structs.get(Number(ref.slice(7)));
+    if (s) w.updateStruct(s);
+  }
+  w.emitTo(p, { k: 'ui', ui: 'container', data: { ref, slots, title: containerTitle(w, ref) } });
+}
+
+function containerTitle(w: World, ref: string): string {
+  const [kind, id] = ref.split(':');
+  if (kind === 'struct') {
+    const s = w.structs.get(Number(id));
+    if (s?.house) return s.house.stage === 'house' ? `${s.ownerName}의 집 보관함` : `${s.ownerName}의 텐트`;
+    return s ? ITEMS[s.kind]?.name ?? '보관함' : '보관함';
+  }
+  if (kind === 'crate') {
+    const c = w.crates.get(Number(id));
+    const names: Record<string, string> = { common: '보급 상자', military: '군용 상자', orange: '주황 상자', vault: '금고', casino: '카지노 금고', airdrop: '공중 보급', heli: '헬기 보급', treasure: '보물 상자' };
+    return names[c?.type ?? 'common'] ?? '상자';
+  }
+  if (kind === 'bag') return '가방 보따리';
+  if (kind === 'vault') return '공용 금고';
+  return '';
+}
+
+function openTarget(w: World, p: Player, kind: string, m: ActionMsg) {
+  const id = num(m.id);
+  if (kind === 'crate') {
+    const c = w.crates.get(id);
+    if (!c || !near(p, c.x, c.y, 90)) return;
+    if (c.unlockAt > w.time) return w.notice(p, `잠겨 있습니다. ${Math.ceil((c.unlockAt - w.time) / 60)}분 뒤 열립니다.`, 'bad');
+    if (c.ready) {
+      w.fillCrate(c, p);
+      c.ready = false;
+      w.emitAll({ k: 'crate', id: c.id, ready: false });
+    }
+    collectCrateMk(w, p, 'crate:' + id);
+    return refreshContainer(w, p, 'crate:' + id, m);
+  }
+  if (kind === 'bag') return refreshContainer(w, p, 'bag:' + id, m);
+  if (kind === 'vault') {
+    if (!p.vaultUnlocked) return w.notice(p, '공용 금고가 잠겨 있습니다. 복지센터에서 39,999mk로 해금하세요.', 'bad');
+    return refreshContainer(w, p, 'vault', m);
+  }
+  if (kind === 'struct') {
+    const s = w.structs.get(id);
+    if (!s || !near(p, s.x, s.y, 120)) return;
+    if (!w.canAccess(p, s)) {
+      if (s.house?.stage === 'house') return w.emitTo(p, { k: 'ui', ui: 'pin', data: { id: s.id, owner: s.ownerName } });
+      if (s.kind === 'vending') return w.emitTo(p, { k: 'ui', ui: 'vend', data: vendView(w, s) });
+      return w.notice(p, `${s.ownerName}의 물건입니다.`, 'bad');
+    }
+    return w.emitTo(p, { k: 'ui', ui: 'struct', data: structView(w, p, s) });
+  }
+  if (kind === 'shop') return openShop(w, p, str(m.shop), num(m.x), num(m.y));
+}
+
+function structView(w: World, p: Player, s: Struct) {
+  const h = w.houseOf(s);
+  return {
+    s,
+    house: h ? { id: h.id, ...h.house, owner: h.ownerName, power: h.house?.power } : null,
+    vend: s.vend ? vendView(w, s) : null,
+    canCook: COOK_STATIONS.includes(s.kind),
+    isOwner: s.owner === p.pid,
+  };
+}
+
+// ---------------------------------------------------------------- shops
+function findShopAt(w: World, p: Player, shopId: string, x: number, y: number): ShopDef | null {
+  const def = SHOPS[shopId];
+  if (!def) return null;
+  if (shopId === 'traveler') {
+    const t = w.traveler;
+    if (!t || !near(p, t.x, t.y, 110)) return null;
+    return def;
+  }
+  const spot = w.map.npcs.find((n) => n.shop === shopId && Math.abs(n.x - x) < 4 && Math.abs(n.y - y) < 4);
+  if (!spot || !near(p, spot.x, spot.y, 110)) return null;
+  return def;
+}
+
+function demandKey(shop: string, id: string) {
+  return shop + '|' + id;
+}
+
+function sellPrice(w: World, p: Player, def: ShopDef, id: string): number {
+  const line = def.buys?.find((b) => b.id === id);
+  let base = line ? line.price : def.buyAll ? Math.max(1, Math.floor(ITEMS[id].value * def.buyAll)) : 0;
+  if (!base) return 0;
+  const shopKey = def.special === 'general' ? 'general' : def.id;
+  base *= w.demand.get(demandKey(shopKey, id)) ?? 1;
+  base *= p.hatFx('sellBonus', 1);
+  return Math.max(1, Math.floor(base));
+}
+
+function shopLines(w: World, p: Player, def: ShopDef) {
+  let sells = (def.sells ?? []).map((l) => ({ id: l.id, price: l.price, qty: l.qty ?? 1, stock: -1 }));
+  if (def.special === 'general') sells = w.general.map((g) => ({ id: g.id, price: Math.ceil(ITEMS[g.id].value * 1.15), qty: 1, stock: g.n }));
+  if (def.special === 'mystery') sells = w.mystery.map((m) => ({ id: m.id, price: m.price, qty: 1, stock: m.n }));
+  if (def.special === 'traveler' && w.traveler) sells = w.traveler.stock.map((m) => ({ id: m.id, price: m.price, qty: 1, stock: 1 }));
+  const buys = (def.buys ?? []).map((b) => ({ id: b.id, price: sellPrice(w, p, def, b.id) }));
+  return { sells, buys };
+}
+
+function openShop(w: World, p: Player, shopId: string, x: number, y: number) {
+  const def = findShopAt(w, p, shopId, x, y);
+  if (!def) return;
+  const locked = def.require && w.compPct(p, def.require.comp) < def.require.pct;
+  const data: Record<string, unknown> = {
+    shop: def.id, name: def.name, greet: def.greet, x, y, special: def.special ?? '', locked: !!locked,
+    require: def.require ?? null, trades: def.trades ?? [], buyAll: def.buyAll ?? 0, quests: questOffers(w, p, def),
+  };
+  if (!locked) Object.assign(data, shopLines(w, p, def));
+  if (def.special === 'dock') data.docks = dockList(w, p);
+  if (def.special === 'plane') data.flights = flightList(w, p);
+  if (def.special === 'lri') data.lri = { slots: p.houseSlots, nextPrice: LRI_HOUSE_SLOT_PRICES[p.houseSlots] ?? null, vault: p.vaultUnlocked, vaultPrice: LRI_VAULT_PRICE, fame: p.fame, fameNext: FAME_COST[p.fame + 1] ?? null };
+  if (shopId === 'hermit') {
+    if (!p.unlocks.includes('hermit')) data.trades = [];
+  }
+  if (!p.quests.some((q) => q.id === 'hermit') && !p.questsDone.includes('hermit') && shopId === 'hermit') {
+    // talking to the hermit counts for the quest
+  }
+  for (const q of p.quests) {
+    QUESTS[q.id]?.objectives.forEach((o, i) => {
+      if (o.type === 'talk' && o.npc === shopId) {
+        q.counters[i] = 1;
+        p.dirty = true;
+      }
+    });
+  }
+  w.emitTo(p, { k: 'ui', ui: 'shop', data });
+}
+
+function dockList(w: World, p: Player) {
+  const here = w.map.docks.reduce((best, d) => (Math.hypot(d.x - p.x, d.y - p.y) < Math.hypot(best.x - p.x, best.y - p.y) ? d : best), w.map.docks[0]);
+  const disc = p.hatFx('fareDiscount', 1);
+  return w.map.docks
+    .filter((d) => d.id !== here.id && (!here.starting || d.id === 'hq'))
+    .map((d) => ({ id: d.id, name: d.name, fare: Math.round(d.fare * disc) }));
+}
+
+function flightList(w: World, p: Player) {
+  const atSwamp = Math.hypot(w.map.airstrips[1].x - p.x, w.map.airstrips[1].y - p.y) < 400;
+  return atSwamp ? [{ id: 'hq', name: '베르그 전초기지', fare: 499 }] : [{ id: 'teija', name: '테이야 늪', fare: 1499 }];
+}
+
+function buy(w: World, p: Player, m: ActionMsg) {
+  const def = findShopAt(w, p, str(m.shop), num(m.x), num(m.y));
+  if (!def) return;
+  if (def.require && w.compPct(p, def.require.comp) < def.require.pct) return w.notice(p, '도감을 더 채워야 거래할 수 있습니다.', 'bad');
+  const id = str(m.id);
+  const n = Math.max(1, Math.min(99, num(m.n, 1)));
+  const { sells } = shopLines(w, p, def);
+  const line = sells.find((l) => l.id === id);
+  if (!line) return;
+  const units = line.stock >= 0 ? Math.min(n, line.stock) : n;
+  if (units <= 0) return w.notice(p, '품절입니다.', 'bad');
+  const total = line.price * units;
+  if (p.mk < total) return w.notice(p, 'mk가 부족합니다.', 'bad');
+  const qty = line.qty * units;
+  if (room(p.inv, id) < qty && id !== 'ammo_box' && id !== 'arrow_box') return w.notice(p, '가방에 빈 칸이 없습니다.', 'bad');
+  p.mk -= total;
+  w.give(p, id, qty);
+  if (def.special === 'general') {
+    const g = w.general.find((x) => x.id === id);
+    if (g) g.n -= units;
+  }
+  if (def.special === 'mystery') {
+    const g = w.mystery.find((x) => x.id === id);
+    if (g) g.n -= units;
+    w.mystery = w.mystery.filter((x) => x.n > 0);
+  }
+  if (def.special === 'traveler' && w.traveler) {
+    const k = w.traveler.stock.findIndex((x) => x.id === id);
+    if (k >= 0) w.traveler.stock[k] = w.rollTravelerItem(); // stock changes after every sale
+  }
+  w.emitTo(p, { k: 'fx', fx: 'coin', x: p.x, y: p.y });
+  p.dirty = true;
+  openShop(w, p, def.id, num(m.x), num(m.y));
+}
+
+function sell(w: World, p: Player, m: ActionMsg) {
+  const def = findShopAt(w, p, str(m.shop), num(m.x), num(m.y));
+  if (!def) return;
+  if (def.require && w.compPct(p, def.require.comp) < def.require.pct) return w.notice(p, '도감을 더 채워야 거래할 수 있습니다.', 'bad');
+  const i = num(m.slot, -1);
+  const s = p.inv[i];
+  if (!s) return;
+  const price = sellPrice(w, p, def, s.id);
+  if (!price) return w.notice(p, '이 상점은 그 물건을 사지 않습니다.', 'bad');
+  const n = Math.max(1, Math.min(s.n, num(m.n, s.n)));
+  // price drops a little per unit sold
+  const key = demandKey(def.special === 'general' ? 'general' : def.id, s.id);
+  let total = 0;
+  let d = w.demand.get(key) ?? 1;
+  for (let k = 0; k < n; k++) {
+    total += Math.max(1, Math.floor((price / (w.demand.get(key) ?? 1)) * d));
+    d = Math.max(0.4, d * 0.985);
+  }
+  w.demand.set(key, d);
+  s.n -= n;
+  if (s.n <= 0) p.inv[i] = null;
+  p.mk += total;
+  if (def.special === 'general') {
+    const g = w.general.find((x) => x.id === s.id);
+    if (g) {
+      g.n += n;
+      g.at = w.time;
+    } else w.general.push({ id: s.id, n, at: w.time });
+  }
+  w.emitTo(p, { k: 'fx', fx: 'coin', x: p.x, y: p.y, v: total });
+  p.dirty = true;
+  if (!p.bot) openShop(w, p, def.id, num(m.x), num(m.y));
+}
+
+function trade(w: World, p: Player, m: ActionMsg) {
+  const def = findShopAt(w, p, str(m.shop), num(m.x), num(m.y));
+  if (!def?.trades) return;
+  if (def.id === 'hermit' && !p.unlocks.includes('hermit')) return w.notice(p, '은둔자가 아직 당신을 믿지 않습니다. (퀘스트 필요)', 'bad');
+  const t = def.trades[num(m.idx, -1)];
+  if (!t) return;
+  if (!hasAll(p.inv, t.give)) return w.notice(p, '교환할 물건이 부족합니다.', 'bad');
+  for (const g of t.give) removeItem(p.inv, g.id, g.n);
+  for (const g of t.get) w.give(p, g.id, g.n);
+  w.notice(p, '교환 완료!', 'good');
+  p.dirty = true;
+}
+
+function travel(w: World, p: Player, dockId: string) {
+  if (!w.map.npcs.some((n) => n.shop === 'captain' && near(p, n.x, n.y, 120))) return;
+  const dest = dockList(w, p).find((d) => d.id === dockId);
+  if (!dest) return;
+  if (p.mk < dest.fare) return w.notice(p, '뱃삯이 부족합니다.', 'bad');
+  p.mk -= dest.fare;
+  const d = w.map.docks.find((x) => x.id === dockId)!;
+  p.x = d.x;
+  p.y = d.y;
+  p.inBoat = false;
+  p.riding = false;
+  p.fishing = null;
+  p.dirty = true;
+  w.emitTo(p, { k: 'fx', fx: 'travel', x: p.x, y: p.y });
+  w.notice(p, `${d.name}에 도착했습니다.`, 'good');
+}
+
+function fly(w: World, p: Player, to: string) {
+  if (!w.map.npcs.some((n) => n.shop === 'pilot' && near(p, n.x, n.y, 120))) return;
+  const f = flightList(w, p).find((x) => x.id === to);
+  if (!f) return;
+  if (p.mk < f.fare) return w.notice(p, '항공료가 부족합니다.', 'bad');
+  p.mk -= f.fare;
+  const strip = w.map.airstrips.find((a) => a.id === to)!;
+  p.x = strip.x;
+  p.y = strip.y + 40;
+  p.riding = false;
+  p.dirty = true;
+  w.emitTo(p, { k: 'fx', fx: 'travel', x: p.x, y: p.y });
+  w.notice(p, `${f.name}에 착륙했습니다.`, 'good');
+}
+
+// ---------------------------------------------------------------- crafting & cooking
+function nearStruct(w: World, p: Player, kinds: string[], r = 110): Struct | null {
+  for (const id of w.gridQuery(w.structGrid, p.x, p.y, r)) {
+    const s = w.structs.get(id);
+    if (s && kinds.includes(s.kind) && near(p, s.x, s.y, r) && w.canAccess(p, s)) return s;
+  }
+  return null;
+}
+
+export function recipeAvailable(p: { blueprints: string[] }, r: Recipe): boolean {
+  return !r.blueprint || p.blueprints.includes(r.id);
+}
+
+function craft(w: World, p: Player, id: string, n: number) {
+  const r = getRecipe(id);
+  if (!r || r.station === 'cook') return;
+  const bench = nearStruct(w, p, r.station === 'adv_workbench' ? ['adv_workbench'] : ['workbench', 'adv_workbench']);
+  if (!bench) return w.notice(p, r.station === 'adv_workbench' ? '고급 작업대 근처에서 제작하세요.' : '작업대 근처에서 제작하세요.', 'bad');
+  if (!recipeAvailable(p, r)) return w.notice(p, '청사진을 먼저 배워야 합니다.', 'bad');
+  let made = 0;
+  for (let k = 0; k < n; k++) {
+    const need = r.inputs.map((i) => ({ id: i.id!, n: i.n }));
+    if (!hasAll(p.inv, need)) break;
+    for (const i of need) removeItem(p.inv, i.id, i.n);
+    w.give(p, r.out, r.outN);
+    made++;
+  }
+  if (!made) return w.notice(p, '재료가 부족합니다.', 'bad');
+  if (!p.known.includes(r.id)) p.known.push(r.id);
+  p.stats.crafted = (p.stats.crafted ?? 0) + made;
+  w.unlockAch(p, 'diy');
+  for (const q of p.quests) {
+    QUESTS[q.id]?.objectives.forEach((o, i) => {
+      if (o.type === 'craft' && o.id === r.out) q.counters[i] = 1;
+    });
+  }
+  w.notice(p, `${ITEMS[r.out].name} ×${made * r.outN} 제작`, 'good');
+  w.emitTo(p, { k: 'fx', fx: 'craft', x: p.x, y: p.y });
+  p.dirty = true;
+}
+
+function cook(w: World, p: Player, station: number, slots: number[], times: number) {
+  if (p.cooking) return w.notice(p, '이미 요리 중입니다.', 'bad');
+  // station: struct id (>0) or -(map campfire index + 1)
+  if (station > 0) {
+    const s = w.structs.get(station);
+    if (!s || !COOK_STATIONS.includes(s.kind) || !near(p, s.x, s.y, 110)) return;
+  } else {
+    const c = w.map.campfires[-station - 1];
+    if (!c || !near(p, c.x, c.y, 110)) return;
+  }
+  const units: string[] = [];
+  const used = new Map<number, number>();
+  for (const i of slots.slice(0, 5)) {
+    const s = p.inv[i];
+    if (!s) continue;
+    const u = (used.get(i) ?? 0) + 1;
+    if (u > s.n) continue;
+    used.set(i, u);
+    units.push(s.id);
+  }
+  if (!units.length) return;
+  const stacks: { id: string; n: number }[] = [];
+  for (const id of units) {
+    const st = stacks.find((x) => x.id === id);
+    if (st) st.n++;
+    else stacks.push({ id, n: 1 });
+  }
+  let out: { id: string; n: number } | null = null;
+  let rid = '';
+  if (units.length === 1) {
+    const def = ITEMS[units[0]];
+    if (def.cooksTo) out = { id: def.cooksTo, n: 1 };
+    else return w.notice(p, '그것만으로는 요리할 수 없습니다.', 'bad');
+  } else {
+    const r = matchCooking(stacks, (rr) => recipeAvailable(p, rr));
+    if (r) {
+      out = { id: r.out, n: r.outN };
+      rid = r.id;
+    } else out = { id: 'burnt_food', n: 1 };
+  }
+  for (const st of stacks) removeItem(p.inv, st.id, st.n);
+  if (rid && !p.known.includes(rid)) p.known.push(rid);
+  if (units.length === 1 && !p.known.includes('cook_' + out.id)) p.known.push('cook_' + out.id);
+  p.cooking = { station, until: w.time + w.cookTime(p, station), out, left: times - 1, inputs: stacks };
+  w.unlockAch(p, 'salt');
+  p.dirty = true;
+}
+
+// ---------------------------------------------------------------- building
+const ANYWHERE = new Set(['tent', 'fence', 'fence_mint', 'fence_blush', 'gate', 'stone_wall', 'planter', 'slab_planter', 'matches', 'bonfire', 'lock_door', 'shooting_plate', 'scarecrow', 'sign']);
+const OUTSIDE_ONLY = new Set(['matches', 'bonfire', 'garden_firepit']);
+const INSIDE_HOUSE = new Set(['fireplace']);
+const NEAR_TENT = new Set(['workbench', 'adv_workbench']);
+
+function insideHouse(h: Struct, x: number, y: number): boolean {
+  if (h.house?.stage !== 'house') return false;
+  const sh = structShape(h)!;
+  return Math.abs(x - h.x) < (sh.w ?? 0) / 2 - 8 && Math.abs(y - h.y) < (sh.h ?? 0) / 2 - 8;
+}
+
+function ownClaim(w: World, p: Player, x: number, y: number): Struct | null {
+  for (const s of w.structs.values()) {
+    if (!s.house) continue;
+    if (Math.hypot(s.x - x, s.y - y) > CLAIM_RADIUS) continue;
+    if (s.owner === p.pid || (s.team && s.team === p.team && s.house.shareTeam)) return s;
+  }
+  return null;
+}
+
+function foreignClaim(w: World, p: Player, x: number, y: number): Struct | null {
+  for (const s of w.structs.values()) {
+    if (!s.house || s.owner === p.pid) continue;
+    if (s.team && s.team === p.team) continue;
+    if (Math.hypot(s.x - x, s.y - y) <= CLAIM_RADIUS) return s;
+  }
+  return null;
+}
+
+function place(w: World, p: Player, i: number, x: number, y: number, rot: number) {
+  const s = p.inv[i];
+  if (!s) return;
+  const def = ITEMS[s.id];
+  const kind = def.place;
+  if (!kind) return;
+  if (Math.hypot(x - p.x, y - p.y) > 140) return w.notice(p, '너무 멉니다.', 'bad');
+  if (w.townAt(x, y)) return w.notice(p, '마을 안에는 설치할 수 없습니다.', 'bad');
+  const t = w.tileAt(x, y);
+  if (isWaterTile(t) || t === T.CLIFF || t === T.WALL) return w.notice(p, '여기에는 설치할 수 없습니다.', 'bad');
+  if (kind === 'tent' && [T.ROAD, T.FLOOR, T.CONCRETE, T.PLANK, T.CAVE, T.ARENA].includes(t)) return w.notice(p, '여기에는 텐트를 칠 수 없습니다.', 'bad');
+  const foreign = foreignClaim(w, p, x, y);
+  if (foreign && kind !== 'matches') return w.notice(p, `${foreign.ownerName}의 구역입니다.`, 'bad');
+  const claim = ownClaim(w, p, x, y);
+  if (kind === 'tent') {
+    if (w.houseCount(p) >= w.houseMax(p)) return w.notice(p, `텐트·집은 최대 ${w.houseMax(p)}개까지 가질 수 있습니다. (복지센터에서 슬롯 구매)`, 'bad');
+    for (const o of w.structs.values()) if (o.house && Math.hypot(o.x - x, o.y - y) < CLAIM_RADIUS * 2) return w.notice(p, '다른 집과 너무 가깝습니다.', 'bad');
+    for (const tw of w.map.towns) if (Math.hypot(tw.x - x, tw.y - y) < tw.r + CLAIM_RADIUS) return w.notice(p, '마을과 너무 가깝습니다.', 'bad');
+    if (w.blocked(x, y, 40, p)) return w.notice(p, '공간이 부족합니다.', 'bad');
+  } else if (NEAR_TENT.has(kind)) {
+    const h = claim;
+    if (!h || !(h.house!.stage === 'tent' ? Math.hypot(h.x - x, h.y - y) < 70 : insideHouse(h, x, y))) return w.notice(p, '작업대는 내 텐트 바로 옆이나 집 안에만 설치할 수 있습니다.', 'bad');
+  } else if (INSIDE_HOUSE.has(kind)) {
+    if (!claim || !insideHouse(claim, x, y)) return w.notice(p, '집 안에만 설치할 수 있습니다.', 'bad');
+  } else if (!ANYWHERE.has(kind)) {
+    if (!claim) return w.notice(p, '내 텐트·집 구역 안에만 설치할 수 있습니다.', 'bad');
+  }
+  if (OUTSIDE_ONLY.has(kind) && claim && insideHouse(claim, x, y)) return w.notice(p, '바깥에만 설치할 수 있습니다.', 'bad');
+  if ((kind === 'planter' || kind === 'slab_planter') && false) return;
+  // overlap check for solid things
+  const probe: Struct = { id: 0, kind, x, y, rot, owner: p.pid, ownerName: p.name, team: p.team, hp: 1, maxHp: 1 };
+  const sh = structShape(probe);
+  if (sh) {
+    for (const o of w.players.values()) if (!o.dead && w.structBlocks(probe, o.x, o.y, o.radius, null)) return w.notice(p, '사람이 서 있는 곳에는 설치할 수 없습니다.', 'bad');
+  }
+  removeItem(p.inv, s.id, 1);
+  const hp = STRUCT_HP[kind] ?? 100;
+  const st: Struct = { id: w.newId(), kind, x, y, rot, owner: p.pid, ownerName: p.name, team: p.team, hp, maxHp: hp };
+  if (kind === 'tent') {
+    st.house = {
+      stage: 'tent', placedAt: w.time, woodIn: 0, wood: 0, color: '#e9c46a', pin: '', shareTeam: true, power: 'none', transmitter: false,
+      solar: false, windmill: false, generator: false, fuelUntil: 0, darkFloor: false, floors: 1, broken: false,
+    };
+    st.inv = emptySlots(12);
+  }
+  if (kind === 'container') st.inv = emptySlots(12);
+  if (kind === 'cabinet') st.inv = emptySlots(20);
+  if (kind === 'matches') st.expires = w.time + CAMPFIRE_LIFETIME;
+  if (kind === 'planter') st.plots = [null, null, null, null];
+  if (kind === 'slab_planter') st.plots = [null, null];
+  if (kind === 'greenhouse') st.gh = { seed: '', stored: 0, next: 0, auto: true };
+  if (kind === 'vending') st.vend = { sells: [], buys: [], escrow: 0 };
+  if (kind === 'mini_turret' || kind === 'auto_defender' || kind === 'marksman') st.turret = { disabledUntil: 0, dmgTaken: 0, lastShot: 0 };
+  if (kind === 'portable_gen') st.fuelUntil = 0;
+  if (kind === 'sign') st.text = '';
+  w.addStruct(st);
+  p.stats.placed = (p.stats.placed ?? 0) + 1;
+  if (kind === 'tent') w.unlockAch(p, 'camper');
+  if (kind.startsWith('fence')) w.unlockAch(p, 'fence');
+  if (kind === 'planter' || kind === 'slab_planter') w.unlockAch(p, 'farmer');
+  if (p.stats.placed >= 10) w.unlockAch(p, 'constructor');
+  if (p.stats.placed >= 50) w.unlockAch(p, 'no_permit');
+  for (const q of p.quests) {
+    QUESTS[q.id]?.objectives.forEach((o, k) => {
+      if (o.type === 'place' && (o.kind === kind || o.kind === '*')) q.counters[k] = (q.counters[k] ?? 0) + 1;
+    });
+  }
+  p.dirty = true;
+  if (kind === 'tent') w.notice(p, `텐트를 쳤습니다! ${w.cfg.TentDecay ? `${w.cfg.TentUpgradeHours}시간 안에 작업대로 나무 100개를 넣어 집으로 업그레이드하세요.` : ''}`, 'good');
+}
+
+function pickupStruct(w: World, p: Player, id: number) {
+  const s = w.structs.get(id);
+  if (!s || !near(p, s.x, s.y, 110)) return;
+  if (s.owner !== p.pid) return w.notice(p, '내 물건만 회수할 수 있습니다.', 'bad');
+  if (p.equip.hand) return w.notice(p, '맨손일 때만 회수할 수 있습니다.', 'bad');
+  if (s.house?.stage === 'house') return w.notice(p, '집은 회수할 수 없습니다.', 'bad');
+  if (s.house) {
+    // also pick up workbenches next to the tent
+    for (const o of [...w.structs.values()]) if (o.id !== s.id && o.owner === p.pid && Math.hypot(o.x - s.x, o.y - s.y) < 80 && NEAR_TENT.has(o.kind)) pickupStruct(w, p, o.id);
+  }
+  if (s.inv) for (const it of s.inv) if (it) w.dropItem(s.x, s.y, it);
+  if (s.vend) {
+    for (const v of s.vend.sells) w.dropItem(s.x, s.y, v.stack);
+    p.mk += s.vend.escrow;
+  }
+  if (s.plots) for (const pl of s.plots) if (pl) w.dropItem(s.x, s.y, { id: 'seed_' + pl.seed, n: 1 });
+  if (s.kind !== 'crop' && s.kind !== 'matches') w.give(p, s.kind, 1);
+  if (s.house && s.house.woodIn) w.give(p, 'wood', s.house.woodIn);
+  w.removeStruct(s.id);
+  p.dirty = true;
+}
+
+// ---------------------------------------------------------------- houses
+const UPGRADES: Record<string, { name: string; cost: { id: string; n: number }[]; needs?: string }> = {
+  transmitter: { name: '전력 송신기', cost: [{ id: 'battery', n: 2 }, { id: 'bulb', n: 1 }, { id: 'metal_parts', n: 15 }] },
+  solar: { name: '태양광 패널', cost: [{ id: 'solar_kit', n: 4 }, { id: 'metal_parts', n: 8 }, { id: 'bulb', n: 1 }], needs: 'sustainable' },
+  windmill: { name: '풍차', cost: [{ id: 'titanium_ingot', n: 3 }, { id: 'metal_parts', n: 12 }, { id: 'wood', n: 50 }], needs: 'sustainable' },
+  generator: { name: '대형 발전기', cost: [{ id: 'metal_parts', n: 20 }, { id: 'titanium_ingot', n: 5 }, { id: 'fuel', n: 2 }], needs: 'fuel' },
+  dark: { name: '어두운 바닥 인테리어', cost: [{ id: 'wood', n: 90 }, { id: 'metal_sheet', n: 30 }] },
+  floor2: { name: '2층', cost: [{ id: 'plank', n: 70 }, { id: 'bulb', n: 10 }] },
+  repair: { name: '문 수리', cost: [{ id: 'wood', n: 20 }] },
+};
+export const HOUSE_UPGRADES = UPGRADES;
+export const HOUSE_COLORS = ['#c0392b', '#2f6fb5', '#8fd3c1', '#e8a0b4', '#f1c40f'];
+
+function houseOp(w: World, p: Player, id: number, op: string, m: ActionMsg) {
+  const h = w.structs.get(id);
+  if (!h?.house) return;
+  if (!w.canAccess(p, h)) return;
+  // must be at a workbench in this claim, or at the house itself
+  const bench = nearStruct(w, p, ['workbench', 'adv_workbench'], 120);
+  const atHouse = near(p, h.x, h.y, 140);
+  if (!atHouse && !(bench && Math.hypot(bench.x - h.x, bench.y - h.y) <= CLAIM_RADIUS)) return w.notice(p, '집 근처나 작업대에서 하세요.', 'bad');
+  const hd = h.house;
+  switch (op) {
+    case 'deposit': {
+      if (!bench) return w.notice(p, '나무는 작업대를 통해 넣어야 합니다.', 'bad');
+      const have = count(p.inv, 'wood');
+      let n = Math.min(have, Math.max(1, num(m.n, have)));
+      if (hd.stage === 'tent') n = Math.min(n, 100 - hd.woodIn);
+      else n = Math.min(n, 600 - hd.wood);
+      if (n <= 0) return w.notice(p, have ? '더 넣을 수 없습니다.' : '나무가 없습니다.', 'bad');
+      removeItem(p.inv, 'wood', n);
+      if (hd.stage === 'tent') {
+        hd.woodIn += n;
+        if (hd.woodIn >= 100) {
+          hd.stage = 'house';
+          hd.wood = 60;
+          h.hp = h.maxHp = STRUCT_HP.house;
+          const inv = h.inv ?? [];
+          h.inv = emptySlots(24);
+          for (const s of inv) if (s) addItem(h.inv, s.id, s.n);
+          w.notice(p, '🏠 텐트가 집으로 업그레이드되었습니다! 색상과 PIN을 정하세요.', 'good');
+          w.emitTo(p, { k: 'ui', ui: 'houseSetup', data: { id: h.id } });
+          for (const q of p.quests) QUESTS[q.id]?.objectives.forEach((o, i) => o.type === 'house' && (q.counters[i] = 1));
+        }
+      } else hd.wood += n;
+      break;
+    }
+    case 'color': {
+      const c = str(m.color);
+      if (!HOUSE_COLORS.includes(c)) return;
+      hd.color = c;
+      break;
+    }
+    case 'pin': {
+      const pin = str(m.pin);
+      if (!/^\d{5}$/.test(pin)) return w.notice(p, 'PIN은 숫자 5자리입니다.', 'bad');
+      if (h.owner !== p.pid) return;
+      hd.pin = pin;
+      w.notice(p, 'PIN을 설정했습니다. 이 번호를 아는 사람은 집에 들어올 수 있습니다.', 'good');
+      break;
+    }
+    case 'share':
+      if (h.owner !== p.pid) return;
+      hd.shareTeam = !!m.on;
+      break;
+    case 'power': {
+      if (!hd.transmitter) return w.notice(p, '전력 송신기를 먼저 설치하세요.', 'bad');
+      if (hd.power !== 'none') return w.notice(p, '전력 방식은 한 번 정하면 바꿀 수 없습니다.', 'bad');
+      const path = str(m.path);
+      if (path !== 'sustainable' && path !== 'fuel') return;
+      hd.power = path;
+      break;
+    }
+    case 'upgrade': {
+      const what = str(m.what);
+      const u = UPGRADES[what];
+      if (!u || hd.stage !== 'house') return;
+      if (u.needs && hd.power !== u.needs) return w.notice(p, u.needs === 'fuel' ? '연료 방식 전력을 선택해야 합니다.' : '지속가능 방식 전력을 선택해야 합니다.', 'bad');
+      const flags: Record<string, boolean> = { transmitter: hd.transmitter, solar: hd.solar, windmill: hd.windmill, generator: hd.generator, dark: hd.darkFloor, floor2: hd.floors === 2, repair: !hd.broken };
+      if (flags[what]) return w.notice(p, '이미 완료된 업그레이드입니다.', 'bad');
+      if (!hasAll(p.inv, u.cost)) return w.notice(p, '재료가 부족합니다.', 'bad');
+      for (const c of u.cost) removeItem(p.inv, c.id, c.n);
+      if (what === 'transmitter') hd.transmitter = true;
+      if (what === 'solar') hd.solar = true;
+      if (what === 'windmill') hd.windmill = true;
+      if (what === 'generator') hd.generator = true;
+      if (what === 'dark') hd.darkFloor = true;
+      if (what === 'floor2') {
+        hd.floors = 2;
+        while (h.inv!.length < 48) h.inv!.push(null);
+      }
+      if (what === 'repair') {
+        hd.broken = false;
+        h.hp = h.maxHp;
+      }
+      w.notice(p, `${u.name} 완료!`, 'good');
+      break;
+    }
+    case 'fuel': {
+      if (!hd.generator) return;
+      const n = Math.max(1, Math.min(count(p.inv, 'fuel'), num(m.n, 1)));
+      if (!n || !removeItem(p.inv, 'fuel', n)) return w.notice(p, '연료가 없습니다.', 'bad');
+      hd.fuelUntil = Math.max(hd.fuelUntil, w.time) + n * 3 * 3600;
+      break;
+    }
+    default:
+      return;
+  }
+  p.dirty = true;
+  w.updateStruct(h);
+  w.emitTo(p, { k: 'ui', ui: 'struct', data: structView(w, p, bench ?? h) });
+}
+
+function enterPin(w: World, p: Player, id: number, pin: string) {
+  const h = w.structs.get(id);
+  if (!h?.house || !near(p, h.x, h.y, 160)) return;
+  if (!h.house.pin || h.house.pin !== pin) return w.notice(p, 'PIN이 틀렸습니다.', 'bad');
+  if (!p.pins.includes(id)) p.pins.push(id);
+  w.notice(p, '문이 열렸습니다.', 'good');
+  p.dirty = true;
+}
+
+// ---------------------------------------------------------------- farming
+export const GROW_TIME: Record<string, number> = { berry: 480, flower: 300, crop: 360 };
+
+function growTimeFor(seed: string): number {
+  const cat = ITEMS[seed]?.cat;
+  return cat === 'berry' ? GROW_TIME.berry : cat === 'flower' ? GROW_TIME.flower : GROW_TIME.crop;
+}
+
+function wateredAt(w: World, x: number, y: number): boolean {
+  if (nearWater(w, x, y, 3)) return true;
+  for (const id of w.gridQuery(w.structGrid, x, y, 140)) {
+    const s = w.structs.get(id);
+    if (s && (s.kind === 'sprinkler' || s.kind === 'elec_well') && s.powered && Math.hypot(s.x - x, s.y - y) < 130) return true;
+  }
+  return false;
+}
+
+export function plotReady(w: World, s: Struct, pl: { plantedAt: number; grow: number }): boolean {
+  return w.time - pl.plantedAt >= pl.grow;
+}
+
+function plantGround(w: World, p: Player, i: number) {
+  const s = p.inv[i];
+  if (!s) return;
+  const plant = ITEMS[s.id].seed!;
+  const x = p.x + Math.cos(p.face) * 20;
+  const y = p.y + Math.sin(p.face) * 20;
+  const t = w.tileAt(x, y);
+  if (![T.GRASS, T.FOREST, T.AUTUMN, T.SAND, T.SWAMP, T.SNOW].includes(t)) return w.notice(p, '흙이 있는 곳에 심으세요.', 'bad');
+  if (w.biomeAt(x, y) === Biome.COLD) return w.notice(p, '추운 곳에서는 화분이나 온실이 필요합니다.', 'bad');
+  if (w.townAt(x, y)) return w.notice(p, '마을 안에는 심을 수 없습니다.', 'bad');
+  if (foreignClaim(w, p, x, y)) return w.notice(p, '다른 사람의 구역입니다.', 'bad');
+  for (const id of w.gridQuery(w.structGrid, x, y, 30)) {
+    const o = w.structs.get(id);
+    if (o && o.kind === 'crop' && Math.hypot(o.x - x, o.y - y) < 22) return w.notice(p, '너무 붙어 있습니다.', 'bad');
+  }
+  removeItem(p.inv, s.id, 1);
+  const st: Struct = {
+    id: w.newId(), kind: 'crop', x, y, rot: 0, owner: p.pid, ownerName: p.name, team: p.team, hp: 10, maxHp: 10,
+    plots: [{ seed: plant, plantedAt: w.time, grow: growTimeFor(plant) * (wateredAt(w, x, y) ? 0.75 : 1) }],
+  };
+  w.addStruct(st);
+  afterPlant(w, p);
+}
+
+function afterPlant(w: World, p: Player) {
+  p.stats.planted = (p.stats.planted ?? 0) + 1;
+  w.unlockAch(p, 'plant');
+  for (const q of p.quests) QUESTS[q.id]?.objectives.forEach((o, k) => o.type === 'plant' && (q.counters[k] = (q.counters[k] ?? 0) + 1));
+  p.dirty = true;
+}
+
+function plantInPlanter(w: World, p: Player, id: number, plot: number, slot: number) {
+  const s = w.structs.get(id);
+  const it = p.inv[slot];
+  if (!s?.plots || !it || !near(p, s.x, s.y, 110) || !w.canAccess(p, s)) return;
+  const seed = ITEMS[it.id]?.seed;
+  if (!seed) return w.notice(p, '씨앗이 아닙니다.', 'bad');
+  if (plot < 0 || plot >= s.plots.length || s.plots[plot]) return;
+  removeItem(p.inv, it.id, 1);
+  // planters near water grow twice as fast
+  const grow = growTimeFor(seed) * (wateredAt(w, s.x, s.y) ? 0.5 : 1);
+  s.plots[plot] = { seed, plantedAt: w.time, grow };
+  w.updateStruct(s);
+  afterPlant(w, p);
+  w.emitTo(p, { k: 'ui', ui: 'struct', data: structView(w, p, s) });
+}
+
+function harvest(w: World, p: Player, id: number, plot: number) {
+  const s = w.structs.get(id);
+  if (!s?.plots || !near(p, s.x, s.y, 110)) return;
+  if (s.owner !== p.pid && !w.canAccess(p, s) && s.kind !== 'crop') return;
+  const pl = s.plots[plot] ?? null;
+  if (!pl) return;
+  if (!plotReady(w, s, pl)) return w.notice(p, `아직 자라는 중입니다. (${Math.ceil(pl.grow - (w.time - pl.plantedAt))}초)`, 'bad');
+  let n = w.rng.int(2, 3);
+  if (w.rng.chance(p.hatFx('harvest', 0))) n *= 2;
+  w.give(p, pl.seed, n);
+  if (ITEMS[pl.seed].cat === 'berry') {
+    w.unlockAch(p, 'berry');
+    pl.plantedAt = w.time; // bushes regrow
+  } else {
+    s.plots[plot] = null;
+  }
+  if (s.kind === 'crop' && s.plots.every((x) => !x)) w.removeStruct(s.id);
+  else w.updateStruct(s);
+  p.dirty = true;
+  if (s.kind !== 'crop' && w.structs.has(s.id)) w.emitTo(p, { k: 'ui', ui: 'struct', data: structView(w, p, s) });
+}
+
+function gatherNode(w: World, p: Player, id: number) {
+  const n = w.map.nodes[id - 1];
+  if (!n || !w.nodeAlive(id) || !near(p, n.x, n.y, 70)) return;
+  const k = NODE_KINDS[n.kind];
+  if (!k || k.tool !== 'hand' || !k.item) return;
+  let amount = w.rng.int(k.min ?? 1, k.max ?? 1);
+  if (w.rng.chance(p.hatFx('harvest', 0))) amount *= 2;
+  w.give(p, k.item, amount);
+  w.nodeDownUntil.set(id, w.time + k.regrow);
+  w.emitAll({ k: 'node', id, up: false });
+  if (ITEMS[k.item]?.cat === 'berry') w.unlockAch(p, 'berry');
+  w.emitNear(n.x, n.y, { k: 'fx', fx: 'pick', x: n.x, y: n.y });
+  p.dirty = true;
+}
+
+
+function greenhouseOp(w: World, p: Player, id: number, op: string, m: ActionMsg) {
+  const s = w.structs.get(id);
+  if (!s?.gh || !near(p, s.x, s.y, 120) || !w.canAccess(p, s)) return;
+  if (op === 'seed') {
+    const it = p.inv[num(m.slot, -1)];
+    if (!it || !ITEMS[it.id]?.seed) return;
+    if (s.gh.seed) return w.notice(p, '이미 씨앗이 들어 있습니다. 자동 재배를 끄고 꺼내세요.', 'bad');
+    removeItem(p.inv, it.id, 1);
+    s.gh.seed = ITEMS[it.id].seed!;
+    s.gh.next = w.time + 90;
+    s.gh.auto = true;
+  } else if (op === 'take') {
+    if (!s.gh.seed || !s.gh.stored) return;
+    w.give(p, s.gh.seed, s.gh.stored);
+    s.gh.stored = 0;
+  } else if (op === 'auto') {
+    s.gh.auto = !s.gh.auto;
+  } else if (op === 'remove') {
+    if (s.gh.auto) return w.notice(p, '자동 재배를 먼저 끄세요.', 'bad');
+    if (s.gh.seed) w.give(p, 'seed_' + s.gh.seed, 1);
+    s.gh.seed = '';
+  }
+  p.dirty = true;
+  w.updateStruct(s);
+  w.emitTo(p, { k: 'ui', ui: 'struct', data: structView(w, p, s) });
+}
+
+// ---------------------------------------------------------------- fishing
+const RARITY_W: Record<Rarity, number> = { common: 60, rare: 26, epic: 11, legendary: 3 };
+
+function fishCast(w: World, p: Player, spotId: number) {
+  const rod = p.equip.hand ? ITEMS[p.equip.hand.id] : undefined;
+  if (!rod?.rod) return w.notice(p, '낚싯대를 손에 들어야 합니다.', 'bad');
+  if (p.fishing) return;
+  const spot = w.map.fishSpots.find((f) => f.id === spotId);
+  if (!spot) return;
+  if (Math.hypot(spot.x - p.x, spot.y - p.y) > rod.rod.range + 20) return w.notice(p, '낚시터가 너무 멉니다.', 'bad');
+  const left = w.fishLeft.get(spot.id) ?? FISH_SPOT_MAX;
+  if (left <= 0 && !rod.rod.noDeplete) return w.notice(p, '이 낚시터에는 물고기가 없습니다. 잠시 후 다시 오세요.', 'bad');
+  const table = FISH_TABLES[spot.table];
+  const luck = p.hasBuff('fish_luck', w.time) ? 1.6 : 1;
+  const fish = w.rng.weighted(
+    table.map((id) => {
+      const r = FISH.find((f) => f.id === id)!.rarity;
+      return { w: RARITY_W[r] * (r === 'common' ? 1 : luck), v: id };
+    }),
+  );
+  const rarity = FISH.find((f) => f.id === fish)!.rarity;
+  const speed = rod.rod.speed * p.hatFx('fishSpeed', 1);
+  p.fishing = {
+    spot: spot.id, phase: 'wait', t: w.time + w.rng.range(3, 8) / speed, progress: 0, fish,
+    decay: { common: 10, rare: 14, epic: 19, legendary: 25 }[rarity],
+  };
+  p.face = Math.atan2(spot.y - p.y, spot.x - p.x);
+  p.dirty = true;
+  w.emitNear(p.x, p.y, { k: 'fx', fx: 'cast', x: spot.x, y: spot.y, id: p.id });
+}
+
+function reel(w: World, p: Player) {
+  const f = p.fishing;
+  if (!f) return;
+  const rod = p.equip.hand ? ITEMS[p.equip.hand.id] : undefined;
+  if (f.phase === 'wait') return;
+  if (f.phase === 'bite') {
+    f.phase = 'reel';
+    f.progress = 30;
+    f.t = w.time + 10;
+    p.dirty = true;
+    return;
+  }
+  const speed = (rod?.rod?.speed ?? 1) * p.hatFx('fishSpeed', 1);
+  f.progress += 9 * speed;
+  w.changeEnergy(p, -0.04, 'drain');
+  if (f.progress >= 100) {
+    const spot = w.map.fishSpots.find((s) => s.id === f.spot);
+    p.fishing = null;
+    w.give(p, f.fish, 1);
+    p.stats.fish = (p.stats.fish ?? 0) + 1;
+    w.unlockAch(p, 'first_fish');
+    for (const q of p.quests) QUESTS[q.id]?.objectives.forEach((o, k) => o.type === 'catch' && (q.counters[k] = (q.counters[k] ?? 0) + 1));
+    w.emitTo(p, { k: 'catch', fish: f.fish });
+    w.emitNear(p.x, p.y, { k: 'fx', fx: 'splash', x: spot?.x ?? p.x, y: spot?.y ?? p.y });
+    if (spot && !rod?.rod?.noDeplete) {
+      const left = Math.max(0, (w.fishLeft.get(spot.id) ?? FISH_SPOT_MAX) - 1);
+      w.fishLeft.set(spot.id, left);
+      if (!w.fishRegenAt.has(spot.id)) w.fishRegenAt.set(spot.id, w.time + FISH_SPOT_REGEN);
+      w.emitAll({ k: 'fishspot', id: spot.id, left });
+    }
+  }
+  p.dirty = true;
+}
+
+// ---------------------------------------------------------------- quests
+function questOffers(w: World, p: Player, def: ShopDef) {
+  return (def.quests ?? [])
+    .filter((id) => QUESTS[id] && !p.questsDone.includes(id))
+    .map((id) => ({ id, active: p.quests.some((q) => q.id === id), done: questComplete(w, p, id) }));
+}
+
+export function objectiveValue(w: World | null, p: { inv: Slot[]; comp: Record<CompendiumCat, string[]>; quests: { id: string; counters: Record<string, number> }[]; equip: Equip }, qid: string, i: number, o: Objective, compPct: (cat: CompendiumCat) => number): { cur: number; need: number } {
+  const q = p.quests.find((x) => x.id === qid);
+  const c = q?.counters[i] ?? 0;
+  switch (o.type) {
+    case 'have': {
+      const inEquip = Object.values(p.equip).reduce((n, s) => n + (s && s.id === o.id ? s.n : 0), 0);
+      return { cur: Math.min(o.n, count(p.inv, o.id) + inEquip), need: o.n };
+    }
+    case 'comp':
+      return { cur: Math.min(o.pct, compPct(o.cat)), need: o.pct };
+    case 'kill':
+      return { cur: Math.min(o.n, c), need: o.n };
+    case 'catch':
+    case 'plant':
+      return { cur: Math.min(o.n, c), need: o.n };
+    case 'place':
+      return { cur: Math.min(o.n ?? 1, c), need: o.n ?? 1 };
+    default:
+      return { cur: Math.min(1, c), need: 1 };
+  }
+}
+
+function questComplete(w: World, p: Player, id: string): boolean {
+  const def = QUESTS[id];
+  if (!def || !p.quests.some((q) => q.id === id)) return false;
+  return def.objectives.every((o, i) => {
+    const v = objectiveValue(w, p, id, i, o, (cat) => w.compPct(p, cat));
+    return v.cur >= v.need;
+  });
+}
+
+function questOp(w: World, p: Player, op: string, id: string, m: ActionMsg) {
+  const def = QUESTS[id];
+  if (!def) return;
+  // must talk to a giver (NPC or vending machine with this quest)
+  const giverNear = w.map.npcs.some((n) => SHOPS[n.shop]?.quests?.includes(id) && near(p, n.x, n.y, 120));
+  if (!giverNear) return;
+  if (op === 'accept') {
+    if (p.questsDone.includes(id) || p.quests.some((q) => q.id === id)) return;
+    p.quests.push({ id, counters: {} });
+    w.notice(p, `퀘스트 수락: ${def.name}`, 'good');
+  } else if (op === 'turnin') {
+    if (!questComplete(w, p, id)) return w.notice(p, '아직 목표를 다 채우지 못했습니다.', 'bad');
+    for (const o of def.objectives) if (o.type === 'have' && o.consume) removeItem(p.inv, o.id, o.n);
+    p.quests = p.quests.filter((q) => q.id !== id);
+    p.questsDone.push(id);
+    for (const r of def.reward.items ?? []) w.give(p, r.id, r.n);
+    if (def.reward.mk) p.mk += def.reward.mk;
+    if (def.reward.unlock && !p.unlocks.includes(def.reward.unlock)) p.unlocks.push(def.reward.unlock);
+    w.notice(p, `퀘스트 완료: ${def.name}!`, 'good');
+    w.emitTo(p, { k: 'fx', fx: 'quest', x: p.x, y: p.y });
+  }
+  p.dirty = true;
+  const giver = w.map.npcs.find((n) => SHOPS[n.shop]?.quests?.includes(id) && near(p, n.x, n.y, 120));
+  if (giver) openShop(w, p, giver.shop, giver.x, giver.y);
+  void m;
+}
+
+function researchTable(w: World, p: Player, i: number) {
+  const t = w.map.researchTables[i];
+  if (!t || !near(p, t.x, t.y, 90)) return;
+  if (!p.quests.some((q) => q.id.startsWith('papers_'))) return w.notice(p, '연구 퀘스트를 진행 중일 때만 문서를 얻을 수 있습니다.', 'bad');
+  const key = 'table:' + p.pid + ':' + i;
+  const last = w.misc.get(key) ?? -9999;
+  if (w.time - last < 600) return w.notice(p, '이미 조사한 탁자입니다. 나중에 다시 오세요.', 'bad');
+  w.misc.set(key, w.time);
+  w.give(p, 'research_doc', 1);
+  w.notice(p, '연구 문서를 찾았습니다!', 'good');
+}
+
+export function onEnterRegion(w: World, p: Player, region: string) {
+  if (!p.visited.includes(region)) p.visited.push(region);
+  for (const q of p.quests) {
+    QUESTS[q.id]?.objectives.forEach((o, i) => {
+      if (o.type === 'visit' && o.loc === region) {
+        q.counters[i] = 1;
+        p.dirty = true;
+      }
+    });
+  }
+  const r = w.map.regions.find((x) => x.id === region);
+  if (r && !p.bot) w.emitTo(p, { k: 'notice', text: `📍 ${r.name}`, kind: 'info' });
+}
+
+export function checkAchievements(w: World, p: Player) {
+  if (p.mk >= 5000) w.unlockAch(p, 'mk5k');
+  if (p.mk >= 10000) w.unlockAch(p, 'mk10k');
+  if (p.mk >= 20000) w.unlockAch(p, 'mk20k');
+  const hat = p.equip.hat?.id;
+  if (hat === 'hat_fishing' && w.compPct(p, 'fish') >= 100) w.unlockAch(p, 'fish_master');
+  if (hat === 'hat_hunting' && w.compPct(p, 'trophy') >= 100) w.unlockAch(p, 'hunt_master');
+  if (hat === 'hat_farming' && w.compPct(p, 'plant') >= 100) w.unlockAch(p, 'farm_master');
+  void ACHIEVEMENTS;
+}
+
+// ---------------------------------------------------------------- economy extras
+function fameUp(w: World, p: Player) {
+  if (!nearShopKind(w, p, 'lri', { t: 'act', a: '' })) return w.notice(p, '복지센터에서 명성을 올릴 수 있습니다.', 'bad');
+  if (p.fame >= FAME_MAX) return w.notice(p, '최고 명성입니다.', 'bad');
+  const cost = FAME_COST[p.fame + 1];
+  if (p.mk < cost) return w.notice(p, `명성을 올리려면 ${cost.toLocaleString()}mk가 필요합니다.`, 'bad');
+  // full progress reset (except fame and achievements)
+  for (const s of [...w.structs.values()]) if (s.owner === p.pid) w.removeStruct(s.id);
+  p.fame++;
+  p.mk = START_MK;
+  p.inv = emptySlots(BASE_SLOTS);
+  p.equip = { hand: null, hat: null, back: null, gadget: null, belt: null };
+  p.ammo = 0;
+  p.arrows = 0;
+  p.comp = { fish: [], trophy: [], plant: [], cooking: [], blueprint: [] };
+  p.quests = [{ id: 'start', counters: {} }];
+  p.questsDone = [];
+  p.blueprints = [];
+  p.known = [];
+  p.houseSlots = 1;
+  p.hasMount = false;
+  p.unlocks = [];
+  w.noticeAll(`⭐ ${p.name} 님이 명성 ${p.fame}단계가 되었습니다!`, 'event');
+  p.dirty = true;
+}
+
+function lri(w: World, p: Player, op: string, m: ActionMsg) {
+  if (!nearShopKind(w, p, 'lri', m)) return;
+  if (op === 'slot') {
+    const price = LRI_HOUSE_SLOT_PRICES[p.houseSlots];
+    if (price === undefined) return w.notice(p, '더 살 수 있는 집 슬롯이 없습니다.', 'bad');
+    if (p.mk < price) return w.notice(p, 'mk가 부족합니다.', 'bad');
+    p.mk -= price;
+    p.houseSlots++;
+    w.notice(p, `집 슬롯 ${p.houseSlots}번을 구매했습니다.`, 'good');
+  } else if (op === 'vault') {
+    if (p.vaultUnlocked) return;
+    if (p.mk < LRI_VAULT_PRICE) return w.notice(p, 'mk가 부족합니다.', 'bad');
+    p.mk -= LRI_VAULT_PRICE;
+    p.vaultUnlocked = true;
+    w.notice(p, '공용 금고를 해금했습니다! 모든 복지센터에서 열 수 있습니다.', 'good');
+  }
+  p.dirty = true;
+}
+
+// ---------------------------------------------------------------- player vending machines
+function vendView(w: World, s: Struct) {
+  return { id: s.id, owner: s.ownerName, sells: s.vend!.sells, buys: s.vend!.buys, escrow: s.vend!.escrow };
+}
+
+function vendOp(w: World, p: Player, id: number, op: string, m: ActionMsg) {
+  const s = w.structs.get(id);
+  if (!s?.vend || !near(p, s.x, s.y, 110)) return;
+  const v = s.vend;
+  const owner = s.owner === p.pid;
+  const price = Math.max(1, Math.min(9999999, Math.floor(num(m.price, 1))));
+  switch (op) {
+    case 'list': {
+      if (!owner) return;
+      const it = p.inv[num(m.slot, -1)];
+      if (!it || v.sells.length >= 8) return;
+      const n = Math.max(1, Math.min(it.n, num(m.n, it.n)));
+      removeItem(p.inv, it.id, n);
+      v.sells.push({ stack: { id: it.id, n }, price });
+      break;
+    }
+    case 'order': {
+      if (!owner) return;
+      const item = str(m.item);
+      const n = Math.max(1, Math.min(999, num(m.n, 1)));
+      if (!ITEMS[item] || v.buys.length >= 8) return;
+      if (p.mk < price * n) return w.notice(p, '예치할 mk가 부족합니다.', 'bad');
+      p.mk -= price * n;
+      v.escrow += price * n;
+      v.buys.push({ id: item, n, price });
+      break;
+    }
+    case 'cancel': {
+      if (!owner) return;
+      const k = num(m.idx, -1);
+      if (m.kind === 'order' && v.buys[k]) {
+        const b = v.buys.splice(k, 1)[0];
+        v.escrow -= b.n * b.price;
+        p.mk += b.n * b.price;
+      }
+      break;
+    }
+    case 'price': {
+      if (!owner) return;
+      const k = num(m.idx, -1);
+      if (v.sells[k]) v.sells[k].price = price;
+      break;
+    }
+    case 'collect': {
+      if (!owner) return;
+      p.mk += s.earned ?? 0;
+      s.earned = 0;
+      break;
+    }
+    case 'buy': {
+      if (owner) return;
+      const k = num(m.idx, -1);
+      const line = v.sells[k];
+      if (!line) return;
+      const n = Math.max(1, Math.min(line.stack.n, num(m.n, 1)));
+      if (p.mk < line.price * n) return w.notice(p, 'mk가 부족합니다.', 'bad');
+      if (room(p.inv, line.stack.id) < n) return w.notice(p, '가방에 빈 칸이 없습니다.', 'bad');
+      p.mk -= line.price * n;
+      s.earned = (s.earned ?? 0) + line.price * n;
+      w.give(p, line.stack.id, n);
+      line.stack.n -= n;
+      if (line.stack.n <= 0) v.sells.splice(k, 1);
+      const ownerP = [...w.players.values()].find((o) => o.pid === s.owner);
+      if (ownerP) w.notice(ownerP, `자판기 판매: ${ITEMS[line.stack.id].name} ×${n}`, 'good');
+      break;
+    }
+    case 'fill': {
+      if (owner) return;
+      const k = num(m.idx, -1);
+      const b = v.buys[k];
+      if (!b) return;
+      const have = count(p.inv, b.id);
+      const n = Math.min(have, b.n, Math.max(1, num(m.n, have)));
+      if (n <= 0) return w.notice(p, '그 물건이 없습니다.', 'bad');
+      if (!s.inv) s.inv = emptySlots(12);
+      if (room(s.inv, b.id) < n) return w.notice(p, '자판기 보관함이 가득 찼습니다.', 'bad');
+      removeItem(p.inv, b.id, n);
+      addItem(s.inv, b.id, n);
+      p.mk += b.price * n;
+      v.escrow -= b.price * n;
+      b.n -= n;
+      if (b.n <= 0) v.buys.splice(k, 1);
+      break;
+    }
+    default:
+      return;
+  }
+  p.dirty = true;
+  w.updateStruct(s);
+  w.emitTo(p, { k: 'ui', ui: owner ? 'struct' : 'vend', data: owner ? structView(w, p, s) : vendView(w, s) });
+}
+
+// ---------------------------------------------------------------- disassembly
+function disassemble(w: World, p: Player, slot: number) {
+  if (!nearStruct(w, p, ['disassembler'], 120)) return w.notice(p, '분해기 근처에서 하세요.', 'bad');
+  const it = p.inv[slot];
+  if (!it) return;
+  const def = ITEMS[it.id];
+  const r = RECIPES.find((x) => x.out === it.id && x.station !== 'cook');
+  removeItem(p.inv, it.id, 1);
+  if (r) {
+    for (const i of r.inputs) if (i.id) {
+      const back = Math.max(1, Math.floor(i.n / 2));
+      w.give(p, i.id, back);
+    }
+  } else if (def.cat === 'weapon' || def.cat === 'tool') {
+    w.give(p, 'metal_parts', 1);
+    w.give(p, 'gear', 1);
+  } else if (def.cat === 'furniture') {
+    w.give(p, 'plank', 2);
+  } else {
+    w.give(p, 'metal_scrap', 1);
+  }
+  w.notice(p, `${def.name}을(를) 분해했습니다.`, 'good');
+  p.dirty = true;
+}
+
+// ---------------------------------------------------------------- chat
+const BAD_WORDS = ['시발', '씨발', 'ㅅㅂ', '병신', 'ㅂㅅ', '개새', '좆', '지랄', '미친놈', '꺼져', 'fuck', 'shit', 'bitch', 'asshole', 'damn', '엠창', '느금'];
+export function filterText(t: string): string {
+  let out = t;
+  for (const b of BAD_WORDS) out = out.replace(new RegExp(b, 'gi'), 'nice');
+  return out;
+}
+
+function chat(w: World, p: Player, raw: string, ch: string) {
+  const text = String(raw ?? '').slice(0, 140).trim();
+  if (!text) return;
+  if (w.time - p.lastChat < 0.6) return;
+  p.lastChat = w.time;
+  if (text.startsWith('/')) return command(w, p, text);
+  const clean = filterText(text);
+  const hasCom = p.equip.gadget?.id === 'satcom';
+  if ((ch === 'global' || ch === 'team') && !hasCom) {
+    w.notice(p, '전체·팀 채팅은 위성 통신기를 장착해야 합니다. 근처 채팅으로 보냅니다.', 'bad');
+    ch = 'local';
+  }
+  const ev = { k: 'chat' as const, from: p.name, text: clean, ch, id: p.id };
+  if (ch === 'global') w.emitAll(ev);
+  else if (ch === 'team') {
+    if (!p.team) return w.notice(p, '팀이 없습니다. /team create 이름', 'bad');
+    for (const o of w.players.values()) if (o.team === p.team) w.emitTo(o, ev);
+  } else w.emitNear(p.x, p.y, ev, 520);
+}
+
+const teamInvites = new Map<string, string>(); // pid -> team
+
+function command(w: World, p: Player, text: string) {
+  const [cmd, ...args] = text.slice(1).split(/\s+/);
+  const say = (t: string) => w.emitTo(p, { k: 'chat', from: '', text: t, ch: 'system' });
+  switch (cmd.toLowerCase()) {
+    case 'kill':
+      w.killPlayer(p, 'kill', null);
+      return;
+    case 'roll': {
+      const n = w.rng.int(1, 100);
+      w.emitNear(p.x, p.y, { k: 'chat', from: '', text: `🎲 ${p.name}: ${n}`, ch: 'system' }, 520);
+      return;
+    }
+    case 'help':
+      say('/kill 즉사, /roll 주사위, /team create 이름 | invite 닉네임 | join 이름 | leave, /emote wave|dance|sit|cheer');
+      if (p.admin) say('관리자: /give 아이템 개수, /mk 금액, /tp x y, /time day|night, /airdrop, /heli, /kick 닉네임');
+      return;
+    case 'emote':
+      p.emote = (args[0] ?? 'wave').slice(0, 12);
+      p.emoteUntil = w.time + 3;
+      return;
+    case 'team': {
+      const sub = (args[0] ?? '').toLowerCase();
+      if (sub === 'create' && args[1]) {
+        p.team = args[1].slice(0, 12);
+        say(`팀 "${p.team}"을(를) 만들었습니다.`);
+      } else if (sub === 'invite' && args[1]) {
+        const o = [...w.players.values()].find((x) => x.name === args[1]);
+        if (!o || !p.team) return say('대상이 없거나 팀이 없습니다.');
+        teamInvites.set(o.pid, p.team);
+        w.emitTo(o, { k: 'chat', from: '', text: `${p.name} 님이 팀 "${p.team}"에 초대했습니다. /team join ${p.team}`, ch: 'system' });
+        say('초대를 보냈습니다.');
+      } else if (sub === 'join' && args[1]) {
+        if (teamInvites.get(p.pid) !== args[1] && !w.cfg.CoopPlay) return say('초대받지 않은 팀입니다.');
+        p.team = args[1];
+        teamInvites.delete(p.pid);
+        say(`팀 "${p.team}"에 들어갔습니다.`);
+      } else if (sub === 'leave') {
+        p.team = '';
+        say('팀을 떠났습니다.');
+      } else say(p.team ? `현재 팀: ${p.team}` : '팀이 없습니다.');
+      for (const s of w.structs.values()) if (s.owner === p.pid && s.team !== p.team) {
+        s.team = p.team;
+        w.updateStruct(s);
+      }
+      p.dirty = true;
+      return;
+    }
+  }
+  if (!p.admin) return say('알 수 없는 명령어입니다. /help');
+  switch (cmd.toLowerCase()) {
+    case 'give': {
+      const id = args[0];
+      if (!ITEMS[id]) return say('아이템이 없습니다.');
+      w.give(p, id, Math.max(1, Number(args[1] ?? 1)));
+      return;
+    }
+    case 'mk':
+      p.mk += Math.max(0, Number(args[0] ?? 0));
+      p.dirty = true;
+      return;
+    case 'tp':
+      p.x = Number(args[0]) * TILE;
+      p.y = Number(args[1]) * TILE;
+      return;
+    case 'time': {
+      const len = w.cfg.DayLengthMinutes * 60;
+      const target = args[0] === 'night' ? 0.9 : 0.4;
+      const cur = w.dayTime();
+      w.time += (((target - cur) % 1) + 1) % 1 * len;
+      w.emitAll({ k: 'time', time: w.time });
+      return;
+    }
+    case 'airdrop':
+      w.airdropNext = w.time;
+      return;
+    case 'heli':
+      w.heliNext = w.time;
+      return;
+    case 'kick': {
+      const o = [...w.players.values()].find((x) => x.name === args[0]);
+      if (o) w.removePlayer(o.id);
+      return;
+    }
+  }
+  say('알 수 없는 명령어입니다.');
+}
+
+export { HEAT_SOURCES };
+void compendiumItems;

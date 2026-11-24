@@ -1,0 +1,253 @@
+// Shared simulation types. Everything here is plain data so it can be sent
+// over the network and saved as JSON.
+
+import type { CompendiumCat, EquipSlot } from '../data/items';
+
+export interface Stack {
+  id: string;
+  n: number;
+}
+export type Slot = Stack | null;
+
+export type Equip = Record<EquipSlot, Slot>;
+
+export interface Buff {
+  id: string;
+  until: number;
+}
+
+export interface QuestProgress {
+  id: string;
+  counters: Record<string, number>; // kill/catch/plant/place/craft counters keyed by objective index
+}
+
+export interface FishingState {
+  spot: number;
+  phase: 'wait' | 'bite' | 'reel';
+  t: number;          // phase deadline (world time, s)
+  progress: number;   // 0..100 while reeling
+  fish: string;
+  decay: number;      // progress lost per second while reeling
+}
+
+export interface CookJob {
+  station: number;    // struct id, or -(campfire index + 1) for map campfires
+  until: number;
+  out: Stack;
+  left: number;       // remaining repeats after this one
+  inputs: Stack[];    // inputs for one repeat
+}
+
+export interface HouseData {
+  stage: 'tent' | 'house';
+  placedAt: number;
+  woodIn: number;     // tent upgrade deposit
+  wood: number;       // decay store
+  color: string;
+  pin: string;
+  shareTeam: boolean;
+  power: 'none' | 'sustainable' | 'fuel';
+  transmitter: boolean;
+  solar: boolean;
+  windmill: boolean;
+  generator: boolean;
+  fuelUntil: number;
+  darkFloor: boolean;
+  floors: 1 | 2;
+  broken: boolean;    // door destroyed by explosives
+}
+
+export interface Plot {
+  seed: string;       // plant item id
+  plantedAt: number;
+  grow: number;       // seconds needed
+}
+
+export interface Struct {
+  id: number;
+  kind: string;
+  x: number;
+  y: number;
+  rot: number;        // 0 | 1 (90 deg)
+  owner: string;      // player pid, '' for world-owned
+  ownerName: string;
+  team: string;
+  hp: number;
+  maxHp: number;
+  color?: string;
+  inv?: Slot[];
+  house?: HouseData;
+  plots?: (Plot | null)[];
+  expires?: number;
+  turret?: { disabledUntil: number; dmgTaken: number; lastShot: number };
+  vend?: { sells: { stack: Stack; price: number }[]; buys: { id: string; n: number; price: number }[]; escrow: number };
+  text?: string;
+  gh?: { seed: string; stored: number; next: number; auto: boolean };
+  fuelUntil?: number;
+  open?: boolean;     // gates
+  powered?: boolean;  // electric devices
+  earned?: number;    // player vending machine income
+}
+
+export interface CrateState {
+  id: number;
+  type: string;
+  x: number;
+  y: number;
+  inv: Slot[];
+  mk: number;
+  ready: boolean;     // full and closed
+  respawnAt: number;
+  unlockAt: number;   // heli crates are locked for a while
+  dynamic: boolean;   // airdrop / heli / treasure (removed when empty)
+  expires: number;
+}
+
+export interface PlayerSave {
+  pid: string;
+  name: string;
+  skin: string;
+  x: number;
+  y: number;
+  energy: number;
+  mk: number;
+  inv: Slot[];
+  equip: Equip;
+  ammo: number;
+  arrows: number;
+  fuel: number;
+  comp: Record<CompendiumCat, string[]>;
+  quests: QuestProgress[];
+  questsDone: string[];
+  ach: string[];
+  stats: Record<string, number>;
+  blueprints: string[];
+  known: string[];      // recipes cooked/crafted at least once
+  fame: number;
+  houseSlots: number;
+  vaultUnlocked: boolean;
+  vault: Slot[];
+  pins: number[];       // houses whose PIN this player entered
+  visited: string[];
+  hasMount: boolean;
+  treasure: { x: number; y: number }[];
+  team: string;
+  unlocks: string[];
+  dead: boolean;
+}
+
+// ---------------------------------------------------------------- network
+
+export interface InputMsg {
+  t: 'in';
+  mx: number;       // movement vector -1..1
+  my: number;
+  run: boolean;
+  ax: number;       // aim vector
+  ay: number;
+  fire: boolean;
+}
+
+export type ActionMsg = { t: 'act'; a: string; [k: string]: unknown };
+
+export type ClientMsg =
+  | { t: 'join'; name: string; skin: string; pid: string; password?: string }
+  | InputMsg
+  | ActionMsg
+  | { t: 'chat'; text: string; ch: 'local' | 'global' | 'team' }
+  | { t: 'typing'; on: boolean }
+  | { t: 'ping'; at: number };
+
+/** Compact entity sent in snapshots. */
+export interface EntSnap {
+  id: number;
+  k: 'p' | 'c' | 'd' | 'b' | 'n'; // player, creature, drop, projectile, npc(traveler)
+  x: number;
+  y: number;
+  // optional per-kind fields
+  s?: string;   // sprite / item id
+  nm?: string;  // name
+  f?: number;   // facing angle (radians * 100, int)
+  h?: number;   // hp % (0..100)
+  st?: number;  // state bit flags (see EntFlags)
+  e?: string;   // emote / equipped hand item
+  n?: number;   // count (drops) / fame (players)
+  vx?: number;  // projectile velocity
+  vy?: number;
+  tm?: string;  // team
+}
+
+export const EntFlags = {
+  DEAD: 1,
+  SWIM: 2,
+  BOAT: 4,
+  MOUNT: 8,
+  TYPING: 16,
+  FISHING: 32,
+  AGGRO: 64,
+  RUN: 128,
+  HURT: 256,
+  BITE: 512,
+  ATTACK: 1024,
+  SLEEP: 2048,
+} as const;
+
+/** Private state for the controlling client. */
+export interface MeState {
+  id: number;
+  pid: string;
+  name: string;
+  energy: number;
+  mk: number;
+  inv: Slot[];
+  equip: Equip;
+  ammo: number;
+  arrows: number;
+  fuel: number;
+  ammoMax: number;
+  buffs: Buff[];
+  fullUntil: number;
+  fishing: FishingState | null;
+  cooking: { until: number; out: Stack; left: number } | null;
+  comp: Record<CompendiumCat, string[]>;
+  quests: QuestProgress[];
+  questsDone: string[];
+  ach: string[];
+  blueprints: string[];
+  known: string[];
+  fame: number;
+  houseSlots: number;
+  houseMax: number;
+  vaultUnlocked: boolean;
+  vault: Slot[];
+  pins: number[];
+  hasMount: boolean;
+  riding: boolean;
+  inBoat: boolean;
+  treasure: { x: number; y: number }[];
+  team: string;
+  dead: boolean;
+  respawnOptions: { id: string; name: string }[];
+  aggro: number;
+  admin: boolean;
+  climate: number; // Biome under the player
+  region: string;
+  stats: Record<string, number>;
+  unlocks: string[];
+}
+
+export type GameEvent =
+  | { k: 'chat'; from: string; text: string; ch: string; id?: number }
+  | { k: 'notice'; text: string; kind?: 'info' | 'good' | 'bad' | 'event' }
+  | { k: 'fx'; fx: string; x: number; y: number; x2?: number; y2?: number; v?: number; id?: number }
+  | { k: 'struct'; s: Struct }
+  | { k: 'unstruct'; id: number }
+  | { k: 'node'; id: number; up: boolean; hp?: number }
+  | { k: 'crate'; id: number; ready: boolean; x?: number; y?: number; type?: string; unlockAt?: number; dynamic?: boolean }
+  | { k: 'uncrate'; id: number }
+  | { k: 'fishspot'; id: number; left: number }
+  | { k: 'ui'; ui: string; data?: unknown }
+  | { k: 'marker'; id: string; x: number; y: number; label: string; until: number }
+  | { k: 'ach'; id: string }
+  | { k: 'catch'; fish: string }
+  | { k: 'time'; time: number };

@@ -1,0 +1,661 @@
+// Attacks, projectiles, explosions, turrets and power.
+
+import { AGGRO_TIME, CLAIM_RADIUS, ENERGY_CHOP, ENERGY_SHOT, TICK_DT, TILE, TOWN_TURRET_RANGE, TURRET_DISABLE_TIME } from '../constants';
+import { CREATURES } from '../data/creatures';
+import { ITEMS, type WeaponDef } from '../data/items';
+import { NODE_KINDS, T } from '../world/mapgen';
+import { QUESTS } from '../data/progress';
+import { addItem, removeItem } from './inventory';
+import type { Struct } from './types';
+import { structShape, type Creature, type Player, type Proj, type World } from './world';
+
+export const STRUCT_HP: Record<string, number> = {
+  fence: 60, fence_mint: 60, fence_blush: 60, gate: 80, lock_door: 300, stone_wall: 600, shooting_plate: 99999,
+  container: 150, cabinet: 200, mini_turret: 200, auto_defender: 260, marksman: 220, tent: 200, house: 1500,
+};
+
+export const POWER_USE: Record<string, number> = {
+  lamp_post: 5, village_lamp: 10, marksman: 50, auto_defender: 20, sprinkler: 10, elec_well: 10, fountain: 5, greenhouse: 30, sauna: 20,
+};
+
+const TURRETS: Record<string, { dmg: number; rate: number; range: number; power: boolean }> = {
+  mini_turret: { dmg: 6, rate: 2, range: 240, power: false },
+  auto_defender: { dmg: 10, rate: 4, range: 290, power: true },
+  marksman: { dmg: 30, rate: 0.6, range: 620, power: true },
+};
+
+// ---------------------------------------------------------------- player attack
+export function playerAttack(w: World, p: Player) {
+  const now = w.time;
+  if (p.dead || p.typing || p.cooking || p.inBoat) return;
+  const hand = p.equip.hand ? ITEMS[p.equip.hand.id] : undefined;
+  const wpn: WeaponDef = hand?.weapon ?? { kind: 'melee', dmg: 2, rate: 2, range: 30 };
+  if (hand?.tool === 'rod') return; // fishing rods are used via the fishing action
+  if (p.burstLeft > 0) return;
+  if (now - p.lastAttack < 1 / wpn.rate) return;
+  p.lastAttack = now;
+  p.attackUntil = now + 0.25;
+  if (p.riding) p.riding = false;
+  const ax = p.input.ax;
+  const ay = p.input.ay;
+  p.face = Math.atan2(ay, ax);
+
+  if (wpn.kind === 'melee') {
+    if (wpn.ammo === 'fuel') {
+      if (!useFuel(w, p)) return;
+    }
+    w.changeEnergy(p, -ENERGY_CHOP * 0.5, 'drain');
+    meleeHit(w, p, wpn);
+    w.emitNear(p.x, p.y, { k: 'fx', fx: hand?.id === 'chainsaw' ? 'saw' : 'swing', x: p.x, y: p.y, id: p.id });
+    return;
+  }
+  if (wpn.kind === 'throw') {
+    if (!p.equip.hand) return;
+    p.equip.hand.n -= 1;
+    if (p.equip.hand.n <= 0) p.equip.hand = null;
+    p.dirty = true;
+    const dist = wpn.range * 0.75;
+    const spd = wpn.speed ?? 400;
+    const b: Proj = {
+      id: w.newId(), kind: 'throw', x: p.x, y: p.y, sx: p.x, sy: p.y, vx: ax * spd, vy: ay * spd, owner: p.id, ownerPid: p.pid,
+      dmg: wpn.dmg * p.hatFx('dmgDealt', 1), range: dist, falloff: 0, radius: wpn.radius ?? 40, structDmg: wpn.structDmg ?? 1, pierce: true,
+      fromCreature: false, item: hand!.id, landAt: now + dist / spd + 0.6,
+    };
+    w.projs.set(b.id, b);
+    return;
+  }
+  // guns and bows
+  if (wpn.ammo === 'arrow') {
+    if (p.arrows <= 0) return noAmmo(w, p, '화살이 없습니다.');
+    p.arrows--;
+  } else {
+    if (p.ammo <= 0) return noAmmo(w, p, '탄약이 없습니다.');
+  }
+  if (wpn.burst && wpn.burst > 1) {
+    p.burstLeft = wpn.burst;
+    p.nextBurst = now;
+    return;
+  }
+  fireGun(w, p, wpn, hand!.id);
+}
+
+function noAmmo(w: World, p: Player, msg: string) {
+  if (!p.bot) w.notice(p, msg, 'bad');
+}
+
+function useFuel(w: World, p: Player): boolean {
+  if (p.fuel <= 0) {
+    if (removeItem(p.inv, 'fuel', 1)) {
+      p.fuel = 90;
+      p.dirty = true;
+    } else {
+      if (!p.bot) w.notice(p, '전기톱 연료가 없습니다. (연료 필요)', 'bad');
+      return false;
+    }
+  }
+  p.fuel -= 1 / 5; // ~0.2s of fuel per swing at 5 swings/s
+  return true;
+}
+
+export function fireGun(w: World, p: Player, wpn: WeaponDef, itemId: string) {
+  if (wpn.ammo !== 'arrow') {
+    if (p.ammo <= 0) return;
+    p.ammo--;
+  }
+  p.dirty = p.dirty || p.ammo % 5 === 0;
+  w.changeEnergy(p, -ENERGY_SHOT, 'drain');
+  const pellets = wpn.pellets ?? 1;
+  const spreadMul = p.hatFx('spread', 1);
+  const baseAng = Math.atan2(p.input.ay, p.input.ax);
+  for (let i = 0; i < pellets; i++) {
+    let ang = baseAng + (w.rng.float() - 0.5) * 2 * (wpn.spread ?? 0) * spreadMul;
+    if (pellets > 1 && spreadMul >= 1) ang = baseAng + ((i - (pellets - 1) / 2) / (pellets - 1)) * (wpn.spread ?? 0.25) * 1.6 + (w.rng.float() - 0.5) * 0.05;
+    const spd = wpn.speed ?? 900;
+    const b: Proj = {
+      id: w.newId(), kind: wpn.kind === 'bow' ? 'arrow' : 'bullet', x: p.x + Math.cos(ang) * 14, y: p.y + Math.sin(ang) * 14,
+      sx: p.x, sy: p.y, vx: Math.cos(ang) * spd, vy: Math.sin(ang) * spd, owner: p.id, ownerPid: p.pid,
+      dmg: wpn.dmg * p.hatFx('dmgDealt', 1), range: wpn.range, falloff: wpn.falloff ?? 0, radius: 0, structDmg: 0.3, pierce: false,
+      fromCreature: false, item: itemId,
+    };
+    w.projs.set(b.id, b);
+  }
+  w.emitNear(p.x, p.y, { k: 'fx', fx: wpn.kind === 'bow' ? 'bow' : 'shot', x: p.x, y: p.y, id: p.id, v: Math.round(baseAng * 100) });
+  if (!p.equip.hand || ITEMS[p.equip.hand.id]?.weapon?.kind !== 'bow') {
+    // gunshots scare wildlife nearby
+    for (const c of w.creatures.values()) {
+      if (CREATURES[c.type].behavior === 'flee' && Math.abs(c.x - p.x) < 300 && Math.abs(c.y - p.y) < 300 && c.state !== 'dead') {
+        c.state = 'flee';
+        c.target = p.id;
+        c.t = 3;
+      }
+    }
+  }
+}
+
+function inCone(p: Player, x: number, y: number, range: number): boolean {
+  const dx = x - p.x;
+  const dy = y - p.y;
+  const d = Math.hypot(dx, dy);
+  if (d > range) return false;
+  if (d < 14) return true;
+  const ang = Math.atan2(dy, dx);
+  let diff = Math.abs(ang - Math.atan2(p.input.ay, p.input.ax));
+  if (diff > Math.PI) diff = Math.PI * 2 - diff;
+  return diff < 1.05;
+}
+
+function meleeHit(w: World, p: Player, wpn: WeaponDef) {
+  const range = wpn.range + 12;
+  const dmg = wpn.dmg * p.hatFx('dmgDealt', 1);
+  // creatures and players first
+  let hit = false;
+  for (const c of w.creatures.values()) {
+    if (c.state === 'dead') continue;
+    if (inCone(p, c.x, c.y, range + CREATURES[c.type].radius)) {
+      damageCreature(w, c, dmg, p);
+      hit = true;
+      break;
+    }
+  }
+  if (!hit) {
+    for (const o of w.players.values()) {
+      if (o === p || o.dead) continue;
+      if (inCone(p, o.x, o.y, range + o.radius)) {
+        damagePlayer(w, o, dmg, p, { gun: false });
+        hit = true;
+        break;
+      }
+    }
+  }
+  if (hit) return;
+  // resource nodes
+  const hand = p.equip.hand ? ITEMS[p.equip.hand.id] : undefined;
+  let best = -1;
+  let bestD = Infinity;
+  for (const id of w.gridQuery(w.nodeGrid, p.x, p.y, range + 20)) {
+    const n = w.map.nodes[id - 1];
+    const kind = NODE_KINDS[n.kind];
+    if (kind.tool === 'hand' || !w.nodeAlive(id)) continue;
+    const d = Math.hypot(n.x - p.x, n.y - p.y);
+    if (d < range + kind.radius && d < bestD && inCone(p, n.x, n.y, range + kind.radius)) {
+      best = id;
+      bestD = d;
+    }
+  }
+  if (best > 0) {
+    const n = w.map.nodes[best - 1];
+    const kind = NODE_KINDS[n.kind];
+    const isAxe = hand?.tool === 'axe';
+    const isPick = hand?.tool === 'pickaxe';
+    if (kind.tool === 'axe' && !isAxe) {
+      if (!p.bot) w.notice(p, '나무를 베려면 손도끼나 전기톱이 필요합니다.', 'bad');
+      return;
+    }
+    if (kind.tool === 'pickaxe' && !isPick && !(hand?.weapon?.mine)) {
+      if (!p.bot) w.notice(p, '채굴하려면 곡괭이가 필요합니다.', 'bad');
+      return;
+    }
+    w.changeEnergy(p, -ENERGY_CHOP, 'drain');
+    const hp = (w.nodeHp.get(best) ?? kind.hp ?? 3) - 1;
+    let amount = 1;
+    if (kind.tool === 'axe') amount *= p.hatFx('wood', 1);
+    if (kind.tool === 'pickaxe') amount = (hand?.weapon?.mine ?? 1) >= 1 ? 1 : w.rng.chance(hand?.weapon?.mine ?? 0.3) ? 1 : 0;
+    if (kind.tool === 'pickaxe') amount = Math.round(amount * p.hatFx('mine', 1));
+    if (amount > 0 && kind.item) w.give(p, kind.item, amount);
+    w.emitNear(n.x, n.y, { k: 'fx', fx: kind.tool === 'axe' ? 'chop' : 'mine', x: n.x, y: n.y, id: best });
+    if (hp <= 0) {
+      w.nodeHp.delete(best);
+      w.nodeDownUntil.set(best, w.time + kind.regrow);
+      w.emitAll({ k: 'node', id: best, up: false });
+      if (kind.min && kind.item) w.give(p, kind.item, w.rng.int(kind.min, kind.max ?? kind.min) * (kind.tool === 'axe' ? p.hatFx('wood', 1) : 1));
+      if (kind.extra && w.rng.chance(kind.extra.p)) w.give(p, kind.extra.item, w.rng.int(kind.extra.min, kind.extra.max));
+      if (kind.tool === 'axe') {
+        p.stats.trees = (p.stats.trees ?? 0) + 1;
+        if (p.stats.trees >= 100) w.unlockAch(p, 'deforest');
+      }
+    } else {
+      w.nodeHp.set(best, hp);
+    }
+    return;
+  }
+  // structures (fences can be cut by anyone with a chainsaw)
+  for (const id of w.gridQuery(w.structGrid, p.x, p.y, range + 40)) {
+    const s = w.structs.get(id);
+    if (!s) continue;
+    const sh = structShape(s);
+    if (!sh) continue;
+    const rr = sh.type === 'circle' ? sh.r : Math.max(sh.w ?? 0, sh.h ?? 0) / 2;
+    if (!inCone(p, s.x, s.y, range + rr)) continue;
+    const mult = wpn.structDmg ?? 0;
+    if (mult <= 0) continue;
+    damageStruct(w, s, wpn.dmg * mult, p);
+    return;
+  }
+}
+
+// ---------------------------------------------------------------- damage
+export function setAggro(w: World, p: Player) {
+  if (!w.cfg.PVP) return;
+  const was = p.aggroUntil > w.time;
+  p.aggroUntil = w.time + AGGRO_TIME;
+  p.dirty = true;
+  if (!was && !p.bot) w.notice(p, '⚠️ 마을에서 공격하여 마을 포탑의 표적이 되었습니다!', 'bad');
+}
+
+export function damagePlayer(w: World, t: Player, dmg: number, attacker: Player | null, opts: { gun?: boolean; creature?: boolean; turret?: boolean }) {
+  if (t.dead || dmg <= 0) return;
+  if (attacker && attacker !== t) {
+    if (!w.cfg.PVP) return;
+    if (attacker.team && attacker.team === t.team) return;
+    if (w.townAt(attacker.x, attacker.y) || w.townAt(t.x, t.y)) setAggro(w, attacker);
+  }
+  let d = dmg * t.hatFx('dmgTaken', 1);
+  if (opts.gun && t.hasBuff('gun_resist_30', w.time)) d *= 0.7;
+  t.hurtUntil = w.time + 0.25;
+  if (t.riding) t.riding = false;
+  if (t.fishing) t.fishing = null;
+  t.dirty = true;
+  w.emitNear(t.x, t.y, { k: 'fx', fx: 'hit', x: t.x, y: t.y, id: t.id, v: Math.round(d) });
+  w.changeEnergy(t, -d, attacker ? 'pvp' : opts.creature ? 'creature' : opts.turret ? 'turret' : 'drain', attacker);
+}
+
+export function damageCreature(w: World, c: Creature, dmg: number, attacker: Player | null) {
+  if (c.state === 'dead') return;
+  const def = CREATURES[c.type];
+  c.hp -= dmg;
+  c.hurtUntil = w.time + 0.25;
+  c.sleeping = false;
+  if (attacker) c.lastHitBy = attacker.id;
+  w.emitNear(c.x, c.y, { k: 'fx', fx: 'hit', x: c.x, y: c.y, id: c.id, v: Math.round(dmg) });
+  if (def.behavior === 'flee' || def.behavior === 'mount') {
+    c.state = 'flee';
+    c.t = 4;
+    if (attacker) c.target = attacker.id;
+  } else if (attacker) {
+    c.state = 'chase';
+    c.target = attacker.id;
+    c.angryUntil = w.time + 20;
+  }
+  if (c.hp <= 0) killCreature(w, c, attacker);
+}
+
+export function killCreature(w: World, c: Creature, killer: Player | null) {
+  const def = CREATURES[c.type];
+  c.state = 'dead';
+  c.hp = 0;
+  c.respawnAt = w.time + def.respawn;
+  w.emitNear(c.x, c.y, { k: 'fx', fx: 'cdeath', x: c.x, y: c.y, id: c.id });
+  // loot drops on the ground
+  let trophyDropped = false;
+  if (def.pristine && w.rng.chance(def.pristine.p)) {
+    w.dropItem(c.x, c.y, { id: def.pristine.id, n: 1 });
+    trophyDropped = true;
+  }
+  for (const d of def.drops) {
+    if (trophyDropped && ITEMS[d.id]?.comp === 'trophy') continue;
+    if (w.rng.chance(d.p)) w.dropItem(c.x, c.y, { id: d.id, n: w.rng.int(d.min, d.max) });
+  }
+  if (killer) {
+    killer.stats['kill_' + c.type] = (killer.stats['kill_' + c.type] ?? 0) + 1;
+    if (['hazel_hen', 'ptarmigan', 'peacock', 'capercaillie', 'duck'].includes(c.type)) w.unlockAch(killer, 'bird');
+    for (const q of killer.quests) {
+      QUESTS[q.id]?.objectives.forEach((o, i) => {
+        if (o.type === 'kill' && o.creature === c.type) {
+          q.counters[i] = (q.counters[i] ?? 0) + 1;
+          killer.dirty = true;
+        }
+      });
+    }
+  }
+  if (c.spawn < 0) {
+    // event spawns (heli soldiers) do not respawn
+    setTimeout0(() => w.creatures.delete(c.id), w, 3);
+  }
+}
+
+
+const pendingRemovals: { at: number; f: () => void }[] = [];
+function setTimeout0(f: () => void, w: World, delay: number) {
+  pendingRemovals.push({ at: w.time + delay, f });
+}
+
+export function damageStruct(w: World, s: Struct, dmg: number, attacker: Player | null) {
+  if (s.kind === 'shooting_plate') return;
+  if (attacker && s.owner && s.owner !== attacker.pid) {
+    if (!w.cfg.PVP) return;
+    if (w.townAt(s.x, s.y)) setAggro(w, attacker);
+  }
+  if (s.turret) {
+    s.turret.dmgTaken += dmg;
+    if (s.turret.dmgTaken > 60) {
+      s.turret.disabledUntil = w.time + TURRET_DISABLE_TIME;
+      s.turret.dmgTaken = 0;
+      w.updateStruct(s);
+      w.emitNear(s.x, s.y, { k: 'fx', fx: 'spark', x: s.x, y: s.y });
+    }
+  }
+  s.hp -= dmg;
+  w.emitNear(s.x, s.y, { k: 'fx', fx: 'shit', x: s.x, y: s.y, id: s.id, v: Math.round(dmg) });
+  if (s.hp <= 0) {
+    if (s.house) {
+      if (s.house.stage === 'house') {
+        s.hp = 0;
+        if (!s.house.broken) {
+          s.house.broken = true;
+          w.updateStruct(s);
+          w.emitNear(s.x, s.y, { k: 'chat', from: '', text: `${s.ownerName}의 집 문이 부서졌습니다!`, ch: 'system' }, 1500);
+        }
+        return;
+      }
+    }
+    // spill contents
+    if (s.inv) for (const it of s.inv) if (it) w.dropItem(s.x, s.y, it);
+    if (s.vend) {
+      for (const v of s.vend.sells) w.dropItem(s.x, s.y, v.stack);
+      if (s.vend.escrow) w.dropMk(s.x, s.y, s.vend.escrow);
+    }
+    w.removeStruct(s.id);
+    w.emitNear(s.x, s.y, { k: 'fx', fx: 'break', x: s.x, y: s.y });
+  } else if (w.tick % 4 === 0) {
+    w.updateStruct(s);
+  }
+}
+
+// ---------------------------------------------------------------- per-tick update
+export function updateCombat(w: World, dt: number) {
+  const now = w.time;
+  for (let i = pendingRemovals.length - 1; i >= 0; i--) {
+    if (pendingRemovals[i].at <= now) {
+      pendingRemovals[i].f();
+      pendingRemovals.splice(i, 1);
+    }
+  }
+  // player triggers
+  for (const p of w.players.values()) {
+    if (p.dead) continue;
+    if (p.burstLeft > 0 && now >= p.nextBurst) {
+      const hand = p.equip.hand ? ITEMS[p.equip.hand.id] : undefined;
+      if (hand?.weapon) fireGun(w, p, hand.weapon, hand.id);
+      p.burstLeft--;
+      p.nextBurst = now + 0.08;
+    }
+    if (p.input.fire && !p.typing) w.hooks.playerAttack(w, p);
+  }
+  // projectiles
+  for (const b of [...w.projs.values()]) stepProj(w, b, dt);
+  // turrets
+  if (w.tick % 2 === 0) {
+    updateTownTurrets(w);
+    updatePlayerTurrets(w);
+  }
+  if (w.tick % 40 === 0) updatePower(w);
+}
+
+function segCircle(x1: number, y1: number, x2: number, y2: number, cx: number, cy: number, r: number): boolean {
+  const dx = x2 - x1;
+  const dy = y2 - y1;
+  const l2 = dx * dx + dy * dy || 1;
+  let t = ((cx - x1) * dx + (cy - y1) * dy) / l2;
+  t = Math.max(0, Math.min(1, t));
+  const px = x1 + dx * t;
+  const py = y1 + dy * t;
+  return (px - cx) ** 2 + (py - cy) ** 2 <= r * r;
+}
+
+function stepProj(w: World, b: Proj, dt: number) {
+  const now = w.time;
+  if (b.kind === 'throw') {
+    const traveled = Math.hypot(b.x - b.sx, b.y - b.sy);
+    if (traveled < b.range) {
+      const nx = b.x + b.vx * dt;
+      const ny = b.y + b.vy * dt;
+      const t = w.tileAt(nx, ny);
+      if (t === T.WALL || t === T.CLIFF) {
+        b.vx = 0;
+        b.vy = 0;
+      } else {
+        b.x = nx;
+        b.y = ny;
+      }
+    } else {
+      b.vx = 0;
+      b.vy = 0;
+    }
+    if (now >= (b.landAt ?? 0)) explode(w, b);
+    return;
+  }
+  const x1 = b.x;
+  const y1 = b.y;
+  const x2 = b.x + b.vx * dt;
+  const y2 = b.y + b.vy * dt;
+  const dist = Math.hypot(x2 - b.sx, y2 - b.sy);
+  const owner = w.players.get(b.owner) ?? null;
+  // walls
+  if (!b.pierce) {
+    const steps = Math.ceil(Math.hypot(x2 - x1, y2 - y1) / 12);
+    for (let i = 1; i <= steps; i++) {
+      const x = x1 + ((x2 - x1) * i) / steps;
+      const y = y1 + ((y2 - y1) * i) / steps;
+      const t = w.tileAt(x, y);
+      if (t === T.WALL || t === T.CLIFF) {
+        w.emitNear(x, y, { k: 'fx', fx: 'spark', x, y });
+        w.projs.delete(b.id);
+        return;
+      }
+    }
+    // solid structures stop bullets; turrets take damage
+    for (const id of w.gridQuery(w.structGrid, x2, y2, 100)) {
+      const s = w.structs.get(id);
+      if (!s) continue;
+      const sh = structShape(s);
+      if (!sh) continue;
+      const r = sh.type === 'circle' ? sh.r : Math.min(sh.w ?? 20, sh.h ?? 20) / 2 + 4;
+      if (sh.type === 'house') {
+        // bullets do not pass house walls
+        const inside1 = Math.abs(x1 - s.x) < sh.w / 2 && Math.abs(y1 - s.y) < sh.h / 2;
+        const inside2 = Math.abs(x2 - s.x) < sh.w / 2 && Math.abs(y2 - s.y) < sh.h / 2;
+        if (inside1 !== inside2) {
+          w.projs.delete(b.id);
+          return;
+        }
+        continue;
+      }
+      if (segCircle(x1, y1, x2, y2, s.x, s.y, r)) {
+        if (s.turret && !b.fromCreature) damageStruct(w, s, b.dmg, owner);
+        w.emitNear(x2, y2, { k: 'fx', fx: 'spark', x: x2, y: y2 });
+        w.projs.delete(b.id);
+        return;
+      }
+    }
+  }
+  const falloff = 1 - b.falloff * Math.min(1, dist / b.range);
+  // players
+  for (const p of w.players.values()) {
+    if (p.dead || p.id === b.owner) continue;
+    if (Math.abs(p.x - x2) > 60 || Math.abs(p.y - y2) > 60) continue;
+    if (segCircle(x1, y1, x2, y2, p.x, p.y, p.radius + 3)) {
+      if (b.fromCreature) damagePlayer(w, p, b.dmg * falloff, null, { gun: true, creature: true });
+      else if (b.owner === 0) damagePlayer(w, p, b.dmg, null, { gun: true, turret: true });
+      else damagePlayer(w, p, b.dmg * falloff, owner, { gun: true });
+      w.projs.delete(b.id);
+      return;
+    }
+  }
+  // creatures
+  if (!b.fromCreature) {
+    for (const c of w.creatures.values()) {
+      if (c.state === 'dead') continue;
+      if (Math.abs(c.x - x2) > 70 || Math.abs(c.y - y2) > 70) continue;
+      const def = CREATURES[c.type];
+      if (segCircle(x1, y1, x2, y2, c.x, c.y, def.radius + 3)) {
+        damageCreature(w, c, b.dmg * falloff, owner);
+        w.projs.delete(b.id);
+        return;
+      }
+    }
+  }
+  b.x = x2;
+  b.y = y2;
+  if (dist >= b.range) w.projs.delete(b.id);
+}
+
+function explode(w: World, b: Proj) {
+  w.projs.delete(b.id);
+  const owner = w.players.get(b.owner) ?? null;
+  w.emitNear(b.x, b.y, { k: 'fx', fx: 'boom', x: b.x, y: b.y, v: b.radius });
+  for (const p of w.players.values()) {
+    const d = Math.hypot(p.x - b.x, p.y - b.y);
+    if (d < b.radius + p.radius) damagePlayer(w, p, b.dmg * (1 - (d / (b.radius + p.radius)) * 0.5), owner === p ? null : owner, { gun: false });
+  }
+  for (const c of w.creatures.values()) {
+    if (c.state === 'dead') continue;
+    const d = Math.hypot(c.x - b.x, c.y - b.y);
+    if (d < b.radius + CREATURES[c.type].radius) damageCreature(w, c, b.dmg * (1 - (d / b.radius) * 0.5), owner);
+  }
+  for (const id of w.gridQuery(w.structGrid, b.x, b.y, b.radius + 100)) {
+    const s = w.structs.get(id);
+    if (!s) continue;
+    const sh = structShape(s);
+    const extent = sh ? (sh.type === 'circle' ? sh.r : Math.max(sh.w ?? 0, sh.h ?? 0) / 2) : 12;
+    const d = Math.hypot(s.x - b.x, s.y - b.y);
+    if (d < b.radius + extent) damageStruct(w, s, b.dmg * b.structDmg, owner);
+  }
+}
+
+// ---------------------------------------------------------------- turrets
+function updateTownTurrets(w: World) {
+  if (!w.cfg.PVP) return;
+  const now = w.time;
+  for (const town of w.map.towns) {
+    for (let i = 0; i < town.turrets.length; i++) {
+      const tur = town.turrets[i];
+      const key = town.id + ':' + i;
+      const last = w.townTurretLast.get(key) ?? 0;
+      if (now - last < 0.6) continue;
+      let target: Player | null = null;
+      let bestD = TOWN_TURRET_RANGE;
+      for (const p of w.players.values()) {
+        if (p.dead || p.aggroUntil <= now) continue;
+        const d = Math.hypot(p.x - tur.x, p.y - tur.y);
+        if (d < bestD) {
+          bestD = d;
+          target = p;
+        }
+      }
+      if (!target) continue;
+      w.townTurretLast.set(key, now);
+      // aggro stays while the aggressor is near town
+      target.aggroUntil = Math.max(target.aggroUntil, now + 20);
+      const hits = target.turretHits;
+      const dmg = hits === 0 ? 5 : hits === 1 ? 9 : Math.min(24, 14 + (hits - 2));
+      target.turretHits++;
+      const ang = Math.atan2(target.y - tur.y, target.x - tur.x);
+      const spd = 1100;
+      const b: Proj = {
+        id: w.newId(), kind: 'bullet', x: tur.x, y: tur.y, sx: tur.x, sy: tur.y, vx: Math.cos(ang) * spd, vy: Math.sin(ang) * spd,
+        owner: 0, ownerPid: '', dmg, range: TOWN_TURRET_RANGE + 40, falloff: 0, radius: 0, structDmg: 0, pierce: true, fromCreature: false, item: 'turret',
+      };
+      w.projs.set(b.id, b);
+      w.emitNear(tur.x, tur.y, { k: 'fx', fx: 'tshot', x: tur.x, y: tur.y, x2: target.x, y2: target.y });
+    }
+  }
+}
+
+function updatePlayerTurrets(w: World) {
+  const now = w.time;
+  for (const s of w.structs.values()) {
+    const spec = TURRETS[s.kind];
+    if (!spec || !s.turret) continue;
+    if (s.turret.disabledUntil > now) continue;
+    if (spec.power && !s.powered) continue;
+    if (now - s.turret.lastShot < 1 / spec.rate) continue;
+    const house = w.houseOf(s);
+    let target: { x: number; y: number; player?: Player; creature?: Creature } | null = null;
+    let bestD = spec.range;
+    if (w.cfg.PVP) {
+      for (const p of w.players.values()) {
+        if (p.dead || w.canAccess(p, s)) continue;
+        const d = Math.hypot(p.x - s.x, p.y - s.y);
+        if (d > bestD) continue;
+        const intruder = house ? Math.hypot(p.x - house.x, p.y - house.y) <= CLAIM_RADIUS : d < 160;
+        if (!intruder && p.aggroUntil <= now) continue;
+        bestD = d;
+        target = { x: p.x, y: p.y, player: p };
+      }
+    }
+    if (!target) {
+      for (const c of w.creatures.values()) {
+        if (c.state === 'dead') continue;
+        const b = CREATURES[c.type].behavior;
+        if (b === 'flee' || b === 'mount') continue;
+        const d = Math.hypot(c.x - s.x, c.y - s.y);
+        if (d < bestD) {
+          bestD = d;
+          target = { x: c.x, y: c.y, creature: c };
+        }
+      }
+    }
+    if (!target) continue;
+    s.turret.lastShot = now;
+    const ang = Math.atan2(target.y - s.y, target.x - s.x);
+    const spd = 1000;
+    const owner = [...w.players.values()].find((p) => p.pid === s.owner);
+    const b: Proj = {
+      id: w.newId(), kind: 'bullet', x: s.x + Math.cos(ang) * 14, y: s.y + Math.sin(ang) * 14, sx: s.x, sy: s.y,
+      vx: Math.cos(ang) * spd, vy: Math.sin(ang) * spd, owner: owner?.id ?? -1, ownerPid: s.owner, dmg: spec.dmg, range: spec.range + 30,
+      falloff: 0, radius: 0, structDmg: 0, pierce: false, fromCreature: false, item: s.kind,
+    };
+    // turret bullets should not trigger town aggro on the owner: mark as world turret if owner offline
+    if (!owner) b.owner = 0;
+    w.projs.set(b.id, b);
+    w.emitNear(s.x, s.y, { k: 'fx', fx: 'tshot', x: s.x, y: s.y, x2: target.x, y2: target.y });
+  }
+}
+
+// ---------------------------------------------------------------- power
+export function housePower(w: World, h: Struct): { supply: number; demand: number } {
+  const day = !w.isNight();
+  let supply = 0;
+  const hd = h.house!;
+  if (hd.transmitter) {
+    if (hd.solar && day) supply += 25;
+    if (hd.windmill) supply += 50;
+    if (hd.generator && hd.fuelUntil > w.time) supply += 110;
+  }
+  let demand = 0;
+  for (const id of w.gridQuery(w.structGrid, h.x, h.y, CLAIM_RADIUS + 10)) {
+    const s = w.structs.get(id);
+    if (!s || s.owner !== h.owner || Math.hypot(s.x - h.x, s.y - h.y) > CLAIM_RADIUS) continue;
+    if (s.kind === 'solar_panel' && day) supply += 15;
+    if (s.kind === 'portable_gen' && (s.fuelUntil ?? 0) > w.time) supply += 40;
+    demand += POWER_USE[s.kind] ?? 0;
+  }
+  return { supply, demand };
+}
+
+function updatePower(w: World) {
+  const houses = [...w.structs.values()].filter((s) => s.house);
+  const seen = new Set<number>();
+  for (const h of houses) {
+    const { supply, demand } = housePower(w, h);
+    const on = supply >= demand && supply > 0;
+    for (const id of w.gridQuery(w.structGrid, h.x, h.y, CLAIM_RADIUS + 10)) {
+      const s = w.structs.get(id);
+      if (!s || s.owner !== h.owner || !(s.kind in POWER_USE) || Math.hypot(s.x - h.x, s.y - h.y) > CLAIM_RADIUS) continue;
+      seen.add(s.id);
+      if (s.powered !== on) {
+        s.powered = on;
+        w.updateStruct(s);
+      }
+    }
+  }
+  for (const s of w.structs.values()) {
+    if (s.kind in POWER_USE && !seen.has(s.id) && s.powered) {
+      s.powered = false;
+      w.updateStruct(s);
+    }
+  }
+  void TILE;
+  void TICK_DT;
+  void addItem;
+}

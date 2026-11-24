@@ -1,0 +1,6 @@
+{
+  "appId": "com.nordvik.island",
+  "appName": "노르빅 섬",
+  "webDir": "dist",
+  "server": { "androidScheme": "https" }
+}

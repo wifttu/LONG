@@ -1,0 +1,89 @@
+// Wildlife, enemies and their loot.
+
+export type Behavior = 'flee' | 'aggressive' | 'defensive' | 'soldier' | 'ghost' | 'boss' | 'mount';
+
+export interface Drop {
+  id: string;
+  min: number;
+  max: number;
+  p: number; // chance
+}
+
+export interface CreatureDef {
+  id: string;
+  name: string;
+  sprite: string;
+  hp: number;
+  speed: number;
+  radius: number;
+  size: number;          // rendered height in px
+  behavior: Behavior;
+  facesLeft: boolean;    // sprite orientation
+  dmg?: number;
+  attackRange?: number;
+  attackRate?: number;   // per second
+  sight?: number;
+  ranged?: boolean;      // shoots bullets
+  drops: Drop[];
+  pristine?: { id: string; p: number }; // rare trophy instead of the normal one
+  respawn: number;       // seconds
+}
+
+export const CREATURES: Record<string, CreatureDef> = {};
+function def(d: CreatureDef) {
+  CREATURES[d.id] = d;
+}
+
+def({ id: 'hazel_hen', name: '들꿩', sprite: 'hazel_hen', hp: 8, speed: 150, radius: 9, size: 34, behavior: 'flee', facesLeft: true, sight: 150,
+  drops: [{ id: 'hazel_feather', min: 1, max: 1, p: 0.9 }, { id: 'bird_meat', min: 1, max: 1, p: 1 }], pristine: { id: 'hazel_feather_p', p: 0.08 }, respawn: 240 });
+def({ id: 'ptarmigan', name: '뇌조', sprite: 'ptarmigan', hp: 8, speed: 155, radius: 9, size: 34, behavior: 'flee', facesLeft: true, sight: 160,
+  drops: [{ id: 'ptarmigan_feather', min: 1, max: 1, p: 0.9 }, { id: 'bird_meat', min: 1, max: 1, p: 1 }], pristine: { id: 'ptarmigan_feather_p', p: 0.08 }, respawn: 240 });
+def({ id: 'peacock', name: '공작', sprite: 'peacock', hp: 12, speed: 140, radius: 11, size: 44, behavior: 'flee', facesLeft: true, sight: 170,
+  drops: [{ id: 'peacock_feather', min: 1, max: 1, p: 0.9 }, { id: 'bird_meat', min: 1, max: 1, p: 1 }], pristine: { id: 'peacock_feather_p', p: 0.07 }, respawn: 300 });
+def({ id: 'capercaillie', name: '큰뇌조', sprite: 'capercaillie', hp: 16, speed: 140, radius: 11, size: 42, behavior: 'flee', facesLeft: true, sight: 170,
+  drops: [{ id: 'caper_feather', min: 1, max: 1, p: 0.9 }, { id: 'bird_meat', min: 1, max: 2, p: 1 }], pristine: { id: 'caper_feather_p', p: 0.07 }, respawn: 300 });
+def({ id: 'duck', name: '청둥오리', sprite: 'duck', hp: 6, speed: 120, radius: 9, size: 32, behavior: 'flee', facesLeft: false, sight: 130,
+  drops: [{ id: 'bird_meat', min: 1, max: 1, p: 1 }], respawn: 200 });
+def({ id: 'reindeer', name: '순록', sprite: 'reindeer', hp: 40, speed: 165, radius: 14, size: 56, behavior: 'flee', facesLeft: false, sight: 220,
+  drops: [{ id: 'antler', min: 1, max: 1, p: 0.85 }, { id: 'meat', min: 1, max: 2, p: 1 }], pristine: { id: 'antler_p', p: 0.06 }, respawn: 360 });
+def({ id: 'fox', name: '여우', sprite: 'fox', hp: 20, speed: 175, radius: 11, size: 42, behavior: 'flee', facesLeft: true, sight: 200,
+  drops: [{ id: 'fox_pelt', min: 1, max: 1, p: 0.9 }, { id: 'meat', min: 1, max: 1, p: 0.6 }], respawn: 300 });
+def({ id: 'goat', name: '산양', sprite: 'goat', hp: 30, speed: 140, radius: 12, size: 46, behavior: 'flee', facesLeft: true, sight: 180,
+  drops: [{ id: 'goat_horn', min: 1, max: 1, p: 0.8 }, { id: 'meat', min: 1, max: 2, p: 1 }], respawn: 300 });
+def({ id: 'wolf', name: '늑대', sprite: 'wolf', hp: 45, speed: 168, radius: 13, size: 50, behavior: 'aggressive', facesLeft: true, dmg: 8, attackRange: 30, attackRate: 1.1, sight: 280,
+  drops: [{ id: 'wolf_tooth', min: 1, max: 2, p: 0.8 }, { id: 'wolf_pelt', min: 1, max: 1, p: 0.7 }, { id: 'meat', min: 1, max: 2, p: 1 }], respawn: 420 });
+def({ id: 'bear', name: '곰', sprite: 'bear', hp: 130, speed: 142, radius: 18, size: 66, behavior: 'aggressive', facesLeft: true, dmg: 18, attackRange: 36, attackRate: 0.8, sight: 230,
+  drops: [{ id: 'bear_pelt', min: 1, max: 1, p: 0.9 }, { id: 'meat', min: 2, max: 4, p: 1 }], respawn: 600 });
+def({ id: 'wolverine', name: '울버린', sprite: 'wolverine', hp: 50, speed: 150, radius: 12, size: 40, behavior: 'aggressive', facesLeft: false, dmg: 10, attackRange: 28, attackRate: 1.3, sight: 190,
+  drops: [{ id: 'wolverine_pelt', min: 1, max: 1, p: 0.9 }, { id: 'meat', min: 1, max: 1, p: 0.8 }], respawn: 420 });
+def({ id: 'moose', name: '무스', sprite: 'moose', hp: 95, speed: 150, radius: 18, size: 64, behavior: 'defensive', facesLeft: false, dmg: 16, attackRange: 38, attackRate: 0.8, sight: 160,
+  drops: [{ id: 'moose_antler', min: 1, max: 1, p: 0.8 }, { id: 'meat', min: 2, max: 4, p: 1 }], respawn: 600 });
+def({ id: 'boar', name: '멧돼지', sprite: 'boar', hp: 45, speed: 160, radius: 14, size: 46, behavior: 'defensive', facesLeft: false, dmg: 9, attackRange: 30, attackRate: 1.1, sight: 160,
+  drops: [{ id: 'boar_tusk', min: 1, max: 2, p: 0.8 }, { id: 'meat', min: 1, max: 3, p: 1 }], respawn: 420 });
+def({ id: 'lynx', name: '스라소니', sprite: 'lynx', hp: 40, speed: 172, radius: 12, size: 46, behavior: 'aggressive', facesLeft: false, dmg: 9, attackRange: 30, attackRate: 1.2, sight: 210,
+  drops: [{ id: 'lynx_pelt', min: 1, max: 1, p: 0.9 }, { id: 'meat', min: 1, max: 1, p: 0.8 }], respawn: 420 });
+def({ id: 'hare', name: '북극토끼', sprite: 'hare', hp: 6, speed: 185, radius: 8, size: 32, behavior: 'flee', facesLeft: true, sight: 170,
+  drops: [{ id: 'meat', min: 1, max: 1, p: 1 }, { id: 'hare_pelt', min: 1, max: 1, p: 0.7 }], respawn: 240 });
+def({ id: 'seal', name: '물범', sprite: 'seal', hp: 35, speed: 70, radius: 14, size: 40, behavior: 'flee', facesLeft: true, sight: 140,
+  drops: [{ id: 'meat', min: 2, max: 3, p: 1 }, { id: 'seal_pelt', min: 1, max: 1, p: 0.8 }], respawn: 420 });
+def({ id: 'mount_elk', name: '야생 탈것 순록', sprite: 'mount_elk', hp: 60, speed: 170, radius: 15, size: 58, behavior: 'mount', facesLeft: true, sight: 160,
+  drops: [{ id: 'meat', min: 1, max: 2, p: 1 }], respawn: 900 });
+
+// ---------------------------------------------------------------- enemies
+def({ id: 'soldier', name: '용병', sprite: 'soldier', hp: 60, speed: 120, radius: 11, size: 58, behavior: 'soldier', facesLeft: false, dmg: 6, attackRange: 360, attackRate: 3, sight: 380, ranged: true,
+  drops: [{ id: 'ammo_box', min: 10, max: 25, p: 0.9 }, { id: 'metal_scrap', min: 1, max: 3, p: 0.5 }, { id: 'access_std', min: 1, max: 1, p: 0.05 }, { id: 'kit_smg', min: 1, max: 1, p: 0.04 }], respawn: 600 });
+def({ id: 'bunker_guard', name: '벙커 경비', sprite: 'bunker_guard', hp: 75, speed: 120, radius: 11, size: 58, behavior: 'soldier', facesLeft: false, dmg: 8, attackRange: 380, attackRate: 4, sight: 400, ranged: true,
+  drops: [{ id: 'ammo_box', min: 15, max: 30, p: 0.9 }, { id: 'access_high', min: 1, max: 1, p: 0.12 }, { id: 'battery', min: 1, max: 1, p: 0.15 }], respawn: 600 });
+def({ id: 'casino_guard', name: '카지노 경비', sprite: 'casino_guard', hp: 85, speed: 125, radius: 11, size: 58, behavior: 'soldier', facesLeft: false, dmg: 9, attackRange: 360, attackRate: 3, sight: 380, ranged: true,
+  drops: [{ id: 'access_casino', min: 1, max: 1, p: 0.3 }, { id: 'cash', min: 1, max: 2, p: 0.5 }, { id: 'ammo_box', min: 10, max: 20, p: 0.8 }], respawn: 600 });
+def({ id: 'soldier_boss', name: '용병 사령관', sprite: 'commander', hp: 650, speed: 100, radius: 16, size: 76, behavior: 'boss', facesLeft: false, dmg: 6, attackRange: 420, attackRate: 10, sight: 460, ranged: true,
+  drops: [{ id: 'hat_heavy', min: 1, max: 1, p: 0.35 }, { id: 'gold_ingot', min: 1, max: 2, p: 0.8 }, { id: 'kit_mg', min: 1, max: 1, p: 0.25 }, { id: 'kit_sniper', min: 1, max: 1, p: 0.25 }, { id: 'ammo_box', min: 50, max: 100, p: 1 }], respawn: 1800 });
+def({ id: 'ghost', name: '늪 유령', sprite: 'ghost', hp: 50, speed: 205, radius: 12, size: 54, behavior: 'ghost', facesLeft: false, dmg: 10, attackRange: 30, attackRate: 1.2, sight: 330,
+  drops: [{ id: 'mystery_bag', min: 1, max: 1, p: 0.1 }, { id: 'ghost_bag', min: 1, max: 1, p: 0.01 }, { id: 'hat_lucky', min: 1, max: 1, p: 0.02 }], respawn: 300 });
+def({ id: 'ghost_big', name: '큰 유령', sprite: 'ghost_big', hp: 240, speed: 210, radius: 18, size: 82, behavior: 'ghost', facesLeft: false, dmg: 20, attackRange: 38, attackRate: 1, sight: 380,
+  drops: [{ id: 'hat_navigator', min: 1, max: 1, p: 0.15 }, { id: 'hat_lucky', min: 1, max: 1, p: 0.15 }, { id: 'ghost_bag', min: 1, max: 1, p: 0.1 }, { id: 'mystery_bag', min: 1, max: 2, p: 0.6 }], respawn: 1200 });
+
+export function isHostile(id: string): boolean {
+  const b = CREATURES[id]?.behavior;
+  return b === 'aggressive' || b === 'soldier' || b === 'ghost' || b === 'boss';
+}
