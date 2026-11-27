@@ -6,5 +6,6 @@ export default defineConfig({
   build: {
     outDir: 'dist',
     chunkSizeWarningLimit: 2000,
+    rollupOptions: { input: { main: 'index.html', play3p: 'play3p.html' } },
   },
 });

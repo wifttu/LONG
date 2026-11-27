@@ -1,0 +1,28 @@
+@import '@fontsource/jua/korean-400.css';
+
+* { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+html, body { margin: 0; height: 100%; overflow: hidden; background: #8ec5f0; font-family: 'Jua', system-ui, sans-serif; color: #fff;
+  user-select: none; -webkit-user-select: none; touch-action: none; overscroll-behavior: none; }
+#view { position: fixed; inset: 0; touch-action: none; }
+#view canvas { display: block; }
+#hud { position: fixed; inset: 0; pointer-events: none; }
+#hud > * { pointer-events: auto; }
+.title { position: absolute; left: calc(12px + env(safe-area-inset-left)); top: calc(10px + env(safe-area-inset-top)); font-size: 15px; padding: 5px 12px;
+  border-radius: 999px; background: rgba(20, 30, 50, .45); pointer-events: none !important; }
+.fps { position: absolute; right: calc(12px + env(safe-area-inset-right)); top: calc(12px + env(safe-area-inset-top)); font-size: 12px; opacity: .8;
+  text-shadow: 0 1px 2px #000; pointer-events: none !important; }
+.hint { position: absolute; left: 50%; top: calc(46px + env(safe-area-inset-top)); transform: translateX(-50%); font-size: 13px; padding: 5px 12px; border-radius: 10px;
+  background: rgba(20, 30, 50, .5); white-space: nowrap; transition: opacity 1s; pointer-events: none !important; max-width: 94vw; overflow: hidden; text-overflow: ellipsis; }
+.hint.fade { opacity: 0; }
+.stick-zone { position: absolute; left: 0; bottom: 0; width: 45%; height: 55%; touch-action: none; }
+.stick-base { position: absolute; left: calc(90px + env(safe-area-inset-left)); top: calc(100% - 110px - env(safe-area-inset-bottom)); width: 120px; height: 120px;
+  margin: -60px 0 0 -60px; border-radius: 50%; background: rgba(255,255,255,.12); border: 2px solid rgba(255,255,255,.45); opacity: .6; pointer-events: none; }
+.stick-base.on { opacity: 1; }
+.stick-knob { position: absolute; left: 50%; top: 50%; width: 54px; height: 54px; border-radius: 50%; transform: translate(-50%,-50%); background: rgba(255,255,255,.8);
+  box-shadow: 0 2px 8px rgba(0,0,0,.3); }
+.btn { position: absolute; border: 3px solid rgba(255,255,255,.85); border-radius: 50%; background: rgba(30, 45, 70, .45); color: #fff; font-family: inherit;
+  font-size: 15px; box-shadow: 0 3px 10px rgba(0,0,0,.25); touch-action: none; }
+.btn:active { transform: scale(.94); }
+.jump { right: calc(26px + env(safe-area-inset-right)); bottom: calc(40px + env(safe-area-inset-bottom)); width: 82px; height: 82px; }
+.sprint { right: calc(120px + env(safe-area-inset-right)); bottom: calc(30px + env(safe-area-inset-bottom)); width: 62px; height: 62px; font-size: 13px; }
+.sprint.on { background: rgba(255, 200, 70, .75); color: #3a2500; }
