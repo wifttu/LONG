@@ -13,7 +13,7 @@ const { chromium } = require('playwright');
   });
   page.on('pageerror', (e) => errors.push('pageerror: ' + e.message));
   await page.addInitScript(() => localStorage.clear());
-  await page.goto('http://127.0.0.1:5173/');
+  await page.goto(process.env.GAME_URL || 'http://127.0.0.1:5173/');
   await page.getByText('새 섬에서 시작').first().click();
   await page.waitForFunction(() => {
     const n = window.__nordvik;

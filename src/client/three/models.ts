@@ -189,7 +189,9 @@ for (const t of ['common', 'military', 'orange', 'vault', 'casino', 'airdrop', '
 const loader = new GLTFLoader();
 loader.setMeshoptDecoder(MeshoptDecoder);
 const models = new Map<string, Model>();
-let manifest: Record<string, { file: string; height?: number; yaw?: number }> = {};
+/** file: a .glb next to the manifest; data: the same bytes inline as base64
+ * (used where .glb files can't be hosted). */
+let manifest: Record<string, { file?: string; data?: string; height?: number; yaw?: number }> = {};
 
 export async function loadModelManifest(base = 'assets/models/'): Promise<void> {
   try {
@@ -198,7 +200,12 @@ export async function loadModelManifest(base = 'assets/models/'): Promise<void> 
   } catch {
     manifest = {};
   }
-  await Promise.all(Object.entries(manifest).map(([key, m]) => loadGlb(key, base + m.file, m.height, m.yaw).catch((err) => console.warn('model', key, err))));
+  await Promise.all(
+    Object.entries(manifest).map(([key, m]) => {
+      const src = m.data ? base64ToBuffer(m.data) : base + m.file;
+      return loadGlb(key, src, m.height, m.yaw).catch((err) => console.warn('model', key, err));
+    }),
+  );
 }
 
 /** Copy a geometry with every attribute as plain float32. Compressed GLBs
@@ -222,8 +229,15 @@ function floatGeometry(src: THREE.BufferGeometry): THREE.BufferGeometry {
   return g;
 }
 
-async function loadGlb(key: string, url: string, height?: number, yaw?: number): Promise<void> {
-  const gltf = await loader.loadAsync(url);
+function base64ToBuffer(b64: string): ArrayBuffer {
+  const bin = atob(b64);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out.buffer;
+}
+
+async function loadGlb(key: string, src: string | ArrayBuffer, height?: number, yaw?: number): Promise<void> {
+  const gltf = typeof src === 'string' ? await loader.loadAsync(src) : await loader.parseAsync(src, '');
   const geos: THREE.BufferGeometry[] = [];
   let mat: THREE.Material | null = null;
   gltf.scene.updateMatrixWorld(true);
