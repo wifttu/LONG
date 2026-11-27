@@ -1,0 +1,20 @@
+{
+  "pine": {
+    "file": "pine.glb"
+  },
+  "cypress": {
+    "file": "cypress.glb"
+  },
+  "player_orange": {
+    "file": "player_orange.glb"
+  },
+  "oak": {
+    "file": "oak.glb"
+  },
+  "snowpine": {
+    "file": "snowpine.glb"
+  },
+  "autumntree": {
+    "file": "autumntree.glb"
+  }
+}

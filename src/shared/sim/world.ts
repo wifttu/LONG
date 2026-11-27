@@ -14,6 +14,7 @@ import { LOOT, fameHouseBonus } from '../data/progress';
 import { MYSTERY_POOL, TRAVELER_POOL, VAULT_SLOTS } from '../data/shops';
 import { Rng } from '../rng';
 import { Biome, NODE_KINDS, T, generateWorld, isSolidTile, isWaterTile, type WorldMap } from '../world/mapgen';
+import { cliffConflicts } from '../world/height';
 import { addItem, emptySlots, room } from './inventory';
 import type {
   Buff, ClientMsg, CookJob, CrateState, EntSnap, Equip, FishingState, GameEvent, MeState, PlayerSave,
@@ -464,8 +465,8 @@ export class World {
   }
 
   // ---------------------------------------------------------------- collision
-  /** Is the circle at (x,y) blocked for this mover? */
-  blocked(x: number, y: number, r: number, who: Player | null, boat = false): boolean {
+  /** Is the circle at (x,y) blocked for this mover? `from` enables the cliff check (terrace levels). */
+  blocked(x: number, y: number, r: number, who: Player | null, boat = false, from?: { x: number; y: number }): boolean {
     if (x < r || y < r || x > WORLD_W - r || y > WORLD_H - r) return true;
     // tiles
     const x0 = Math.floor((x - r) / TILE);
@@ -505,6 +506,11 @@ export class World {
     for (const g of this.map.gates) {
       if (Math.abs(g.x - x) > 80 || Math.abs(g.y - y) > 80) continue;
       if (circleRect(x, y, r, g.x - g.w / 2, g.y - g.h / 2, g.w, g.h) && !(who && this.gatePasses(who, g.req))) return true;
+    }
+    // terraces: only ramps connect levels
+    if (from && !boat) {
+      const now = cliffConflicts(this.map, from.x, from.y, x, y, r);
+      if (now > 0 && now > cliffConflicts(this.map, from.x, from.y, from.x, from.y, r)) return true;
     }
     return false;
   }
@@ -634,8 +640,8 @@ export class World {
       p.lastMoveAt = now;
       const nx = p.x + p.vx * dt;
       const ny = p.y + p.vy * dt;
-      if (!this.blocked(nx, p.y, p.radius, p, p.inBoat)) p.x = nx;
-      if (!this.blocked(p.x, ny, p.radius, p, p.inBoat)) p.y = ny;
+      if (!this.blocked(nx, p.y, p.radius, p, p.inBoat, p)) p.x = nx;
+      if (!this.blocked(p.x, ny, p.radius, p, p.inBoat, p)) p.y = ny;
       if (!p.input.fire) p.face = Math.atan2(my, mx);
     }
     if (p.input.fire || Math.hypot(p.input.ax, p.input.ay) > 0.1) {

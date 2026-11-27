@@ -127,6 +127,12 @@ export interface WorldMap {
   researchTables: { x: number; y: number }[];
   airstrips: { id: string; x: number; y: number }[];
   startOutposts: string[];
+  /** Terrain level per tile (0 = shore level, 1-2 = plateaus, +1 for rock masses). */
+  elev: Uint8Array;
+  /** Ramp per tile: 0 none, 1-4 = slope going down towards N, E, S, W. */
+  ramp: Uint8Array;
+  /** Walled buildings (tiles, outer rect) for roofs. */
+  buildings: { x: number; y: number; w: number; h: number }[];
 }
 
 // Resource node kinds and what they give.
@@ -163,6 +169,11 @@ for (const p of ['cloudberry', 'mezereon', 'raspberry', 'blackberry', 'blueberry
 }
 for (const p of ['kingcup', 'windflower', 'hepatica', 'poppy', 'black_lotus', 'wheat', 'sugar_beet', 'pumpkin', 'potato', 'chili', 'carrot', 'onion', 'cucumber', 'cabbage', 'chanterelle']) {
   nk({ kind: 'plant_' + p, name: p, item: p, min: 1, max: 2, tool: 'hand', regrow: 360, radius: 0, plant: true });
+}
+
+// Decorative props around towns and buildings: solid, not harvestable.
+for (const [kind, name, radius] of [['deco_barrel', '드럼통', 9], ['deco_crate', '나무 상자', 11], ['deco_pallet', '팔레트', 11], ['deco_bench', '벤치', 10], ['deco_lamp', '가로등', 5], ['deco_picnic', '피크닉 테이블', 15]] as const) {
+  nk({ kind, name, regrow: 0, radius });
 }
 
 // Fish tables: which fish can bite at a spot, by rarity weight.
@@ -272,10 +283,10 @@ export function generateWorld(seed: number): WorldMap {
         const f = fbm(x / 18, y / 18, seed + 31, 3);
         if (f > 0.58) tiles[i] = T.FOREST;
         const m = fbm(x / 24, y / 24, seed + 77, 3);
-        if (m > 0.72 && landValue[i] > 0.25) tiles[i] = m > 0.8 ? T.CLIFF : T.ROCK;
+        if (m > 0.74 && landValue[i] > 0.25) tiles[i] = T.ROCK;
       } else if (t === T.SNOW) {
         const m = fbm(x / 20, y / 20, seed + 79, 3);
-        if (m > 0.7 && landValue[i] > 0.25) tiles[i] = m > 0.79 ? T.CLIFF : T.ROCK;
+        if (m > 0.72 && landValue[i] > 0.25) tiles[i] = T.ROCK;
         const ice = fbm(x / 12, y / 12, seed + 83, 2);
         if (ice > 0.74 && landValue[i] > 0.2) tiles[i] = T.ICE;
       } else if (t === T.SWAMP) {
@@ -283,10 +294,61 @@ export function generateWorld(seed: number): WorldMap {
         if (p > 0.6 && landValue[i] > 0.12) tiles[i] = T.SWAMP_WATER;
       } else if (t === T.AUTUMN) {
         const m = fbm(x / 20, y / 20, seed + 97, 3);
-        if (m > 0.73 && landValue[i] > 0.3) tiles[i] = m > 0.81 ? T.CLIFF : T.ROCK;
+        if (m > 0.75 && landValue[i] > 0.3) tiles[i] = T.ROCK;
       }
     }
   }
+
+  // ---------------------------------------------------------------- elevation (terraces)
+  const elev = new Uint8Array(w * h);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const i = idx(x, y);
+      if (isWaterTile(tiles[i])) continue;
+      const isl = ISLANDS[island[i]];
+      if (isl.biome === Biome.SWAMP || isl.r < 20) continue;
+      const lv = landValue[i];
+      const e = fbm(x / 19, y / 19, seed + 301, 3);
+      let L = 0;
+      if (e > 0.55 && lv > 0.18) L = 1;
+      if (e > 0.65 && lv > 0.34) L = 2;
+      elev[i] = L;
+    }
+  }
+  // remove specks so terraces have clean outlines
+  for (let pass = 0; pass < 3; pass++) {
+    const prev = elev.slice();
+    for (let y = 1; y < h - 1; y++) {
+      for (let x = 1; x < w - 1; x++) {
+        const i = idx(x, y);
+        if (isWaterTile(tiles[i])) continue;
+        const counts = [0, 0, 0, 0];
+        let same = 0;
+        for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+          if (!dx && !dy) continue;
+          const j = idx(x + dx, y + dy);
+          if (isWaterTile(tiles[j])) continue;
+          counts[prev[j]]++;
+          if (prev[j] === prev[i]) same++;
+        }
+        if (same < 3) {
+          let best = 0;
+          for (let k = 1; k < 4; k++) if (counts[k] > counts[best]) best = k;
+          elev[i] = best;
+        }
+      }
+    }
+  }
+  const elevAt = (x: number, y: number) => (inb(x, y) ? elev[idx(x, y)] : 0);
+  /** Force a rect (tiles, inclusive) to one level so buildings and towns sit on flat ground. */
+  const flatten = (x0: number, y0: number, x1: number, y1: number, level?: number) => {
+    const L = level ?? elevAt(Math.round((x0 + x1) / 2), Math.round((y0 + y1) / 2));
+    for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) if (inb(x, y)) elev[idx(x, y)] = L;
+  };
+  const flattenCircle = (cx: number, cy: number, r: number, level = 0) => {
+    for (let y = Math.floor(cy - r); y <= cy + r; y++) for (let x = Math.floor(cx - r); x <= cx + r; x++) if (inb(x, y) && (x - cx) ** 2 + (y - cy) ** 2 <= r * r) elev[idx(x, y)] = level;
+  };
+  const buildings: { x: number; y: number; w: number; h: number }[] = [];
 
   // ---------------------------------------------------------------- helpers
   const fillCircle = (cx: number, cy: number, r: number, t: T, onlyLand = false) => {
@@ -304,6 +366,8 @@ export function generateWorld(seed: number): WorldMap {
   };
   /** Walled building with a door gap. Returns interior rect. */
   const building = (x0: number, y0: number, ww: number, hh: number, floor: T, door: 'n' | 's' | 'e' | 'w' = 's', doorW = 2) => {
+    flatten(x0 - 3, y0 - 3, x0 + ww + 2, y0 + hh + 2);
+    buildings.push({ x: x0, y: y0, w: ww, h: hh });
     fillRect(x0 - 1, y0 - 1, ww + 2, hh + 2, T.ROAD);
     fillRect(x0, y0, ww, hh, T.WALL);
     fillRect(x0 + 1, y0 + 1, ww - 2, hh - 2, floor);
@@ -373,6 +437,9 @@ export function generateWorld(seed: number): WorldMap {
 
   /** A town: plaza, vending machines, campfire, sign, turrets, dock. */
   const town = (id: string, name: string, tx: number, ty: number, rTiles: number, opts: { dockDir: [number, number]; fare: number; starting?: boolean; vending: string[]; npcs?: string[]; turrets?: number }) => {
+    flattenCircle(tx, ty, rTiles + 3, 0);
+    // keep the way to the pier at shore level too
+    for (let k = 0; k < 40; k++) flatten(tx + opts.dockDir[0] * k - 2, ty + opts.dockDir[1] * k - 2, tx + opts.dockDir[0] * k + 2, ty + opts.dockDir[1] * k + 2, 0);
     fillCircle(tx, ty, rTiles * 0.55, T.ROAD, true);
     const tw: Town = { id, name, x: px(tx), y: px(ty), r: rTiles * TILE, turrets: [] };
     const nT = opts.turrets ?? 2;
@@ -421,6 +488,7 @@ export function generateWorld(seed: number): WorldMap {
   {
     const mx = M.cx + 40;
     const my = M.cy + 36;
+    flattenCircle(mx, my, 18, 0);
     fillCircle(mx, my, 15, T.CLIFF, true);
     fillCircle(mx, my, 11, T.CAVE, true);
     for (let y = my - 11; y <= my + 11; y++) for (let x = mx - 11; x <= mx + 11; x++) if (inb(x, y) && tiles[idx(x, y)] === T.CAVE) biome[idx(x, y)] = Biome.CAVE;
@@ -503,6 +571,7 @@ export function generateWorld(seed: number): WorldMap {
     // hermit on the mountain top, reached through a narrow path
     const hx = H.cx - 14;
     const hy = H.cy - 14;
+    flattenCircle(hx, hy, 11, 0);
     fillCircle(hx, hy, 9, T.CLIFF, true);
     fillCircle(hx, hy, 4, T.ROCK, true);
     road(hx, hy, hx + 14, hy + 14, 1);
@@ -585,6 +654,7 @@ export function generateWorld(seed: number): WorldMap {
   // ---------------------------------------------------------------- Grune arena
   const G = ISLANDS[8];
   {
+    flattenCircle(G.cx, G.cy, 16, 0);
     fillCircle(G.cx, G.cy, 13, T.CLIFF, true);
     fillCircle(G.cx, G.cy, 10, T.ARENA, true);
     fillRect(G.cx - 1, G.cy + 9, 3, 5, T.ROAD);
@@ -620,6 +690,94 @@ export function generateWorld(seed: number): WorldMap {
   road(M.cx, M.cy, M.cx - 4, M.cy - 24);
   road(M.cx, M.cy, M.cx + 30, M.cy - 18);
 
+  // ---------------------------------------------------------------- cliffs and ramps
+  for (let i = 0; i < w * h; i++) {
+    if (isWaterTile(tiles[i])) elev[i] = 0;
+    else if (tiles[i] === T.CLIFF) elev[i] = Math.min(3, elev[i] + 1); // rock masses stand above their surroundings
+  }
+  const ramp = new Uint8Array(w * h);
+  const walkT = (t: number) => !isWaterTile(t) && t !== T.CLIFF && t !== T.WALL;
+  const DIRS: [number, number][] = [[0, -1], [1, 0], [0, 1], [-1, 0]];
+  const lowerNeighbor = (x: number, y: number, d: number) => {
+    const [dx, dy] = DIRS[d];
+    const nx = x + dx;
+    const ny = y + dy;
+    return inb(nx, ny) && walkT(tiles[idx(nx, ny)]) && elev[idx(nx, ny)] === elev[idx(x, y)] - 1;
+  };
+  const canRamp = (x: number, y: number, d: number, L: number) => inb(x, y) && walkT(tiles[idx(x, y)]) && elev[idx(x, y)] === L && ramp[idx(x, y)] === 0 && lowerNeighbor(x, y, d);
+  const placeRamp = (x: number, y: number, d: number) => {
+    const L = elev[idx(x, y)];
+    ramp[idx(x, y)] = d + 1;
+    const [dx, dy] = DIRS[d];
+    // widen sideways where possible
+    for (const s2 of [-1, 1]) {
+      const sx = x + dy * s2;
+      const sy = y + dx * s2;
+      if (canRamp(sx, sy, d, L)) ramp[idx(sx, sy)] = d + 1;
+    }
+  };
+  // roads always get ramps where they change level
+  for (let y = 1; y < h - 1; y++) for (let x = 1; x < w - 1; x++) {
+    const i = idx(x, y);
+    if (tiles[i] !== T.ROAD || elev[i] === 0 || ramp[i]) continue;
+    for (let d = 0; d < 4; d++) {
+      if (lowerNeighbor(x, y, d) && tiles[idx(x + DIRS[d][0], y + DIRS[d][1])] === T.ROAD) {
+        ramp[i] = d + 1;
+        break;
+      }
+    }
+  }
+  // scattered natural ramps along terrace edges
+  for (let y = 2; y < h - 2; y++) for (let x = 2; x < w - 2; x++) {
+    const i = idx(x, y);
+    const L = elev[i];
+    if (!L || ramp[i] || !walkT(tiles[i])) continue;
+    if (hash2(x, y, seed + 401) > 0.035) continue;
+    for (let d = 0; d < 4; d++) {
+      const [dx, dy] = DIRS[d];
+      if (canRamp(x, y, d, L) && canRamp(x + dy, y + dx, d, L) && canRamp(x - dy, y - dx, d, L)) {
+        placeRamp(x, y, d);
+        break;
+      }
+    }
+  }
+  // every terrace region gets at least one way down
+  {
+    const comp = new Int32Array(w * h).fill(-1);
+    let cid = 0;
+    for (let y = 1; y < h - 1; y++) for (let x = 1; x < w - 1; x++) {
+      const i0 = idx(x, y);
+      if (comp[i0] >= 0 || !elev[i0] || !walkT(tiles[i0])) continue;
+      const L = elev[i0];
+      const q = [i0];
+      comp[i0] = cid;
+      let hasRamp = false;
+      const cands: [number, number, number][] = [];
+      while (q.length) {
+        const i = q.pop()!;
+        const cx = i % w;
+        const cy = (i - cx) / w;
+        if (ramp[i]) hasRamp = true;
+        for (let d = 0; d < 4; d++) {
+          const nx = cx + DIRS[d][0];
+          const ny = cy + DIRS[d][1];
+          if (!inb(nx, ny)) continue;
+          const j = idx(nx, ny);
+          if (walkT(tiles[j]) && elev[j] === L && comp[j] < 0) {
+            comp[j] = cid;
+            q.push(j);
+          }
+          if (lowerNeighbor(cx, cy, d)) cands.push([cx, cy, d]);
+        }
+      }
+      if (!hasRamp && cands.length) {
+        const [rx, ry, rd] = cands[Math.floor(cands.length / 2)];
+        placeRamp(rx, ry, rd);
+      }
+      cid++;
+    }
+  }
+
   // ---------------------------------------------------------------- resource nodes
   const nodes: NodeSpawn[] = [];
   let nodeId = 1;
@@ -635,6 +793,61 @@ export function generateWorld(seed: number): WorldMap {
   markTown();
   for (const c of crates) occupied[idx(Math.floor(c.x / TILE), Math.floor(c.y / TILE))] = 1;
   for (const n of npcs) occupied[idx(Math.floor(n.x / TILE), Math.floor(n.y / TILE))] = 1;
+
+  // decorative props: barrels, crates, benches and lamps around towns and buildings
+  const decoBlocked = (x: number, y: number) => {
+    if (!inb(x, y) || occupiedDeco[idx(x, y)]) return true;
+    const t = tiles[idx(x, y)];
+    if (isWaterTile(t) || t === T.WALL || t === T.PLANK || t === T.CLIFF || ramp[idx(x, y)]) return true;
+    const cx = px(x);
+    const cy = px(y);
+    for (const n of npcs) if (Math.abs(n.x - cx) < TILE * 2.2 && Math.abs(n.y - cy) < TILE * 2.2) return true;
+    for (const c of campfires) if (Math.abs(c.x - cx) < TILE * 2 && Math.abs(c.y - cy) < TILE * 2) return true;
+    for (const c of signs) if (Math.abs(c.x - cx) < TILE * 1.5 && Math.abs(c.y - cy) < TILE * 1.5) return true;
+    for (const c of crates) if (Math.abs(c.x - cx) < TILE * 1.5 && Math.abs(c.y - cy) < TILE * 1.5) return true;
+    for (const tw of towns) for (const tu of tw.turrets) if (Math.abs(tu.x - cx) < TILE * 1.5 && Math.abs(tu.y - cy) < TILE * 1.5) return true;
+    for (const d of docks) if (Math.abs(d.x - cx) < TILE * 3 && Math.abs(d.y - cy) < TILE * 3) return true;
+    return false;
+  };
+  const occupiedDeco = new Uint8Array(w * h);
+  const decoNodes: NodeSpawn[] = [];
+  const deco = (x: number, y: number, kind: string) => {
+    if (decoBlocked(x, y)) return false;
+    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) if (inb(x + dx, y + dy)) occupiedDeco[idx(x + dx, y + dy)] = 1;
+    decoNodes.push({ id: 0, kind, x: px(x), y: px(y) });
+    return true;
+  };
+  for (const tw of towns) {
+    const tx = Math.floor(tw.x / TILE);
+    const ty = Math.floor(tw.y / TILE);
+    const rT = tw.r / TILE;
+    const want = Math.round(8 + rT);
+    let made = 0;
+    for (let k = 0; k < want * 6 && made < want; k++) {
+      const a = hash2(k, tx, seed + 501) * Math.PI * 2;
+      const d = rT * (0.55 + hash2(ty, k, seed + 502) * 0.4);
+      const x = Math.round(tx + Math.cos(a) * d);
+      const y = Math.round(ty + Math.sin(a) * d);
+      const r = hash2(x, y, seed + 503);
+      const kind = r < 0.36 ? 'deco_barrel' : r < 0.56 ? 'deco_crate' : r < 0.66 ? 'deco_pallet' : r < 0.8 ? 'deco_bench' : r < 0.9 ? 'deco_lamp' : 'deco_picnic';
+      if (deco(x, y, kind)) made++;
+    }
+  }
+  for (const b of buildings) {
+    // a few barrels and crates along the outside of each building
+    for (let k = 0; k < 4; k++) {
+      const side = Math.floor(hash2(b.x, k, seed + 511) * 4);
+      const along = hash2(b.y, k, seed + 512);
+      const x = side === 0 ? b.x - 2 : side === 1 ? b.x + b.w + 1 : Math.round(b.x + along * (b.w - 1));
+      const y = side === 2 ? b.y - 2 : side === 3 ? b.y + b.h + 1 : Math.round(b.y + along * (b.h - 1));
+      deco(x, y, hash2(x, y, seed + 513) < 0.6 ? 'deco_barrel' : 'deco_crate');
+    }
+  }
+  for (const n of decoNodes) {
+    n.id = nodeId++;
+    nodes.push(n);
+    occupied[idx(Math.floor(n.x / TILE), Math.floor(n.y / TILE))] = 1;
+  }
 
   const islandOf = (x: number, y: number) => ISLANDS[island[idx(x, y)]].id;
   const place = (kind: string, x: number, y: number) => {
@@ -768,7 +981,7 @@ export function generateWorld(seed: number): WorldMap {
 
   return {
     seed, w, h, tiles, biome, nodes, fishSpots, crates, spawns, npcs, docks, towns, gates, regions,
-    campfires, signs, researchTables, airstrips, startOutposts,
+    campfires, signs, researchTables, airstrips, startOutposts, elev, ramp, buildings,
   };
 }
 

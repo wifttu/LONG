@@ -1,17 +1,16 @@
 import '@fontsource/jua/korean-400.css';
 import '@fontsource/jua/latin-400.css';
 import './styles.css';
-import Phaser from 'phaser';
 import { DEFAULT_CONFIG, type ServerConfig } from '../shared/config';
 import type { GameEvent } from '../shared/sim/types';
 import { controls } from './controls';
 import { ctx } from './ctx';
 import { LocalConnection, WsConnection, clearLocalSave, loadLocalSave, playerId, type Connection, type ServerMsg } from './net';
-import { GameScene } from './scenes/GameScene';
 import { unlockAudio } from './sound';
 import { state } from './state';
 import { h, toast } from './ui/core';
 import { initHud } from './ui/hud';
+import { World3D } from './three/world3d';
 
 const SKINS = ['player_orange', 'player_green', 'player_blue', 'player_purple', 'player_red', 'player_yellow', 'player_grey', 'player_pink'];
 const PREF_KEY = 'nordvik-prefs';
@@ -148,7 +147,7 @@ function showMenu() {
 }
 
 // ---------------------------------------------------------------- game boot
-let game: Phaser.Game | null = null;
+let world: World3D | null = null;
 
 function startGame(conn: Connection) {
   ctx.conn = conn;
@@ -164,7 +163,7 @@ function startGame(conn: Connection) {
     switch (m.t) {
       case 'welcome':
         state.welcome(m as never);
-        boot();
+        void boot();
         break;
       case 'snap':
         if (state.ready) state.snapshot(m as never);
@@ -179,47 +178,33 @@ function startGame(conn: Connection) {
   };
 }
 
-function boot() {
+async function boot() {
   const menu = document.getElementById('menu')!;
+  menu.innerHTML = '<div class="loading">섬을 그리는 중…</div>';
+  const host = document.getElementById('game')!;
+  world?.dispose();
+  host.innerHTML = '';
+  world = new World3D(host, ctx.conn!);
+  try {
+    await world.init();
+  } catch (err) {
+    console.error(err);
+    toast('3D 화면을 시작하지 못했습니다. WebGL을 지원하는 브라우저인지 확인하세요.', 'bad');
+    return;
+  }
+  ctx.scene = world;
   menu.classList.remove('open');
   menu.innerHTML = '';
   const ui = document.getElementById('ui')!;
   ui.innerHTML = '';
   initHud(ui);
-  controls.attach(ui, document.getElementById('game')!);
-  const dpr = Math.min(2, window.devicePixelRatio || 1);
-  const w = window.innerWidth;
-  const hgt = window.innerHeight;
-  game = new Phaser.Game({
-    type: Phaser.AUTO,
-    parent: 'game',
-    backgroundColor: '#1f5683',
-    scale: { mode: Phaser.Scale.NONE, width: Math.round(w * dpr), height: Math.round(hgt * dpr), zoom: 1 / dpr },
-    render: { antialias: true, roundPixels: false, powerPreference: 'high-performance' },
-    input: { mouse: false, touch: false, keyboard: false },
-    fps: { target: 60 },
-    scene: [],
-    banner: false,
-  });
-  game.registry.set('dpr', dpr);
-  game.scene.add('game', GameScene, true, { conn: ctx.conn });
-  game.events.once('scene-ready', () => {
-    ctx.scene = game!.scene.getScene('game') as GameScene;
-  });
-  const onResize = () => {
-    if (!game) return;
-    const d = Math.min(2, window.devicePixelRatio || 1);
-    game.registry.set('dpr', d);
-    game.scale.resize(Math.round(window.innerWidth * d), Math.round(window.innerHeight * d));
-    game.scale.setZoom(1 / d);
-  };
-  window.addEventListener('resize', onResize);
-  window.addEventListener('orientationchange', () => setTimeout(onResize, 200));
+  controls.attach(ui, host);
+  window.addEventListener('orientationchange', () => setTimeout(() => world?.onResize(), 200));
   // ping for latency display / keepalive
   setInterval(() => ctx.send({ t: 'ping', at: Date.now() }), 5000);
 }
 
 document.addEventListener('pointerdown', () => unlockAudio(), { once: true });
 // debug/testing handle
-(window as unknown as { __nordvik: unknown }).__nordvik = { state, ctx };
+(window as unknown as { __nordvik: unknown }).__nordvik = { state, ctx, world: () => world };
 showMenu();

@@ -20,6 +20,8 @@ class Controls {
   enabled = true;
   private lastAim = { x: 1, y: 0 };
   onKey: (key: string) => void = () => {};
+  /** Screen-to-ground stretch of the vertical axis (tilted 3D camera). */
+  aimYScale = 1;
 
   attach(root: HTMLElement, canvasHost: HTMLElement) {
     this.stick(root.querySelector('#stick-move') as HTMLElement, (x, y, active) => {
@@ -51,7 +53,7 @@ class Controls {
     canvasHost.addEventListener('mousemove', (e) => {
       const r = canvasHost.getBoundingClientRect();
       const dx = e.clientX - (r.left + r.width / 2);
-      const dy = e.clientY - (r.top + r.height / 2 - 20);
+      const dy = (e.clientY - (r.top + r.height / 2 - 20)) * this.aimYScale;
       const l = Math.hypot(dx, dy) || 1;
       this.aim.x = dx / l;
       this.aim.y = dy / l;

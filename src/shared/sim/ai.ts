@@ -97,7 +97,7 @@ function moveCreature(w: World, c: Creature, dx: number, dy: number, speed: numb
   const vy = (dy / len) * speed;
   const nx = c.x + vx * dt;
   const ny = c.y + vy * dt;
-  const ok = (x: number, y: number) => !w.blocked(x, y, def.radius, null) && (swimmer(c.type) || !isWaterTile(w.tileAt(x, y))) && !w.townAt(x, y);
+  const ok = (x: number, y: number) => !w.blocked(x, y, def.radius, null, false, c) && (swimmer(c.type) || !isWaterTile(w.tileAt(x, y))) && !w.townAt(x, y);
   let moved = false;
   if (ok(nx, c.y)) {
     c.x = nx;

@@ -112,6 +112,7 @@ describe('world', () => {
     q.x = p.x + 30; q.y = p.y;
     // move both out of town
     const far = w.randomLandPoint();
+    w.creatures.clear(); // only player-vs-player damage in this test
     p.x = far.x; p.y = far.y; q.x = far.x + 30; q.y = far.y;
     w.give(p, 'shotgun', 1);
     w.handle(p.id, { t: 'act', a: 'equip', slot: p.inv.findIndex((s) => s?.id === 'shotgun') });

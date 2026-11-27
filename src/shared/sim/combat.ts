@@ -175,7 +175,7 @@ function meleeHit(w: World, p: Player, wpn: WeaponDef) {
   for (const id of w.gridQuery(w.nodeGrid, p.x, p.y, range + 20)) {
     const n = w.map.nodes[id - 1];
     const kind = NODE_KINDS[n.kind];
-    if (kind.tool === 'hand' || !w.nodeAlive(id)) continue;
+    if (!kind.tool || kind.tool === 'hand' || !w.nodeAlive(id)) continue;
     const d = Math.hypot(n.x - p.x, n.y - p.y);
     if (d < range + kind.radius && d < bestD && inCone(p, n.x, n.y, range + kind.radius)) {
       best = id;

@@ -1,0 +1,63 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><style>html,body{margin:0;background:#5aa43a}canvas{display:block}</style></head>
+<body><script type="module">
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
+const params = new URLSearchParams(location.search);
+const files = (params.get('m') || '').split(',');
+const W = 1200, H = 420;
+const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+renderer.setSize(W, H);
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.shadowMap.enabled = true;
+document.body.appendChild(renderer.domElement);
+const scene = new THREE.Scene();
+scene.background = new THREE.Color('#6fb04a');
+scene.add(new THREE.HemisphereLight(0xdff2ff, 0x4f7f35, 1.4));
+const sun = new THREE.DirectionalLight(0xfff1d6, 2.2);
+sun.position.set(-4, 8, 5);
+sun.castShadow = true;
+scene.add(sun);
+const ground = new THREE.Mesh(new THREE.PlaneGeometry(40, 10), new THREE.MeshLambertMaterial({ color: '#6fb04a' }));
+ground.rotation.x = -Math.PI / 2;
+ground.receiveShadow = true;
+scene.add(ground);
+const cam = new THREE.OrthographicCamera(-W / H * 1.6, W / H * 1.6, 1.6, -1.6, 0.1, 100);
+const pitch = 55 * Math.PI / 180;
+cam.position.set(0, Math.sin(pitch) * 20, Math.cos(pitch) * 20);
+cam.lookAt(0, 0.5, 0);
+const loader = new GLTFLoader();
+loader.setMeshoptDecoder(MeshoptDecoder);
+const yaws = files.length > 1 ? [0, Math.PI / 2] : [0, Math.PI / 4, -Math.PI / 2, Math.PI];
+let done = 0;
+for (const [fi, f] of files.entries()) {
+  loader.load(f, (g) => {
+    const base = g.scene;
+    base.traverse((o) => {
+      if (o.isMesh) {
+        if (!o.geometry.attributes.normal) o.geometry.computeVertexNormals();
+        o.material.metalness = 0;
+        o.material.roughness = 0.85;
+        o.castShadow = true;
+      }
+    });
+    const box = new THREE.Box3().setFromObject(base);
+    const size = box.getSize(new THREE.Vector3());
+    const s = 1.2 / size.y;
+    yaws.forEach((yaw, i) => {
+      const m = base.clone();
+      m.scale.setScalar(s);
+      m.rotation.y = yaw;
+      const b2 = new THREE.Box3().setFromObject(m);
+      const slot = files.length > 1 ? fi * yaws.length + i : i;
+      const n = files.length > 1 ? files.length * yaws.length : yaws.length;
+      m.position.set((slot - (n - 1) / 2) * (8.4 / Math.max(1, n - 1)), -b2.min.y, 0);
+      scene.add(m);
+    });
+    done++;
+    renderer.render(scene, cam);
+    document.title = 'done ' + done;
+  }, undefined, (e) => { document.title = 'error ' + e.message; });
+}
+</script></body></html>

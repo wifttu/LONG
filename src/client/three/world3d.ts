@@ -1,0 +1,1655 @@
+// 3D world renderer (Three.js). Orthographic camera looking down at the
+// terraced islands like the original game; reads ClientState and sends input.
+
+import * as THREE from 'three';
+import { TILE } from '../../shared/constants';
+import { CREATURES } from '../../shared/data/creatures';
+import { ITEMS } from '../../shared/data/items';
+import { QUESTS } from '../../shared/data/progress';
+import { SHOPS } from '../../shared/data/shops';
+import { EntFlags, type EntSnap, type GameEvent, type Struct } from '../../shared/sim/types';
+import { structShape } from '../../shared/sim/world';
+import { Biome, NODE_KINDS, T, isWaterTile } from '../../shared/world/mapgen';
+import { WATER_Y, groundAt } from '../../shared/world/height';
+import { hash2 } from '../../shared/rng';
+import type { Connection } from '../net';
+import { state } from '../state';
+import { controls } from '../controls';
+import { sfx } from '../sound';
+import { LabelLayer, type Label } from './labels';
+import { Terrain } from './terrain';
+import { getModel, hasAsset, loadModelManifest, type Model } from './models';
+
+const PITCH = (46 * Math.PI) / 180;
+const NODE_CHUNK = 6; // tiles
+const EMOJI_FONT = '"Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji",sans-serif';
+
+const px2w = (v: number) => v / TILE;
+
+// ---------------------------------------------------------------- instancing
+class Instancer {
+  mesh: THREE.InstancedMesh;
+  private free: number[] = [];
+  private used = 0;
+  private static zero = new THREE.Matrix4().makeScale(0, 0, 0);
+  constructor(model: Model, private cap: number) {
+    this.mesh = new THREE.InstancedMesh(model.geometry, model.material, cap);
+    this.mesh.count = 0;
+    this.mesh.castShadow = true;
+    this.mesh.receiveShadow = true;
+    this.mesh.frustumCulled = false;
+    this.mesh.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(cap * 3).fill(1), 3);
+  }
+  add(m: THREE.Matrix4, color?: THREE.Color): number {
+    const i = this.free.pop() ?? (this.used < this.cap ? this.used++ : -1);
+    if (i < 0) return -1;
+    this.mesh.setMatrixAt(i, m);
+    this.mesh.setColorAt(i, color ?? WHITE);
+    this.mesh.count = Math.max(this.mesh.count, i + 1);
+    this.mesh.instanceMatrix.needsUpdate = true;
+    this.mesh.instanceColor!.needsUpdate = true;
+    return i;
+  }
+  remove(i: number) {
+    if (i < 0) return;
+    this.mesh.setMatrixAt(i, Instancer.zero);
+    this.mesh.instanceMatrix.needsUpdate = true;
+    this.free.push(i);
+  }
+}
+const WHITE = new THREE.Color(1, 1, 1);
+
+// ---------------------------------------------------------------- helpers
+const texCache = new Map<string, THREE.Texture>();
+const texLoader = new THREE.TextureLoader();
+function charTexture(key: string): THREE.Texture {
+  let t = texCache.get(key);
+  if (!t) {
+    t = texLoader.load(`assets/chars/${key}.webp`);
+    t.colorSpace = THREE.SRGBColorSpace;
+    t.anisotropy = 4;
+    texCache.set(key, t);
+  }
+  return t;
+}
+function emojiTexture(emoji: string, bg?: string): THREE.Texture {
+  const key = 'e:' + emoji + (bg ?? '');
+  let t = texCache.get(key);
+  if (!t) {
+    const c = document.createElement('canvas');
+    c.width = c.height = 96;
+    const g = c.getContext('2d')!;
+    if (bg) {
+      g.fillStyle = bg;
+      g.beginPath();
+      g.arc(48, 48, 44, 0, Math.PI * 2);
+      g.fill();
+    }
+    g.font = `64px ${EMOJI_FONT}`;
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    g.fillText(emoji, 48, 52);
+    t = new THREE.CanvasTexture(c);
+    t.colorSpace = THREE.SRGBColorSpace;
+    texCache.set(key, t);
+  }
+  return t;
+}
+function chainlinkTexture(): THREE.Texture {
+  const key = 'chainlink';
+  let t = texCache.get(key);
+  if (!t) {
+    const c = document.createElement('canvas');
+    c.width = c.height = 64;
+    const g = c.getContext('2d')!;
+    g.strokeStyle = 'rgba(235,240,240,0.95)';
+    g.lineWidth = 2;
+    for (let k = -64; k < 128; k += 12) {
+      g.beginPath();
+      g.moveTo(k, 0);
+      g.lineTo(k + 64, 64);
+      g.stroke();
+      g.beginPath();
+      g.moveTo(k + 64, 0);
+      g.lineTo(k, 64);
+      g.stroke();
+    }
+    t = new THREE.CanvasTexture(c);
+    t.wrapS = t.wrapT = THREE.RepeatWrapping;
+    t.repeat.set(2, 2);
+    texCache.set(key, t);
+  }
+  return t;
+}
+
+const BARREL_COLORS = ['#f2c14e', '#5b9bd5', '#e05a47', '#6cc26a', '#f2c14e', '#5b9bd5'];
+const TREE_MODEL: Record<string, string> = { oak: 'oak', pine: 'pine', snowpine: 'snowpine', juniper: 'cypress', appletree: 'appletree', autumntree: 'autumntree', deadtree: 'deadtree' };
+
+function nodeVisual(kind: string, down: boolean, id: number): { key: string; color?: THREE.Color; scale: number } | null {
+  const k = NODE_KINDS[kind];
+  const s = 0.85 + hash2(id, 3, 9) * 0.3;
+  if (kind.startsWith('deco_')) {
+    const d = kind.slice(5);
+    if (d === 'barrel') return { key: 'barrel', color: new THREE.Color(BARREL_COLORS[id % BARREL_COLORS.length]), scale: 1 };
+    if (d === 'lamp') return { key: 'lamp', scale: 1 };
+    if (d === 'picnic') return { key: 'picnic', scale: 1 };
+    return { key: d, scale: 1 };
+  }
+  if (k.tool === 'axe') return down ? { key: 'stump', scale: s } : { key: TREE_MODEL[kind] ?? 'oak', scale: s };
+  if (k.tool === 'pickaxe') {
+    if (down) return null;
+    const color = kind === 'ore' ? new THREE.Color('#d9a066') : kind === 'titanium' ? new THREE.Color('#9fd0f2') : undefined;
+    return { key: 'rock', color, scale: s };
+  }
+  if (kind.startsWith('bush_')) return { key: down ? 'bush_empty' : kind, scale: s * 0.95 };
+  return { key: down ? 'sprout' : kind, scale: 1 };
+}
+
+interface EntView {
+  root: THREE.Group;
+  body: THREE.Object3D;
+  mats: THREE.Material[];
+  glb: boolean;
+  shadow: THREE.Mesh;
+  under: THREE.Object3D | null;
+  underKey: string;
+  held: THREE.Sprite | null;
+  heldId: string;
+  label: Label | null;
+  bubble: Label | null;
+  bar: Label | null;
+  size: number;
+  walkT: number;
+  hurtUntil: number;
+  yaw: number;
+  sayUntil: number;
+  bubbleKind: string;
+}
+
+interface StructView {
+  obj: THREE.Object3D;
+  key: string;
+  roof?: THREE.Object3D;
+  label?: Label;
+  light?: { x: number; y: number; z: number; r: number; when: 'night' | 'always' };
+}
+
+interface LightSrc {
+  x: number;
+  y: number;
+  z: number;
+  r: number;
+  when: 'night' | 'always';
+  color: number;
+}
+
+export interface SceneApi {
+  zoomMul: number;
+  setZoomMul(m: number): void;
+  placing: { slot: number; kind: string; rot: number } | null;
+  startPlacing(slot: number, kind: string): void;
+  stopPlacing(): void;
+  ghostTarget(): { x: number; y: number };
+}
+
+export class World3D implements SceneApi {
+  renderer: THREE.WebGLRenderer;
+  scene = new THREE.Scene();
+  camera: THREE.OrthographicCamera;
+  terrain!: Terrain;
+  labels: LabelLayer;
+  hemi: THREE.HemisphereLight;
+  sun: THREE.DirectionalLight;
+  zoomMul = 1;
+  placing: { slot: number; kind: string; rot: number } | null = null;
+  private ghost: THREE.Object3D | null = null;
+  private ghostKind = '';
+  private inst = new Map<string, Instancer>();
+  private nodeSlots = new Map<number, { key: string; idx: number }>();
+  private nodeChunks = new Map<string, number[]>();
+  private nodeLights = new Map<number, LightSrc>();
+  private ents = new Map<number, EntView>();
+  private structs = new Map<number, StructView>();
+  private crates = new Map<number, { obj: THREE.Object3D; key: string; label?: Label }>();
+  private fishSpots = new Map<number, THREE.Object3D>();
+  private npcLabels: { shop: string; name: Label; marker: Label; x: number; y: number; z: number }[] = [];
+  private staticLights: LightSrc[] = [];
+  private pointLights: THREE.PointLight[] = [];
+  private flames: THREE.Mesh[] = [];
+  private ferries: THREE.Object3D[] = [];
+  private billboardMats = new Set<THREE.MeshBasicMaterial>();
+  private lightK = 1;
+  private roofs: { obj: THREE.Object3D; x0: number; y0: number; x1: number; y1: number }[] = [];
+  private particles: { m: THREE.Mesh; v: THREE.Vector3; life: number; max: number }[] = [];
+  private tracers: { l: THREE.Line; life: number }[] = [];
+  private fishLine: THREE.Line;
+  private bobber: THREE.Mesh;
+  private snow: THREE.Points;
+  private travelerView: EntView | null = null;
+  private camTarget = new THREE.Vector3();
+  private shake = 0;
+  private lastInputKey = '';
+  private lastInputSent = 0;
+  private lastSlow = 0;
+  private lastFrame = performance.now();
+  private viewW = 1;
+  private viewH = 1;
+  private myX = 0;
+  private myZ = 0;
+  private unsub: (() => void)[] = [];
+  private partGeo = new THREE.BoxGeometry(0.09, 0.09, 0.09);
+  private shadowTex: THREE.Texture;
+
+  constructor(private host: HTMLElement, private conn: Connection) {
+    const mobile = matchMedia('(pointer:coarse)').matches;
+    this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, mobile ? 1.75 : 2));
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.type = THREE.PCFShadowMap;
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    this.renderer.toneMapping = THREE.NoToneMapping;
+    host.appendChild(this.renderer.domElement);
+    this.camera = new THREE.OrthographicCamera(-10, 10, 10, -10, 0.1, 400);
+    this.labels = new LabelLayer(host);
+    this.scene.background = new THREE.Color('#2e5fae');
+
+    this.hemi = new THREE.HemisphereLight(0xd8ecff, 0x5a7d3c, 1.15);
+    this.scene.add(this.hemi);
+    this.sun = new THREE.DirectionalLight(0xfff1dc, 1.9);
+    this.sun.castShadow = true;
+    const sm = mobile ? 1024 : 2048;
+    this.sun.shadow.mapSize.set(sm, sm);
+    const sc = this.sun.shadow.camera as THREE.OrthographicCamera;
+    sc.left = -26;
+    sc.right = 26;
+    sc.top = 26;
+    sc.bottom = -26;
+    sc.near = 1;
+    sc.far = 120;
+    this.sun.shadow.bias = -0.0008;
+    this.sun.shadow.normalBias = 0.04;
+    this.scene.add(this.sun);
+    this.scene.add(this.sun.target);
+    for (let i = 0; i < 6; i++) {
+      const l = new THREE.PointLight(0xffb560, 0, 7, 1.6);
+      this.scene.add(l);
+      this.pointLights.push(l);
+    }
+    // blob shadow texture for billboards
+    const c = document.createElement('canvas');
+    c.width = c.height = 64;
+    const g = c.getContext('2d')!;
+    const grd = g.createRadialGradient(32, 32, 2, 32, 32, 30);
+    grd.addColorStop(0, 'rgba(0,0,0,0.45)');
+    grd.addColorStop(1, 'rgba(0,0,0,0)');
+    g.fillStyle = grd;
+    g.fillRect(0, 0, 64, 64);
+    this.shadowTex = new THREE.CanvasTexture(c);
+
+    const lineGeo = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3()]);
+    this.fishLine = new THREE.Line(lineGeo, new THREE.LineBasicMaterial({ color: 0xffffff }));
+    this.fishLine.visible = false;
+    this.scene.add(this.fishLine);
+    this.bobber = new THREE.Mesh(new THREE.SphereGeometry(0.09, 10, 8), new THREE.MeshBasicMaterial({ color: 0xff3b3b }));
+    this.bobber.visible = false;
+    this.scene.add(this.bobber);
+    // snow
+    const sp = new Float32Array(600 * 3);
+    for (let i = 0; i < 600; i++) {
+      sp[i * 3] = (Math.random() - 0.5) * 40;
+      sp[i * 3 + 1] = Math.random() * 14;
+      sp[i * 3 + 2] = (Math.random() - 0.5) * 40;
+    }
+    const sg = new THREE.BufferGeometry();
+    sg.setAttribute('position', new THREE.BufferAttribute(sp, 3));
+    this.snow = new THREE.Points(sg, new THREE.PointsMaterial({ color: 0xffffff, size: 0.12, transparent: true, opacity: 0.9 }));
+    this.snow.visible = false;
+    this.snow.frustumCulled = false;
+    this.scene.add(this.snow);
+
+    window.addEventListener('resize', this.onResize);
+    this.onResize();
+    controls.aimYScale = 1 / Math.sin(PITCH);
+  }
+
+  async init() {
+    await loadModelManifest();
+    this.terrain = new Terrain(state.map);
+    this.scene.add(this.terrain.group);
+    this.buildStatic();
+    for (const s of state.structs.values()) this.upsertStruct(s);
+    for (const c of state.crates.values()) this.upsertCrate(c.id);
+    this.unsub.push(state.on('struct', (s) => this.upsertStruct(s as Struct)));
+    this.unsub.push(state.on('unstruct', (id) => this.removeStruct(id as number)));
+    this.unsub.push(state.on('node', (id) => this.refreshNode(id as number)));
+    this.unsub.push(state.on('crate', (id) => this.upsertCrate(id as number)));
+    this.unsub.push(state.on('fishspot', (id) => this.refreshFishSpot(id as number)));
+    this.unsub.push(state.on('fx', (ev) => this.fx(ev as Extract<GameEvent, { k: 'fx' }>)));
+    this.unsub.push(state.on('me', () => this.refreshNpcMarkers()));
+    this.unsub.push(state.on('chat', (ev) => this.speech(ev as Extract<GameEvent, { k: 'chat' }>)));
+    const me = state.myEnt();
+    if (me) {
+      this.myX = px2w(me.snap.x);
+      this.myZ = px2w(me.snap.y);
+      this.camTarget.set(this.myX, 0, this.myZ);
+    }
+    this.renderer.setAnimationLoop(() => this.frame());
+  }
+
+  // ---------------------------------------------------------------- camera
+  onResize = () => {
+    const w = this.host.clientWidth || window.innerWidth;
+    const h = this.host.clientHeight || window.innerHeight;
+    this.renderer.setSize(w, h);
+    this.viewW = w;
+    this.viewH = h;
+    this.applyZoom();
+  };
+  private applyZoom() {
+    const aspect = this.viewW / Math.max(1, this.viewH);
+    // about 11 tiles across the short side of the screen
+    const short = 11 / this.zoomMul;
+    const halfH = aspect >= 1 ? short / 2 : short / 2 / aspect;
+    const halfW = halfH * aspect;
+    this.camera.left = -halfW;
+    this.camera.right = halfW;
+    this.camera.top = halfH;
+    this.camera.bottom = -halfH;
+    this.camera.updateProjectionMatrix();
+  }
+  setZoomMul(m: number) {
+    this.zoomMul = Math.max(0.6, Math.min(1.6, m));
+    this.applyZoom();
+  }
+
+  // ---------------------------------------------------------------- static map content
+  private instancer(key: string): Instancer | null {
+    let i = this.inst.get(key);
+    if (i) return i;
+    const model = getModel(key);
+    if (!model) return null;
+    i = new Instancer(model, key.startsWith('plant_') || key === 'sprout' ? 600 : 1600);
+    this.inst.set(key, i);
+    this.scene.add(i.mesh);
+    return i;
+  }
+
+  private buildStatic() {
+    const m = state.map;
+    const y = (x: number, z: number) => groundAt(m, x * TILE, z * TILE);
+    for (const n of m.npcs) {
+      const def = SHOPS[n.shop];
+      if (!def) continue;
+      const x = px2w(n.x);
+      const z = px2w(n.y);
+      const gy = Math.max(WATER_Y, y(x, z), y(x, z - 0.45), y(x, z + 0.45), y(x - 0.45, z), y(x + 0.45, z));
+      if (n.kind === 'vending') {
+        const v = makeVending(def.color);
+        v.position.set(x, gy, z);
+        this.scene.add(v);
+      } else {
+        const view = this.makeCharacter(def.sprite ?? 'npc_clerk', 1.3);
+        view.root.position.set(x, gy, z);
+        this.scene.add(view.root);
+      }
+      const name = this.labels.add('name npc', def.name);
+      name.pos.set(x, gy + (n.kind === 'vending' ? 2.3 : 1.75), z);
+      name.visible = false;
+      const marker = this.labels.add('qmark');
+      marker.pos.set(x, gy + (n.kind === 'vending' ? 2.85 : 2.3), z);
+      this.npcLabels.push({ shop: n.shop, name, marker, x, y: gy, z });
+    }
+    for (const c of m.campfires) {
+      const x = px2w(c.x);
+      const z = px2w(c.y);
+      this.addFire(x, y(x, z), z, 1);
+    }
+    for (const s of m.signs) {
+      const x = px2w(s.x);
+      const z = px2w(s.y);
+      this.placeModel('sign', x, y(x, z), z, 0);
+      const l = this.labels.add('sign-text', escapeHtml(String(state.cfg.ServerMOTD ?? '')));
+      l.pos.set(x, y(x, z) + 1.55, z);
+    }
+    for (const t of m.towns) {
+      for (const tu of t.turrets) {
+        const x = px2w(tu.x);
+        const z = px2w(tu.y);
+        this.placeModel('town_turret', x, y(x, z), z, Math.PI);
+      }
+      const l = this.labels.add('town', t.name);
+      l.pos.set(px2w(t.x), y(px2w(t.x), px2w(t.y)) + 0.5, px2w(t.y) - (t.r / TILE) * 0.6);
+    }
+    for (const g of m.gates) {
+      const x = px2w(g.x);
+      const z = px2w(g.y);
+      const obj = this.placeModel('gatebar', x, y(x, z), z, g.h > g.w ? Math.PI / 2 : 0);
+      if (obj) obj.scale.setScalar(Math.max(g.w, g.h) / TILE / 2);
+      const l = this.labels.add('gate-text', '🔒 ' + g.label);
+      l.pos.set(x, y(x, z) + 1.6, z);
+    }
+    for (const r of m.researchTables) {
+      const x = px2w(r.x);
+      const z = px2w(r.y);
+      this.placeModel('research_table', x, y(x, z), z, 0);
+    }
+    for (const d of m.docks) {
+      // a ferry moored at every dock (decoration)
+      const x = px2w(d.x);
+      const z = px2w(d.y);
+      for (const [dx, dz] of [[3, 0], [-3, 0], [0, 3], [0, -3]]) {
+        const tx = Math.floor(x + dx);
+        const tz = Math.floor(z + dz);
+        const t = m.tiles[tz * m.w + tx];
+        if (t === T.DEEP || t === T.WATER) {
+          const f = this.placeModel('ferry', x + dx * 1.05, WATER_Y - 0.42, z + dz * 1.05, dx !== 0 ? 0 : Math.PI / 2);
+          if (f) this.ferries.push(f);
+          break;
+        }
+      }
+    }
+    for (const b of m.buildings) this.addRoof(b);
+    this.addPierPosts();
+    for (const f of m.fishSpots) {
+      const g = makeFishSpot();
+      g.position.set(px2w(f.x), WATER_Y + 0.02, px2w(f.y));
+      this.scene.add(g);
+      this.fishSpots.set(f.id, g);
+      this.refreshFishSpot(f.id);
+    }
+    this.refreshNpcMarkers();
+  }
+
+  private addPierPosts() {
+    const m = state.map;
+    const mats: THREE.Matrix4[] = [];
+    const water = (x: number, y: number) => x < 0 || y < 0 || x >= m.w || y >= m.h || isWaterTile(m.tiles[y * m.w + x]);
+    for (let ty = 0; ty < m.h; ty++) {
+      for (let tx = 0; tx < m.w; tx++) {
+        if (m.tiles[ty * m.w + tx] !== T.PLANK || (tx + ty) % 2) continue;
+        const top = groundAt(m, tx * TILE + 16, ty * TILE + 16);
+        for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+          if (!water(tx + dx, ty + dy)) continue;
+          const px = tx + 0.5 + dx * 0.47;
+          const pz = ty + 0.5 + dy * 0.47;
+          mats.push(new THREE.Matrix4().makeTranslation(px, top, pz));
+        }
+      }
+    }
+    const model = getModel('pier_post');
+    if (!model || !mats.length) return;
+    const im = new THREE.InstancedMesh(model.geometry, model.material, mats.length);
+    mats.forEach((mt, i) => im.setMatrixAt(i, mt));
+    im.castShadow = true;
+    im.receiveShadow = true;
+    this.scene.add(im);
+  }
+
+  private placeModel(key: string, x: number, y: number, z: number, yaw: number, color?: string): THREE.Mesh | null {
+    const model = getModel(key);
+    if (!model) return null;
+    const mat = color ? (model.material as THREE.MeshLambertMaterial).clone() : model.material;
+    if (color) (mat as THREE.MeshLambertMaterial).color.set(color);
+    const mesh = new THREE.Mesh(model.geometry, mat);
+    mesh.position.set(x, y, z);
+    mesh.rotation.y = yaw;
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    this.scene.add(mesh);
+    return mesh;
+  }
+
+  private addFire(x: number, y: number, z: number, scale: number, parent?: THREE.Object3D): THREE.Object3D {
+    const g = new THREE.Group();
+    const logs = getModel('campfire')!;
+    const lm = new THREE.Mesh(logs.geometry, logs.material);
+    lm.castShadow = true;
+    g.add(lm);
+    const flame = new THREE.Mesh(new THREE.ConeGeometry(0.22, 0.6, 7), new THREE.MeshBasicMaterial({ color: 0xffa03a, transparent: true, opacity: 0.9 }));
+    flame.position.y = 0.35;
+    const core = new THREE.Mesh(new THREE.ConeGeometry(0.12, 0.38, 6), new THREE.MeshBasicMaterial({ color: 0xfff2a0 }));
+    core.position.y = 0.28;
+    g.add(flame, core);
+    this.flames.push(flame, core);
+    g.scale.setScalar(scale);
+    g.position.set(x, y, z);
+    (parent ?? this.scene).add(g);
+    if (!parent) this.staticLights.push({ x, y: y + 0.6, z, r: 7, when: 'always', color: 0xffa040 });
+    return g;
+  }
+
+  private addRoof(b: { x: number; y: number; w: number; h: number }) {
+    const m = state.map;
+    const cx = b.x + b.w / 2;
+    const cz = b.y + b.h / 2;
+    const base = groundAt(m, cx * TILE, cz * TILE) + 1.55;
+    const roof = new THREE.Group();
+    const color = hash2(b.x, b.y, 4) < 0.5 ? '#c0503a' : '#4a7fb5';
+    const slab = new THREE.Mesh(new THREE.BoxGeometry(b.w + 0.3, 0.25, b.h + 0.3), new THREE.MeshLambertMaterial({ color, transparent: true }));
+    slab.position.set(cx, base + 0.12, cz);
+    slab.castShadow = true;
+    const ridge = new THREE.Mesh(new THREE.BoxGeometry(b.w + 0.1, 0.35, Math.max(1, b.h * 0.35)), new THREE.MeshLambertMaterial({ color: new THREE.Color(color).offsetHSL(0, 0, 0.08), transparent: true }));
+    ridge.position.set(cx, base + 0.4, cz);
+    ridge.castShadow = true;
+    roof.add(slab, ridge);
+    this.scene.add(roof);
+    this.roofs.push({ obj: roof, x0: b.x, y0: b.y, x1: b.x + b.w, y1: b.y + b.h });
+  }
+
+  refreshNpcMarkers() {
+    const me = state.me;
+    if (!me) return;
+    for (const l of this.npcLabels) {
+      const def = SHOPS[l.shop];
+      let txt = '';
+      for (const qid of def.quests ?? []) {
+        if (!QUESTS[qid] || me.questsDone.includes(qid)) continue;
+        txt = me.quests.find((q) => q.id === qid) ? '?' : txt || '!';
+      }
+      l.marker.el.textContent = txt;
+      l.marker.visible = !!txt;
+    }
+  }
+
+  private refreshFishSpot(id: number) {
+    const g = this.fishSpots.get(id);
+    if (g) g.visible = (state.fishLeft.get(id) ?? 6) > 0;
+  }
+
+  // ---------------------------------------------------------------- resource nodes (streamed)
+  private updateNodes() {
+    // stream node chunks that can appear on screen: the ground rectangle the
+    // tilted camera sees plus room for tall trees just south of the bottom edge
+    const halfW = this.camera.right;
+    const halfZ = this.camera.top / Math.sin(PITCH);
+    const x0 = this.camTarget.x - halfW - 2;
+    const x1 = this.camTarget.x + halfW + 2;
+    const z0 = this.camTarget.z - halfZ - 2;
+    const z1 = this.camTarget.z + halfZ + 4;
+    const want = new Set<string>();
+    for (let cz = Math.floor(z0 / NODE_CHUNK); cz <= Math.floor(z1 / NODE_CHUNK); cz++)
+      for (let cx = Math.floor(x0 / NODE_CHUNK); cx <= Math.floor(x1 / NODE_CHUNK); cx++) want.add(cx + ',' + cz);
+    for (const [k, ids] of this.nodeChunks) {
+      if (want.has(k)) continue;
+      for (const id of ids) this.hideNode(id);
+      this.nodeChunks.delete(k);
+    }
+    let built = 0;
+    for (const k of want) {
+      if (this.nodeChunks.has(k) || built > 6) continue;
+      const [cx, cz] = k.split(',').map(Number);
+      const ids = nodesInChunk(cx, cz);
+      for (const id of ids) this.showNode(id);
+      this.nodeChunks.set(k, ids);
+      built++;
+    }
+  }
+
+  private showNode(id: number) {
+    const n = state.map.nodes[id - 1];
+    const vis = nodeVisual(n.kind, state.nodesDown.has(id), id);
+    if (!vis) return;
+    const inst = this.instancer(vis.key);
+    if (!inst) return;
+    const x = px2w(n.x);
+    const z = px2w(n.y);
+    const y = groundAt(state.map, n.x, n.y) - 0.02;
+    const yaw = n.kind.startsWith('deco_') ? (Math.round(hash2(id, 7, 1) * 4) * Math.PI) / 2 : hash2(id, 5, 2) * Math.PI * 2;
+    const m = new THREE.Matrix4().compose(new THREE.Vector3(x, y, z), new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), yaw), new THREE.Vector3(vis.scale, vis.scale * (0.92 + hash2(id, 1, 3) * 0.16), vis.scale));
+    const idx = inst.add(m, vis.color);
+    this.nodeSlots.set(id, { key: vis.key, idx });
+    if (n.kind === 'deco_lamp') this.nodeLights.set(id, { x, y: y + 2.1, z, r: 6, when: 'night', color: 0xfff0c0 });
+  }
+
+  private hideNode(id: number) {
+    const s = this.nodeSlots.get(id);
+    if (!s) return;
+    this.inst.get(s.key)?.remove(s.idx);
+    this.nodeSlots.delete(id);
+    this.nodeLights.delete(id);
+  }
+
+  private refreshNode(id: number) {
+    if (!this.nodeSlots.has(id)) return;
+    this.hideNode(id);
+    this.showNode(id);
+  }
+
+  // ---------------------------------------------------------------- crates
+  private upsertCrate(id: number) {
+    const c = state.crates.get(id);
+    const cur = this.crates.get(id);
+    if (!c) {
+      if (cur) {
+        this.scene.remove(cur.obj);
+        this.labels.remove(cur.label);
+      }
+      this.crates.delete(id);
+      return;
+    }
+    const key = 'crate_' + c.type + (c.ready ? '' : '_open');
+    if (cur && cur.key === key) return;
+    if (cur) this.scene.remove(cur.obj);
+    const x = px2w(c.x);
+    const z = px2w(c.y);
+    const obj = this.placeModel(key, x, groundAt(state.map, c.x, c.y), z, hash2(id, 2, 2) * 0.6 - 0.3)!;
+    let label = cur?.label;
+    if (c.dynamic && !label) {
+      const names: Record<string, string> = { airdrop: '📦 공중 보급', heli: '🚁 헬기 보급', treasure: '💎 보물' };
+      label = this.labels.add('crate-label', names[c.type] ?? '');
+      label.pos.set(x, obj.position.y + 1.2, z);
+    }
+    this.crates.set(id, { obj, key, label });
+  }
+
+  // ---------------------------------------------------------------- structures
+  private removeStruct(id: number) {
+    const v = this.structs.get(id);
+    if (!v) return;
+    this.scene.remove(v.obj);
+    if (v.roof) this.scene.remove(v.roof);
+    this.labels.remove(v.label);
+    this.structs.delete(id);
+  }
+
+  private upsertStruct(s: Struct) {
+    const key = structKey(s);
+    const cur = this.structs.get(s.id);
+    if (cur && cur.key === key) return;
+    this.removeStruct(s.id);
+    const v = this.buildStruct(s, false);
+    v.key = key;
+    this.structs.set(s.id, v);
+  }
+
+  private buildStruct(s: Struct, ghost: boolean): StructView {
+    const m = state.map;
+    const x = px2w(s.x);
+    const z = px2w(s.y);
+    const gy = groundAt(m, s.x, s.y);
+    const g = new THREE.Group();
+    g.position.set(x, gy, z);
+    const view: StructView = { obj: g, key: '' };
+    const add = (key: string, yaw = 0, color?: string, dx = 0, dz = 0, scale = 1) => {
+      const model = getModel(key);
+      if (!model) return null;
+      const mat = color ? (model.material as THREE.MeshLambertMaterial).clone() : model.material;
+      if (color) (mat as THREE.MeshLambertMaterial).color.set(color);
+      const mesh = new THREE.Mesh(model.geometry, mat);
+      mesh.rotation.y = yaw;
+      mesh.position.set(dx, 0, dz);
+      mesh.scale.setScalar(scale);
+      mesh.castShadow = !ghost;
+      mesh.receiveShadow = true;
+      g.add(mesh);
+      return mesh;
+    };
+    const yaw = s.rot ? Math.PI / 2 : 0;
+    const k = s.kind;
+    if (s.house) {
+      if (s.house.stage === 'house') {
+        const h = makeHouse(s.house.color, s.house.darkFloor, s.house.floors === 2, s.house.broken);
+        g.add(h.body);
+        view.roof = h.roof;
+        h.roof.position.copy(g.position);
+        this.scene.add(h.roof);
+        view.light = { x, y: gy + 1.2, z, r: 6, when: 'night' };
+      } else {
+        add('tent', 0, undefined, 0, 0.6);
+      }
+      if (!ghost) {
+        view.label = this.labels.add('name owner', `${escapeHtml(s.ownerName)}의 ${s.house.stage === 'house' ? '집' : '텐트'}${s.house.broken ? ' (문 부서짐)' : ''}`);
+        view.label.pos.set(x, gy + (s.house.stage === 'house' ? 3.6 : 2), z);
+      }
+    } else if (k === 'fence' || k === 'fence_mint' || k === 'fence_blush') {
+      g.add(makeFence(k === 'fence' ? '#c8ccce' : k === 'fence_mint' ? '#8fd3c1' : '#e8a0b4', yaw));
+    } else if (['gate', 'lock_door', 'stone_wall', 'shooting_plate'].includes(k)) {
+      add(k, yaw, s.color);
+    } else if (k === 'planter' || k === 'slab_planter') {
+      add(k);
+      const n = s.plots?.length ?? 0;
+      s.plots?.forEach((pl, i) => {
+        if (!pl) return;
+        const dx = k === 'planter' ? ((i % 2) - 0.5) * 0.85 : 0;
+        const dz = k === 'planter' ? (Math.floor(i / 2) - 0.5) * 0.85 : (i - (n - 1) / 2) * 0.85;
+        const pk = ripe(pl) ? plantKey(pl.seed) : 'sprout';
+        const mesh = add(pk, 0, undefined, dx, dz);
+        if (mesh) mesh.position.y = 0.3;
+      });
+    } else if (k === 'crop') {
+      const pl = s.plots?.[0];
+      if (pl) add(ripe(pl) ? plantKey(pl.seed) : 'sprout');
+    } else if (['matches', 'bonfire', 'fireplace', 'garden_firepit'].includes(k)) {
+      this.addFire(0, 0, 0, k === 'bonfire' || k === 'garden_firepit' ? 1.3 : 1, g);
+      view.light = { x, y: gy + 0.6, z, r: 7, when: 'always' };
+    } else if (k === 'mini_turret' || k === 'auto_defender' || k === 'marksman') {
+      add('turret', 0, (s.turret?.disabledUntil ?? 0) > state.serverTime ? '#777777' : k === 'auto_defender' ? '#d06050' : k === 'marksman' ? '#9a6bc0' : undefined);
+    } else if (k === 'vending') {
+      g.add(makeVending('#16a085'));
+      if (!ghost) {
+        view.label = this.labels.add('name npc', `${escapeHtml(s.ownerName)}의 자판기`);
+        view.label.pos.set(x, gy + 2.3, z);
+      }
+    } else if (k === 'sign') {
+      add('sign');
+      if (s.text && !ghost) {
+        view.label = this.labels.add('sign-text', escapeHtml(s.text));
+        view.label.pos.set(x, gy + 1.55, z);
+      }
+    } else if (k === 'workbench' || k === 'adv_workbench') {
+      add(k);
+    } else if (k === 'container') {
+      add('chest', 0, s.color);
+    } else if (k === 'cabinet') {
+      add('cabinet', 0, s.color);
+    } else if (k === 'lamp_post' || k === 'village_lamp') {
+      add('lamp', 0, undefined, 0, 0, k === 'village_lamp' ? 1.2 : 1);
+      if (s.powered) view.light = { x, y: gy + 2.1, z, r: k === 'village_lamp' ? 8 : 6, when: 'night' };
+    } else if (['rug_grey', 'rug_blue', 'garden_tile', 'garden_tile2'].includes(k)) {
+      const col = k === 'rug_grey' ? '#9e9e9e' : k === 'rug_blue' ? '#3f6fb5' : '#d7ccc8';
+      const sz = k === 'garden_tile2' ? 2 : k.startsWith('rug') ? 2.2 : 1;
+      const p = new THREE.Mesh(new THREE.BoxGeometry(sz, 0.04, k.startsWith('rug') ? 1.5 : sz), new THREE.MeshLambertMaterial({ color: col }));
+      p.position.y = 0.03;
+      p.receiveShadow = true;
+      g.add(p);
+    } else {
+      // everything else: a small pedestal with the item's picture
+      const def = ITEMS[k];
+      const ped = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.36, 0.16, 12), new THREE.MeshLambertMaterial({ color: '#d7c3a5' }));
+      ped.position.y = 0.08;
+      ped.castShadow = !ghost;
+      g.add(ped);
+      const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: emojiTexture(def?.icon ?? '📦'), transparent: true }));
+      sp.scale.set(k === 'greenhouse' || k === 'sauna' ? 1.6 : 0.9, k === 'greenhouse' || k === 'sauna' ? 1.6 : 0.9, 1);
+      sp.position.y = 0.6;
+      g.add(sp);
+      if ((k === 'sprinkler' || k === 'elec_well' || k === 'fountain') && s.powered) view.light = { x, y: gy + 0.8, z, r: 3, when: 'night' };
+    }
+    if (!ghost) this.scene.add(g);
+    return view;
+  }
+
+  // ---------------------------------------------------------------- characters
+  private makeCharacter(key: string, size: number): EntView {
+    const root = new THREE.Group();
+    const shadow = new THREE.Mesh(new THREE.PlaneGeometry(size * 0.75, size * 0.75), new THREE.MeshBasicMaterial({ map: this.shadowTex, transparent: true, depthWrite: false }));
+    shadow.rotation.x = -Math.PI / 2;
+    shadow.position.y = 0.03;
+    root.add(shadow);
+    let body: THREE.Object3D;
+    const mats: THREE.Material[] = [];
+    const glb = hasAsset(key);
+    if (glb) {
+      const model = getModel(key)!;
+      const mat = (model.material as THREE.MeshLambertMaterial).clone();
+      mats.push(mat);
+      const mesh = new THREE.Mesh(model.geometry, mat);
+      mesh.castShadow = true;
+      mesh.scale.setScalar(size / model.height);
+      body = mesh;
+      shadow.visible = false;
+    } else {
+      const geo = new THREE.PlaneGeometry(size, size);
+      geo.translate(0, size / 2, 0);
+      const mat = new THREE.MeshBasicMaterial({ map: charTexture(key), alphaTest: 0.5, side: THREE.DoubleSide });
+      mats.push(mat);
+      this.billboardMats.add(mat);
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.rotation.x = -PITCH * 0.55;
+      body = mesh;
+    }
+    const pivot = new THREE.Group();
+    pivot.add(body);
+    root.add(pivot);
+    return {
+      root, body: pivot, mats, glb, shadow, under: null, underKey: '', held: null, heldId: '', label: null, bubble: null, bar: null, size,
+      walkT: Math.random() * 10, hurtUntil: 0, yaw: 0, sayUntil: 0, bubbleKind: '',
+    };
+  }
+
+  private makeEnt(e: EntSnap): EntView {
+    if (e.k === 'p') {
+      const v = this.makeCharacter(e.s ?? 'player_orange', 1.25);
+      v.label = this.labels.add('name', '');
+      v.held = new THREE.Sprite(new THREE.SpriteMaterial({ transparent: true }));
+      v.held.scale.set(0.5, 0.5, 1);
+      v.held.visible = false;
+      v.root.add(v.held);
+      return v;
+    }
+    if (e.k === 'c') {
+      const def = CREATURES[e.s!];
+      const size = (def?.size ?? 48) / 42;
+      const v = this.makeCharacter(def?.sprite ?? e.s!, size);
+      return v;
+    }
+    // drops and projectiles
+    const root = new THREE.Group();
+    let body: THREE.Object3D;
+    if (e.k === 'b') {
+      if (e.s === 'bullet' || e.s === 'arrow') {
+        const geo = new THREE.BoxGeometry(e.s === 'arrow' ? 0.5 : 0.35, 0.05, 0.05);
+        body = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: e.s === 'arrow' ? 0x8d6e63 : 0xffe27a }));
+      } else {
+        body = new THREE.Sprite(new THREE.SpriteMaterial({ map: emojiTexture(ITEMS[e.s!]?.icon ?? '💣') }));
+        body.scale.set(0.6, 0.6, 1);
+      }
+    } else {
+      const icon = e.s === 'bag' ? '🎒' : e.s === 'mk' ? '💰' : ITEMS[e.s!]?.icon ?? '❔';
+      body = new THREE.Sprite(new THREE.SpriteMaterial({ map: emojiTexture(icon, e.s === 'bag' || e.s === 'mk' ? undefined : 'rgba(255,255,255,0.55)') }));
+      body.scale.set(0.62, 0.62, 1);
+      body.position.y = 0.45;
+    }
+    root.add(body);
+    const shadow = new THREE.Mesh(new THREE.PlaneGeometry(0.5, 0.5), new THREE.MeshBasicMaterial({ map: this.shadowTex, transparent: true, depthWrite: false }));
+    shadow.rotation.x = -Math.PI / 2;
+    shadow.position.y = 0.03;
+    shadow.visible = e.k === 'd';
+    root.add(shadow);
+    const v: EntView = {
+      root, body, mats: [], glb: false, shadow, under: null, underKey: '', held: null, heldId: '', label: null, bubble: null, bar: null, size: 0.6,
+      walkT: Math.random() * 10, hurtUntil: 0, yaw: 0, sayUntil: 0, bubbleKind: '',
+    };
+    if (e.k === 'd' && (e.s === 'bag' || (e.n ?? 0) > 1)) {
+      v.label = this.labels.add('drop', e.s === 'bag' ? (e.nm ? escapeHtml(e.nm) + '의 가방' : '가방') : String(e.n));
+    }
+    return v;
+  }
+
+  private disposeEnt(v: EntView) {
+    for (const m of v.mats) this.billboardMats.delete(m as THREE.MeshBasicMaterial);
+    this.scene.remove(v.root);
+    this.labels.remove(v.label);
+    this.labels.remove(v.bubble);
+    this.labels.remove(v.bar);
+  }
+
+  private updateEnts(dt: number, now: number) {
+    const seen = new Set<number>();
+    const interpDelay = Math.min(140, state.snapInterval * 1.3);
+    const m = state.map;
+    for (const [id, es] of state.ents) {
+      seen.add(id);
+      let v = this.ents.get(id);
+      if (!v) {
+        v = this.makeEnt(es.snap);
+        this.ents.set(id, v);
+        this.scene.add(v.root);
+        es.rx = es.snap.x;
+        es.ry = es.snap.y;
+      }
+      const e = es.snap;
+      // ---- interpolation (in sim pixels)
+      if (e.k === 'b') {
+        const age = (now - es.t) / 1000;
+        es.rx = e.x + (e.vx ?? 0) * age;
+        es.ry = e.y + (e.vy ?? 0) * age;
+      } else if (id === state.myId) {
+        const k = 1 - Math.pow(0.0005, dt);
+        es.rx += (e.x - es.rx) * Math.min(1, k * 1.2);
+        es.ry += (e.y - es.ry) * Math.min(1, k * 1.2);
+        if (Math.hypot(e.x - es.rx, e.y - es.ry) > 160) {
+          es.rx = e.x;
+          es.ry = e.y;
+        }
+      } else if (es.prev) {
+        const span = Math.max(1, es.t - es.pt);
+        const a = Math.min(1.2, Math.max(0, (now - interpDelay - es.pt) / span));
+        es.rx = es.prev.x + (e.x - es.prev.x) * a;
+        es.ry = es.prev.y + (e.y - es.prev.y) * a;
+        if (Math.hypot(e.x - es.prev.x, e.y - es.prev.y) > 200) {
+          es.rx = e.x;
+          es.ry = e.y;
+        }
+      } else {
+        es.rx = e.x;
+        es.ry = e.y;
+      }
+      const x = px2w(es.rx);
+      const z = px2w(es.ry);
+      let y = groundAt(m, es.rx, es.ry);
+      const st = e.st ?? 0;
+      const swim = !!(st & EntFlags.SWIM);
+      const boat = !!(st & EntFlags.BOAT);
+      const mount = !!(st & EntFlags.MOUNT);
+      const dead = !!(st & EntFlags.DEAD);
+      const onWater = isWaterTile(m.tiles[Math.floor(es.ry / TILE) * m.w + Math.floor(es.rx / TILE)]);
+      if (onWater) y = WATER_Y;
+      if (swim && !boat) y = WATER_Y - v.size * 0.45;
+      if (boat) y = WATER_Y + 0.12;
+      if (e.k === 'c' && onWater) y = WATER_Y - 0.08;
+      if (e.k === 'b') y += 0.75;
+      v.root.position.set(x, y, z);
+      if (e.k === 'b') {
+        v.body.rotation.y = -Math.atan2(e.vy ?? 0, e.vx ?? 0);
+        continue;
+      }
+      if (e.k === 'd') {
+        v.body.position.y = 0.45 + Math.sin(now / 300 + id) * 0.06;
+        if (v.label) v.label.pos.set(x, y + 0.95, z);
+        continue;
+      }
+      // ---- characters
+      const moving = !!es.prev && Math.hypot(e.x - es.prev.x, e.y - es.prev.y) > 0.5;
+      const face = (e.f ?? 0) / 100;
+      const targetYaw = Math.atan2(Math.cos(face), Math.sin(face));
+      if (v.glb) {
+        let d = targetYaw - v.yaw;
+        while (d > Math.PI) d -= Math.PI * 2;
+        while (d < -Math.PI) d += Math.PI * 2;
+        v.yaw += d * Math.min(1, dt * 12);
+        v.body.rotation.y = v.yaw;
+      } else {
+        // billboards face the camera; mirror to face left/right
+        let left = Math.cos(face) < -0.15;
+        if (e.k === 'c') {
+          const def = CREATURES[e.s!];
+          const goingLeft = Math.cos(face) < 0;
+          left = def?.facesLeft ? !goingLeft : goingLeft;
+        }
+        v.body.scale.x = left ? -1 : 1;
+      }
+      if (moving && !dead) v.walkT += dt * (st & EntFlags.RUN ? 15 : 10);
+      const bob = moving && !dead ? Math.abs(Math.sin(v.walkT)) * 0.09 : Math.sin(now / 600 + id) * 0.012;
+      const inner = v.body.children[0] ?? v.body;
+      inner.position.y = bob + (mount ? 0.55 : 0);
+      v.body.rotation.z = dead ? 1.45 : moving ? Math.sin(v.walkT) * 0.07 : 0;
+      v.body.rotation.x = st & EntFlags.ATTACK ? 0.18 : moving && st & EntFlags.RUN ? 0.1 : 0;
+      v.shadow.visible = !swim && !v.glb;
+      // hurt flash
+      if (st & EntFlags.HURT) v.hurtUntil = now + 120;
+      const hurt = now < v.hurtUntil;
+      for (const mt of v.mats) {
+        const mm = mt as THREE.MeshLambertMaterial | THREE.MeshBasicMaterial;
+        if ('emissive' in mm) (mm as THREE.MeshLambertMaterial).emissive.setRGB(hurt ? 0.7 : 0, 0, 0);
+        else mm.color.setRGB(this.lightK, (hurt ? 0.45 : 1) * this.lightK, (hurt ? 0.45 : 1) * this.lightK);
+        mm.opacity = dead ? 0.6 : 1;
+        mm.transparent = dead || e.s === 'ghost' || e.s === 'ghost_big';
+        if (e.s === 'ghost' || e.s === 'ghost_big') mm.opacity = 0.75;
+      }
+      if (e.k === 'p') this.updatePlayer(v, e, x, y, z, boat, mount, swim, dead, now);
+      else if (v.bar === null && (e.h ?? 100) < 100 && !dead) {
+        v.bar = this.labels.add('hpbar', '<i></i>');
+      }
+      if (v.bar) {
+        const h = e.h ?? 100;
+        v.bar.visible = h < 100 && !dead;
+        (v.bar.el.firstChild as HTMLElement).style.width = h + '%';
+        v.bar.el.classList.toggle('low', h < 30);
+        v.bar.pos.set(x, y + v.size + 0.3, z);
+      }
+    }
+    for (const [id, v] of this.ents) {
+      if (!seen.has(id)) {
+        this.disposeEnt(v);
+        this.ents.delete(id);
+      }
+    }
+  }
+
+  private updatePlayer(v: EntView, e: EntSnap, x: number, y: number, z: number, boat: boolean, mount: boolean, swim: boolean, dead: boolean, now: number) {
+    const st = e.st ?? 0;
+    // vehicle
+    const underKey = boat ? 'boat' : mount ? 'mount_elk' : '';
+    if (underKey !== v.underKey) {
+      if (v.under) v.root.remove(v.under);
+      v.under = null;
+      v.underKey = underKey;
+      if (underKey === 'boat') {
+        const model = getModel('boat')!;
+        v.under = new THREE.Mesh(model.geometry, model.material);
+        v.under.position.y = -0.05;
+        v.root.add(v.under);
+      } else if (underKey === 'mount_elk') {
+        const mv = this.makeCharacter('mount_elk', 1.3);
+        mv.root.remove(mv.shadow);
+        v.under = mv.root;
+        v.root.add(v.under);
+      }
+    }
+    if (v.under && underKey === 'boat') v.under.rotation.y = v.body.rotation.y + Math.PI / 2;
+    // held item
+    const eq = e.e ?? '';
+    const isEmote = eq.startsWith('emote:');
+    const heldId = isEmote ? '' : eq;
+    if (v.held && heldId !== v.heldId) {
+      v.heldId = heldId;
+      if (heldId && ITEMS[heldId]) {
+        (v.held.material as THREE.SpriteMaterial).map = emojiTexture(ITEMS[heldId].icon);
+        (v.held.material as THREE.SpriteMaterial).needsUpdate = true;
+      }
+    }
+    if (v.held) {
+      const face = (e.f ?? 0) / 100;
+      v.held.visible = !!heldId && !dead && !(swim && !boat);
+      v.held.position.set(Math.cos(face) * 0.42, 0.62 + (mount ? 0.55 : 0), Math.sin(face) * 0.3 + 0.1);
+      (v.held.material as THREE.SpriteMaterial).rotation = st & EntFlags.ATTACK ? -0.7 : 0;
+    }
+    // name
+    if (v.label) {
+      const fame = e.n ?? 0;
+      const name = (fame ? '★'.repeat(Math.min(5, fame)) + ' ' : '') + escapeHtml(e.nm ?? '') + (e.tm ? ` <small>[${escapeHtml(e.tm)}]</small>` : '');
+      if (v.label.el.innerHTML !== name) v.label.el.innerHTML = name;
+      v.label.el.classList.toggle('me', e.id === state.myId);
+      v.label.el.classList.toggle('aggro', !!(st & EntFlags.AGGRO));
+      v.label.pos.set(x, y + v.size + 0.22 + (mount ? 0.55 : 0), z);
+    }
+    // bubble: typing, emote, bite
+    let bubble = '';
+    if (st & EntFlags.TYPING) bubble = '💬…';
+    else if (isEmote) bubble = EMOTES[eq.slice(6)] ?? escapeHtml(eq.slice(6));
+    else if (st & EntFlags.BITE && e.id === state.myId) bubble = '❗';
+    if (now < v.sayUntil) bubble = '';
+    if (bubble !== v.bubbleKind && now >= v.sayUntil) {
+      v.bubbleKind = bubble;
+      this.labels.remove(v.bubble);
+      v.bubble = bubble ? this.labels.add('bubble emoji', bubble) : null;
+    }
+    if (v.bubble) v.bubble.pos.set(x, y + v.size + 0.75 + (mount ? 0.55 : 0), z);
+    if (now >= v.sayUntil && v.bubbleKind === '__say') {
+      this.labels.remove(v.bubble);
+      v.bubble = null;
+      v.bubbleKind = '';
+    }
+    if (e.id !== state.myId) {
+      const h = e.h ?? 100;
+      if (!v.bar && h < 100 && !dead) v.bar = this.labels.add('hpbar', '<i></i>');
+    }
+  }
+
+  private speech(ev: Extract<GameEvent, { k: 'chat' }>) {
+    if (!ev.id || ev.ch === 'system') return;
+    const v = this.ents.get(ev.id);
+    if (!v) return;
+    this.labels.remove(v.bubble);
+    const text = ev.text.length > 40 ? ev.text.slice(0, 40) + '…' : ev.text;
+    v.bubble = this.labels.add('bubble say', escapeHtml(text));
+    v.bubbleKind = '__say';
+    v.sayUntil = performance.now() + 4500;
+    const p = v.root.position;
+    v.bubble.pos.set(p.x, p.y + v.size + 0.75, p.z);
+  }
+
+  private updateTraveler() {
+    const t = state.traveler;
+    if (!t) {
+      if (this.travelerView) {
+        this.scene.remove(this.travelerView.root);
+        this.labels.remove(this.travelerView.label);
+        this.travelerView = null;
+      }
+      return;
+    }
+    if (!this.travelerView) {
+      this.travelerView = this.makeCharacter('traveler', 1.3);
+      this.travelerView.label = this.labels.add('name npc', '떠돌이 상인');
+      this.scene.add(this.travelerView.root);
+    }
+    const x = px2w(t.x);
+    const z = px2w(t.y);
+    const y = groundAt(state.map, t.x, t.y);
+    this.travelerView.root.position.set(x, y, z);
+    this.travelerView.label!.pos.set(x, y + 1.75, z);
+  }
+
+  // ---------------------------------------------------------------- effects
+  private burst(x: number, y: number, z: number, color: number, n: number) {
+    for (let i = 0; i < n; i++) {
+      const m = new THREE.Mesh(this.partGeo, new THREE.MeshBasicMaterial({ color }));
+      m.position.set(x, y, z);
+      const a = Math.random() * Math.PI * 2;
+      const sp = 1.5 + Math.random() * 2.5;
+      this.scene.add(m);
+      this.particles.push({ m, v: new THREE.Vector3(Math.cos(a) * sp, 2 + Math.random() * 3, Math.sin(a) * sp), life: 0, max: 0.4 + Math.random() * 0.4 });
+    }
+  }
+
+  private tracer(x1: number, y1: number, z1: number, x2: number, y2: number, z2: number, color: number) {
+    const g = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(x1, y1, z1), new THREE.Vector3(x2, y2, z2)]);
+    const l = new THREE.Line(g, new THREE.LineBasicMaterial({ color, transparent: true }));
+    this.scene.add(l);
+    this.tracers.push({ l, life: 0.15 });
+  }
+
+  private fx(ev: Extract<GameEvent, { k: 'fx' }>) {
+    const m = state.map;
+    const x = px2w(ev.x);
+    const z = px2w(ev.y);
+    const y = groundAt(m, ev.x, ev.y);
+    const meE = state.myEnt();
+    const dist = meE ? Math.hypot(ev.x - meE.rx, ev.y - meE.ry) : 0;
+    const vol = Math.max(0, Math.min(1, 1 - dist / 900));
+    switch (ev.fx) {
+      case 'shot':
+      case 'bow': {
+        const ang = (ev.v ?? 0) / 100;
+        this.burst(x + Math.cos(ang) * 0.5, y + 0.8, z + Math.sin(ang) * 0.5, 0xfff0a0, 2);
+        sfx(ev.fx === 'bow' ? 'bow' : 'shot', vol);
+        break;
+      }
+      case 'tshot':
+        this.tracer(x, y + 2, z, px2w(ev.x2 ?? ev.x), groundAt(m, ev.x2 ?? ev.x, ev.y2 ?? ev.y) + 0.8, px2w(ev.y2 ?? ev.y), 0xff5252);
+        sfx('shot', vol * 0.7);
+        break;
+      case 'hit':
+        this.labels.float(new THREE.Vector3(x, y + 1.5, z), String(ev.v ?? ''), 'dmg');
+        this.burst(x, y + 0.7, z, 0xff6b6b, 4);
+        sfx('hit', vol);
+        if (ev.id === state.myId) this.shake = 0.25;
+        break;
+      case 'chop':
+      case 'mine':
+        this.burst(x, y + 0.8, z, ev.fx === 'chop' ? 0xa1887f : 0x9e9e9e, 6);
+        sfx(ev.fx, vol);
+        break;
+      case 'swing':
+      case 'saw':
+        sfx(ev.fx, vol);
+        break;
+      case 'boom': {
+        const r = (ev.v ?? 50) / TILE;
+        const s = new THREE.Mesh(new THREE.SphereGeometry(1, 16, 12), new THREE.MeshBasicMaterial({ color: 0xffa726, transparent: true, opacity: 0.8 }));
+        s.position.set(x, y + 0.3, z);
+        s.scale.setScalar(r * 0.4);
+        this.scene.add(s);
+        this.particles.push({ m: s, v: new THREE.Vector3(0, 0, 0), life: 0, max: 0.45 });
+        (s.userData as { grow: number }).grow = r;
+        this.burst(x, y + 0.5, z, 0x5d4037, 16);
+        this.shake = Math.max(this.shake, 0.6 * vol);
+        sfx('boom', vol);
+        break;
+      }
+      case 'death':
+      case 'cdeath':
+        this.burst(x, y + 0.6, z, 0xffffff, 10);
+        break;
+      case 'cast':
+        sfx('cast', vol);
+        break;
+      case 'bite':
+        sfx('bite', 1);
+        if (navigator.vibrate) navigator.vibrate(60);
+        break;
+      case 'splash':
+        this.burst(x, WATER_Y + 0.1, z, 0x9fd3ff, 10);
+        sfx('splash', vol);
+        break;
+      case 'coin':
+        sfx('coin', 1);
+        if (ev.v) this.labels.float(new THREE.Vector3(x, y + 1.8, z), `+${ev.v}mk`, 'coin');
+        break;
+      case 'cooked':
+      case 'craft':
+      case 'quest':
+      case 'comp':
+        this.burst(x, y + 1.2, z, ev.fx === 'comp' ? 0x80deea : 0xffe082, 8);
+        sfx('ding', 1);
+        break;
+      case 'eat':
+        sfx('eat', vol);
+        break;
+      case 'pick':
+        this.burst(x, y + 0.4, z, 0x81c784, 5);
+        sfx('pick', vol);
+        break;
+      case 'spark':
+      case 'shit':
+        this.burst(x, y + 0.6, z, 0xfff176, 3);
+        break;
+      case 'break':
+        this.burst(x, y + 0.5, z, 0x8d6e63, 12);
+        sfx('chop', vol);
+        break;
+      case 'airdrop':
+      case 'heli':
+        this.burst(x, y + 1, z, ev.fx === 'heli' ? 0x424242 : 0x90caf9, 20);
+        break;
+      case 'travel':
+      case 'respawn':
+        if (ev.id === undefined || ev.id === state.myId) this.flash();
+        break;
+    }
+  }
+
+  private flash() {
+    const el = document.createElement('div');
+    el.className = 'fade-flash';
+    this.host.appendChild(el);
+    setTimeout(() => el.remove(), 700);
+  }
+
+  // ---------------------------------------------------------------- lighting
+  private updateLighting(now: number) {
+    const me = state.me;
+    const t = state.dayTime();
+    let day = 1;
+    if (t < 0.2 || t > 0.8) day = 0;
+    else if (t < 0.3) day = (t - 0.2) / 0.1;
+    else if (t > 0.7) day = (0.8 - t) / 0.1;
+    const cave = me?.climate === Biome.CAVE;
+    const k = cave ? 0.3 : 1;
+    this.sun.intensity = (0.25 + 1.65 * day) * k;
+    this.sun.color.setRGB(1 - (1 - day) * 0.45, 0.95 - (1 - day) * 0.3, 0.86 + (1 - day) * 0.14);
+    this.hemi.intensity = (0.4 + 0.75 * day) * k;
+    this.hemi.color.setRGB(0.55 + 0.3 * day, 0.62 + 0.3 * day, 0.85 + 0.15 * day);
+    this.terrain.setLight((0.42 + 0.58 * day) * (cave ? 0.5 : 1), now / 1000);
+    // unlit billboards follow the scene brightness
+    const bk = (0.5 + 0.5 * day) * (cave ? 0.65 : 1);
+    if (Math.abs(bk - this.lightK) > 0.004) {
+      this.lightK = bk;
+      for (const m of this.billboardMats) m.color.setScalar(bk);
+    }
+    // sun follows the camera target so shadows stay sharp near the player
+    const tx = this.camTarget.x;
+    const tz = this.camTarget.z;
+    this.sun.position.set(tx - 14, 30, tz + 12);
+    this.sun.target.position.set(tx, 0, tz);
+    // point lights: nearest fires / lamps
+    const night = 1 - day;
+    const cands: { s: LightSrc; d: number }[] = [];
+    const push = (s: LightSrc) => {
+      if (s.when === 'night' && night < 0.2) return;
+      const d = Math.hypot(s.x - tx, s.z - tz);
+      if (d < 22) cands.push({ s, d });
+    };
+    for (const s of this.staticLights) push(s);
+    for (const s of this.nodeLights.values()) push(s);
+    for (const v of this.structs.values()) if (v.light) push({ ...v.light, color: v.light.when === 'night' ? 0xfff0c0 : 0xffa040 });
+    cands.sort((a, b) => a.d - b.d);
+    this.pointLights.forEach((l, i) => {
+      const c = cands[i];
+      if (!c) {
+        l.intensity = 0;
+        return;
+      }
+      l.position.set(c.s.x, c.s.y, c.s.z);
+      l.color.setHex(c.s.color);
+      l.distance = c.s.r;
+      l.intensity = (c.s.when === 'always' ? 1.2 + night * 3 : night * 3.2) * (0.92 + Math.sin(now / 90 + i) * 0.08);
+    });
+    if (cave) {
+      // a lantern glow around the player in caves
+      const l = this.pointLights[this.pointLights.length - 1];
+      l.position.set(this.myX, groundAt(state.map, this.myX * TILE, this.myZ * TILE) + 1.5, this.myZ);
+      l.color.setHex(0xffe0b0);
+      l.distance = 9;
+      l.intensity = 4;
+    }
+  }
+
+  // ---------------------------------------------------------------- frame
+  private frame() {
+    if (!state.ready) return;
+    const now = performance.now();
+    const dt = Math.min(0.1, (now - this.lastFrame) / 1000);
+    this.lastFrame = now;
+    this.updateEnts(dt, now);
+    const me = state.myEnt();
+    if (me) {
+      this.myX = px2w(me.rx);
+      this.myZ = px2w(me.ry);
+    }
+    const gy = groundAt(state.map, this.myX * TILE, this.myZ * TILE);
+    const k = 1 - Math.pow(0.002, dt);
+    this.camTarget.x += (this.myX - this.camTarget.x) * k;
+    this.camTarget.z += (this.myZ - this.camTarget.z) * k;
+    this.camTarget.y += (Math.max(0, gy) - this.camTarget.y) * k;
+    const D = 60;
+    let sx = 0;
+    let sz = 0;
+    if (this.shake > 0) {
+      sx = (Math.random() - 0.5) * this.shake;
+      sz = (Math.random() - 0.5) * this.shake;
+      this.shake = Math.max(0, this.shake - dt * 1.5);
+    }
+    this.camera.position.set(this.camTarget.x + sx, this.camTarget.y + Math.sin(PITCH) * D, this.camTarget.z + Math.cos(PITCH) * D + sz);
+    this.camera.lookAt(this.camTarget.x + sx, this.camTarget.y, this.camTarget.z + sz);
+    this.terrain.update(this.camTarget.x, this.camTarget.z, 26);
+    this.updateNodes();
+    this.updateTraveler();
+    // roofs fade when the local player is inside
+    for (const r of this.roofs) {
+      const inside = this.myX > r.x0 && this.myX < r.x1 && this.myZ > r.y0 && this.myZ < r.y1;
+      r.obj.visible = !inside;
+    }
+    for (const [id, v] of this.structs) {
+      if (!v.roof) continue;
+      const s = state.structs.get(id);
+      if (!s) continue;
+      const sh = structShape(s);
+      const inside = !!sh && Math.abs(this.myX * TILE - s.x) < (sh.w ?? 0) / 2 && Math.abs(this.myZ * TILE - s.y) < (sh.h ?? 0) / 2 + 4;
+      v.roof.visible = !inside;
+    }
+    for (let i = 0; i < this.ferries.length; i++) {
+      const f = this.ferries[i];
+      f.position.y = WATER_Y - 0.42 + Math.sin(now / 900 + i) * 0.05;
+      f.rotation.z = Math.sin(now / 1300 + i) * 0.02;
+    }
+    // flames
+    for (let i = 0; i < this.flames.length; i++) {
+      const f = this.flames[i];
+      f.scale.set(1 + Math.sin(now / 70 + i) * 0.08, 1 + Math.sin(now / 55 + i * 2) * 0.18, 1 + Math.cos(now / 80 + i) * 0.08);
+    }
+    // particles
+    for (let i = this.particles.length - 1; i >= 0; i--) {
+      const p = this.particles[i];
+      p.life += dt;
+      const grow = (p.m.userData as { grow?: number }).grow;
+      if (grow) {
+        p.m.scale.setScalar(grow * (0.4 + (p.life / p.max) * 0.8));
+        (p.m.material as THREE.MeshBasicMaterial).opacity = 0.8 * (1 - p.life / p.max);
+      } else {
+        p.v.y -= 12 * dt;
+        p.m.position.addScaledVector(p.v, dt);
+        p.m.scale.setScalar(1 - p.life / p.max);
+      }
+      if (p.life >= p.max) {
+        this.scene.remove(p.m);
+        (p.m.material as THREE.Material).dispose();
+        this.particles.splice(i, 1);
+      }
+    }
+    for (let i = this.tracers.length - 1; i >= 0; i--) {
+      const t = this.tracers[i];
+      t.life -= dt;
+      (t.l.material as THREE.LineBasicMaterial).opacity = Math.max(0, t.life / 0.15);
+      if (t.life <= 0) {
+        this.scene.remove(t.l);
+        t.l.geometry.dispose();
+        this.tracers.splice(i, 1);
+      }
+    }
+    // fishing line
+    const f = state.me?.fishing;
+    const spot = f ? state.map.fishSpots.find((s) => s.id === f.spot) : undefined;
+    if (f && spot && me) {
+      const wob = f.phase === 'reel' ? Math.sin(now / 50) * 0.1 : f.phase === 'bite' ? Math.sin(now / 30) * 0.06 : Math.sin(now / 500) * 0.03;
+      const bx = px2w(spot.x) + wob;
+      const bz = px2w(spot.y);
+      const pos = this.fishLine.geometry.attributes.position as THREE.BufferAttribute;
+      const face = Math.atan2(spot.y - me.ry, spot.x - me.rx);
+      pos.setXYZ(0, this.myX + Math.cos(face) * 0.6, gy + 1.5, this.myZ + Math.sin(face) * 0.6);
+      pos.setXYZ(1, bx, WATER_Y + 0.05, bz);
+      pos.needsUpdate = true;
+      this.fishLine.visible = true;
+      this.bobber.visible = true;
+      this.bobber.position.set(bx, WATER_Y + (f.phase === 'bite' ? -0.04 : 0.04), bz);
+    } else {
+      this.fishLine.visible = false;
+      this.bobber.visible = false;
+    }
+    // snow
+    const cold = state.me?.climate === Biome.COLD;
+    this.snow.visible = cold;
+    if (cold) {
+      const p = this.snow.geometry.attributes.position as THREE.BufferAttribute;
+      for (let i = 0; i < p.count; i++) {
+        let y = p.getY(i) - dt * (1.2 + (i % 5) * 0.2);
+        if (y < 0) y += 14;
+        p.setY(i, y);
+        p.setX(i, p.getX(i) + Math.sin(now / 900 + i) * dt * 0.3);
+      }
+      p.needsUpdate = true;
+      this.snow.position.set(this.camTarget.x, this.camTarget.y, this.camTarget.z);
+    }
+    // npc names only nearby
+    if (now - this.lastSlow > 200) {
+      this.lastSlow = now;
+      for (const l of this.npcLabels) l.name.visible = Math.abs(l.x - this.myX) < 3.2 && Math.abs(l.z - this.myZ) < 4;
+    }
+    this.updateLighting(now);
+    this.updateGhost();
+    this.sendInput();
+    this.renderer.render(this.scene, this.camera);
+    this.labels.update(this.camera, this.viewW, this.viewH);
+  }
+
+  private sendInput() {
+    const now = performance.now();
+    const c = controls.read();
+    const typing = !!document.querySelector('.chat-input-wrap.open');
+    const key = [c.mx.toFixed(2), c.my.toFixed(2), c.run, c.ax.toFixed(2), c.ay.toFixed(2), c.fire].join('|');
+    if (key !== this.lastInputKey || now - this.lastInputSent > 250) {
+      if (now - this.lastInputSent < 45 && key !== this.lastInputKey && !c.fire) return;
+      this.lastInputKey = key;
+      this.lastInputSent = now;
+      this.conn.send({ t: 'in', mx: typing ? 0 : c.mx, my: typing ? 0 : c.my, run: c.run, ax: c.ax, ay: c.ay, fire: typing ? false : c.fire });
+    }
+  }
+
+  // ---------------------------------------------------------------- placement ghost
+  startPlacing(slot: number, kind: string) {
+    this.placing = { slot, kind, rot: 0 };
+  }
+  stopPlacing() {
+    this.placing = null;
+    if (this.ghost) this.scene.remove(this.ghost);
+    this.ghost = null;
+    this.ghostKind = '';
+  }
+  private ghostPos(): { x: number; y: number } {
+    const me = state.myEnt();
+    const face = ((me?.snap.f ?? 0) / 100) || Math.PI / 2;
+    const d = this.placing?.kind === 'tent' ? 70 : 48;
+    const bx = (me?.rx ?? 0) + Math.cos(face) * d;
+    const by = (me?.ry ?? 0) + Math.sin(face) * d;
+    const fenceLike = this.placing && ['fence', 'fence_mint', 'fence_blush', 'stone_wall', 'gate', 'lock_door', 'shooting_plate'].includes(this.placing.kind);
+    if (fenceLike) {
+      const rot = this.placing!.rot;
+      return { x: Math.round(bx / 32) * 32 + (rot ? 0 : 16), y: Math.round(by / 32) * 32 + (rot ? 16 : 0) };
+    }
+    return { x: Math.round(bx), y: Math.round(by) };
+  }
+  ghostTarget() {
+    return this.ghostPos();
+  }
+  private updateGhost() {
+    if (!this.placing) return;
+    const key = this.placing.kind + ':' + this.placing.rot;
+    if (key !== this.ghostKind) {
+      if (this.ghost) this.scene.remove(this.ghost);
+      const fake: Struct = { id: -1, kind: this.placing.kind, x: 0, y: 0, rot: this.placing.rot, owner: '', ownerName: '', team: '', hp: 1, maxHp: 1 };
+      if (this.placing.kind === 'tent') fake.house = { stage: 'tent', placedAt: 0, woodIn: 0, wood: 0, color: '', pin: '', shareTeam: false, power: 'none', transmitter: false, solar: false, windmill: false, generator: false, fuelUntil: 0, darkFloor: false, floors: 1, broken: false };
+      if (this.placing.kind === 'planter' || this.placing.kind === 'slab_planter') fake.plots = [];
+      const v = this.buildStruct(fake, true);
+      v.obj.traverse((o) => {
+        const m = o as THREE.Mesh;
+        if (m.material) {
+          const mat = (m.material as THREE.Material).clone();
+          mat.transparent = true;
+          mat.opacity = 0.55;
+          m.material = mat;
+        }
+      });
+      this.ghost = v.obj;
+      this.scene.add(this.ghost);
+      this.ghostKind = key;
+    }
+    const p = this.ghostPos();
+    const t = state.map.tiles[Math.floor(p.y / TILE) * state.map.w + Math.floor(p.x / TILE)];
+    const bad = isWaterTile(t) || t === T.CLIFF || t === T.WALL;
+    this.ghost!.position.set(px2w(p.x), groundAt(state.map, p.x, p.y) + 0.02, px2w(p.y));
+    this.ghost!.traverse((o) => {
+      const m = o as THREE.Mesh;
+      const mat = m.material as THREE.MeshLambertMaterial | undefined;
+      if (mat && 'emissive' in mat) mat.emissive.setRGB(bad ? 0.6 : 0, 0, 0);
+    });
+  }
+
+  dispose() {
+    this.renderer.setAnimationLoop(null);
+    this.unsub.forEach((f) => f());
+    window.removeEventListener('resize', this.onResize);
+  }
+}
+
+// ---------------------------------------------------------------- builders
+function makeVending(color: string): THREE.Group {
+  const g = new THREE.Group();
+  const body = new THREE.Mesh(new THREE.BoxGeometry(0.95, 1.85, 0.62), new THREE.MeshLambertMaterial({ color }));
+  body.position.y = 0.925;
+  body.castShadow = true;
+  body.receiveShadow = true;
+  const glass = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.95, 0.04), new THREE.MeshLambertMaterial({ color: '#cdeeff', emissive: '#3a6a88', emissiveIntensity: 0.35 }));
+  glass.position.set(-0.08, 1.15, 0.32);
+  const panel = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.5, 0.04), new THREE.MeshLambertMaterial({ color: '#2b2b2b' }));
+  panel.position.set(0.33, 1.2, 0.32);
+  const slot = new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.18, 0.04), new THREE.MeshLambertMaterial({ color: '#1e1e1e' }));
+  slot.position.set(-0.08, 0.35, 0.32);
+  const top = new THREE.Mesh(new THREE.BoxGeometry(0.98, 0.14, 0.65), new THREE.MeshLambertMaterial({ color: new THREE.Color(color).offsetHSL(0, 0, 0.12) }));
+  top.position.y = 1.9;
+  g.add(body, glass, panel, slot, top);
+  return g;
+}
+
+function makeFishSpot(): THREE.Group {
+  const g = new THREE.Group();
+  const ring = new THREE.Mesh(new THREE.RingGeometry(0.62, 0.7, 32), new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.55, depthWrite: false }));
+  ring.rotation.x = -Math.PI / 2;
+  g.add(ring);
+  const fishGeo = new THREE.SphereGeometry(0.13, 8, 6);
+  fishGeo.scale(1.6, 0.4, 0.7);
+  const fm = new THREE.MeshBasicMaterial({ color: 0x1b3550, transparent: true, opacity: 0.7, depthWrite: false });
+  const swim = new THREE.Group();
+  for (let i = 0; i < 4; i++) {
+    const f = new THREE.Mesh(fishGeo, fm);
+    const a = (i / 4) * Math.PI * 2;
+    f.position.set(Math.cos(a) * 0.45, -0.02, Math.sin(a) * 0.45);
+    f.rotation.y = -a;
+    swim.add(f);
+  }
+  g.add(swim);
+  g.onBeforeRender = () => {
+    swim.rotation.y = performance.now() / 1400;
+    const s = 1 + Math.sin(performance.now() / 500) * 0.06;
+    ring.scale.set(s, s, s);
+  };
+  // onBeforeRender only fires for renderable objects; drive it from the ring
+  ring.onBeforeRender = g.onBeforeRender;
+  return g;
+}
+
+function makeFence(color: string, yaw: number): THREE.Group {
+  const g = new THREE.Group();
+  const postMat = new THREE.MeshLambertMaterial({ color: '#9aa3a8' });
+  const postGeo = new THREE.CylinderGeometry(0.04, 0.04, 1.05, 6);
+  for (const dx of [-0.5, 0.5]) {
+    const p = new THREE.Mesh(postGeo, postMat);
+    p.position.set(dx, 0.52, 0);
+    p.castShadow = true;
+    g.add(p);
+  }
+  const bar = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 1.0, 6), postMat);
+  bar.rotation.z = Math.PI / 2;
+  bar.position.y = 1.02;
+  g.add(bar);
+  const mesh = new THREE.Mesh(
+    new THREE.PlaneGeometry(1.0, 0.95),
+    new THREE.MeshLambertMaterial({ color, map: chainlinkTexture(), transparent: true, alphaTest: 0.3, side: THREE.DoubleSide }),
+  );
+  mesh.position.y = 0.52;
+  mesh.castShadow = true;
+  g.add(mesh);
+  g.rotation.y = yaw;
+  return g;
+}
+
+function makeHouse(color: string, dark: boolean, twoFloors: boolean, broken: boolean): { body: THREE.Group; roof: THREE.Group } {
+  // footprint 5 x 4 tiles, door gap at the south wall (matches the simulation)
+  const body = new THREE.Group();
+  const wallMat = new THREE.MeshLambertMaterial({ color: '#efe4d2' });
+  const trim = new THREE.MeshLambertMaterial({ color: '#8a6446' });
+  const W = 5;
+  const D = 4;
+  const H = twoFloors ? 2.6 : 1.8;
+  const th = 0.3;
+  const floor = new THREE.Mesh(new THREE.BoxGeometry(W, 0.06, D), new THREE.MeshLambertMaterial({ color: dark ? '#3a3a44' : '#b98b5e' }));
+  floor.position.y = 0.03;
+  floor.receiveShadow = true;
+  body.add(floor);
+  const wall = (w: number, d: number, x: number, z: number) => {
+    const m = new THREE.Mesh(new THREE.BoxGeometry(w, H, d), wallMat);
+    m.position.set(x, H / 2, z);
+    m.castShadow = true;
+    m.receiveShadow = true;
+    body.add(m);
+  };
+  wall(W, th, 0, -D / 2 + th / 2);
+  wall(th, D, -W / 2 + th / 2, 0);
+  wall(th, D, W / 2 - th / 2, 0);
+  const doorW = 1.25;
+  wall((W - doorW) / 2, th, -(W + doorW) / 4, D / 2 - th / 2);
+  wall((W - doorW) / 2, th, (W + doorW) / 4, D / 2 - th / 2);
+  if (!broken) {
+    const door = new THREE.Mesh(new THREE.BoxGeometry(doorW, H * 0.8, 0.08), trim);
+    door.position.set(0, H * 0.4, D / 2 - 0.05);
+    door.castShadow = true;
+    body.add(door);
+  }
+  for (const dx of [-1.6, 1.6]) {
+    const win = new THREE.Mesh(new THREE.BoxGeometry(0.8, 0.6, 0.05), new THREE.MeshLambertMaterial({ color: '#a9dcf5', emissive: '#203040', emissiveIntensity: 0.4 }));
+    win.position.set(dx, H * 0.55, D / 2 + 0.01);
+    body.add(win);
+  }
+  // roof: two sloped slabs (hidden while the player is inside)
+  const roof = new THREE.Group();
+  const roofMat = new THREE.MeshLambertMaterial({ color });
+  const slope = Math.atan2(1.2, D / 2);
+  const slabLen = Math.hypot(1.2, D / 2) + 0.35;
+  for (const s of [-1, 1]) {
+    const slab = new THREE.Mesh(new THREE.BoxGeometry(W + 0.5, 0.16, slabLen), roofMat);
+    slab.position.set(0, H + 0.6, (s * D) / 4);
+    slab.rotation.x = s * slope;
+    slab.castShadow = true;
+    roof.add(slab);
+  }
+  const gable = new THREE.Shape();
+  gable.moveTo(-D / 2, 0);
+  gable.lineTo(D / 2, 0);
+  gable.lineTo(0, 1.2);
+  gable.closePath();
+  const gg = new THREE.ExtrudeGeometry(gable, { depth: W - 0.1, bevelEnabled: false });
+  gg.rotateY(Math.PI / 2);
+  gg.translate(-(W - 0.1) / 2, H, 0);
+  const gm = new THREE.Mesh(gg, wallMat);
+  gm.castShadow = true;
+  roof.add(gm);
+  const chimney = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.9, 0.45), trim);
+  chimney.position.set(1.4, H + 1.1, -0.6);
+  roof.add(chimney);
+  return { body, roof };
+}
+
+// ---------------------------------------------------------------- misc
+const EMOTES: Record<string, string> = { wave: '👋', dance: '💃', sit: '🪑', cheer: '🎉', heart: '❤️', angry: '💢', laugh: '😂', sad: '😢' };
+
+function escapeHtml(s: string): string {
+  return s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
+}
+
+let chunkIndex: Map<string, number[]> | null = null;
+function nodesInChunk(cx: number, cz: number): number[] {
+  if (!chunkIndex) {
+    chunkIndex = new Map();
+    for (const n of state.map.nodes) {
+      const k = Math.floor(n.x / TILE / NODE_CHUNK) + ',' + Math.floor(n.y / TILE / NODE_CHUNK);
+      if (!chunkIndex.has(k)) chunkIndex.set(k, []);
+      chunkIndex.get(k)!.push(n.id);
+    }
+  }
+  return chunkIndex.get(cx + ',' + cz) ?? [];
+}
+
+function plantKey(seed: string): string {
+  return ITEMS[seed]?.cat === 'berry' ? 'bush_' + seed : 'plant_' + seed;
+}
+
+function ripe(pl: { plantedAt: number; grow: number }): boolean {
+  return state.serverTime - pl.plantedAt >= pl.grow;
+}
+
+function structKey(s: Struct): string {
+  const plots = s.plots?.map((p) => (p ? p.seed + (ripe(p) ? 'R' : 'G') : '-')).join(',') ?? '';
+  const h = s.house;
+  return [s.kind, s.rot, s.color, s.text, s.powered, s.turret && s.turret.disabledUntil > state.serverTime, h?.stage, h?.color, h?.broken, h?.darkFloor, h?.floors, h?.windmill, h?.solar, plots, s.ownerName].join('|');
+}

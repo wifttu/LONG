@@ -1,12 +1,12 @@
-// Shared handles for UI code: the active connection and the game scene.
+// Shared handles for UI code: the active connection and the 3D world view.
 
 import type { ClientMsg } from '../shared/sim/types';
 import type { Connection } from './net';
-import type { GameScene } from './scenes/GameScene';
+import type { SceneApi } from './three/world3d';
 
 export const ctx = {
   conn: null as Connection | null,
-  scene: null as GameScene | null,
+  scene: null as SceneApi | null,
   send(msg: ClientMsg) {
     this.conn?.send(msg);
   },

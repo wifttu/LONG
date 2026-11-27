@@ -34,11 +34,17 @@ let placing = false;
 
 export function initHud(root: HTMLElement) {
   initToasts(root);
-  const energy = h('div', { class: 'energy' }, h('div', { class: 'energy-fill' }), h('div', { class: 'energy-segs' }, ...Array.from({ length: 10 }, () => h('i'))), h('span', { class: 'energy-txt' }, '⚡100'));
+  const bolts = h('div', { class: 'bolts', title: '에너지' }, ...Array.from({ length: 10 }, () => {
+    const b = h('span', { class: 'bolt' });
+    b.innerHTML = BOLT_SVG + '<i>' + BOLT_SVG + '</i>';
+    return b;
+  }));
+  const eqSlot = h('button', { class: 'eq-slot', onclick: () => (sheetOpen('inv') ? closeSheet() : openInventory('bag')), title: '손에 든 물건' }, h('span', { class: 'eq-icon' }, '✋'), h('span', { class: 'eq-count' }, ''));
+  const br = h('div', { class: 'hud-br' }, bolts, eqSlot);
   const top = h(
     'div',
     { class: 'hud-top' },
-    h('div', { class: 'hud-left' }, energy, h('div', { class: 'hud-row' }, h('span', { class: 'chip gold', id: 'hud-mk' }, '💰 0mk'), h('span', { class: 'chip', id: 'hud-ammo' }, ''), h('span', { class: 'chip', id: 'hud-buffs' }, '')), h('div', { class: 'hud-row' }, h('span', { class: 'chip', id: 'hud-region' }, ''), h('span', { class: 'chip', id: 'hud-coords' }, ''))),
+    h('div', { class: 'hud-left' }, h('div', { class: 'hud-row' }, h('span', { class: 'chip gold', id: 'hud-mk' }, '💰 0mk'), h('span', { class: 'chip', id: 'hud-ammo' }, ''), h('span', { class: 'chip', id: 'hud-buffs' }, '')), h('div', { class: 'hud-row' }, h('span', { class: 'chip', id: 'hud-region' }, ''), h('span', { class: 'chip', id: 'hud-coords' }, ''))),
     h('div', { class: 'hud-right' }, h('canvas', { id: 'minimap', width: 128, height: 128 }), h('div', { class: 'chip clock', id: 'hud-clock' }, '')),
   );
   const chatLog = h('div', { class: 'chat-log', id: 'chat-log' });
@@ -82,6 +88,7 @@ export function initHud(root: HTMLElement) {
     actionBtn,
     side,
     quick,
+    br,
     fishing,
     placeBar,
     cookBar,
@@ -90,9 +97,10 @@ export function initHud(root: HTMLElement) {
   initSheets(root);
   initPopups(root);
   els = {
-    energyFill: energy.querySelector('.energy-fill') as HTMLElement,
-    energyTxt: energy.querySelector('.energy-txt') as HTMLElement,
-    energy,
+    bolts,
+    eqSlot,
+    eqIcon: eqSlot.querySelector('.eq-icon') as HTMLElement,
+    eqCount: eqSlot.querySelector('.eq-count') as HTMLElement,
     mk: top.querySelector('#hud-mk') as HTMLElement,
     ammo: top.querySelector('#hud-ammo') as HTMLElement,
     buffs: top.querySelector('#hud-buffs') as HTMLElement,
@@ -157,6 +165,7 @@ export function initHud(root: HTMLElement) {
 }
 
 const CH_LABEL = { local: '근처', global: '전체', team: '팀' };
+const BOLT_SVG = '<svg viewBox="0 0 12 20" aria-hidden="true"><path d="M7.6 0.6 1.2 11.4h4.5L4 19.4l6.8-11.2H6.3L8.2 0.6z"/></svg>';
 
 function toggleChat(open: boolean) {
   chatOpen = open;
@@ -183,14 +192,27 @@ function emoteMenu() {
 function updateStats() {
   const me = state.me;
   if (!me) return;
-  const e = state.energy;
-  els.energyFill.style.width = Math.max(0, e) + '%';
-  els.energyTxt.textContent = '⚡' + Math.floor(e);
-  els.energy.classList.toggle('low', e < 25);
+  const e = Math.max(0, Math.min(100, state.energy));
+  const boltEls = els.bolts.children;
+  for (let k = 0; k < boltEls.length; k++) {
+    const fill = Math.max(0, Math.min(1, e / 10 - k));
+    (boltEls[k] as HTMLElement).style.setProperty('--empty', ((1 - fill) * 100).toFixed(0) + '%');
+  }
+  els.bolts.classList.toggle('low', e < 25);
+  els.bolts.title = `에너지 ${Math.floor(e)}`;
   els.mk.textContent = '💰 ' + mk(me.mk);
   const hand = me.equip.hand ? ITEMS[me.equip.hand.id] : undefined;
   const w = hand?.weapon;
-  els.ammo.textContent = w?.ammo === 'arrow' ? `➶ ${me.arrows}` : w?.ammo === 'ammo' ? `🟡 ${me.ammo}/${me.ammoMax}` : w?.ammo === 'fuel' ? `⛽ ${me.fuel}s` : hand ? hand.icon + ' ' + hand.name : '✋ 맨손';
+  const ammoTxt = w?.ammo === 'arrow' ? `${me.arrows}` : w?.ammo === 'ammo' ? `${me.ammo}/${me.ammoMax}` : w?.ammo === 'fuel' ? `${me.fuel}s` : '';
+  els.ammo.textContent = hand ? hand.name : '맨손';
+  const handKey = (me.equip.hand?.id ?? '') + ':' + (me.equip.hand?.n ?? 0);
+  if (els.eqSlot.dataset.k !== handKey) {
+    els.eqSlot.dataset.k = handKey;
+    els.eqIcon.innerHTML = '';
+    els.eqIcon.append(me.equip.hand ? icon(me.equip.hand.id, me.equip.hand.n) : h('div', { class: 'icon' }, '✋'));
+  }
+  els.eqCount.textContent = ammoTxt;
+  els.eqCount.style.display = ammoTxt ? '' : 'none';
   const now = state.serverTime;
   const b = me.buffs.filter((x) => x.until > now);
   els.buffs.textContent = (b.length ? b.map((x) => BUFF_ICON[x.id] ?? '✨').join('') : '') + (me.fullUntil > now ? '●' : '') + (me.aggro ? ' ⚠️공격자' : '');
@@ -225,7 +247,7 @@ function updateQuickbar() {
   q.innerHTML = '';
   const picks: number[] = [];
   me.inv.forEach((s, i) => {
-    if (!s || picks.length >= 6) return;
+    if (!s || picks.length >= 5) return;
     const d = ITEMS[s.id];
     if ((d.equip === 'hand' && !d.place) || (d.food && !d.raw)) picks.push(i);
   });
@@ -233,7 +255,6 @@ function updateQuickbar() {
     const s = me.inv[i]!;
     q.append(h('button', { class: 'qslot', onclick: () => quickUse(k), title: itemName(s.id) }, icon(s.id, s.n, { small: true })));
   });
-  if (me.equip.hand) q.prepend(h('button', { class: 'qslot held', onclick: () => act('unequip', { slot: 'hand' }), title: '손에서 내리기' }, icon(me.equip.hand.id, me.equip.hand.n, { small: true })));
   (q as HTMLElement).dataset.picks = picks.join(',');
 }
 

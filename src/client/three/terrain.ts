@@ -1,0 +1,408 @@
+// Terrain: terraced ground built in chunks (tops, cliff faces, ramps, walls)
+// and one animated water surface for the whole archipelago.
+
+import * as THREE from 'three';
+import { Biome, T, isWaterTile, type WorldMap } from '../../shared/world/mapgen';
+import { SEABED_Y, WATER_Y, tileCorners } from '../../shared/world/height';
+import { hash2, fbm } from '../../shared/rng';
+
+export const CHUNK = 16;
+const WALL_H = 1.5;
+
+const TOP: Record<number, string> = {
+  [T.GRASS]: '#5cb545', [T.FOREST]: '#4ea63c', [T.SAND]: '#eedc9f', [T.SNOW]: '#f1f5f9', [T.AUTUMN]: '#d98f42', [T.SWAMP]: '#6f8146',
+  [T.ROCK]: '#a9a59c', [T.CLIFF]: '#a09a8f', [T.ROAD]: '#caac7a', [T.FLOOR]: '#b78a5c', [T.CONCRETE]: '#adb4b8', [T.CAVE]: '#5d5349',
+  [T.ICE]: '#d4ecf8', [T.PLANK]: '#a86f3e', [T.WALL]: '#7b6b5d', [T.ARENA]: '#d0b57f',
+};
+const SIDE_BY_BIOME: Record<number, string> = {
+  [Biome.NORMAL]: '#b98a5f', [Biome.COLD]: '#a7b5c3', [Biome.WARM]: '#b36e42', [Biome.SWAMP]: '#6f6b4d', [Biome.CAVE]: '#7a6c5e', [Biome.OCEAN]: '#b98a5f',
+};
+
+function stripeTexture(): THREE.Texture {
+  const c = document.createElement('canvas');
+  c.width = 128;
+  c.height = 128;
+  const g = c.getContext('2d')!;
+  g.fillStyle = '#ffffff';
+  g.fillRect(0, 0, 128, 128);
+  // vertical strata like the original's wooden-looking cliffs
+  let x = 0;
+  let k = 0;
+  while (x < 128) {
+    const w = 6 + ((k * 37) % 9);
+    g.fillStyle = `rgba(0,0,0,${0.06 + ((k * 13) % 5) * 0.025})`;
+    g.fillRect(x, 0, w, 128);
+    g.fillStyle = 'rgba(0,0,0,0.22)';
+    g.fillRect(x + w - 1, 0, 1, 128);
+    x += w;
+    k++;
+  }
+  // soft top highlight
+  const grd = g.createLinearGradient(0, 0, 0, 128);
+  grd.addColorStop(0, 'rgba(255,255,255,0.18)');
+  grd.addColorStop(0.15, 'rgba(255,255,255,0)');
+  grd.addColorStop(1, 'rgba(0,0,0,0.12)');
+  g.fillStyle = grd;
+  g.fillRect(0, 0, 128, 128);
+  const t = new THREE.CanvasTexture(c);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+
+function noiseTexture(): THREE.Texture {
+  const c = document.createElement('canvas');
+  c.width = 128;
+  c.height = 128;
+  const g = c.getContext('2d')!;
+  const img = g.createImageData(128, 128);
+  for (let y = 0; y < 128; y++) {
+    for (let x = 0; x < 128; x++) {
+      const n = 0.92 + hash2(x, y, 7) * 0.08 + (fbm(x / 16, y / 16, 3, 2) - 0.5) * 0.06;
+      const v = Math.max(0, Math.min(255, Math.round(n * 255)));
+      const i = (y * 128 + x) * 4;
+      img.data[i] = v;
+      img.data[i + 1] = v;
+      img.data[i + 2] = v;
+      img.data[i + 3] = 255;
+    }
+  }
+  g.putImageData(img, 0, 0);
+  const t = new THREE.CanvasTexture(c);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+
+interface Buf {
+  pos: number[];
+  nor: number[];
+  col: number[];
+  uv: number[];
+}
+const newBuf = (): Buf => ({ pos: [], nor: [], col: [], uv: [] });
+
+function toGeometry(b: Buf): THREE.BufferGeometry {
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(b.pos, 3));
+  g.setAttribute('normal', new THREE.Float32BufferAttribute(b.nor, 3));
+  g.setAttribute('color', new THREE.Float32BufferAttribute(b.col, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(b.uv, 2));
+  g.computeBoundingSphere();
+  return g;
+}
+
+export class Terrain {
+  group = new THREE.Group();
+  chunks = new Map<string, THREE.Group>();
+  topMat: THREE.MeshLambertMaterial;
+  sideMat: THREE.MeshLambertMaterial;
+  water: THREE.Mesh;
+  waterMat: THREE.ShaderMaterial;
+  private tmpC = new THREE.Color();
+
+  constructor(private map: WorldMap) {
+    this.topMat = new THREE.MeshLambertMaterial({ vertexColors: true, map: noiseTexture() });
+    this.sideMat = new THREE.MeshLambertMaterial({ vertexColors: true, map: stripeTexture(), side: THREE.DoubleSide });
+    this.waterMat = makeWaterMaterial(map);
+    const wg = new THREE.PlaneGeometry(map.w + 200, map.h + 200, 1, 1);
+    wg.rotateX(-Math.PI / 2);
+    wg.translate(map.w / 2, WATER_Y, map.h / 2);
+    this.water = new THREE.Mesh(wg, this.waterMat);
+    this.water.renderOrder = -1;
+    this.group.add(this.water);
+  }
+
+  /** Keep chunks around (x,z) loaded. */
+  update(x: number, z: number, radius: number) {
+    const c0x = Math.floor((x - radius) / CHUNK);
+    const c1x = Math.floor((x + radius) / CHUNK);
+    const c0z = Math.floor((z - radius * 1.4) / CHUNK);
+    const c1z = Math.floor((z + radius * 1.1) / CHUNK);
+    const want = new Set<string>();
+    for (let cz = c0z; cz <= c1z; cz++) for (let cx = c0x; cx <= c1x; cx++) {
+      if (cx < 0 || cz < 0 || cx * CHUNK >= this.map.w || cz * CHUNK >= this.map.h) continue;
+      want.add(cx + ',' + cz);
+    }
+    for (const [k, g] of this.chunks) {
+      if (!want.has(k)) {
+        g.traverse((o) => (o as THREE.Mesh).geometry?.dispose());
+        this.group.remove(g);
+        this.chunks.delete(k);
+      }
+    }
+    let built = 0;
+    for (const k of want) {
+      if (this.chunks.has(k) || built > 3) continue; // spread work over frames
+      const [cx, cz] = k.split(',').map(Number);
+      const g = this.buildChunk(cx, cz);
+      this.group.add(g);
+      this.chunks.set(k, g);
+      built++;
+    }
+  }
+
+  rebuildAll() {
+    for (const [k, g] of this.chunks) {
+      g.traverse((o) => (o as THREE.Mesh).geometry?.dispose());
+      this.group.remove(g);
+      this.chunks.delete(k);
+    }
+  }
+
+  private corners(tx: number, ty: number): [number, number, number, number] {
+    const m = this.map;
+    if (tx < 0 || ty < 0 || tx >= m.w || ty >= m.h) return [SEABED_Y, SEABED_Y, SEABED_Y, SEABED_Y];
+    const t = m.tiles[ty * m.w + tx];
+    if (isWaterTile(t)) return [SEABED_Y, SEABED_Y, SEABED_Y, SEABED_Y];
+    const c = tileCorners(m, tx, ty);
+    if (t === T.WALL) return [c[0] + WALL_H, c[1] + WALL_H, c[2] + WALL_H, c[3] + WALL_H];
+    return c;
+  }
+
+  private cornerOut = [new THREE.Color(), new THREE.Color(), new THREE.Color(), new THREE.Color()];
+  private cornerAcc = new THREE.Color();
+  private cornerTmp = new THREE.Color();
+
+  private buildChunk(cx: number, cz: number): THREE.Group {
+    const m = this.map;
+    const top = newBuf();
+    const side = newBuf();
+    const x0 = cx * CHUNK;
+    const z0 = cz * CHUNK;
+    const col = this.tmpC;
+    for (let ty = z0; ty < Math.min(m.h, z0 + CHUNK); ty++) {
+      for (let tx = x0; tx < Math.min(m.w, x0 + CHUNK); tx++) {
+        const i = ty * m.w + tx;
+        const t = m.tiles[i];
+        if (isWaterTile(t)) continue;
+        const [nw, ne, se, sw] = this.corners(tx, ty);
+        // ---- top: corner colours blend with same-level neighbours so
+        // grass, sand and dirt meet softly instead of in a checkerboard
+        const lvl = m.elev[i];
+        const cNW = this.cornerColor(tx, ty, t, lvl, 0);
+        const cNE = this.cornerColor(tx + 1, ty, t, lvl, 1);
+        const cSE = this.cornerColor(tx + 1, ty + 1, t, lvl, 2);
+        const cSW = this.cornerColor(tx, ty + 1, t, lvl, 3);
+        const tri = (ax: number, ay: number, az: number, ca: THREE.Color, bx: number, by: number, bz: number, cb: THREE.Color, cx2: number, cy: number, cz2: number, cc: THREE.Color) => {
+          const ux = bx - ax, uy = by - ay, uz = bz - az;
+          const vx = cx2 - ax, vy = cy - ay, vz = cz2 - az;
+          let nx = uy * vz - uz * vy;
+          let ny = uz * vx - ux * vz;
+          let nz = ux * vy - uy * vx;
+          const l = Math.hypot(nx, ny, nz) || 1;
+          nx /= l;
+          ny /= l;
+          nz /= l;
+          top.pos.push(ax, ay, az, bx, by, bz, cx2, cy, cz2);
+          top.nor.push(nx, ny, nz, nx, ny, nz, nx, ny, nz);
+          top.col.push(ca.r, ca.g, ca.b, cb.r, cb.g, cb.b, cc.r, cc.g, cc.b);
+          top.uv.push(ax * 0.35, az * 0.35, bx * 0.35, bz * 0.35, cx2 * 0.35, cz2 * 0.35);
+        };
+        tri(tx, nw, ty, cNW, tx, sw, ty + 1, cSW, tx + 1, se, ty + 1, cSE);
+        tri(tx, nw, ty, cNW, tx + 1, se, ty + 1, cSE, tx + 1, ne, ty, cNE);
+        // ---- sides towards lower neighbours
+        const sideColor = this.sideColor(t, i);
+        // north edge: ours nw-ne, neighbour's sw-se
+        const n = this.corners(tx, ty - 1);
+        this.side(side, sideColor, tx, ty, nw, n[3], tx + 1, ty, ne, n[2], 0, 0, -1);
+        const s = this.corners(tx, ty + 1);
+        this.side(side, sideColor, tx + 1, ty + 1, se, s[1], tx, ty + 1, sw, s[0], 0, 0, 1);
+        const e = this.corners(tx + 1, ty);
+        this.side(side, sideColor, tx + 1, ty, ne, e[0], tx + 1, ty + 1, se, e[3], 1, 0, 0);
+        const wv = this.corners(tx - 1, ty);
+        this.side(side, sideColor, tx, ty + 1, sw, wv[2], tx, ty, nw, wv[1], -1, 0, 0);
+      }
+    }
+    const g = new THREE.Group();
+    if (top.pos.length) {
+      const mesh = new THREE.Mesh(toGeometry(top), this.topMat);
+      mesh.receiveShadow = true;
+      mesh.castShadow = true;
+      g.add(mesh);
+    }
+    if (side.pos.length) {
+      const mesh = new THREE.Mesh(toGeometry(side), this.sideMat);
+      mesh.receiveShadow = true;
+      mesh.castShadow = true;
+      g.add(mesh);
+    }
+    return g;
+  }
+
+  /** Base colour of a tile's top (with large-scale patches, no per-tile noise). */
+  private tileColor(tx: number, ty: number, out: THREE.Color): THREE.Color {
+    const m = this.map;
+    const i = ty * m.w + tx;
+    const t = m.tiles[i];
+    out.set(TOP[t] ?? '#ff00ff');
+    let k = 1;
+    if (t === T.GRASS || t === T.FOREST || t === T.AUTUMN || t === T.SNOW) k = 0.96 + (fbm(tx / 9, ty / 9, 5, 2) - 0.5) * 0.18 + (fbm(tx / 3.1, ty / 3.1, 6, 2) - 0.5) * 0.05;
+    else if (t === T.ROAD || t === T.SAND) k = 0.98 + (fbm(tx / 5, ty / 5, 8, 2) - 0.5) * 0.08;
+    if (m.ramp[i]) k *= 0.94;
+    return out.multiplyScalar(k);
+  }
+
+  private cornerColor(cx: number, cy: number, own: number, lvl: number, which: number): THREE.Color {
+    const m = this.map;
+    const out = this.cornerOut[which];
+    const tx = which === 0 || which === 3 ? cx : cx - 1;
+    const ty = which === 0 || which === 1 ? cy : cy - 1;
+    this.tileColor(tx, ty, out);
+    // plank piers, floors and walls keep crisp edges and get board stripes
+    if (own === T.PLANK || own === T.FLOOR) {
+      const along = own === T.PLANK ? hash2(tx, ty, 21) : hash2(tx, 0, 22) * 0.5 + hash2(0, ty, 23) * 0.5;
+      return out.multiplyScalar(0.9 + along * 0.16);
+    }
+    if (own === T.WALL || own === T.CONCRETE || own === T.ARENA) return out;
+    const acc = this.cornerAcc.setRGB(0, 0, 0);
+    let n = 0;
+    for (let dy = -1; dy <= 0; dy++) {
+      for (let dx = -1; dx <= 0; dx++) {
+        const x = cx + dx;
+        const y = cy + dy;
+        if (x < 0 || y < 0 || x >= m.w || y >= m.h) continue;
+        const j = y * m.w + x;
+        const t = m.tiles[j];
+        if (isWaterTile(t) || t === T.WALL || t === T.PLANK || m.elev[j] !== lvl) continue;
+        acc.add(this.tileColor(x, y, this.cornerTmp));
+        n++;
+      }
+    }
+    if (n) out.lerp(acc.multiplyScalar(1 / n), 0.6);
+    return out;
+  }
+
+  private sideColor(t: number, i: number): THREE.Color {
+    const c = new THREE.Color();
+    if (t === T.WALL) return c.set('#ece3d3');
+    if (t === T.PLANK) return c.set('#7a4b28');
+    if (t === T.SAND) return c.set('#d9c48b');
+    if (t === T.CLIFF) return c.set('#958c80');
+    return c.set(SIDE_BY_BIOME[this.map.biome[i]] ?? '#b98a5f');
+  }
+
+  /** Vertical face between two corner pairs when ours is higher. */
+  private side(b: Buf, color: THREE.Color, ax: number, az: number, aTop: number, aBot: number, bx: number, bz: number, bTop: number, bBot: number, nx: number, ny: number, nz: number) {
+    if (aTop <= aBot + 0.001 && bTop <= bBot + 0.001) return;
+    const at = Math.max(aTop, aBot);
+    const bt = Math.max(bTop, bBot);
+    const len = Math.hypot(bx - ax, bz - az);
+    const u0 = (ax + az) * 1.0;
+    const pts: [number, number, number, number, number][] = [
+      [ax, at, az, u0, at],
+      [ax, aBot, az, u0, aBot],
+      [bx, bBot, bz, u0 + len, bBot],
+      [ax, at, az, u0, at],
+      [bx, bBot, bz, u0 + len, bBot],
+      [bx, bt, bz, u0 + len, bt],
+    ];
+    for (const [x, y, z, u, v] of pts) {
+      b.pos.push(x, y, z);
+      b.nor.push(nx, ny, nz);
+      // darker towards the bottom for depth
+      const shade = 0.8 + 0.2 * Math.min(1, Math.max(0, (y - SEABED_Y) / 3));
+      b.col.push(color.r * shade, color.g * shade, color.b * shade);
+      b.uv.push(u * 0.5, v * 0.5);
+    }
+  }
+
+  setLight(k: number, time: number) {
+    this.waterMat.uniforms.uTime.value = time;
+    this.waterMat.uniforms.uLight.value = k;
+  }
+}
+
+function makeWaterMaterial(map: WorldMap): THREE.ShaderMaterial {
+  // distance to land (tiles), swamp flag, lake flag
+  const w = map.w;
+  const h = map.h;
+  const dist = new Float32Array(w * h).fill(99);
+  const q: number[] = [];
+  for (let i = 0; i < w * h; i++) {
+    if (!isWaterTile(map.tiles[i])) {
+      dist[i] = 0;
+      q.push(i);
+    }
+  }
+  for (let qi = 0; qi < q.length; qi++) {
+    const i = q[qi];
+    const x = i % w;
+    const y = (i - x) / w;
+    const d = dist[i] + 1;
+    if (d > 10) continue;
+    for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      const nx = x + dx;
+      const ny = y + dy;
+      if (nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
+      const j = ny * w + nx;
+      if (dist[j] > d) {
+        dist[j] = d;
+        q.push(j);
+      }
+    }
+  }
+  const data = new Uint8Array(w * h * 4);
+  for (let i = 0; i < w * h; i++) {
+    const t = map.tiles[i];
+    data[i * 4] = Math.min(255, Math.round((Math.min(dist[i], 10) / 10) * 255));
+    data[i * 4 + 1] = t === T.SWAMP_WATER || map.biome[i] === Biome.SWAMP ? 255 : 0;
+    data[i * 4 + 2] = t === T.WATER && dist[i] < 99 && map.biome[i] !== Biome.OCEAN ? 255 : 0;
+    data[i * 4 + 3] = 255;
+  }
+  const tex = new THREE.DataTexture(data, w, h, THREE.RGBAFormat);
+  tex.magFilter = THREE.LinearFilter;
+  tex.minFilter = THREE.LinearFilter;
+  tex.needsUpdate = true;
+  return new THREE.ShaderMaterial({
+    uniforms: {
+      uShore: { value: tex },
+      uSize: { value: new THREE.Vector2(w, h) },
+      uTime: { value: 0 },
+      uLight: { value: 1 },
+      uDeep: { value: new THREE.Color('#2e5fae') },
+      uShallow: { value: new THREE.Color('#4a8fd6') },
+      uSwamp: { value: new THREE.Color('#4f6a4b') },
+      uFoam: { value: new THREE.Color('#e9f6ff') },
+    },
+    vertexShader: /* glsl */ `
+      varying vec2 vWorld;
+      void main() {
+        vec4 wp = modelMatrix * vec4(position, 1.0);
+        vWorld = wp.xz;
+        gl_Position = projectionMatrix * viewMatrix * wp;
+      }`,
+    fragmentShader: /* glsl */ `
+      uniform sampler2D uShore;
+      uniform vec2 uSize;
+      uniform float uTime;
+      uniform float uLight;
+      uniform vec3 uDeep;
+      uniform vec3 uShallow;
+      uniform vec3 uSwamp;
+      uniform vec3 uFoam;
+      varying vec2 vWorld;
+      float hash(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
+      void main() {
+        vec4 s = texture2D(uShore, vWorld / uSize);
+        float d = s.r;
+        vec3 col = mix(uShallow, uDeep, smoothstep(0.05, 0.55, d));
+        col = mix(col, uSwamp, s.g);
+        // gentle light bands
+        float wave = sin(vWorld.x * 0.9 + uTime * 0.7) * sin(vWorld.y * 0.7 - uTime * 0.5);
+        col *= 0.96 + 0.04 * wave;
+        // foam along the shore
+        float edge = d - 0.025 * sin(uTime * 1.6 + vWorld.x * 1.1 + vWorld.y * 0.8);
+        float foam = smoothstep(0.11, 0.04, edge) * (1.0 - s.g * 0.7);
+        col = mix(col, uFoam, foam * 0.8);
+        // little sparkles on open water
+        vec2 cell = floor(vWorld * 1.6);
+        vec2 local = fract(vWorld * 1.6) - 0.5;
+        float hh = hash(cell);
+        float tw = step(0.965, hh) * smoothstep(0.09, 0.02, length(local)) * (0.5 + 0.5 * sin(uTime * 2.5 + hh * 50.0));
+        col += vec3(tw) * 0.85 * (1.0 - foam) * (1.0 - s.g);
+        gl_FragColor = vec4(col * uLight, 1.0);
+        #include <colorspace_fragment>
+      }`,
+  });
+}
