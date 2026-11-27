@@ -1,0 +1,553 @@
+// Always-on HUD: energy, money, clock, minimap, action buttons, chat,
+// fishing and placement overlays, death screen. Also routes server UI events.
+
+import { TILE } from '../../shared/constants';
+import { CREATURES } from '../../shared/data/creatures';
+import { ITEMS } from '../../shared/data/items';
+import { ACHIEVEMENTS } from '../../shared/data/progress';
+import { SHOPS } from '../../shared/data/shops';
+import type { GameEvent, Struct } from '../../shared/sim/types';
+import { structShape, COOK_STATIONS } from '../../shared/sim/world';
+import { Biome, NODE_KINDS } from '../../shared/world/mapgen';
+import { controls } from '../controls';
+import { ctx } from '../ctx';
+import { sfx } from '../sound';
+import { state } from '../state';
+import { closePopup, closeSheet, currentSheet, h, icon, initPopups, initSheets, initToasts, itemName, mk, popup, rarityLabel, sheetOpen, toast } from './core';
+import { houseSetupDialog, mapImage, openCook, openInventory, openMap, pinDialog, recipeBook, refreshOpenPanels, showContainer, showShop, showStruct, showVend } from './panels';
+
+const act = (a: string, extra: Record<string, unknown> = {}) => ctx.act(a, extra);
+
+interface Interactable {
+  label: string;
+  icon: string;
+  d: number;
+  run: () => void;
+  pri: number;
+}
+
+let els: Record<string, HTMLElement> = {};
+let current: Interactable | null = null;
+let chatOpen = false;
+let chatCh: 'local' | 'global' | 'team' = 'local';
+let placing = false;
+
+export function initHud(root: HTMLElement) {
+  initToasts(root);
+  const energy = h('div', { class: 'energy' }, h('div', { class: 'energy-fill' }), h('div', { class: 'energy-segs' }, ...Array.from({ length: 10 }, () => h('i'))), h('span', { class: 'energy-txt' }, '⚡100'));
+  const top = h(
+    'div',
+    { class: 'hud-top' },
+    h('div', { class: 'hud-left' }, energy, h('div', { class: 'hud-row' }, h('span', { class: 'chip gold', id: 'hud-mk' }, '💰 0mk'), h('span', { class: 'chip', id: 'hud-ammo' }, ''), h('span', { class: 'chip', id: 'hud-buffs' }, '')), h('div', { class: 'hud-row' }, h('span', { class: 'chip', id: 'hud-region' }, ''), h('span', { class: 'chip', id: 'hud-coords' }, ''))),
+    h('div', { class: 'hud-right' }, h('canvas', { id: 'minimap', width: 128, height: 128 }), h('div', { class: 'chip clock', id: 'hud-clock' }, '')),
+  );
+  const chatLog = h('div', { class: 'chat-log', id: 'chat-log' });
+  const chatInput = h('input', { class: 'chat-input', maxlength: '140', placeholder: '메시지 입력 (/help)', enterkeyhint: 'send' }) as HTMLInputElement;
+  const chChip = h('button', { class: 'chip ch', onclick: () => { chatCh = chatCh === 'local' ? 'global' : chatCh === 'global' ? 'team' : 'local'; chChip.textContent = CH_LABEL[chatCh]; } }, CH_LABEL.local);
+  const chatWrap = h('div', { class: 'chat-input-wrap' }, chChip, chatInput, h('button', { class: 'btn small', onclick: () => sendChat() }, '보내기'), h('button', { class: 'btn small ghost', onclick: () => toggleChat(false) }, '✕'));
+  chatInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') sendChat();
+    if (e.key === 'Escape') toggleChat(false);
+    e.stopPropagation();
+  });
+  const sendChat = () => {
+    const t = chatInput.value.trim();
+    if (t) ctx.send({ t: 'chat', text: t, ch: chatCh });
+    chatInput.value = '';
+    toggleChat(false);
+  };
+  const actionBtn = h('button', { class: 'act-btn', id: 'act-btn', onclick: () => current?.run() }, h('span', { class: 'act-icon' }, '✋'), h('span', { class: 'act-label' }, ''));
+  const side = h(
+    'div',
+    { class: 'side-btns' },
+    h('button', { class: 'round', onclick: () => (sheetOpen('inv') ? closeSheet() : openInventory('bag')), title: '가방' }, '🎒'),
+    h('button', { class: 'round', onclick: () => openMap(), title: '지도' }, '🗺️'),
+    h('button', { class: 'round', onclick: () => toggleChat(true), title: '채팅' }, '💬'),
+    h('button', { class: 'round', id: 'btn-emote', onclick: () => emoteMenu(), title: '감정 표현' }, '😀'),
+    h('button', { class: 'round', id: 'btn-mount', onclick: () => act('mount'), title: '탈것' }, '🦌'),
+    h('button', { class: 'round', id: 'btn-boat', onclick: () => act('boat'), title: '보트' }, '🛶'),
+    h('button', { class: 'round', id: 'btn-run', onclick: () => { controls.runToggle = !controls.runToggle; document.getElementById('btn-run')!.classList.toggle('on', controls.runToggle); }, title: '달리기' }, '🏃'),
+  );
+  const quick = h('div', { class: 'quickbar', id: 'quickbar' });
+  const fishing = h('div', { class: 'fishing', id: 'fishing' }, h('div', { class: 'fish-title' }, ''), h('div', { class: 'bar big' }, h('div', { class: 'fill' })), h('button', { class: 'reel-btn', onclick: () => act('reel') }, '릴 감기!'), h('button', { class: 'btn small ghost', onclick: () => act('fishStop') }, '그만두기'));
+  const placeBar = h('div', { class: 'place-bar', id: 'place-bar' }, h('button', { class: 'btn ghost', onclick: () => { if (ctx.scene?.placing) ctx.scene.placing.rot = ctx.scene.placing.rot ? 0 : 1; } }, '↻ 회전'), h('button', { class: 'btn', onclick: () => confirmPlace() }, '✔ 설치'), h('button', { class: 'btn ghost', onclick: () => stopPlacing() }, '✕ 취소'));
+  const death = h('div', { class: 'death', id: 'death' });
+  const cookBar = h('div', { class: 'cookbar', id: 'cookbar' });
+  root.append(
+    top,
+    chatLog,
+    chatWrap,
+    h('div', { class: 'stick-zone', id: 'stick-move' }, h('div', { class: 'stick-base' }, h('div', { class: 'stick-knob' }))),
+    h('div', { class: 'stick-zone right', id: 'stick-aim' }, h('div', { class: 'stick-base aim' }, h('div', { class: 'stick-knob' }))),
+    actionBtn,
+    side,
+    quick,
+    fishing,
+    placeBar,
+    cookBar,
+    death,
+  );
+  initSheets(root);
+  initPopups(root);
+  els = {
+    energyFill: energy.querySelector('.energy-fill') as HTMLElement,
+    energyTxt: energy.querySelector('.energy-txt') as HTMLElement,
+    energy,
+    mk: top.querySelector('#hud-mk') as HTMLElement,
+    ammo: top.querySelector('#hud-ammo') as HTMLElement,
+    buffs: top.querySelector('#hud-buffs') as HTMLElement,
+    region: top.querySelector('#hud-region') as HTMLElement,
+    coords: top.querySelector('#hud-coords') as HTMLElement,
+    clock: top.querySelector('#hud-clock') as HTMLElement,
+    chatLog,
+    chatWrap,
+    chatInput,
+    actionBtn,
+    actIcon: actionBtn.querySelector('.act-icon') as HTMLElement,
+    actLabel: actionBtn.querySelector('.act-label') as HTMLElement,
+    fishing,
+    placeBar,
+    death,
+    quick,
+    cookBar,
+    mount: side.querySelector('#btn-mount') as HTMLElement,
+    boat: side.querySelector('#btn-boat') as HTMLElement,
+  };
+  (top.querySelector('#minimap') as HTMLElement).addEventListener('click', () => openMap());
+
+  controls.onKey = (code) => {
+    if (code === 'Enter') toggleChat(!chatOpen);
+    if (chatOpen) return;
+    if (code === 'KeyE') current?.run();
+    if (code === 'Tab' || code === 'KeyI') sheetOpen('inv') ? closeSheet() : openInventory('bag');
+    if (code === 'KeyM') sheetOpen('map') ? closeSheet() : openMap();
+    if (code === 'Escape') {
+      closePopup();
+      closeSheet();
+      if (placing) stopPlacing();
+    }
+    if (code === 'Space') act('reel');
+    if (code === 'KeyR' && ctx.scene?.placing) ctx.scene.placing.rot = ctx.scene.placing.rot ? 0 : 1;
+    if (code === 'KeyQ') act('mount');
+    if (/^Digit[1-6]$/.test(code)) quickUse(Number(code.slice(5)) - 1);
+  };
+
+  state.on('me', () => {
+    updateStats();
+    refreshOpenPanels();
+    updateQuickbar();
+  });
+  state.on('snap', () => updateStats());
+  state.on('chat', (ev) => addChat(ev as Extract<GameEvent, { k: 'chat' }>));
+  state.on('notice', (ev) => {
+    const e = ev as Extract<GameEvent, { k: 'notice' }>;
+    toast(e.text, e.kind ?? 'info');
+  });
+  state.on('ui', (ev) => routeUi(ev as Extract<GameEvent, { k: 'ui' }>));
+  state.on('ach', (ev) => {
+    const a = ACHIEVEMENTS.find((x) => x.id === (ev as { id: string }).id);
+    if (a) achPopup(a.name, a.desc);
+  });
+  state.on('catch', (ev) => catchPopup((ev as { fish: string }).fish));
+  setInterval(() => {
+    updateInteract();
+    drawMinimap();
+    updateOverlays();
+  }, 120);
+}
+
+const CH_LABEL = { local: '근처', global: '전체', team: '팀' };
+
+function toggleChat(open: boolean) {
+  chatOpen = open;
+  els.chatWrap.classList.toggle('open', open);
+  ctx.send({ t: 'typing', on: open });
+  controls.enabled = !open;
+  if (open) setTimeout(() => (els.chatInput as HTMLInputElement).focus(), 30);
+  else (els.chatInput as HTMLInputElement).blur();
+}
+
+function addChat(ev: Extract<GameEvent, { k: 'chat' }>) {
+  const line = h('div', { class: 'chat-line ' + ev.ch }, ev.from ? h('b', null, `${ev.ch === 'global' ? '[전체] ' : ev.ch === 'team' ? '[팀] ' : ''}${ev.from}: `) : null, ev.text);
+  els.chatLog.append(line);
+  while (els.chatLog.children.length > 7) els.chatLog.firstElementChild?.remove();
+  setTimeout(() => line.classList.add('old'), 9000);
+}
+
+function emoteMenu() {
+  const list: [string, string][] = [['wave', '👋'], ['dance', '💃'], ['sit', '🪑'], ['cheer', '🎉'], ['heart', '❤️'], ['angry', '💢'], ['laugh', '😂'], ['sad', '😢']];
+  popup(h('div', null, h('div', { class: 'pop-title' }, '감정 표현'), h('div', { class: 'row wrap' }, ...list.map(([id, e]) => h('button', { class: 'btn ghost emote', onclick: () => { act('emote', { e: id }); closePopup(); } }, e)))));
+}
+
+// ---------------------------------------------------------------- stats
+function updateStats() {
+  const me = state.me;
+  if (!me) return;
+  const e = state.energy;
+  els.energyFill.style.width = Math.max(0, e) + '%';
+  els.energyTxt.textContent = '⚡' + Math.floor(e);
+  els.energy.classList.toggle('low', e < 25);
+  els.mk.textContent = '💰 ' + mk(me.mk);
+  const hand = me.equip.hand ? ITEMS[me.equip.hand.id] : undefined;
+  const w = hand?.weapon;
+  els.ammo.textContent = w?.ammo === 'arrow' ? `➶ ${me.arrows}` : w?.ammo === 'ammo' ? `🟡 ${me.ammo}/${me.ammoMax}` : w?.ammo === 'fuel' ? `⛽ ${me.fuel}s` : hand ? hand.icon + ' ' + hand.name : '✋ 맨손';
+  const now = state.serverTime;
+  const b = me.buffs.filter((x) => x.until > now);
+  els.buffs.textContent = (b.length ? b.map((x) => BUFF_ICON[x.id] ?? '✨').join('') : '') + (me.fullUntil > now ? '●' : '') + (me.aggro ? ' ⚠️공격자' : '');
+  els.buffs.style.display = els.buffs.textContent ? '' : 'none';
+  const reg = state.map.regions.find((r) => r.id === me.region);
+  const climate = me.climate === Biome.COLD ? '❄️ ' : me.climate === Biome.WARM ? '🍂 ' : me.climate === Biome.SWAMP ? '🌫️ ' : me.climate === Biome.CAVE ? '🕯️ ' : '';
+  els.region.textContent = climate + (reg?.name ?? '');
+  els.region.style.display = els.region.textContent ? '' : 'none';
+  const ent = state.myEnt();
+  const sat = me.equip.gadget?.id === 'satcom';
+  els.coords.textContent = sat && ent ? `📡 ${Math.floor(ent.rx / TILE)}, ${Math.floor(ent.ry / TILE)}` : '';
+  els.coords.style.display = sat ? '' : 'none';
+  const t = state.dayTime();
+  const hh = Math.floor(t * 24);
+  const mm = Math.floor((t * 24 - hh) * 60);
+  els.clock.textContent = `${t > 0.25 && t < 0.75 ? '☀️' : '🌙'} ${String(hh).padStart(2, '0')}:${String(Math.floor(mm / 10) * 10).padStart(2, '0')}`;
+  els.mount.style.display = me.hasMount ? '' : 'none';
+  els.mount.classList.toggle('on', me.riding);
+  els.boat.style.display = me.inv.some((s) => s?.id === 'boat') ? '' : 'none';
+  els.boat.classList.toggle('on', me.inBoat);
+}
+
+const BUFF_ICON: Record<string, string> = {
+  cold_resist_50: '🧣', cold_resist_60: '🍵', cold_resist_80: '☕', cold_resist_90: '🔥', gun_resist_30: '🛡️', speed_5: '👟', speed_15: '⚡', speed_25: '⚡', speed_35: '⚡', fish_luck: '🍀', regen: '💗',
+};
+
+// ---------------------------------------------------------------- quickbar: food & equippables
+function updateQuickbar() {
+  const me = state.me;
+  if (!me) return;
+  const q = els.quick;
+  q.innerHTML = '';
+  const picks: number[] = [];
+  me.inv.forEach((s, i) => {
+    if (!s || picks.length >= 6) return;
+    const d = ITEMS[s.id];
+    if ((d.equip === 'hand' && !d.place) || (d.food && !d.raw)) picks.push(i);
+  });
+  picks.forEach((i, k) => {
+    const s = me.inv[i]!;
+    q.append(h('button', { class: 'qslot', onclick: () => quickUse(k), title: itemName(s.id) }, icon(s.id, s.n, { small: true })));
+  });
+  if (me.equip.hand) q.prepend(h('button', { class: 'qslot held', onclick: () => act('unequip', { slot: 'hand' }), title: '손에서 내리기' }, icon(me.equip.hand.id, me.equip.hand.n, { small: true })));
+  (q as HTMLElement).dataset.picks = picks.join(',');
+}
+
+function quickUse(k: number) {
+  const picks = (els.quick.dataset.picks ?? '').split(',').filter(Boolean).map(Number);
+  const i = picks[k];
+  if (i === undefined) return;
+  act('use', { slot: i });
+}
+
+// ---------------------------------------------------------------- interaction
+function updateInteract() {
+  const me = state.me;
+  const ent = state.myEnt();
+  if (!me || !ent || me.dead) {
+    current = null;
+    els.actionBtn.classList.add('hidden');
+    return;
+  }
+  const list = findInteractables(ent.rx, ent.ry);
+  list.sort((a, b) => a.pri - b.pri || a.d - b.d);
+  current = list[0] ?? null;
+  els.actionBtn.classList.toggle('hidden', !current || !!me.fishing || placing);
+  if (current) {
+    els.actIcon.textContent = current.icon;
+    els.actLabel.textContent = current.label;
+  }
+}
+
+function findInteractables(x: number, y: number): Interactable[] {
+  const me = state.me!;
+  const out: Interactable[] = [];
+  const dist = (ax: number, ay: number) => Math.hypot(ax - x, ay - y);
+  // death bags
+  for (const v of state.ents.values()) {
+    if (v.snap.k !== 'd' || v.snap.s !== 'bag') continue;
+    const d = dist(v.rx, v.ry);
+    if (d < 64) out.push({ label: '가방 열기', icon: '🎒', d, pri: 1, run: () => act('open', { kind: 'bag', id: v.snap.id }) });
+  }
+  // crates
+  for (const c of state.crates.values()) {
+    const d = dist(c.x, c.y);
+    if (d > 72) continue;
+    const locked = c.unlockAt > state.serverTime;
+    out.push({ label: locked ? `잠김 ${Math.ceil((c.unlockAt - state.serverTime) / 60)}분` : c.ready ? '상자 열기' : '상자 확인', icon: locked ? '🔒' : '📦', d, pri: 2, run: () => act('open', { kind: 'crate', id: c.id }) });
+  }
+  // npcs and vending machines
+  for (const n of state.map.npcs) {
+    const d = dist(n.x, n.y);
+    if (d > 84) continue;
+    const def = SHOPS[n.shop];
+    out.push({ label: def.name, icon: n.kind === 'vending' ? '🏪' : '💬', d, pri: 2, run: () => act('open', { kind: 'shop', shop: n.shop, x: n.x, y: n.y }) });
+  }
+  const tr = state.traveler;
+  if (tr && dist(tr.x, tr.y) < 90) out.push({ label: '떠돌이 상인', icon: '🧳', d: dist(tr.x, tr.y), pri: 2, run: () => act('open', { kind: 'shop', shop: 'traveler', x: tr.x, y: tr.y }) });
+  // structures
+  for (const s of state.structs.values()) {
+    const d = structDist(s, x, y);
+    if (d > 70) continue;
+    out.push(structInteract(s, d));
+  }
+  // map campfires: cooking
+  state.map.campfires.forEach((c, i) => {
+    const d = dist(c.x, c.y);
+    if (d < 76) out.push({ label: '요리하기', icon: '🍳', d, pri: 3, run: () => openCook(-(i + 1), '모닥불') });
+  });
+  // gatherable plants
+  for (const n of nearNodes(x, y, 60)) {
+    const k = NODE_KINDS[n.kind];
+    if (k.tool !== 'hand' || state.nodesDown.has(n.id)) continue;
+    const d = dist(n.x, n.y);
+    if (d < 54) out.push({ label: '채집: ' + itemName(k.item!), icon: '🌿', d, pri: 4, run: () => act('gather', { id: n.id }) });
+  }
+  // fishing
+  const rod = me.equip.hand ? ITEMS[me.equip.hand.id]?.rod : undefined;
+  if (rod && !me.fishing) {
+    let best: { id: number; d: number; table: string } | null = null;
+    for (const f of state.map.fishSpots) {
+      const d = dist(f.x, f.y);
+      if (d < rod.range + 10 && (!best || d < best.d)) best = { id: f.id, d, table: f.table };
+    }
+    if (best) {
+      const left = state.fishLeft.get(best.id) ?? 6;
+      const hat = me.equip.hat?.id === 'hat_fishing';
+      out.push({ label: left > 0 || rod.noDeplete ? '낚시하기' + (hat ? ' · ' + tableHint(best.table) : '') : '물고기 없음', icon: '🎣', d: best.d, pri: 0, run: () => act('fishCast', { spot: best!.id }) });
+    }
+  }
+  // research tables
+  state.map.researchTables.forEach((r, i) => {
+    const d = dist(r.x, r.y);
+    if (d < 70) out.push({ label: '연구 탁자 조사', icon: '🔬', d, pri: 2, run: () => act('table', { i }) });
+  });
+  // treasure
+  for (const t of me.treasure) {
+    const d = dist(t.x, t.y);
+    if (d < 60) out.push({ label: '땅 파기', icon: '⛏️', d, pri: 1, run: () => act('dig') });
+  }
+  // wild mount
+  if (me.inv.some((s) => s?.id === 'saddle')) {
+    for (const v of state.ents.values()) {
+      if (v.snap.k === 'c' && v.snap.s === 'mount_elk' && dist(v.rx, v.ry) < 90) {
+        const slot = me.inv.findIndex((s) => s?.id === 'saddle');
+        out.push({ label: '안장 얹기', icon: '🐎', d: dist(v.rx, v.ry), pri: 1, run: () => act('use', { slot }) });
+      }
+    }
+  }
+  return out;
+}
+
+function tableHint(table: string): string {
+  const T: Record<string, string> = { lake: '호수', coast: '연안', cold: '찬 바다', warm: '따뜻한 바다', swamp: '늪', cave: '동굴', deep: '먼 바다' };
+  return T[table] ?? '';
+}
+
+function structDist(s: Struct, x: number, y: number): number {
+  const sh = structShape(s);
+  if (s.house?.stage === 'house' && sh) {
+    // door at the bottom centre, or anywhere inside
+    const inside = Math.abs(x - s.x) < (sh.w ?? 0) / 2 && Math.abs(y - s.y) < (sh.h ?? 0) / 2;
+    if (inside) return 30;
+    return Math.hypot(x - s.x, y - (s.y + (sh.h ?? 0) / 2));
+  }
+  return Math.hypot(x - s.x, y - s.y) - (sh?.type === 'circle' ? sh.r : 0);
+}
+
+function structInteract(s: Struct, d: number): Interactable {
+  const me = state.me!;
+  const mine = s.owner === me.pid;
+  const name = s.house ? (s.house.stage === 'house' ? (mine ? '내 집' : `${s.ownerName}의 집`) : mine ? '내 텐트' : `${s.ownerName}의 텐트`) : ITEMS[s.kind]?.name ?? '작물';
+  let label = name;
+  let ic = ITEMS[s.kind]?.icon ?? '🔧';
+  if (s.kind === 'crop') {
+    const pl = s.plots?.[0];
+    const ready = pl && state.serverTime - pl.plantedAt >= pl.grow;
+    label = ready ? '수확: ' + itemName(pl!.seed) : `${itemName(pl?.seed ?? '')} 자라는 중`;
+    ic = '🌱';
+    return { label, icon: ic, d, pri: 3, run: () => (ready ? act('harvest', { id: s.id, plot: 0 }) : act('open', { kind: 'struct', id: s.id })) };
+  }
+  if (COOK_STATIONS.includes(s.kind)) return { label: '요리하기', icon: '🍳', d, pri: 3, run: () => openCook(s.id, name) };
+  if (s.house) ic = s.house.stage === 'house' ? '🏠' : '⛺';
+  if (s.kind === 'gate' || s.kind === 'lock_door') return { label: name, icon: '🚪', d, pri: 6, run: () => act('open', { kind: 'struct', id: s.id }) };
+  if (s.kind.startsWith('fence') || s.kind === 'stone_wall' || s.kind === 'shooting_plate') return { label: name, icon: '🚧', d: d + 20, pri: 7, run: () => act('open', { kind: 'struct', id: s.id }) };
+  return { label, icon: ic, d, pri: 3, run: () => act('open', { kind: 'struct', id: s.id }) };
+}
+
+let nodeIndex: Map<string, { id: number; kind: string; x: number; y: number }[]> | null = null;
+function nearNodes(x: number, y: number, r: number) {
+  if (!nodeIndex) {
+    nodeIndex = new Map();
+    for (const n of state.map.nodes) {
+      const k = Math.floor(n.x / 256) + ',' + Math.floor(n.y / 256);
+      if (!nodeIndex.has(k)) nodeIndex.set(k, []);
+      nodeIndex.get(k)!.push(n);
+    }
+  }
+  const out: { id: number; kind: string; x: number; y: number }[] = [];
+  for (let cy = Math.floor((y - r) / 256); cy <= Math.floor((y + r) / 256); cy++) for (let cx = Math.floor((x - r) / 256); cx <= Math.floor((x + r) / 256); cx++) out.push(...(nodeIndex.get(cx + ',' + cy) ?? []));
+  return out;
+}
+
+// ---------------------------------------------------------------- overlays
+function updateOverlays() {
+  const me = state.me;
+  if (!me) return;
+  // fishing
+  const f = me.fishing;
+  els.fishing.classList.toggle('open', !!f);
+  if (f) {
+    const title = els.fishing.querySelector('.fish-title')!;
+    const fill = els.fishing.querySelector('.fill') as HTMLElement;
+    const reel = els.fishing.querySelector('.reel-btn') as HTMLElement;
+    if (f.phase === 'wait') {
+      title.textContent = '찌를 보는 중… 🎣';
+      fill.style.width = '0%';
+      reel.classList.add('dim');
+    } else if (f.phase === 'bite') {
+      title.textContent = '❗ 입질! 지금 감으세요!';
+      reel.classList.remove('dim');
+      reel.classList.add('pulse');
+    } else {
+      title.textContent = '연타해서 끌어올리세요!';
+      fill.style.width = Math.min(100, f.progress) + '%';
+      reel.classList.remove('dim', 'pulse');
+    }
+  }
+  // cooking progress
+  if (me.cooking) {
+    const left = me.cooking.until - state.serverTime;
+    els.cookBar.textContent = `🍳 ${itemName(me.cooking.out.id)} ${Math.max(0, left).toFixed(1)}초${me.cooking.left ? ` · 남은 ${me.cooking.left}` : ''}`;
+    els.cookBar.classList.add('open');
+  } else els.cookBar.classList.remove('open');
+  // death screen
+  if (me.dead) {
+    if (!els.death.classList.contains('open')) {
+      els.death.innerHTML = '';
+      els.death.append(
+        h('div', { class: 'death-title' }, '쓰러졌습니다'),
+        h('div', { class: 'muted' }, '가방과 장비는 쓰러진 자리에 떨어졌습니다. 돈(mk)과 도감은 그대로입니다.'),
+        h('div', { class: 'death-list' }, ...me.respawnOptions.map((o) => h('button', { class: 'btn' + (o.id.startsWith('house') ? ' gold' : ''), onclick: () => act('respawn', { choice: o.id }) }, (o.id.startsWith('house') ? '🏠 ' : '⚓ ') + o.name))),
+      );
+      els.death.classList.add('open');
+      closeSheet();
+    }
+  } else els.death.classList.remove('open');
+  // placement bar
+  els.placeBar.classList.toggle('open', placing);
+}
+
+// ---------------------------------------------------------------- placement
+function startPlacing(slot: number, kind: string) {
+  placing = true;
+  ctx.scene?.startPlacing(slot, kind);
+  closeSheet();
+  toast(`${itemName(kind)} 설치: 움직여서 위치를 정하고 ✔ 설치를 누르세요.`);
+}
+function stopPlacing() {
+  placing = false;
+  ctx.scene?.stopPlacing();
+}
+function confirmPlace() {
+  const sc = ctx.scene;
+  if (!sc?.placing) return;
+  const t = sc.ghostTarget();
+  act('place', { slot: sc.placing.slot, x: t.x, y: t.y, rot: sc.placing.rot });
+  const me = state.me;
+  const s = me?.inv[sc.placing.slot];
+  // keep placing fences while we still have them
+  if (!(s && s.n > 1 && ['fence', 'fence_mint', 'fence_blush', 'stone_wall', 'garden_tile', 'garden_tile2'].includes(s.id))) stopPlacing();
+}
+
+// ---------------------------------------------------------------- server UI events
+function routeUi(ev: Extract<GameEvent, { k: 'ui' }>) {
+  const data = ev.data as Record<string, unknown>;
+  switch (ev.ui) {
+    case 'shop': return showShop(data);
+    case 'container': return showContainer(data as never);
+    case 'struct': return showStruct(data as never);
+    case 'vend': return showVend(data as never);
+    case 'pin': return pinDialog(data as never);
+    case 'houseSetup': return houseSetupDialog(Number(data.id));
+    case 'place': return startPlacing(Number(data.slot), String(data.kind));
+    case 'map': return openMap();
+    case 'recipesCraft': return recipeBook('craft');
+    case 'recipesCook': return recipeBook('cook');
+  }
+}
+
+function achPopup(name: string, desc: string) {
+  sfx('ach');
+  const el = h('div', { class: 'ach-pop' }, h('div', { class: 'ach-pop-icon' }, '🏆'), h('div', null, h('div', { class: 'muted' }, '도전 과제 달성!'), h('b', null, name), h('div', { class: 'muted' }, desc)));
+  document.getElementById('ui')!.append(el);
+  setTimeout(() => el.classList.add('out'), 3500);
+  setTimeout(() => el.remove(), 4200);
+}
+
+function catchPopup(fish: string) {
+  const d = ITEMS[fish];
+  const el = h('div', { class: 'catch-pop r-' + (d.rarity ?? 'common') }, icon(fish), h('div', null, h('div', { class: 'muted' }, rarityLabel(d.rarity) + ' 물고기'), h('b', null, d.name + ' 낚음!'), h('div', { class: 'muted' }, `약 ${mk(d.value)}`)));
+  document.getElementById('ui')!.append(el);
+  setTimeout(() => el.classList.add('out'), 2200);
+  setTimeout(() => el.remove(), 2800);
+}
+
+// ---------------------------------------------------------------- minimap
+function drawMinimap() {
+  const cv = document.getElementById('minimap') as HTMLCanvasElement | null;
+  const ent = state.myEnt();
+  if (!cv || !ent || !state.map) return;
+  const dpr = Math.min(2, window.devicePixelRatio || 1);
+  const css = cv.clientWidth || 110;
+  if (cv.width !== Math.round(css * dpr)) {
+    cv.width = Math.round(css * dpr);
+    cv.height = Math.round(css * dpr);
+  }
+  const g = cv.getContext('2d')!;
+  const span = 70; // tiles shown across
+  const px = ent.rx / TILE;
+  const py = ent.ry / TILE;
+  g.imageSmoothingEnabled = false;
+  g.fillStyle = '#1f5683';
+  g.fillRect(0, 0, cv.width, cv.height);
+  g.drawImage(mapImage(), px - span / 2, py - span / 2, span, span, 0, 0, cv.width, cv.height);
+  const sc = cv.width / span;
+  const toX = (wx: number) => (wx / TILE - (px - span / 2)) * sc;
+  const toY = (wy: number) => (wy / TILE - (py - span / 2)) * sc;
+  for (const v of state.ents.values()) {
+    if (v.snap.id === state.myId) continue;
+    if (v.snap.k === 'p') g.fillStyle = '#ffffff';
+    else if (v.snap.k === 'c') g.fillStyle = CREATURES[v.snap.s!]?.behavior === 'flee' ? '#a5d6a7' : '#ff7043';
+    else continue;
+    g.fillRect(toX(v.rx) - 2 * dpr, toY(v.ry) - 2 * dpr, 4 * dpr, 4 * dpr);
+  }
+  for (const s of state.structs.values()) {
+    if (s.house && s.owner === state.me?.pid) {
+      g.fillStyle = '#ffd54f';
+      g.fillRect(toX(s.x) - 3 * dpr, toY(s.y) - 3 * dpr, 6 * dpr, 6 * dpr);
+    }
+  }
+  for (const m of state.markers.values()) {
+    if (m.until < state.serverTime) continue;
+    g.fillStyle = '#e040fb';
+    g.beginPath();
+    g.arc(Math.max(4, Math.min(cv.width - 4, toX(m.x))), Math.max(4, Math.min(cv.height - 4, toY(m.y))), 4 * dpr, 0, Math.PI * 2);
+    g.fill();
+  }
+  g.fillStyle = '#ff1744';
+  g.beginPath();
+  g.arc(cv.width / 2, cv.height / 2, 3.5 * dpr, 0, Math.PI * 2);
+  g.fill();
+  g.strokeStyle = '#fff';
+  g.lineWidth = dpr;
+  g.stroke();
+}
+
+export function hudCurrentSheet() {
+  return currentSheet();
+}

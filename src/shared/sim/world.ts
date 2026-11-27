@@ -226,7 +226,6 @@ export class World {
   airdropNext: number;
   heliNext: number;
   saves = new Map<string, PlayerSave>();
-  broadcast: GameEvent[] = [];
   // spatial grid for nodes and structs
   gridCell = 256;
   gridW: number;
@@ -319,14 +318,13 @@ export class World {
 
   // ---------------------------------------------------------------- events
   emitTo(p: Player, ev: GameEvent) {
-    p.events.push(ev);
+    if (!p.bot) p.events.push(ev);
   }
   emitAll(ev: GameEvent) {
-    this.broadcast.push(ev);
-    for (const p of this.players.values()) p.events.push(ev);
+    for (const p of this.players.values()) if (!p.bot) p.events.push(ev);
   }
   emitNear(x: number, y: number, ev: GameEvent, r = VIEW_RADIUS + 200) {
-    for (const p of this.players.values()) if (Math.abs(p.x - x) < r && Math.abs(p.y - y) < r) p.events.push(ev);
+    for (const p of this.players.values()) if (!p.bot && Math.abs(p.x - x) < r && Math.abs(p.y - y) < r) p.events.push(ev);
   }
   notice(p: Player, text: string, kind: 'info' | 'good' | 'bad' | 'event' = 'info') {
     this.emitTo(p, { k: 'notice', text, kind });
@@ -795,12 +793,13 @@ export class World {
 
   respawnOptions(p: Player): { id: string; name: string }[] {
     const opts: { id: string; name: string }[] = [];
-    for (const d of this.map.docks) opts.push({ id: 'dock:' + d.id, name: d.name });
+    // own and PIN-known houses first, then docks
     for (const s of this.structs.values()) {
       if (!s.house) continue;
       if (s.owner === p.pid) opts.push({ id: 'house:' + s.id, name: s.house.stage === 'house' ? '내 집' : '내 텐트' });
       else if (p.pins.includes(s.id)) opts.push({ id: 'house:' + s.id, name: `${s.ownerName}의 집` });
     }
+    for (const d of this.map.docks) opts.push({ id: 'dock:' + d.id, name: d.name });
     return opts;
   }
 

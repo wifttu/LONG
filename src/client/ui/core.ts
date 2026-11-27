@@ -1,0 +1,197 @@
+// DOM helpers shared by the HUD and panels.
+
+import { ITEMS, compendiumItems, type CompendiumCat } from '../../shared/data/items';
+import type { MeState } from '../../shared/sim/types';
+import { sfx } from '../sound';
+
+type Child = Node | string | number | null | undefined | false;
+type Attrs = Record<string, unknown> & { class?: string; style?: string; onclick?: (e: MouseEvent) => void };
+
+export function h<K extends keyof HTMLElementTagNameMap>(tag: K, attrs: Attrs | null = null, ...children: (Child | Child[])[]): HTMLElementTagNameMap[K] {
+  const el = document.createElement(tag);
+  if (attrs) {
+    for (const [k, v] of Object.entries(attrs)) {
+      if (v === undefined || v === null || v === false) continue;
+      if (k === 'class') el.className = String(v);
+      else if (k === 'style') el.setAttribute('style', String(v));
+      else if (k.startsWith('on') && typeof v === 'function') {
+        const ev = k.slice(2).toLowerCase();
+        el.addEventListener(ev, (e) => {
+          if (ev === 'click') sfx('click');
+          (v as (e: Event) => void)(e);
+        });
+      } else if (k === 'html') el.innerHTML = String(v);
+      else if (k in el && typeof v !== 'string') (el as unknown as Record<string, unknown>)[k] = v;
+      else el.setAttribute(k, String(v));
+    }
+  }
+  for (const c of children.flat()) {
+    if (c === null || c === undefined || c === false) continue;
+    el.append(c instanceof Node ? c : document.createTextNode(String(c)));
+  }
+  return el;
+}
+
+export function clear(el: HTMLElement) {
+  while (el.firstChild) el.removeChild(el.firstChild);
+}
+
+export function mk(n: number): string {
+  return Math.floor(n).toLocaleString('ko-KR') + 'mk';
+}
+
+export function itemName(id: string): string {
+  return ITEMS[id]?.name ?? id;
+}
+
+const RARITY_LABEL: Record<string, string> = { common: '일반', rare: '희귀', epic: '에픽', legendary: '전설' };
+export function rarityLabel(r?: string) {
+  return r ? RARITY_LABEL[r] ?? r : '';
+}
+
+/** Square item icon with optional count badge. */
+export function icon(id: string, n?: number, opts: { small?: boolean; unknown?: boolean } = {}): HTMLElement {
+  const def = ITEMS[id];
+  const el = h('div', { class: 'icon' + (opts.small ? ' small' : '') + (opts.unknown ? ' unknown' : ''), style: def?.tint && !opts.unknown ? `background:${def.tint}55` : '' }, opts.unknown ? '?' : def?.icon ?? '❔');
+  if (n !== undefined && n > 1) el.append(h('span', { class: 'count' }, n > 999 ? Math.floor(n / 1000) + 'k' : n));
+  if (def?.rarity && !opts.unknown) el.classList.add('r-' + def.rarity);
+  return el;
+}
+
+// ---------------------------------------------------------------- toasts
+let toastBox: HTMLElement;
+export function initToasts(root: HTMLElement) {
+  toastBox = h('div', { class: 'toasts' });
+  root.append(toastBox);
+}
+export function toast(text: string, kind: 'info' | 'good' | 'bad' | 'event' = 'info') {
+  if (!toastBox) return;
+  // merge repeats
+  const last = toastBox.lastElementChild as HTMLElement | null;
+  if (last && last.dataset.text === text) {
+    const n = Number(last.dataset.n ?? 1) + 1;
+    last.dataset.n = String(n);
+    last.textContent = `${text} ×${n}`;
+    return;
+  }
+  const el = h('div', { class: 'toast ' + kind }, text);
+  el.dataset.text = text;
+  toastBox.append(el);
+  while (toastBox.children.length > 3) toastBox.firstElementChild?.remove();
+  if (kind === 'bad') sfx('bad');
+  setTimeout(() => el.classList.add('out'), kind === 'event' ? 6000 : 2800);
+  setTimeout(() => el.remove(), kind === 'event' ? 6600 : 3400);
+}
+
+// ---------------------------------------------------------------- sheets (modal panels)
+let sheetHost: HTMLElement;
+let current: { el: HTMLElement; id: string; onClose?: () => void; refresh?: () => void } | null = null;
+
+export function initSheets(root: HTMLElement) {
+  sheetHost = h('div', { class: 'sheet-host' });
+  sheetHost.addEventListener('pointerdown', (e) => {
+    if (e.target === sheetHost) closeSheet();
+  });
+  root.append(sheetHost);
+}
+
+export function openSheet(id: string, title: string, body: HTMLElement, opts: { onClose?: () => void; refresh?: () => void; wide?: boolean; tabs?: HTMLElement } = {}) {
+  const wasOpen = current?.id === id;
+  const scroll = wasOpen ? (current!.el.querySelector('.sheet-body') as HTMLElement)?.scrollTop ?? 0 : 0;
+  if (current && !wasOpen) current.onClose?.();
+  clear(sheetHost);
+  const el = h(
+    'div',
+    { class: 'sheet' + (opts.wide ? ' wide' : '') + (wasOpen ? ' no-anim' : '') },
+    h('div', { class: 'sheet-head' }, h('div', { class: 'sheet-title' }, title), h('button', { class: 'x', onclick: () => closeSheet(), 'aria-label': '닫기' }, '✕')),
+    opts.tabs ?? null,
+    h('div', { class: 'sheet-body' }, body),
+  );
+  sheetHost.append(el);
+  sheetHost.classList.add('open');
+  current = { el, id, onClose: opts.onClose, refresh: opts.refresh };
+  if (wasOpen) (el.querySelector('.sheet-body') as HTMLElement).scrollTop = scroll;
+}
+
+export function closeSheet() {
+  if (!current) return;
+  const c = current;
+  current = null;
+  c.onClose?.();
+  sheetHost.classList.remove('open');
+  clear(sheetHost);
+}
+
+export function sheetOpen(id?: string): boolean {
+  return !!current && (!id || current.id === id || current.id.startsWith(id + ':'));
+}
+
+export function currentSheet(): string | null {
+  return current?.id ?? null;
+}
+
+export function refreshSheet() {
+  current?.refresh?.();
+}
+
+// ---------------------------------------------------------------- popups
+let popHost: HTMLElement;
+export function initPopups(root: HTMLElement) {
+  popHost = h('div', { class: 'pop-host' });
+  popHost.addEventListener('pointerdown', (e) => {
+    if (e.target === popHost) closePopup();
+  });
+  root.append(popHost);
+}
+export function popup(content: HTMLElement) {
+  clear(popHost);
+  popHost.append(h('div', { class: 'popup' }, content));
+  popHost.classList.add('open');
+}
+export function closePopup() {
+  popHost.classList.remove('open');
+  clear(popHost);
+}
+
+export function confirmBox(text: string, ok: () => void, okLabel = '확인') {
+  popup(
+    h('div', null, h('p', { class: 'confirm-text' }, text), h('div', { class: 'row end' }, h('button', { class: 'btn ghost', onclick: closePopup }, '취소'), h('button', { class: 'btn', onclick: () => { closePopup(); ok(); } }, okLabel))),
+  );
+}
+
+/** Ask for a number with +/- buttons. */
+export function amountBox(title: string, max: number, ok: (n: number) => void, start = 1, unit = '') {
+  let n = Math.min(max, Math.max(1, start));
+  const val = h('div', { class: 'amount-val' }, String(n));
+  const set = (v: number) => {
+    n = Math.max(1, Math.min(max, v));
+    val.textContent = String(n) + unit;
+  };
+  set(n);
+  popup(
+    h(
+      'div',
+      null,
+      h('div', { class: 'pop-title' }, title),
+      h('div', { class: 'amount' }, h('button', { class: 'btn ghost', onclick: () => set(1) }, '1'), h('button', { class: 'btn ghost', onclick: () => set(n - 10) }, '-10'), h('button', { class: 'btn ghost', onclick: () => set(n - 1) }, '-'), val, h('button', { class: 'btn ghost', onclick: () => set(n + 1) }, '+'), h('button', { class: 'btn ghost', onclick: () => set(n + 10) }, '+10'), h('button', { class: 'btn ghost', onclick: () => set(max) }, '최대')),
+      h('div', { class: 'row end' }, h('button', { class: 'btn ghost', onclick: closePopup }, '취소'), h('button', { class: 'btn', onclick: () => { closePopup(); ok(n); } }, '확인')),
+    ),
+  );
+}
+
+// ---------------------------------------------------------------- game helpers
+export function compPct(me: MeState, cat: CompendiumCat): number {
+  const all = compendiumItems(cat);
+  if (!all.length) return 0;
+  return Math.floor((me.comp[cat].filter((id) => all.includes(id)).length / all.length) * 100);
+}
+
+export function fmtTime(sec: number): string {
+  sec = Math.max(0, Math.ceil(sec));
+  const hh = Math.floor(sec / 3600);
+  const m = Math.floor((sec % 3600) / 60);
+  const s = sec % 60;
+  if (hh) return `${hh}시간 ${m}분`;
+  if (m) return `${m}분 ${s}초`;
+  return `${s}초`;
+}

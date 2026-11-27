@@ -1,0 +1,30 @@
+; Copy to server/Game.ini and edit. Keys follow the original game's Game.ini.
+[/Game/Blueprints/Server/GI_AdvancedSessions.GI_AdvancedSessions_C]
+ServerName=노르빅 섬 공식 서버
+ServerMOTD=노르빅 제도에 오신 것을 환영합니다!
+MaxPlayers=32
+Password=
+CommunityWebsite=
+CoopPlay=false
+CoopSpawn=0
+Tag=none
+ChestRespawnTime=600
+DisableWanderingTraders=false
+
+[/Game/Blueprints/Server/GM_Longvinter.GM_Longvinter_C]
+AdminSteamID=
+PVP=true
+TentDecay=true
+MaxTents=2
+SaveBackups=true
+
+; ---- extra settings for this game ----
+Hardcore=false
+DayLengthMinutes=24
+TentUpgradeHours=24
+HouseDecayMinutesPerWood=6
+AirdropIntervalMinutes=30
+HeliCrashIntervalMinutes=45
+EventWarningMinutes=10
+Bots=4
+Seed=20260214

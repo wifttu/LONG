@@ -13,6 +13,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@fontsource/jua": "^5.2.5",
     "phaser": "^3.90.0",
     "ws": "^8.18.3"
   },
