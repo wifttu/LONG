@@ -290,7 +290,7 @@ export class World3D implements SceneApi {
   constructor(private host: HTMLElement, private conn: Connection) {
     const mobile = matchMedia('(pointer:coarse)').matches;
     this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, mobile ? 1.75 : 2));
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, mobile ? 2.25 : 2.5));
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -305,7 +305,7 @@ export class World3D implements SceneApi {
     this.scene.add(this.hemi);
     this.sun = new THREE.DirectionalLight(0xfff1dc, 1.9);
     this.sun.castShadow = true;
-    const sm = mobile ? 1024 : 2048;
+    const sm = mobile ? 2048 : 4096;
     this.sun.shadow.mapSize.set(sm, sm);
     const sc = this.sun.shadow.camera as THREE.OrthographicCamera;
     sc.left = -20;
@@ -365,7 +365,7 @@ export class World3D implements SceneApi {
     await loadModelManifest('assets/models/', onProgress);
     this.terrain = new Terrain(state.map);
     this.scene.add(this.terrain.group);
-    this.grass = new GrassField(state.map, matchMedia('(pointer:coarse)').matches ? 11 : 16);
+    this.grass = new GrassField(state.map, matchMedia('(pointer:coarse)').matches ? 20 : 30);
     this.scene.add(this.grass.group);
     this.buildStatic();
     for (const s of state.structs.values()) this.upsertStruct(s);
@@ -419,7 +419,7 @@ export class World3D implements SceneApi {
       /* ignore */
     }
     const mobile = matchMedia('(pointer:coarse)').matches;
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, q === 'low' ? 1 : mobile ? 1.75 : 2));
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, q === 'low' ? 1 : mobile ? 2.25 : 2.5));
     this.renderer.shadowMap.enabled = q === 'high';
     this.sun.castShadow = q === 'high';
     this.scene.traverse((o) => {
@@ -789,7 +789,7 @@ export class World3D implements SceneApi {
     this.sky.position.copy(this.camera.position);
     this.clouds.position.set(this.camTarget.x * 0.9, 0, this.camTarget.z * 0.9);
     // character outlines only close to the camera (they double the triangles)
-    const olR = this.quality === 'high' ? 110 : 0;
+    const olR = this.quality === 'high' ? 260 : 0;
     for (const v of this.ents.values()) if (v.rig?.root.children[1]) v.rig.root.children[1].visible = v.root.position.distanceToSquared(this.camera.position) < olR;
     for (const v of this.idleRigs) if (v.rig!.root.children[1]) v.rig!.root.children[1].visible = v.root.position.distanceToSquared(this.camera.position) < olR;
     const wp = this.tmpV;

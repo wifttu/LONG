@@ -8,8 +8,8 @@ import { T, type WorldMap } from '../../shared/world/mapgen';
 import { groundAt } from '../../shared/world/height';
 
 const CELL = 8;
-const RADIUS = 15; // tiles
-const PER_TILE = 16;
+const RADIUS = 24; // tiles
+const PER_TILE = 30;
 
 export class GrassField {
   group = new THREE.Group();
