@@ -1,0 +1,336 @@
+{
+  "pine": {
+    "file": "pine.glb"
+  },
+  "cypress": {
+    "file": "cypress.glb"
+  },
+  "player_orange": {
+    "file": "player_orange.glb",
+    "yaw": -1.5707963267948966
+  },
+  "oak": {
+    "file": "oak.glb"
+  },
+  "snowpine": {
+    "file": "snowpine.glb"
+  },
+  "autumntree": {
+    "file": "autumntree.glb"
+  },
+  "npc_captain": {
+    "file": "npc_captain.glb",
+    "yaw": -1.5707963267948966
+  },
+  "soldier": {
+    "file": "soldier.glb",
+    "yaw": -1.5707963267948966
+  },
+  "casino_guard": {
+    "file": "casino_guard.glb",
+    "yaw": -1.5707963267948966
+  },
+  "wolf": {
+    "file": "wolf.glb",
+    "yaw": 3.141592653589793
+  },
+  "bear": {
+    "file": "bear.glb",
+    "yaw": 3.141592653589793
+  },
+  "fox": {
+    "file": "fox.glb",
+    "yaw": 3.141592653589793
+  },
+  "boar": {
+    "file": "boar.glb",
+    "yaw": 3.141592653589793
+  },
+  "bunker_guard": {
+    "file": "bunker_guard.glb",
+    "yaw": -1.5707963267948966
+  },
+  "capercaillie": {
+    "file": "capercaillie.glb",
+    "yaw": 3.141592653589793
+  },
+  "commander": {
+    "file": "commander.glb",
+    "yaw": -1.5707963267948966
+  },
+  "duck": {
+    "file": "duck.glb",
+    "yaw": 3.141592653589793
+  },
+  "ghost": {
+    "file": "ghost.glb",
+    "yaw": -1.5707963267948966
+  },
+  "goat": {
+    "file": "goat.glb",
+    "yaw": 3.141592653589793
+  },
+  "hare": {
+    "file": "hare.glb",
+    "yaw": 3.141592653589793
+  },
+  "hazel_hen": {
+    "file": "hazel_hen.glb",
+    "yaw": 3.141592653589793
+  },
+  "hermit": {
+    "file": "hermit.glb",
+    "yaw": -1.5707963267948966
+  },
+  "lynx": {
+    "file": "lynx.glb",
+    "yaw": 3.141592653589793
+  },
+  "moose": {
+    "file": "moose.glb",
+    "yaw": 3.141592653589793
+  },
+  "mount_elk": {
+    "file": "mount_elk.glb",
+    "yaw": 3.141592653589793
+  },
+  "npc_botanist": {
+    "file": "npc_botanist.glb",
+    "yaw": -1.5707963267948966
+  },
+  "npc_builder": {
+    "file": "npc_builder.glb",
+    "yaw": -1.5707963267948966
+  },
+  "npc_chef": {
+    "file": "npc_chef.glb",
+    "yaw": -1.5707963267948966
+  },
+  "npc_clerk": {
+    "file": "npc_clerk.glb",
+    "yaw": -1.5707963267948966
+  },
+  "npc_courier": {
+    "file": "npc_courier.glb",
+    "yaw": -1.5707963267948966
+  },
+  "npc_dock": {
+    "file": "npc_dock.glb",
+    "yaw": -1.5707963267948966
+  },
+  "npc_farmer": {
+    "file": "npc_farmer.glb",
+    "yaw": -1.5707963267948966
+  },
+  "npc_fisher": {
+    "file": "npc_fisher.glb",
+    "yaw": -1.5707963267948966
+  },
+  "npc_gardener": {
+    "file": "npc_gardener.glb",
+    "yaw": -1.5707963267948966
+  },
+  "npc_gunsmith": {
+    "file": "npc_gunsmith.glb",
+    "yaw": -1.5707963267948966
+  },
+  "npc_hatter": {
+    "file": "npc_hatter.glb",
+    "yaw": -1.5707963267948966
+  },
+  "npc_hunter": {
+    "file": "npc_hunter.glb",
+    "yaw": -1.5707963267948966
+  },
+  "npc_keeper": {
+    "file": "npc_keeper.glb",
+    "yaw": -1.5707963267948966
+  },
+  "npc_miner": {
+    "file": "npc_miner.glb",
+    "yaw": -1.5707963267948966
+  },
+  "npc_mystery": {
+    "file": "npc_mystery.glb",
+    "yaw": -1.5707963267948966
+  },
+  "npc_office": {
+    "file": "npc_office.glb",
+    "yaw": -1.5707963267948966
+  },
+  "npc_pilot": {
+    "file": "npc_pilot.glb",
+    "yaw": -1.5707963267948966
+  },
+  "npc_pix": {
+    "file": "npc_pix.glb",
+    "yaw": -1.5707963267948966
+  },
+  "npc_scientist": {
+    "file": "npc_scientist.glb",
+    "yaw": -1.5707963267948966
+  },
+  "npc_sergeant": {
+    "file": "npc_sergeant.glb",
+    "yaw": -1.5707963267948966
+  },
+  "npc_vendo": {
+    "file": "npc_vendo.glb",
+    "yaw": -1.5707963267948966
+  },
+  "peacock": {
+    "file": "peacock.glb",
+    "yaw": 3.141592653589793
+  },
+  "player_blue": {
+    "file": "player_blue.glb",
+    "yaw": -1.5707963267948966
+  },
+  "player_green": {
+    "file": "player_green.glb",
+    "yaw": -1.5707963267948966
+  },
+  "player_grey": {
+    "file": "player_grey.glb",
+    "yaw": -1.5707963267948966
+  },
+  "player_pink": {
+    "file": "player_pink.glb",
+    "yaw": -1.5707963267948966
+  },
+  "player_red": {
+    "file": "player_red.glb",
+    "yaw": -1.5707963267948966
+  },
+  "ptarmigan": {
+    "file": "ptarmigan.glb",
+    "yaw": 3.141592653589793
+  },
+  "player_purple": {
+    "file": "player_purple.glb",
+    "yaw": -1.5707963267948966
+  },
+  "player_yellow": {
+    "file": "player_yellow.glb",
+    "yaw": -1.5707963267948966
+  },
+  "reindeer": {
+    "file": "reindeer.glb",
+    "yaw": 3.141592653589793
+  },
+  "seal": {
+    "file": "seal.glb",
+    "yaw": 3.141592653589793
+  },
+  "soldier_boss": {
+    "file": "soldier_boss.glb",
+    "yaw": -1.5707963267948966
+  },
+  "traveler": {
+    "file": "traveler.glb",
+    "yaw": -1.5707963267948966
+  },
+  "wolverine": {
+    "file": "wolverine.glb",
+    "yaw": 3.141592653589793
+  },
+  "rock": {
+    "file": "rock.glb"
+  },
+  "deadtree": {
+    "file": "deadtree.glb"
+  },
+  "stump": {
+    "file": "stump.glb"
+  },
+  "bush": {
+    "file": "bush.glb"
+  },
+  "bush_berry": {
+    "file": "bush_berry.glb"
+  },
+  "appletree": {
+    "file": "appletree.glb"
+  },
+  "barrel": {
+    "file": "barrel.glb"
+  },
+  "crate": {
+    "file": "crate.glb"
+  },
+  "vending": {
+    "file": "vending.glb",
+    "yaw": -1.5707963267948966
+  },
+  "town_turret": {
+    "file": "town_turret.glb",
+    "yaw": -1.5707963267948966
+  },
+  "turret": {
+    "file": "turret.glb",
+    "yaw": -1.5707963267948966
+  },
+  "tent": {
+    "file": "tent.glb",
+    "yaw": -1.5707963267948966
+  },
+  "workbench": {
+    "file": "workbench.glb",
+    "yaw": -1.5707963267948966
+  },
+  "campfire": {
+    "file": "campfire.glb"
+  },
+  "boat": {
+    "file": "boat.glb"
+  },
+  "ferry": {
+    "file": "ferry.glb"
+  },
+  "chest": {
+    "file": "chest.glb",
+    "yaw": -1.5707963267948966
+  },
+  "lamp": {
+    "file": "lamp.glb",
+    "yaw": -1.5707963267948966
+  },
+  "sign": {
+    "file": "sign.glb",
+    "yaw": -1.5707963267948966
+  },
+  "research_table": {
+    "file": "research_table.glb",
+    "yaw": -1.5707963267948966
+  },
+  "lootcrate": {
+    "file": "lootcrate.glb",
+    "yaw": -1.5707963267948966
+  },
+  "bench": {
+    "file": "bench.glb",
+    "yaw": -1.5707963267948966
+  },
+  "treasure": {
+    "file": "treasure.glb",
+    "yaw": -1.5707963267948966
+  },
+  "picnic": {
+    "file": "picnic.glb",
+    "yaw": -1.5707963267948966
+  },
+  "cabinet": {
+    "file": "cabinet.glb",
+    "yaw": -1.5707963267948966
+  },
+  "adv_workbench": {
+    "file": "adv_workbench.glb",
+    "yaw": -1.5707963267948966
+  },
+  "pallet": {
+    "file": "pallet.glb"
+  },
+  "planter": {
+    "file": "planter.glb"
+  }
+}
