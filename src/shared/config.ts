@@ -18,7 +18,8 @@ export interface ServerConfig {
   AdminIDs: string;           // space separated player ids
   SaveBackups: boolean;
   // Extras
-  Hardcore: boolean;          // lose 30% of mk on death
+  Hardcore: boolean;
+  Cheats: boolean;            // test version: everyone may use the cheat menu          // lose 30% of mk on death
   DayLengthMinutes: number;   // full day/night cycle
   TentUpgradeHours: number;   // original: 24
   HouseDecayMinutesPerWood: number;
@@ -46,6 +47,7 @@ export const DEFAULT_CONFIG: ServerConfig = {
   AdminIDs: '',
   SaveBackups: false,
   Hardcore: false,
+  Cheats: false,
   DayLengthMinutes: 24,
   TentUpgradeHours: 24,
   HouseDecayMinutesPerWood: 6,

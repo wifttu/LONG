@@ -10,7 +10,7 @@ import { SHOPS } from '../../shared/data/shops';
 import { EntFlags, type EntSnap, type GameEvent, type Struct } from '../../shared/sim/types';
 import { structShape } from '../../shared/sim/world';
 import { Biome, NODE_KINDS, T, isWaterTile } from '../../shared/world/mapgen';
-import { WATER_Y, groundAt } from '../../shared/world/height';
+import { MAX_STEP, WATER_Y, groundAt } from '../../shared/world/height';
 import { hash2 } from '../../shared/rng';
 import type { Connection } from '../net';
 import { state } from '../state';
@@ -178,6 +178,9 @@ interface EntView {
   lastX?: number;
   lastZ?: number;
   jumpT?: number;
+  /** rendered height and vertical speed (gravity) */
+  ry?: number;
+  vy?: number;
   mats: THREE.Material[];
   glb: boolean;
   shadow: THREE.Mesh;
@@ -1189,6 +1192,25 @@ export class World3D implements SceneApi {
       if (boat) y = WATER_Y + 0.12;
       if (e.k === 'c' && onWater) y = WATER_Y - 0.08;
       if (e.k === 'b') y += 0.75;
+      let falling = false;
+      if (e.k === 'p' || e.k === 'c') {
+        // stand on low objects such as pallets
+        if (!onWater) y = Math.max(y, this.objectTop(es.rx, es.ry, y));
+        // gravity: drop when the ground falls away, step up at once
+        if (v.ry === undefined || Math.abs(y - v.ry) > 6) {
+          v.ry = y;
+          v.vy = 0;
+        } else if (y < v.ry - 0.02 && !swim && !boat) {
+          v.vy = (v.vy ?? 0) - 26 * dt;
+          v.ry = Math.max(y, v.ry + v.vy * dt);
+          if (v.ry <= y) v.vy = 0;
+          falling = v.ry > y + 0.12;
+        } else {
+          v.ry += (y - v.ry) * Math.min(1, dt * 18);
+          v.vy = 0;
+        }
+        y = v.ry;
+      }
       v.root.position.set(x, y, z);
       if (e.k === 'b') {
         v.body.rotation.y = -Math.atan2(e.vy ?? 0, e.vx ?? 0);
@@ -1241,7 +1263,7 @@ export class World3D implements SceneApi {
           walk: (e.k === 'c' ? (CREATURES[e.s!]?.speed ?? 120) * 0.45 : WALK_SPEED) / TILE,
           run: (e.k === 'c' ? (CREATURES[e.s!]?.speed ?? 120) : RUN_SPEED) / TILE,
           sprint: (e.k === 'c' ? (CREATURES[e.s!]?.speed ?? 120) * 1.4 : MOUNT_SPEED) / TILE,
-          air: hop > 0.03, attack: !!(st & EntFlags.ATTACK), swim: swim && !boat, sit: boat || mount, dead, t: now / 1000,
+          air: hop > 0.03 || falling, attack: !!(st & EntFlags.ATTACK), swim: swim && !boat, sit: boat || mount, dead, t: now / 1000,
         }, dt);
       } else {
         if (moving && !dead) v.walkT += dt * (st & EntFlags.RUN ? 15 : 10);
@@ -1364,6 +1386,24 @@ export class World3D implements SceneApi {
     v.sayUntil = performance.now() + 4500;
     const p = v.root.position;
     v.bubble.pos.set(p.x, p.y + v.size + 0.75, p.z);
+  }
+
+  /** Top of a low walkable object (pallet) under a point, or `ground`. */
+  private objectTop(px: number, py: number, ground: number): number {
+    const cx = Math.floor(px / TILE / NODE_CHUNK);
+    const cz = Math.floor(py / TILE / NODE_CHUNK);
+    let top = ground;
+    for (let dz = -1; dz <= 1; dz++) {
+      for (let dx = -1; dx <= 1; dx++) {
+        for (const id of nodesInChunk(cx + dx, cz + dz)) {
+          const n = state.map.nodes[id - 1];
+          const k = NODE_KINDS[n.kind];
+          if (!k.radius || (k.height ?? 3) > MAX_STEP) continue;
+          if (Math.hypot(n.x - px, n.y - py) < k.radius) top = Math.max(top, groundAt(state.map, n.x, n.y) + (k.height ?? 0));
+        }
+      }
+    }
+    return top;
   }
 
   private animateIdleRigs(dt: number, now: number) {
@@ -1611,7 +1651,8 @@ export class World3D implements SceneApi {
       this.myX = px2w(me.rx);
       this.myZ = px2w(me.ry);
     }
-    const gy = groundAt(state.map, this.myX * TILE, this.myZ * TILE);
+    const myView = this.ents.get(state.myId);
+    const gy = myView?.ry ?? groundAt(state.map, this.myX * TILE, this.myZ * TILE);
     this.updateCamera(dt, Math.max(WATER_Y - 0.3, gy));
     this.terrain.update(this.camTarget.x, this.camTarget.z, 34);
     this.grass.update(this.myX, this.myZ, now / 1000);

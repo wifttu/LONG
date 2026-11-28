@@ -72,6 +72,7 @@ export function initHud(root: HTMLElement) {
     h('button', { class: 'round', id: 'btn-emote', onclick: () => emoteMenu(), title: '감정 표현' }, '😀'),
     h('button', { class: 'round', id: 'btn-mount', onclick: () => act('mount'), title: '탈것' }, '🦌'),
     h('button', { class: 'round', id: 'btn-boat', onclick: () => act('boat'), title: '보트' }, '🛶'),
+    h('button', { class: 'round cheat-btn', onclick: () => cheatMenu(), title: '치트 (테스트용)' }, '🛠'),
     h('button', { class: 'round', id: 'btn-run', onclick: () => { controls.runToggle = !controls.runToggle; document.getElementById('btn-run')!.classList.toggle('on', controls.runToggle); }, title: '달리기' }, '🏃'),
   );
   const quick = h('div', { class: 'quickbar', id: 'quickbar' });
@@ -85,7 +86,7 @@ export function initHud(root: HTMLElement) {
   const releaseAttack = () => controls.setFireHold(false);
   attackBtn.addEventListener('pointerup', releaseAttack);
   attackBtn.addEventListener('pointercancel', releaseAttack);
-  const jumpBtn = h('button', { class: 'tps-jump', onclick: () => act('jump'), title: '점프' }, '점프');
+
   const fishing = h('div', { class: 'fishing', id: 'fishing' }, h('div', { class: 'fish-title' }, ''), h('div', { class: 'bar big' }, h('div', { class: 'fill' })), h('button', { class: 'reel-btn', onclick: () => act('reel') }, '릴 감기!'), h('button', { class: 'btn small ghost', onclick: () => act('fishStop') }, '그만두기'));
   const placeBar = h('div', { class: 'place-bar', id: 'place-bar' }, h('button', { class: 'btn ghost', onclick: () => { if (ctx.scene?.placing) ctx.scene.placing.rot = ctx.scene.placing.rot ? 0 : 1; } }, '↻ 회전'), h('button', { class: 'btn', onclick: () => confirmPlace() }, '✔ 설치'), h('button', { class: 'btn ghost', onclick: () => stopPlacing() }, '✕ 취소'));
   const death = h('div', { class: 'death', id: 'death' });
@@ -101,7 +102,6 @@ export function initHud(root: HTMLElement) {
     quick,
     br,
     attackBtn,
-    jumpBtn,
     fishing,
     placeBar,
     cookBar,
@@ -147,7 +147,8 @@ export function initHud(root: HTMLElement) {
       closeSheet();
       if (placing) stopPlacing();
     }
-    if (code === 'Space') act(state.me?.fishing ? 'reel' : 'jump');
+    if (code === 'Space') act('reel');
+    if (code === 'Backquote') cheatMenu();
     if (code === 'KeyR' && ctx.scene?.placing) ctx.scene.placing.rot = ctx.scene.placing.rot ? 0 : 1;
     if (code === 'KeyQ') act('mount');
     if (/^Digit[1-6]$/.test(code)) quickUse(Number(code.slice(5)) - 1);
@@ -194,6 +195,21 @@ function addChat(ev: Extract<GameEvent, { k: 'chat' }>) {
   els.chatLog.append(line);
   while (els.chatLog.children.length > 7) els.chatLog.firstElementChild?.remove();
   setTimeout(() => line.classList.add('old'), 9000);
+}
+
+function cheatMenu() {
+  const ops: [string, string][] = [
+    ['mk', '💰 +10,000mk'], ['energy', '⚡ 에너지 가득'], ['tools', '🪓 도구·무기 세트'], ['mats', '🪵 재료 세트'],
+    ['god', '🛡️ 무적 켜기/끄기'], ['speed', '🏃 빠른 이동 켜기/끄기'], ['day', '☀️ 낮으로'], ['night', '🌙 밤으로'],
+    ['town', '📍 다음 마을로 이동'], ['airdrop', '📦 공중 보급 부르기'],
+  ];
+  popup(
+    h('div', null,
+      h('div', { class: 'pop-title' }, '🛠 테스트 치트'),
+      h('div', { class: 'muted' }, '테스트 버전 전용입니다. 혼자 하기에서는 항상, 서버에서는 Cheats=true일 때만 동작합니다.'),
+      h('div', { class: 'cheat-grid' }, ...ops.map(([op, label]) => h('button', { class: 'btn ghost', onclick: () => act('cheat', { op }) }, label))),
+    ),
+  );
 }
 
 function emoteMenu() {

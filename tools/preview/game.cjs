@@ -29,7 +29,21 @@ const { chromium } = require('playwright');
       const p = w.players.get(conn.playerId);
       const m = w.map;
       let t = null;
-      if (spot === 'dusk') {
+      if (spot === 'ramp') {
+        // stand at the foot of a three-tile ramp and look at it from the side
+        let best = null;
+        for (let y = 2; y < m.h - 2; y++) for (let x = 2; x < m.w - 2; x++) {
+          const r = m.ramp[y * m.w + x];
+          if (!r || ((r >> 3) & 3) !== 2 || ((r >> 5) & 3) !== 3) continue;
+          const d = Math.hypot(x * 32 - p.x, y * 32 - p.y);
+          if (!best || d < best.d) best = { d, x, y, dir: r & 7 };
+        }
+        const dd = [[0, -1], [1, 0], [0, 1], [-1, 0]][best.dir - 1];
+        t = { x: (best.x + dd[0] * 1.5) * 32 + 16, y: (best.y + dd[1] * 1.5) * 32 + 16 };
+        n.world().camYaw = best.dir === 1 || best.dir === 3 ? Math.PI / 2 : 0;
+        n.world().camPitch = 0.15;
+        n.world().setZoomMul(0.6);
+      } else if (spot === 'dusk') {
         n.state.dayTime = () => 0.806;
         t = m.towns[0];
       } else if (spot === 'night') {

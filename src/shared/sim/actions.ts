@@ -1,7 +1,7 @@
 // Player actions: everything a client can ask the world to do besides moving
 // and shooting. All rules are enforced here so cheating clients cannot skip them.
 
-import { CAMPFIRE_LIFETIME, CLAIM_RADIUS, FISH_SPOT_MAX, FISH_SPOT_REGEN, INTERACT_RANGE, START_MK, TILE, BASE_SLOTS } from '../constants';
+import { CAMPFIRE_LIFETIME, CLAIM_RADIUS, FISH_SPOT_MAX, FISH_SPOT_REGEN, INTERACT_RANGE, START_MK, TILE, BASE_SLOTS, MAX_ENERGY } from '../constants';
 import { CREATURES } from '../data/creatures';
 import { FISH, ITEMS, compendiumItems, type CompendiumCat, type EquipSlot, type Rarity } from '../data/items';
 import { ACHIEVEMENTS, FAME_COST, FAME_MAX, QUESTS, type Objective } from '../data/progress';
@@ -117,6 +117,7 @@ const ACTIONS: Record<string, Handler> = {
     if (p.dead || p.swimming || p.inBoat || p.riding || p.fishing || w.time - p.jumpAt < 0.6) return;
     p.jumpAt = w.time;
   },
+  cheat: (w, p, m) => cheat(w, p, str(m.op)),
   emote: (w, p, m) => {
     p.emote = str(m.e).slice(0, 12);
     p.emoteUntil = w.time + 3;
@@ -1645,6 +1646,65 @@ function command(w: World, p: Player, text: string) {
     }
   }
   say('알 수 없는 명령어입니다.');
+}
+
+/** Test-version cheats: solo players (admins) or servers with Cheats on. */
+function cheat(w: World, p: Player, op: string) {
+  if (!p.admin && !w.cfg.Cheats) return w.notice(p, '이 서버에서는 치트를 쓸 수 없습니다.', 'bad');
+  const say = (t: string) => w.notice(p, '🛠 ' + t, 'good');
+  switch (op) {
+    case 'mk':
+      p.mk += 10000;
+      say('+10,000mk');
+      break;
+    case 'energy':
+      p.energy = MAX_ENERGY;
+      say('에너지 가득');
+      break;
+    case 'tools':
+      for (const id of ['hatchet', 'pickaxe', 'rod', 'assault', 'crossbow', 'boat']) if (ITEMS[id]) w.give(p, id, 1);
+      p.ammo = p.ammoMax();
+      w.give(p, 'arrow_box', 25);
+      say('도구·무기 지급');
+      break;
+    case 'mats':
+      for (const [id, n] of [['wood', 99], ['stone', 99], ['metal_scrap', 60]] as const) if (ITEMS[id]) w.give(p, id, n);
+      say('재료 지급');
+      break;
+    case 'god':
+      p.god = !p.god;
+      say(p.god ? '무적 켜짐 (에너지가 줄지 않음)' : '무적 꺼짐');
+      break;
+    case 'speed':
+      p.cheatSpeed = p.cheatSpeed > 1 ? 1 : 2.2;
+      say(p.cheatSpeed > 1 ? '빠른 이동 켜짐' : '빠른 이동 꺼짐');
+      break;
+    case 'day':
+    case 'night': {
+      const len = w.cfg.DayLengthMinutes * 60;
+      const target = op === 'night' ? 0.93 : 0.4;
+      w.time += ((((target - w.dayTime()) % 1) + 1) % 1) * len;
+      w.emitAll({ k: 'time', time: w.time });
+      say(op === 'night' ? '밤으로' : '낮으로');
+      break;
+    }
+    case 'town': {
+      const towns = w.map.towns;
+      const cur = towns.reduce((b, t, i) => (Math.hypot(t.x - p.x, t.y - p.y) < Math.hypot(towns[b].x - p.x, towns[b].y - p.y) ? i : b), 0);
+      const t = towns[(cur + 1) % towns.length];
+      p.x = t.x;
+      p.y = t.y + 90;
+      say(t.name + '(으)로 이동');
+      break;
+    }
+    case 'airdrop':
+      w.airdropNext = w.time;
+      say('곧 공중 보급이 떨어집니다');
+      break;
+    default:
+      return;
+  }
+  p.dirty = true;
 }
 
 export { HEAT_SOURCES };

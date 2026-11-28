@@ -20,6 +20,7 @@ SaveBackups=true
 
 ; ---- extra settings for this game ----
 Hardcore=false
+Cheats=false          ; test version: let every player use the cheat menu
 DayLengthMinutes=24
 TentUpgradeHours=24
 HouseDecayMinutesPerWood=6

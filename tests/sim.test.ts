@@ -165,3 +165,41 @@ describe('world', () => {
     expect(p2.mk).toBe(777);
   });
 });
+
+describe('terraces, ramps and falling', () => {
+  const w = createWorld({ ...DEFAULT_CONFIG, Bots: 0 }, undefined, { bots: 0 });
+  const m = w.map;
+  const T = 32;
+
+  it('ramps are long (up to three tiles) and keep the full step height', () => {
+    let long = 0;
+    for (let i = 0; i < m.w * m.h; i++) if (m.ramp[i] && ((m.ramp[i] >> 5) & 3) === 3) long++;
+    expect(long).toBeGreaterThan(50);
+  });
+
+  it('walking off an edge is allowed, climbing a cliff is not', () => {
+    // find an upper tile whose south neighbour is one level lower (no ramp)
+    let found: [number, number] | null = null;
+    for (let y = 5; y < m.h - 5 && !found; y++) for (let x = 5; x < m.w - 5 && !found; x++) {
+      const i = y * m.w + x;
+      const j = (y + 1) * m.w + x;
+      if (m.elev[i] === 1 && m.elev[j] === 0 && !m.ramp[i] && !m.ramp[j] && m.tiles[i] === m.tiles[j] && m.tiles[i] === 3 &&
+        !w.blocked(x * T + 16, y * T + 26, 4, null, false) && !w.blocked(x * T + 16, (y + 1) * T + 6, 4, null, false)) found = [x, y];
+    }
+    expect(found).not.toBeNull();
+    const [x, y] = found!;
+    const top = { x: x * T + 16, y: y * T + 26 };
+    const below = { x: x * T + 16, y: (y + 1) * T + 6 };
+    const r = 4;
+    // only the height rule matters here: compare blocked() with and without `from`
+    expect(w.blocked(below.x, below.y, r, null, false, top)).toBe(false); // fall down
+    expect(w.blocked(top.x, top.y, r, null, false, below)).toBe(true); // can't climb
+  });
+
+  it('pallets can be stood on, crates block', () => {
+    const pallet = m.nodes.find((n) => n.kind === 'deco_pallet')!;
+    const crate = m.nodes.find((n) => n.kind === 'deco_crate')!;
+    expect(w.blocked(pallet.x, pallet.y, 8, null, false)).toBe(false);
+    expect(w.blocked(crate.x, crate.y, 8, null, false)).toBe(true);
+  });
+});

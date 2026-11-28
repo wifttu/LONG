@@ -146,6 +146,9 @@ export interface NodeKind {
   hp?: number;          // swings needed (trees/rocks)
   regrow: number;       // seconds
   radius: number;       // collision radius (0 = walk through)
+  /** height in tiles: things up to MAX_STEP (0.5) can be stepped onto and
+   * stood on; taller things are solid */
+  height?: number;
   plant?: boolean;      // harvestable plant (counts for compendium)
   extra?: { item: string; p: number; min: number; max: number }; // bonus drop
 }
@@ -172,9 +175,11 @@ for (const p of ['kingcup', 'windflower', 'hepatica', 'poppy', 'black_lotus', 'w
 }
 
 // Decorative props around towns and buildings: solid, not harvestable.
-for (const [kind, name, radius] of [['deco_barrel', '드럼통', 9], ['deco_crate', '나무 상자', 11], ['deco_pallet', '팔레트', 11], ['deco_bench', '벤치', 10], ['deco_lamp', '가로등', 5], ['deco_picnic', '피크닉 테이블', 15]] as const) {
-  nk({ kind, name, regrow: 0, radius });
+for (const [kind, name, radius, height] of [['deco_barrel', '드럼통', 9, 0.95], ['deco_crate', '나무 상자', 11, 0.85], ['deco_pallet', '팔레트', 13, 0.3], ['deco_bench', '벤치', 10, 0.6], ['deco_lamp', '가로등', 5, 2.4], ['deco_picnic', '피크닉 테이블', 15, 0.8]] as const) {
+  nk({ kind, name, regrow: 0, radius, height });
 }
+// trees, rocks and veins are all far taller than a step
+for (const k of Object.values(NODE_KINDS)) if (k.radius && k.height === undefined) k.height = k.tool === 'pickaxe' ? 1.05 : 3;
 
 // Fish tables: which fish can bite at a spot, by rarity weight.
 export const FISH_TABLES: Record<string, string[]> = {
@@ -778,6 +783,31 @@ export function generateWorld(seed: number): WorldMap {
     }
   }
 
+  // ramps run over three tiles: the edge tile plus up to two tiles of the
+  // lower ground in front of it, so the climb is gentle but the height is
+  // the same. Encoding: direction (1-4) | segment << 3 | length << 5.
+  {
+    const starts: number[] = [];
+    for (let i = 0; i < w * h; i++) if (ramp[i]) starts.push(i);
+    for (const i of starts) {
+      const d = ramp[i] - 1;
+      const [dx, dy] = DIRS[d];
+      const x = i % w;
+      const y = (i - x) / w;
+      const L = elev[i];
+      const col = [i];
+      for (let k = 1; k <= 2; k++) {
+        const nx = x + dx * k;
+        const ny = y + dy * k;
+        if (!inb(nx, ny)) break;
+        const j = idx(nx, ny);
+        if (!walkT(tiles[j]) || tiles[j] === T.PLANK || elev[j] !== L - 1 || ramp[j]) break;
+        col.push(j);
+      }
+      col.forEach((j, seg) => (ramp[j] = (d + 1) | (seg << 3) | (col.length << 5)));
+    }
+  }
+
   // ---------------------------------------------------------------- resource nodes
   const nodes: NodeSpawn[] = [];
   let nodeId = 1;
@@ -791,6 +821,7 @@ export function generateWorld(seed: number): WorldMap {
     }
   };
   markTown();
+  for (let i = 0; i < w * h; i++) if (ramp[i]) occupied[i] = 1;
   for (const c of crates) occupied[idx(Math.floor(c.x / TILE), Math.floor(c.y / TILE))] = 1;
   for (const n of npcs) occupied[idx(Math.floor(n.x / TILE), Math.floor(n.y / TILE))] = 1;
 

@@ -14,7 +14,7 @@ import { LOOT, fameHouseBonus } from '../data/progress';
 import { MYSTERY_POOL, TRAVELER_POOL, VAULT_SLOTS } from '../data/shops';
 import { Rng } from '../rng';
 import { Biome, NODE_KINDS, T, generateWorld, isSolidTile, isWaterTile, type WorldMap } from '../world/mapgen';
-import { cliffConflicts } from '../world/height';
+import { MAX_STEP, climbTooHigh } from '../world/height';
 import { addItem, emptySlots, room } from './inventory';
 import type {
   Buff, ClientMsg, CookJob, CrateState, EntSnap, Equip, FishingState, GameEvent, MeState, PlayerSave,
@@ -163,6 +163,9 @@ export class Player {
   dirty = true;
   bot: BotBrain | null = null;
   admin = false;
+  /** test-version cheats */
+  god = false;
+  cheatSpeed = 1;
   hurtUntil = 0;
   attackUntil = 0;
   region = '';
@@ -494,6 +497,8 @@ export class World {
       const n = this.map.nodes[id - 1];
       const kind = NODE_KINDS[n.kind];
       if (!kind.radius || !this.nodeAlive(id)) continue;
+      // low things (pallets) are stepped onto, not walked around
+      if ((kind.height ?? 3) <= MAX_STEP) continue;
       const dx = n.x - x;
       const dy = n.y - y;
       const rr = kind.radius + r;
@@ -509,11 +514,9 @@ export class World {
       if (Math.abs(g.x - x) > 80 || Math.abs(g.y - y) > 80) continue;
       if (circleRect(x, y, r, g.x - g.w / 2, g.y - g.h / 2, g.w, g.h) && !(who && this.gatePasses(who, g.req))) return true;
     }
-    // terraces: only ramps connect levels
-    if (from && !boat) {
-      const now = cliffConflicts(this.map, from.x, from.y, x, y, r);
-      if (now > 0 && now > cliffConflicts(this.map, from.x, from.y, from.x, from.y, r)) return true;
-    }
+    // terraces: climbing a step taller than MAX_STEP is blocked (use ramps);
+    // walking off an edge is allowed and the walker falls down
+    if (from && !boat && climbTooHigh(this.map, from.x, from.y, x, y, r)) return true;
     return false;
   }
 
@@ -627,7 +630,7 @@ export class World {
     if (p.swimming) speed = SWIM_SPEED;
     if (p.inBoat) speed = BOAT_SPEED;
     else if (p.riding) speed = MOUNT_SPEED;
-    speed *= p.hatFx('speed', 1);
+    speed *= p.hatFx('speed', 1) * p.cheatSpeed;
     for (const b of p.buffs) {
       if (b.id === 'speed_5') speed *= 1.05;
       if (b.id === 'speed_15') speed *= 1.15;
@@ -739,6 +742,7 @@ export class World {
 
   changeEnergy(p: Player, delta: number, cause: string, killer?: Player | null) {
     if (p.dead || delta === 0) return;
+    if (p.god && delta < 0) return;
     const before = p.energy;
     p.energy = Math.max(0, Math.min(MAX_ENERGY, p.energy + delta));
     if (p.energy <= 1 && before > 0) p.lowEnergyFlag = true;
@@ -1364,6 +1368,10 @@ export function structShape(s: Struct): Shape | null {
     case 'greenhouse':
     case 'sauna':
       return { type: 'rect', w: 64, h: 48 };
+    case 'planter':
+      return { type: 'rect', w: 52, h: 52 };
+    case 'slab_planter':
+      return s.rot ? { type: 'rect', w: 80, h: 28 } : { type: 'rect', w: 28, h: 80 };
     default:
       return null;
   }

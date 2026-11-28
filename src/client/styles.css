@@ -341,3 +341,7 @@ summary { cursor: pointer; padding: 6px 0; }
 .rotate-lock .phone { font-size: 64px; animation: rot 1.6s ease-in-out infinite; }
 @keyframes rot { 0%, 30% { transform: rotate(0); } 60%, 100% { transform: rotate(-90deg); } }
 @media (orientation: portrait) and (pointer: coarse) { .rotate-lock { display: flex; } }
+.tps-jump { display: none !important; }
+.cheat-btn { background: rgba(120, 70, 20, .75); }
+.cheat-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; margin-top: 8px; }
+.cheat-grid .btn { font-size: 14px; padding: 9px 6px; }
