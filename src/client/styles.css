@@ -439,3 +439,10 @@ summary { cursor: pointer; padding: 6px 0; }
 .purse-row { display: flex; justify-content: space-between; padding: 8px 10px; background: rgba(255,255,255,.05); border-radius: 10px; }
 .purse-row b { font-weight: normal; color: #ece5d8; }
 .purse-row.gold b { color: var(--gold); }
+
+/* gun crosshair: shots fly where the camera looks */
+.crosshair { position: fixed; left: 50%; top: 40%; width: 26px; height: 26px; margin: -13px 0 0 -13px; pointer-events: none !important; display: none; z-index: 4; }
+.crosshair.on { display: block; }
+.crosshair::before, .crosshair::after { content: ''; position: absolute; background: rgba(255,255,255,.9); box-shadow: 0 0 2px rgba(0,0,0,.8); border-radius: 1px; }
+.crosshair::before { left: 12px; top: 0; width: 2px; height: 26px; clip-path: polygon(0 0,100% 0,100% 35%,0 35%,0 65%,100% 65%,100% 100%,0 100%); }
+.crosshair::after { top: 12px; left: 0; height: 2px; width: 26px; clip-path: polygon(0 0,35% 0,35% 100%,0 100%,0 0,65% 0,100% 0,100% 100%,65% 100%,65% 0); }

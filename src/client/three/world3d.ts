@@ -22,6 +22,7 @@ import { GrassField } from './grass';
 import { getModel, hasAsset, loadModelManifest, type Model } from './models';
 import { animateRig, makeRig, type Rig, type RigKind } from './rig';
 import { fadeUniforms } from './toon';
+import { hasGunModel, makeGun } from './guns';
 import { MOUNT_SPEED, RUN_SPEED, WALK_SPEED } from '../../shared/constants';
 
 const HORIZON = new THREE.Color('#cfe8f7');
@@ -188,6 +189,9 @@ interface EntView {
   underKey: string;
   held: THREE.Sprite | null;
   heldId: string;
+  gun?: THREE.Group | null;
+  aimUntil?: number;
+  gunT?: number;
   label: Label | null;
   bubble: Label | null;
   bar: Label | null;
@@ -1262,12 +1266,16 @@ export class World3D implements SceneApi {
         v.body.position.y = hop + (mount ? 0.55 : 0);
         v.body.rotation.z = dead ? 1.45 : 0;
         v.body.rotation.x = 0;
+        const hid = e.k === 'p' ? e.e ?? '' : '';
+        const gunKind = hasGunModel(hid) ? (hid === 'pistol' || hid === 'auto_pistol' ? 1 : 2) : 0;
+        if (gunKind && st & EntFlags.ATTACK) v.aimUntil = now + 1400;
         animateRig(v.rig, {
           speed: boat || mount ? 0 : v.speed,
           walk: (e.k === 'c' ? (CREATURES[e.s!]?.speed ?? 120) * 0.45 : WALK_SPEED) / TILE,
           run: (e.k === 'c' ? (CREATURES[e.s!]?.speed ?? 120) : RUN_SPEED) / TILE,
           sprint: (e.k === 'c' ? (CREATURES[e.s!]?.speed ?? 120) * 1.4 : MOUNT_SPEED) / TILE,
-          air: hop > 0.03 || falling, attack: !!(st & EntFlags.ATTACK), swim: swim && !boat, sit: boat || mount, dead, t: now / 1000,
+          air: hop > 0.03 || falling, attack: !!(st & EntFlags.ATTACK) && !gunKind, swim: swim && !boat, sit: boat || mount, dead, t: now / 1000,
+          gun: gunKind, aim: gunKind > 0 && now < (v.aimUntil ?? 0),
         }, dt);
       } else {
         if (moving && !dead) v.walkT += dt * (st & EntFlags.RUN ? 15 : 10);
@@ -1336,6 +1344,14 @@ export class World3D implements SceneApi {
     const heldId = isEmote ? '' : eq;
     if (v.held && heldId !== v.heldId) {
       v.heldId = heldId;
+      if (v.gun) {
+        v.body.remove(v.gun);
+        v.gun = null;
+      }
+      if (v.rig && hasGunModel(heldId)) {
+        v.gun = makeGun(heldId);
+        if (v.gun) v.body.add(v.gun);
+      }
       if (heldId && ITEMS[heldId]) {
         (v.held.material as THREE.SpriteMaterial).map = emojiTexture(ITEMS[heldId].icon);
         (v.held.material as THREE.SpriteMaterial).needsUpdate = true;
@@ -1343,7 +1359,22 @@ export class World3D implements SceneApi {
     }
     if (v.held) {
       const face = (e.f ?? 0) / 100;
-      v.held.visible = !!heldId && !dead && !(swim && !boat);
+      v.held.visible = !!heldId && !dead && !(swim && !boat) && !v.gun;
+      if (v.gun && v.rig) {
+        // grip in the right hand, barrel along the facing; tilted down when carried
+        v.gun.visible = !dead && !(swim && !boat);
+        v.root.updateMatrixWorld(true);
+        const hand = v.rig.b[7].localToWorld(this.tmpV.set(0, -v.rig.armLen, 0.02));
+        v.body.worldToLocal(hand);
+        v.gun.position.copy(hand);
+        const aim = now < (v.aimUntil ?? 0);
+        const long = !!v.gun.userData.long;
+        const tx = aim ? 0 : long ? 0.22 : 0.3;
+        const ty = aim ? 0 : long ? -0.4 : 0;
+        v.gun.rotation.x += (tx - v.gun.rotation.x) * Math.min(1, (now - (v.gunT ?? now)) / 60);
+        v.gun.rotation.y += (ty - v.gun.rotation.y) * Math.min(1, (now - (v.gunT ?? now)) / 60);
+        v.gunT = now;
+      }
       v.held.position.set(Math.cos(face) * 0.42, 0.62 + (mount ? 0.55 : 0), Math.sin(face) * 0.3 + 0.1);
       (v.held.material as THREE.SpriteMaterial).rotation = st & EntFlags.ATTACK ? -0.7 : 0;
     }
@@ -1781,7 +1812,10 @@ export class World3D implements SceneApi {
     const my = -sn * c.mx + cs * c.my;
     let ax = -sn;
     let ay = -cs;
-    if (c.fire) {
+    // guns, bows and throwables go exactly where the camera looks; melee and tools get a little help
+    const wpn = ITEMS[state.me?.equip.hand?.id ?? '']?.weapon;
+    const ranged = !!wpn && wpn.kind !== 'melee';
+    if (c.fire && !ranged) {
       const t = this.aimAssist(ax, ay);
       if (t) {
         ax = t.x;

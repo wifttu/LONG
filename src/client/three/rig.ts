@@ -27,6 +27,8 @@ export interface Rig {
   phase: number;
   lean: number;
   swing: number;
+  /** shoulder to hand, unit height (bipeds) */
+  armLen: number;
 }
 
 const smooth = (a: number, b: number, x: number) => {
@@ -323,7 +325,8 @@ export function makeRig(key: string, height: number, hue = 0, withOutline = true
     group.add(ol);
   }
   group.scale.setScalar(height);
-  return { kind, root: group, body, mats: [bodyMat], b: bones, restY: bones[1].position.y, height, phase: Math.random() * 6, lean: 0, swing: 0 };
+  const armLen = kind === 'biped' || kind === 'float' ? (bones[2].position.y + bones[7].position.y) * 0.9 : 0;
+  return { kind, root: group, body, mats: [bodyMat], b: bones, restY: bones[1].position.y, height, phase: Math.random() * 6, lean: 0, swing: 0, armLen };
 }
 
 export interface AnimInput {
@@ -337,6 +340,10 @@ export interface AnimInput {
   swim?: boolean;
   sit?: boolean;
   dead?: boolean;
+  /** holding a gun: 1 one-handed, 2 two-handed */
+  gun?: number;
+  /** gun raised to shoot */
+  aim?: boolean;
   t: number;
 }
 
@@ -372,6 +379,18 @@ function animateBiped(r: Rig, a: AnimInput, dt: number) {
   const breathe = Math.sin(t * 2.1) * 0.03 * idle;
   armL.rotation.z = damp(armL.rotation.z, -0.12 - breathe - air * 0.6 - runK * 0.12, 10, dt);
   armR.rotation.z = damp(armR.rotation.z, 0.12 + breathe + air * 0.6 + runK * 0.12, 10, dt);
+  if (a.gun && !a.swim && !a.dead) {
+    // weapon poses: raised to the shoulder when shooting, carried low otherwise
+    const two = a.gun === 2;
+    const aim = a.aim ? 1 : 0;
+    const sway = armSwing * 0.25 * (1 - aim);
+    armR.rotation.x = damp(armR.rotation.x, aim ? -1.45 : two ? -0.75 + sway : -0.45 + sway, 18, dt);
+    armR.rotation.z = damp(armR.rotation.z, aim ? (two ? 0.18 : 0.08) : two ? 0.35 : 0.14, 18, dt);
+    if (two || aim) {
+      armL.rotation.x = damp(armL.rotation.x, aim ? (two ? -1.35 : -1.4) : -1.0 + sway, 18, dt);
+      armL.rotation.z = damp(armL.rotation.z, aim ? (two ? -0.55 : -0.7) : -0.75, 18, dt);
+    }
+  }
   const bob = Math.abs(Math.sin(ph)) * (0.016 + 0.03 * runK) * moveK * (1 - air);
   hips.position.y = r.restY + bob + Math.sin(t * 2.1) * 0.004 * idle - sit * 0.08 + (float ? 0.05 + Math.sin(t * 2.4) * 0.04 : 0);
   r.lean = damp(r.lean, 0.08 * moveK + 0.16 * runK + 0.2 * sprintK - air * 0.1 + r.swing * 0.12, 8, dt);

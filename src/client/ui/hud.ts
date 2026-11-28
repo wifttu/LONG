@@ -112,6 +112,7 @@ export function initHud(root: HTMLElement) {
     placeBar,
     cookBar,
     death,
+    h('div', { class: 'crosshair', id: 'crosshair' }),
   );
   initSheets(root);
   initPopups(root);
@@ -285,6 +286,7 @@ function updateStats() {
   els.ammo.textContent = hand ? hand.name : '맨손';
   els.ammo.style.display = 'none';
   els.eqName.textContent = hand ? hand.name : '맨손';
+  document.getElementById('crosshair')?.classList.toggle('on', !!w && w.kind !== 'melee' && w.kind !== 'throw');
   const handKey = (me.equip.hand?.id ?? '') + ':' + (me.equip.hand?.n ?? 0);
   if (els.eqSlot.dataset.k !== handKey) {
     els.eqSlot.dataset.k = handKey;
