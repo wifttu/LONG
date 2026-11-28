@@ -8,7 +8,7 @@ import { ITEMS } from '../../shared/data/items';
 import { QUESTS } from '../../shared/data/progress';
 import { SHOPS } from '../../shared/data/shops';
 import { EntFlags, type EntSnap, type GameEvent, type Struct } from '../../shared/sim/types';
-import { roomRect, structShape } from '../../shared/sim/world';
+import { doorDir, roomRect, structShape } from '../../shared/sim/world';
 import { footprint, placeProblem } from '../../shared/sim/placement';
 import { Biome, NODE_KINDS, T, isWaterTile } from '../../shared/world/mapgen';
 import { MAX_STEP, WATER_Y, groundAt, standHeight } from '../../shared/world/height';
@@ -1028,12 +1028,14 @@ export class World3D implements SceneApi {
     } else if (FENCES.includes(k)) {
       g.add(makeBarrier(k, yaw, s.color));
     } else if (k === 'boat') {
+      const [bdx, bdy] = doorDir(rot);
+      const boatFace = s.face ?? Math.atan2(bdy, bdx);
       const b = getModel('boat');
       if (b) {
         b.geometry.computeBoundingBox();
         const bb = b.geometry.boundingBox!;
         const hull = new THREE.Mesh(b.geometry, b.material);
-        hull.rotation.y = (bb.max.x - bb.min.x > bb.max.z - bb.min.z ? Math.PI / 2 : 0) + Math.PI + Math.atan2(Math.cos(s.face ?? 0), Math.sin(s.face ?? 0));
+        hull.rotation.y = (bb.max.x - bb.min.x > bb.max.z - bb.min.z ? Math.PI / 2 : 0) + Math.PI + Math.atan2(Math.cos(boatFace), Math.sin(boatFace));
         hull.castShadow = !ghost;
         g.add(hull);
       }
@@ -1791,7 +1793,8 @@ export class World3D implements SceneApi {
   }
 
   // ---------------------------------------------------------------- bullets in flight and the holes they leave
-  private vbullets: { obj: THREE.Object3D; x: number; y: number; dx: number; dy: number; h: number; sp: number; d: number; max: number }[] = [];
+  private vbullets: { obj: THREE.Object3D; trail: THREE.Mesh; x: number; y: number; dx: number; dy: number; h: number; sp: number; d: number; max: number; fade: number }[] = [];
+  private trailGeo = new THREE.BoxGeometry(1, 0.035, 0.035);
   private holes: { obj: THREE.Sprite; t: number }[] = [];
   private holeTex: THREE.Texture | null = null;
 
@@ -1802,12 +1805,20 @@ export class World3D implements SceneApi {
     const dy = Math.sin(ang);
     obj.rotation.y = -ang;
     this.scene.add(obj);
-    const vb = { obj, x: px + dx * 22, y: py + dy * 22, dx, dy, h, sp, d: 0, max: range };
+    // a fading smoke-light trail from the muzzle to the bullet
+    const trail = new THREE.Mesh(this.trailGeo, new THREE.MeshBasicMaterial({ color: 0xffe2a0, transparent: true, opacity: 0.55, blending: THREE.AdditiveBlending, depthWrite: false }));
+    trail.rotation.y = -ang;
+    this.scene.add(trail);
+    // the visible flight is slowed a little so the eye can follow it
+    const vb = { obj, trail, x: px + dx * 22, y: py + dy * 22, dx, dy, h, sp: Math.min(sp, 760), d: 0, max: range, fade: -1 };
     this.vbullets.push(vb);
     this.placeTracer(vb);
   }
   private placeTracer(b: (typeof this.vbullets)[number]) {
     b.obj.position.set(px2w(b.x + b.dx * b.d), b.h, px2w(b.y + b.dy * b.d));
+    const tl = Math.max(0.01, px2w(b.d));
+    b.trail.scale.set(tl, 1, 1);
+    b.trail.position.set(px2w(b.x + (b.dx * b.d) / 2), b.h, px2w(b.y + (b.dy * b.d) / 2));
     // the streak is never longer than the way already travelled
     const len = Math.min(1, (b.d + 22) / 40);
     b.obj.scale.set(len, 1, 1);
@@ -1824,11 +1835,22 @@ export class World3D implements SceneApi {
   private updateTracers(dt: number) {
     for (let i = this.vbullets.length - 1; i >= 0; i--) {
       const b = this.vbullets[i];
-      b.d = Math.min(b.max, b.d + b.sp * dt);
-      this.placeTracer(b);
-      if (b.d >= b.max) {
-        this.scene.remove(b.obj);
-        this.vbullets.splice(i, 1);
+      if (b.fade < 0) {
+        b.d = Math.min(b.max, b.d + b.sp * dt);
+        this.placeTracer(b);
+        if (b.d >= b.max) {
+          this.scene.remove(b.obj);
+          b.fade = 0.3;
+        }
+      } else {
+        // the trail lingers a moment after the bullet is gone
+        b.fade -= dt;
+        (b.trail.material as THREE.MeshBasicMaterial).opacity = Math.max(0, b.fade / 0.3) * 0.55;
+        if (b.fade <= 0) {
+          this.scene.remove(b.trail);
+          (b.trail.material as THREE.Material).dispose();
+          this.vbullets.splice(i, 1);
+        }
       }
     }
     for (let i = this.holes.length - 1; i >= 0; i--) {
@@ -2377,6 +2399,31 @@ export class World3D implements SceneApi {
       }
       ring.renderOrder = fill.renderOrder = 21;
       v.obj.add(ring, fill);
+      if (fake.kind === 'tent' || fake.kind === 'boat') {
+        // which way the entrance (tent) or the bow (boat) faces
+        const tri = new THREE.Shape();
+        tri.moveTo(0, 0.5);
+        tri.lineTo(-0.38, -0.2);
+        tri.lineTo(-0.12, -0.12);
+        tri.lineTo(-0.12, -0.5);
+        tri.lineTo(0.12, -0.5);
+        tri.lineTo(0.12, -0.12);
+        tri.lineTo(0.38, -0.2);
+        tri.closePath();
+        const arrow = new THREE.Mesh(new THREE.ShapeGeometry(tri), new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.9, depthWrite: false, side: THREE.DoubleSide }));
+        arrow.rotation.x = -Math.PI / 2; // shape +y -> world -z
+        arrow.renderOrder = 22;
+        const holder = new THREE.Group();
+        holder.add(arrow);
+        holder.position.y = 0.06;
+        // the tent group already turns with rot; the boat turns its hull only
+        const [dx, dy] = fake.kind === 'boat' ? doorDir(fake.rot) : [0, 1];
+        const dist = fake.kind === 'tent' ? 1.35 : 1.25;
+        holder.position.x = dx * dist;
+        holder.position.z = dy * dist;
+        holder.rotation.y = Math.atan2(-dx, -dy);
+        v.obj.add(holder);
+      }
       this.ghost = v.obj;
       this.scene.add(this.ghost);
       this.ghostKind = key;
@@ -2475,21 +2522,41 @@ function makeFishSpot(): THREE.Group {
 let streakParts: { core: THREE.BufferGeometry; glow: THREE.BufferGeometry; head: THREE.BufferGeometry; mCore: THREE.Material; mGlow: THREE.Material } | null = null;
 function makeBulletStreak(): THREE.Object3D {
   if (!streakParts) {
-    const core = new THREE.CylinderGeometry(0.022, 0.006, 1.1, 6);
+    const core = new THREE.CylinderGeometry(0.04, 0.01, 1.4, 6);
     core.rotateZ(Math.PI / 2);
-    core.translate(-0.55, 0, 0);
-    const glow = new THREE.CylinderGeometry(0.06, 0.01, 1.3, 8);
+    core.translate(-0.7, 0, 0);
+    const glow = new THREE.CylinderGeometry(0.11, 0.02, 1.7, 8);
     glow.rotateZ(Math.PI / 2);
-    glow.translate(-0.62, 0, 0);
+    glow.translate(-0.8, 0, 0);
     streakParts = {
-      core, glow, head: new THREE.SphereGeometry(0.045, 8, 6),
+      core, glow, head: new THREE.SphereGeometry(0.075, 10, 8),
       mCore: new THREE.MeshBasicMaterial({ color: 0xfff6c8 }),
       mGlow: new THREE.MeshBasicMaterial({ color: 0xffb43a, transparent: true, opacity: 0.45, blending: THREE.AdditiveBlending, depthWrite: false }),
     };
   }
   const g = new THREE.Group();
   g.add(new THREE.Mesh(streakParts.core, streakParts.mCore), new THREE.Mesh(streakParts.glow, streakParts.mGlow), new THREE.Mesh(streakParts.head, streakParts.mCore));
+  // a glowing dot that faces the camera, so the bullet shows even flying straight away from it
+  g.add(new THREE.Sprite(bulletGlowMat()));
+  (g.children[3] as THREE.Sprite).scale.setScalar(0.42);
   return g;
+}
+
+let glowMat: THREE.SpriteMaterial | null = null;
+function bulletGlowMat(): THREE.SpriteMaterial {
+  if (!glowMat) {
+    const c = document.createElement('canvas');
+    c.width = c.height = 64;
+    const g = c.getContext('2d')!;
+    const gr = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+    gr.addColorStop(0, 'rgba(255,255,235,1)');
+    gr.addColorStop(0.3, 'rgba(255,215,110,0.9)');
+    gr.addColorStop(1, 'rgba(255,150,30,0)');
+    g.fillStyle = gr;
+    g.fillRect(0, 0, 64, 64);
+    glowMat = new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(c), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false });
+  }
+  return glowMat;
 }
 
 /** Wooden arrow along +x: shaft, steel head, red fletching. */

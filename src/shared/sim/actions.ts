@@ -896,6 +896,10 @@ function place(w: World, p: Player, i: number, x: number, y: number, rot: number
   removeItem(p.inv, s.id, 1);
   const hp = STRUCT_HP[kind] ?? 100;
   const st: Struct = { id: w.newId(), kind, x, y, rot, owner: p.pid, ownerName: p.name, team: p.team, hp, maxHp: hp };
+  if (kind === 'boat') {
+    const [dx, dy] = doorDir(rot);
+    st.face = Math.atan2(dy, dx); // the bow points the chosen way
+  }
   if (kind === 'tent') {
     st.house = {
       stage: 'tent', placedAt: w.time, woodIn: 0, wood: 0, color: '#e9c46a', pin: '', shareTeam: true, power: 'none', transmitter: false,
