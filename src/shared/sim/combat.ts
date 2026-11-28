@@ -6,6 +6,7 @@ import { ITEMS, type WeaponDef } from '../data/items';
 import { NODE_KINDS, T } from '../world/mapgen';
 import { QUESTS } from '../data/progress';
 import { addItem, removeItem } from './inventory';
+import { SHOT_Z, bodyCovers, feetZ, rayBlock, shotClear } from './los';
 import type { Struct } from './types';
 import { structShape, type Creature, type Player, type Proj, type World } from './world';
 
@@ -59,7 +60,7 @@ export function playerAttack(w: World, p: Player) {
     const b: Proj = {
       id: w.newId(), kind: 'throw', x: p.x, y: p.y, sx: p.x, sy: p.y, vx: ax * spd, vy: ay * spd, owner: p.id, ownerPid: p.pid,
       dmg: wpn.dmg * p.hatFx('dmgDealt', 1), range: dist, falloff: 0, radius: wpn.radius ?? 40, structDmg: wpn.structDmg ?? 1, pierce: true,
-      fromCreature: false, item: hand!.id, landAt: now + dist / spd + 0.6,
+      fromCreature: false, item: hand!.id, landAt: now + dist / spd + 0.6, z: feetZ(w, p.x, p.y),
     };
     w.projs.set(b.id, b);
     return;
@@ -115,7 +116,7 @@ export function fireGun(w: World, p: Player, wpn: WeaponDef, itemId: string) {
       id: w.newId(), kind: wpn.kind === 'bow' ? 'arrow' : 'bullet', x: p.x + Math.cos(ang) * 14, y: p.y + Math.sin(ang) * 14,
       sx: p.x, sy: p.y, vx: Math.cos(ang) * spd, vy: Math.sin(ang) * spd, owner: p.id, ownerPid: p.pid,
       dmg: wpn.dmg * p.hatFx('dmgDealt', 1), range: wpn.range, falloff: wpn.falloff ?? 0, radius: 0, structDmg: 0.3, pierce: false,
-      fromCreature: false, item: itemId,
+      fromCreature: false, item: itemId, z: feetZ(w, p.x, p.y),
     };
     w.projs.set(b.id, b);
   }
@@ -123,10 +124,20 @@ export function fireGun(w: World, p: Player, wpn: WeaponDef, itemId: string) {
   if (!p.equip.hand || ITEMS[p.equip.hand.id]?.weapon?.kind !== 'bow') {
     // gunshots scare wildlife nearby
     for (const c of w.creatures.values()) {
-      if (CREATURES[c.type].behavior === 'flee' && Math.abs(c.x - p.x) < 300 && Math.abs(c.y - p.y) < 300 && c.state !== 'dead') {
+      if (c.state === 'dead' || Math.abs(c.x - p.x) > 360 || Math.abs(c.y - p.y) > 360) continue;
+      const beh = CREATURES[c.type].behavior;
+      if (beh === 'flee' && Math.abs(c.x - p.x) < 300 && Math.abs(c.y - p.y) < 300) {
         c.state = 'flee';
         c.target = p.id;
         c.t = 3;
+      } else if ((beh === 'soldier' || beh === 'boss' || beh === 'aggressive') && c.state !== 'chase' && c.state !== 'return') {
+        // hostiles come to look where the shot came from
+        c.state = 'search';
+        c.target = p.id;
+        c.seenX = p.x;
+        c.seenY = p.y;
+        c.seenAt = w.time;
+        c.t = 99;
       }
     }
   }
@@ -151,7 +162,7 @@ function meleeHit(w: World, p: Player, wpn: WeaponDef) {
   let hit = false;
   for (const c of w.creatures.values()) {
     if (c.state === 'dead') continue;
-    if (inCone(p, c.x, c.y, range + CREATURES[c.type].radius)) {
+    if (inCone(p, c.x, c.y, range + CREATURES[c.type].radius) && bodyCovers(w, c.x, c.y, feetZ(w, p.x, p.y))) {
       damageCreature(w, c, dmg, p);
       hit = true;
       break;
@@ -160,7 +171,7 @@ function meleeHit(w: World, p: Player, wpn: WeaponDef) {
   if (!hit) {
     for (const o of w.players.values()) {
       if (o === p || o.dead) continue;
-      if (inCone(p, o.x, o.y, range + o.radius)) {
+      if (inCone(p, o.x, o.y, range + o.radius) && bodyCovers(w, o.x, o.y, feetZ(w, p.x, p.y))) {
         damagePlayer(w, o, dmg, p, { gun: false });
         hit = true;
         break;
@@ -432,16 +443,12 @@ function stepProj(w: World, b: Proj, dt: number) {
   const owner = w.players.get(b.owner) ?? null;
   // walls
   if (!b.pierce) {
-    const steps = Math.ceil(Math.hypot(x2 - x1, y2 - y1) / 12);
-    for (let i = 1; i <= steps; i++) {
-      const x = x1 + ((x2 - x1) * i) / steps;
-      const y = y1 + ((y2 - y1) * i) / steps;
-      const t = w.tileAt(x, y);
-      if (t === T.WALL || t === T.CLIFF) {
-        w.emitNear(x, y, { k: 'fx', fx: 'spark', x, y });
-        w.projs.delete(b.id);
-        return;
-      }
+    // terrain rising above the bullet, wall tiles, trunks, rocks and house walls
+    const hitAt = rayBlock(w, x1, y1, b.z + SHOT_Z, x2, y2, b.z + SHOT_Z);
+    if (hitAt) {
+      w.emitNear(hitAt.x, hitAt.y, { k: 'fx', fx: 'spark', x: hitAt.x, y: hitAt.y });
+      w.projs.delete(b.id);
+      return;
     }
     // solid structures stop bullets; turrets take damage
     for (const id of w.gridQuery(w.structGrid, x2, y2, 100)) {
@@ -473,6 +480,7 @@ function stepProj(w: World, b: Proj, dt: number) {
   for (const p of w.players.values()) {
     if (p.dead || p.id === b.owner) continue;
     if (Math.abs(p.x - x2) > 60 || Math.abs(p.y - y2) > 60) continue;
+    if (!b.pierce && !bodyCovers(w, p.x, p.y, b.z)) continue;
     if (segCircle(x1, y1, x2, y2, p.x, p.y, p.radius + 3)) {
       if (b.fromCreature) damagePlayer(w, p, b.dmg * falloff, null, { gun: true, creature: true });
       else if (b.owner === 0) damagePlayer(w, p, b.dmg, null, { gun: true, turret: true });
@@ -487,6 +495,7 @@ function stepProj(w: World, b: Proj, dt: number) {
       if (c.state === 'dead') continue;
       if (Math.abs(c.x - x2) > 70 || Math.abs(c.y - y2) > 70) continue;
       const def = CREATURES[c.type];
+      if (!b.pierce && !bodyCovers(w, c.x, c.y, b.z)) continue;
       if (segCircle(x1, y1, x2, y2, c.x, c.y, def.radius + 3)) {
         damageCreature(w, c, b.dmg * falloff, owner);
         w.projs.delete(b.id);
@@ -553,7 +562,7 @@ function updateTownTurrets(w: World) {
       const spd = 1100;
       const b: Proj = {
         id: w.newId(), kind: 'bullet', x: tur.x, y: tur.y, sx: tur.x, sy: tur.y, vx: Math.cos(ang) * spd, vy: Math.sin(ang) * spd,
-        owner: 0, ownerPid: '', dmg, range: TOWN_TURRET_RANGE + 40, falloff: 0, radius: 0, structDmg: 0, pierce: true, fromCreature: false, item: 'turret',
+        owner: 0, ownerPid: '', dmg, range: TOWN_TURRET_RANGE + 40, falloff: 0, radius: 0, structDmg: 0, pierce: true, fromCreature: false, item: 'turret', z: feetZ(w, tur.x, tur.y),
       };
       w.projs.set(b.id, b);
       w.emitNear(tur.x, tur.y, { k: 'fx', fx: 'tshot', x: tur.x, y: tur.y, x2: target.x, y2: target.y });
@@ -579,6 +588,7 @@ function updatePlayerTurrets(w: World) {
         if (d > bestD) continue;
         const intruder = house ? Math.hypot(p.x - house.x, p.y - house.y) <= CLAIM_RADIUS : d < 160;
         if (!intruder && p.aggroUntil <= now) continue;
+        if (!shotClear(w, s.x, s.y, p.x, p.y)) continue;
         bestD = d;
         target = { x: p.x, y: p.y, player: p };
       }
@@ -589,7 +599,7 @@ function updatePlayerTurrets(w: World) {
         const b = CREATURES[c.type].behavior;
         if (b === 'flee' || b === 'mount') continue;
         const d = Math.hypot(c.x - s.x, c.y - s.y);
-        if (d < bestD) {
+        if (d < bestD && shotClear(w, s.x, s.y, c.x, c.y)) {
           bestD = d;
           target = { x: c.x, y: c.y, creature: c };
         }
@@ -603,7 +613,7 @@ function updatePlayerTurrets(w: World) {
     const b: Proj = {
       id: w.newId(), kind: 'bullet', x: s.x + Math.cos(ang) * 14, y: s.y + Math.sin(ang) * 14, sx: s.x, sy: s.y,
       vx: Math.cos(ang) * spd, vy: Math.sin(ang) * spd, owner: owner?.id ?? -1, ownerPid: s.owner, dmg: spec.dmg, range: spec.range + 30,
-      falloff: 0, radius: 0, structDmg: 0, pierce: false, fromCreature: false, item: s.kind,
+      falloff: 0, radius: 0, structDmg: 0, pierce: false, fromCreature: false, item: s.kind, z: feetZ(w, s.x, s.y),
     };
     // turret bullets should not trigger town aggro on the owner: mark as world turret if owner offline
     if (!owner) b.owner = 0;

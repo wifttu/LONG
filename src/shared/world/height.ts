@@ -89,33 +89,34 @@ export function standHeight(map: WorldMap, px: number, py: number): number {
 
 /**
  * True when moving a walker of radius r from (fx,fy) to (x,y) would climb a
- * step taller than MAX_STEP at its centre or edges. Going down is allowed.
+ * step taller than MAX_STEP. Only the feet and a point just ahead in the
+ * direction of travel are tested: walls beside the walker never hold it, so
+ * it can walk up a ramp hugging the cliff or slide along a cliff top.
+ * Going down is allowed.
  */
 export function climbTooHigh(map: WorldMap, fx: number, fy: number, x: number, y: number, r: number): boolean {
   // piers stand too high above the water to climb out onto: swim to the beach
   if (isWaterTile(tileAt(map, fx, fy)) && tileAt(map, x, y) === T.PLANK) return true;
-  const k = r * 0.75;
-  const off = [0, 0, k, 0, -k, 0, 0, k, 0, -k];
-  for (let p = 0; p < off.length; p += 2) {
-    const before = standHeight(map, fx + off[p], fy + off[p + 1]);
-    const after = standHeight(map, x + off[p], y + off[p + 1]);
-    if (after - before > MAX_STEP) return true;
-  }
-  return false;
+  const feet = standHeight(map, fx, fy);
+  if (standHeight(map, x, y) - feet > MAX_STEP) return true;
+  // a point just ahead must not be a wall above the feet (keeps the body out
+  // of cliff faces); compared with the feet, so overhanging a drop and then
+  // coming back over the ground one stands on is never a climb
+  const dx = x - fx;
+  const dy = y - fy;
+  const d = Math.hypot(dx, dy);
+  if (d < 1e-6) return false;
+  const k = (r * 0.6) / d;
+  const ax = x + dx * k;
+  const ay = y + dy * k;
+  if (isWaterTile(tileAt(map, fx, fy)) && tileAt(map, ax, ay) === T.PLANK) return true;
+  return standHeight(map, ax, ay) - feet > MAX_STEP + (LEVEL_H / 3) * ((r * 0.6 + d) / TILE);
 }
 
 /**
- * Number of probe points around (x,y) that sit on a level the walker coming
- * from (fx,fy) cannot reach without climbing a cliff.
+ * Cost-free height test for path finding between two tile centres: false if
+ * a walker cannot get from a to b (b is a wall taller than a ramp step).
  */
-export function cliffConflicts(map: WorldMap, fx: number, fy: number, x: number, y: number, r: number): number {
-  const [lo, hi] = levelSpan(map, fx, fy);
-  const k = r * 0.75;
-  let bad = 0;
-  const probes = [x, y, x + k, y, x - k, y, x, y + k, x, y - k];
-  for (let p = 0; p < probes.length; p += 2) {
-    const [a, b] = levelSpan(map, probes[p], probes[p + 1]);
-    if (b < lo || a > hi) bad++;
-  }
-  return bad;
+export function stepOk(map: WorldMap, ax: number, ay: number, bx: number, by: number): boolean {
+  return standHeight(map, bx, by) - standHeight(map, ax, ay) <= 0.75;
 }

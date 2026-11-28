@@ -36,7 +36,7 @@ export interface Creature {
   homeY: number;
   homeR: number;
   spawn: number;       // index into map.spawns (-1 for event spawns)
-  state: 'idle' | 'wander' | 'flee' | 'chase' | 'return' | 'dead';
+  state: 'idle' | 'wander' | 'flee' | 'chase' | 'search' | 'return' | 'dead';
   target: number;      // entity id
   tx: number;
   ty: number;
@@ -48,6 +48,11 @@ export interface Creature {
   respawnAt: number;
   sleeping: boolean;
   lastHitBy: number;
+  seen: boolean;       // target in sight at the last look
+  lookAt: number;      // next time to check line of sight
+  seenX: number;       // where the target was last seen (or heard)
+  seenY: number;
+  seenAt: number;
 }
 
 export interface Proj {
@@ -70,6 +75,7 @@ export interface Proj {
   fromCreature: boolean;
   item: string;
   landAt?: number;     // throwables: time they explode
+  z: number;           // shooter's feet height (tiles); bullets fly SHOT_Z above it
 }
 
 export interface Drop {
@@ -1177,7 +1183,7 @@ export class World {
     const c: Creature = {
       id: this.newId(), type, x, y, vx: 0, vy: 0, hp: def.hp, maxHp: def.hp, homeX: x, homeY: y, homeR: 220, spawn,
       state: 'idle', target: 0, tx: x, ty: y, t: this.rng.range(0, 3), face: 0, lastAttack: 0, angryUntil: 0, hurtUntil: 0,
-      respawnAt: 0, sleeping: false, lastHitBy: 0,
+      respawnAt: 0, sleeping: false, lastHitBy: 0, seen: false, lookAt: 0, seenX: x, seenY: y, seenAt: -99,
     };
     this.creatures.set(c.id, c);
     return c;
@@ -1225,7 +1231,10 @@ export class World {
     }
     for (const b of this.projs.values()) {
       if (Math.abs(b.x - p.x) > R || Math.abs(b.y - p.y) > R) continue;
-      ents.push({ id: b.id, k: 'b', x: Math.round(b.x), y: Math.round(b.y), s: b.kind === 'throw' ? b.item : b.kind, vx: Math.round(b.vx), vy: Math.round(b.vy) });
+      ents.push({
+        id: b.id, k: 'b', x: Math.round(b.x), y: Math.round(b.y), s: b.kind === 'throw' ? b.item : b.kind, vx: Math.round(b.vx), vy: Math.round(b.vy),
+        n: b.kind === 'throw' ? undefined : Math.round((b.z + 0.75) * 100),
+      });
     }
     const snap: { t: 'snap'; tick: number; time: number; ents: EntSnap[]; me?: MeState; en: number; tr?: TravelerState | null } = {
       t: 'snap', tick: this.tick, time: this.time, ents, en: Math.round(p.energy * 10) / 10,

@@ -4,6 +4,9 @@ import { createWorld } from '../src/shared/sim';
 import { TICK_DT } from '../src/shared/constants';
 import { ITEMS } from '../src/shared/data/items';
 import { matchCooking } from '../src/shared/data/recipes';
+import { canSee, shotClear } from '../src/shared/sim/los';
+import { findPath, tilePassable } from '../src/shared/sim/path';
+import { standHeight } from '../src/shared/world/height';
 
 function setup(bots = 0) {
   const w = createWorld({ ...DEFAULT_CONFIG, Bots: bots }, undefined, { bots });
@@ -223,5 +226,187 @@ describe('piers', () => {
     const { plank, water } = pair!;
     expect(w.blocked(water.x, water.y, 4, null, false, plank)).toBe(false);
     expect(w.blocked(plank.x, plank.y, 4, null, false, water)).toBe(true);
+  });
+});
+
+describe('cliffs, line of sight and chasing', () => {
+  const w = createWorld({ ...DEFAULT_CONFIG, Bots: 0 }, undefined, { bots: 0 });
+  const m = w.map;
+  const T = 32;
+  // an upper grass tile with a lower grass tile to the south, open ground around both
+  let edge: [number, number] | null = null;
+  for (let y = 8; y < m.h - 8 && !edge; y++) for (let x = 8; x < m.w - 8 && !edge; x++) {
+    let ok = true;
+    for (let k = 0; k <= 5 && ok; k++) {
+      const i = (y + 1 + k) * m.w + x;
+      ok = m.elev[i] === 0 && !m.ramp[i] && m.tiles[i] === 3 && !w.blocked(x * T + 16, (y + 1 + k) * T + 16, 10, null);
+    }
+    const top = y * m.w + x;
+    if (ok && m.elev[top] === 1 && !m.ramp[top] && m.tiles[top] === 3 && !w.blocked(x * T + 16, y * T + 16, 10, null)) edge = [x, y];
+  }
+
+  it('bullets from below hit the cliff, not the player standing on top', () => {
+    expect(edge).not.toBeNull();
+    const [x, y] = edge!;
+    const top = { x: x * T + 16, y: y * T + 12 };
+    const below = { x: x * T + 16, y: (y + 5) * T + 16 };
+    expect(shotClear(w, below.x, below.y, top.x, top.y)).toBe(false);
+    expect(shotClear(w, top.x, top.y, below.x, below.y)).toBe(false);
+    const v = w.addPlayer({ name: 'victim', skin: 'player_orange', pid: 'v' });
+    v.x = top.x;
+    v.y = top.y;
+    const e0 = v.energy;
+    w.projs.set(9999, {
+      id: 9999, kind: 'bullet', x: below.x, y: below.y, sx: below.x, sy: below.y, vx: 0, vy: -900, owner: -5, ownerPid: '', dmg: 10, range: 400,
+      falloff: 0, radius: 0, structDmg: 0, pierce: false, fromCreature: true, item: 'enemy', z: standHeight(m, below.x, below.y),
+    });
+    for (let k = 0; k < 20; k++) w.step(TICK_DT);
+    expect(v.energy).toBeGreaterThan(e0 - 1); // only idle drain, no 10 damage
+    expect(w.projs.has(9999)).toBe(false);
+    w.players.delete(v.id);
+  });
+
+  it('cannot see a player standing back from the cliff edge above', () => {
+    const [x, y] = edge!;
+    const below = { x: x * T + 16, y: (y + 2) * T + 16 };
+    // further back on the upper level: hidden by the cliff
+    let back: { x: number; y: number } | null = null;
+    for (let k = 3; k < 8 && !back; k++) {
+      const i = (y - k) * m.w + x;
+      if (m.elev[i] === 1 && !m.ramp[i]) back = { x: x * T + 16, y: (y - k) * T + 16 };
+    }
+    if (back) expect(canSee(w, below.x, below.y, back.x, back.y)).toBe(false);
+    // same level, open ground: visible
+    expect(canSee(w, below.x, below.y, x * T + 16, (y + 5) * T + 16)).toBe(true);
+  });
+
+  it('finds a path up to a higher level by way of a ramp', () => {
+    // a long ramp; start on the lower level beside the ramp foot, goal on top
+    let r: { x: number; y: number; dd: number[] } | null = null;
+    for (let i = 0; i < m.w * m.h && !r; i++) {
+      const v = m.ramp[i];
+      if (!v || ((v >> 3) & 3) !== 0 || ((v >> 5) & 3) !== 3) continue;
+      const dd = [[0, -1], [1, 0], [0, 1], [-1, 0]][(v & 7) - 1];
+      const x = i % m.w;
+      const y = Math.floor(i / m.w);
+      const up = (y - dd[1]) * m.w + x - dd[0];
+      const foot = (y + dd[1] * 3) * m.w + x + dd[0] * 3;
+      if (m.elev[up] === m.elev[i] && !m.ramp[up] && tilePassable(w, up, false) && tilePassable(w, foot, false)) r = { x, y, dd };
+    }
+    expect(r).not.toBeNull();
+    const { x, y, dd } = r!;
+    const start = { x: (x + dd[0] * 3) * T + 16, y: (y + dd[1] * 3) * T + 16 };
+    const goal = { x: (x - dd[0]) * T + 16, y: (y - dd[1]) * T + 16 };
+    const path = findPath(w, start.x, start.y, goal.x, goal.y, { swim: false })!;
+    expect(path).not.toBeNull();
+    const last = path[path.length - 1];
+    expect(Math.hypot(last.x - goal.x, last.y - goal.y)).toBeLessThan(2);
+    let prev = start;
+    for (const p of path) {
+      expect(standHeight(m, p.x, p.y) - standHeight(m, prev.x, prev.y)).toBeLessThanOrEqual(0.75);
+      prev = p;
+    }
+  });
+
+  it('walks along a jagged cliff top without an invisible wall', () => {
+    // upper tile A with a drop to the south, its east neighbour B is upper with upper ground south of it too
+    const p = w.addPlayer({ name: 'edge', skin: 'player_orange', pid: 'e' });
+    let tried = 0;
+    const up = (x: number, y: number) => {
+      const i = y * m.w + x;
+      return m.elev[i] === 1 && !m.ramp[i] && m.tiles[i] === 3;
+    };
+    for (let y = 5; y < m.h - 5 && tried < 8; y++) for (let x = 5; x < m.w - 5 && tried < 8; x++) {
+      const low = (y + 1) * m.w + x;
+      if (!up(x, y) || !up(x + 1, y) || !up(x + 1, y + 1) || !up(x + 2, y) || m.elev[low] !== 0 || m.ramp[low]) continue;
+      const sx = x * T + 10;
+      const sy = y * T + 27; // feet on A, body hanging over the drop
+      if (w.blocked(sx, sy, p.radius, p) || w.blocked((x + 2) * T + 16, sy, p.radius, p) || w.blocked((x + 1) * T + 16, sy, p.radius, p)) continue;
+      tried++;
+      p.x = sx;
+      p.y = sy;
+      for (let k = 0; k < 20; k++) {
+        p.input.mx = 1;
+        p.input.my = 0;
+        w.step(TICK_DT);
+      }
+      p.input.mx = 0;
+      expect(p.x - sx, `edge ${x},${y}`).toBeGreaterThan(T);
+    }
+    expect(tried).toBeGreaterThan(0);
+    w.players.delete(p.id);
+  });
+
+  it('a wolf chases a player up onto a higher level by the ramp', () => {
+    let r: { x: number; y: number; dd: number[] } | null = null;
+    for (let i = 0; i < m.w * m.h && !r; i++) {
+      const v = m.ramp[i];
+      if (!v || ((v >> 3) & 3) !== 0 || ((v >> 5) & 3) !== 3) continue;
+      const dd = [[0, -1], [1, 0], [0, 1], [-1, 0]][(v & 7) - 1];
+      const x = i % m.w;
+      const y = Math.floor(i / m.w);
+      const up = (y - dd[1] * 2) * m.w + x - dd[0] * 2;
+      const foot = (y + dd[1] * 4) * m.w + x + dd[0] * 4;
+      const side = (y + dd[1] * 4 + dd[0] * 2) * m.w + x + dd[0] * 4 + dd[1] * 2;
+      if (m.elev[up] === m.elev[i] && !m.ramp[up] && tilePassable(w, up, false) && tilePassable(w, foot, false) && tilePassable(w, side, false) &&
+        !w.townAt(x * T, y * T)) r = { x, y, dd };
+    }
+    expect(r).not.toBeNull();
+    const { x, y, dd } = r!;
+    const p = w.addPlayer({ name: 'prey', skin: 'player_orange', pid: 'prey' });
+    p.x = (x - dd[0] * 2) * T + 16;
+    p.y = (y - dd[1] * 2) * T + 16;
+    const wolf = w.spawnCreature('wolf', (x + dd[0] * 4 + dd[1] * 2) * T + 16, (y + dd[1] * 4 + dd[0] * 2) * T + 16, -1);
+    wolf.homeX = wolf.x;
+    wolf.homeY = wolf.y;
+    wolf.homeR = 600;
+    wolf.state = 'search';
+    wolf.target = p.id;
+    wolf.seenX = p.x;
+    wolf.seenY = p.y;
+    wolf.seenAt = w.time;
+    wolf.t = 99;
+    let best = Infinity;
+    for (let k = 0; k < 20 * 10; k++) {
+      p.energy = 100;
+      w.step(TICK_DT);
+      best = Math.min(best, Math.hypot(wolf.x - p.x, wolf.y - p.y));
+    }
+    expect(best).toBeLessThan(60);
+    w.players.delete(p.id);
+    w.creatures.delete(wolf.id);
+  });
+
+  it('walks up a ramp hugging either side without sticking at the top', () => {
+    const p = w.addPlayer({ name: 'climber', skin: 'player_orange', pid: 'c' });
+    let tried = 0;
+    for (let i = 0; i < m.w * m.h && tried < 6; i++) {
+      const v = m.ramp[i];
+      if (!v || ((v >> 3) & 3) !== 2 || ((v >> 5) & 3) !== 3) continue;
+      const dd = [[0, -1], [1, 0], [0, 1], [-1, 0]][(v & 7) - 1];
+      const x = i % m.w;
+      const y = Math.floor(i / m.w);
+      const top = { x: (x - dd[0] * 3) * T + 16, y: (y - dd[1] * 3) * T + 16 }; // the upper tile past the ramp
+      const foot = { x: (x + dd[0]) * T + 16, y: (y + dd[1]) * T + 16 };
+      const ti = Math.floor(top.y / T) * m.w + Math.floor(top.x / T);
+      if (m.ramp[ti] || !tilePassable(w, ti, false) || w.blocked(top.x, top.y, 10, null) || w.blocked(foot.x, foot.y, 10, null)) continue;
+      tried++;
+      for (const side of [-7, 0, 7]) {
+        p.x = foot.x + dd[1] * side;
+        p.y = foot.y + dd[0] * side;
+        if (w.blocked(p.x, p.y, p.radius, p)) continue;
+        p.energy = 100;
+        for (let k = 0; k < 20 * 3; k++) {
+          p.input.mx = -dd[0];
+          p.input.my = -dd[1];
+          w.step(TICK_DT);
+        }
+        p.input.mx = p.input.my = 0;
+        const along = (p.x - foot.x) * -dd[0] + (p.y - foot.y) * -dd[1];
+        expect(along, `ramp ${x},${y} side ${side}`).toBeGreaterThan(3.5 * T);
+      }
+    }
+    expect(tried).toBeGreaterThan(0);
+    w.players.delete(p.id);
   });
 });

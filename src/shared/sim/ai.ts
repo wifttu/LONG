@@ -5,7 +5,10 @@ import { CREATURES } from '../data/creatures';
 import { ITEMS } from '../data/items';
 import { SHOPS } from '../data/shops';
 import { isWaterTile } from '../world/mapgen';
+import { MAX_STEP, standHeight } from '../world/height';
 import { damagePlayer } from './combat';
+import { bodyCovers, canSee, feetZ, shotClear } from './los';
+import { findPath, tilePassable } from './path';
 import type { Creature, Player, Proj, World } from './world';
 
 const SLEEP_DIST = 1800;
@@ -86,11 +89,11 @@ export function updateAI(w: World, dt: number) {
   }
 }
 
-function moveCreature(w: World, c: Creature, dx: number, dy: number, speed: number, dt: number) {
+function moveCreature(w: World, c: Creature, dx: number, dy: number, speed: number, dt: number): boolean {
   const len = Math.hypot(dx, dy);
   if (len < 0.001) {
     c.vx = c.vy = 0;
-    return;
+    return true;
   }
   const def = CREATURES[c.type];
   const vx = (dx / len) * speed;
@@ -108,13 +111,104 @@ function moveCreature(w: World, c: Creature, dx: number, dy: number, speed: numb
     moved = true;
   }
   if (!moved) {
-    // pick a new wander target next time
-    c.t = 0;
+    // slide around whatever is in the way
+    const side = (Math.floor(w.time / 1.5) + c.id) % 2 ? 1 : -1;
+    const sx = c.x - (vy / speed) * side * speed * dt;
+    const sy = c.y + (vx / speed) * side * speed * dt;
+    if (ok(sx, sy)) {
+      c.x = sx;
+      c.y = sy;
+      moved = true;
+    }
   }
+  if (!moved) c.t = 0; // pick a new wander target next time
   c.vx = vx;
   c.vy = vy;
   c.face = Math.atan2(vy, vx);
+  return moved;
 }
+
+// ---------------------------------------------------------------- navigation
+
+interface Nav {
+  path: { x: number; y: number }[];
+  i: number;
+  gx: number;
+  gy: number;
+  at: number;
+  stuck: number;
+}
+const navs = new WeakMap<Creature, Nav>();
+let pathTick = -1;
+let pathBudget = 0;
+
+/** Can the creature walk straight to (gx,gy)? Short, same level band, no wall tiles or water in between. */
+function straightWalk(w: World, c: Creature, gx: number, gy: number): boolean {
+  const d = Math.hypot(gx - c.x, gy - c.y);
+  if (d > 220) return false;
+  const steps = Math.max(1, Math.ceil(d / 12));
+  let px = c.x;
+  let py = c.y;
+  const swim = swimmer(c.type);
+  for (let i = 1; i <= steps; i++) {
+    const x = c.x + ((gx - c.x) * i) / steps;
+    const y = c.y + ((gy - c.y) * i) / steps;
+    const ti = Math.floor(y / TILE) * w.map.w + Math.floor(x / TILE);
+    if (!tilePassable(w, ti, swim)) return false;
+    if (standHeight(w.map, x, y) - standHeight(w.map, px, py) > MAX_STEP) return false;
+    if (Math.abs(standHeight(w.map, x, y) - standHeight(w.map, px, py)) > 1) return false; // no blind drops either
+    px = x;
+    py = y;
+  }
+  return true;
+}
+
+/** Move towards (gx,gy) along a path around cliffs, water and walls. */
+function navTo(w: World, c: Creature, gx: number, gy: number, speed: number, dt: number) {
+  if (straightWalk(w, c, gx, gy)) {
+    navs.delete(c);
+    moveCreature(w, c, gx - c.x, gy - c.y, speed, dt);
+    return;
+  }
+  if (pathTick !== w.tick) {
+    pathTick = w.tick;
+    pathBudget = 3;
+  }
+  let nav = navs.get(c);
+  const goalMoved = !nav || Math.hypot(nav.gx - gx, nav.gy - gy) > 48;
+  const stale = !nav || w.time - nav.at > 3 || nav.i >= nav.path.length || nav.stuck > 0.8;
+  if ((goalMoved && (!nav || w.time - nav.at > 0.6)) || stale) {
+    if (pathBudget > 0) {
+      pathBudget--;
+      const path = findPath(w, c.x, c.y, gx, gy, { swim: swimmer(c.type), maxNodes: 4000 });
+      nav = { path: path ?? [], i: 0, gx, gy, at: w.time, stuck: 0 };
+      navs.set(c, nav);
+    }
+  }
+  if (!nav || nav.i >= nav.path.length) {
+    moveCreature(w, c, gx - c.x, gy - c.y, speed, dt);
+    return;
+  }
+  // skip waypoints already reached (or passed)
+  while (nav.i < nav.path.length - 1 && Math.hypot(nav.path[nav.i].x - c.x, nav.path[nav.i].y - c.y) < 14) nav.i++;
+  // look ahead: aim for the furthest waypoint reachable in a straight line
+  let k = nav.i;
+  for (let j = Math.min(nav.path.length - 1, nav.i + 4); j > nav.i; j--) {
+    if (straightWalk(w, c, nav.path[j].x, nav.path[j].y)) {
+      k = j;
+      break;
+    }
+  }
+  const wp = nav.path[k];
+  const bx = c.x;
+  const by = c.y;
+  moveCreature(w, c, wp.x - c.x, wp.y - c.y, speed, dt);
+  if (Math.hypot(c.x - bx, c.y - by) < speed * dt * 0.3) nav.stuck += dt;
+  else nav.stuck = 0;
+  if (Math.hypot(wp.x - c.x, wp.y - c.y) < 14 && k === nav.path.length - 1) nav.i = nav.path.length;
+}
+
+// ---------------------------------------------------------------- behaviour
 
 function thinkCreature(w: World, c: Creature, dt: number, players: Player[]) {
   const def = CREATURES[c.type];
@@ -151,60 +245,118 @@ function thinkCreature(w: World, c: Creature, dt: number, players: Player[]) {
   }
 
   const hostileNow = b === 'aggressive' || b === 'ghost' || b === 'soldier' || b === 'boss' || (b === 'defensive' && c.angryUntil > now);
-  if (hostileNow && nearest && nd < sight && !(b === 'defensive' && w.players.get(c.target) !== nearest && c.angryUntil <= now)) {
-    if (homeD > c.homeR * 2.5 && b !== 'ghost') {
-      c.state = 'return';
-    } else {
-      c.state = 'chase';
-      c.target = nearest.id;
+  const leash = Math.max(c.homeR * 3.5, 700);
+
+  // ---- perception: look for the nearest player we can actually see
+  if (hostileNow && now >= c.lookAt) {
+    c.lookAt = now + 0.25 + (c.id % 5) * 0.02;
+    let best: Player | null = null;
+    let bd = Infinity;
+    for (const p of players) {
+      const d = Math.hypot(p.x - c.x, p.y - c.y);
+      // the current target is tracked a little further than first noticed
+      const range = p.id === c.target && c.state === 'chase' ? sight * 1.5 : sight;
+      if (d > range || d >= bd) continue;
+      if (b === 'defensive' && c.lastHitBy && p.id !== c.lastHitBy && d > 60) continue;
+      if (!canSee(w, c.x, c.y, p.x, p.y)) continue;
+      best = p;
+      bd = d;
     }
-  } else if (c.state === 'chase') {
-    c.state = homeD > c.homeR ? 'return' : 'idle';
+    c.seen = !!best;
+    if (best) {
+      c.target = best.id;
+      c.seenX = best.x;
+      c.seenY = best.y;
+      c.seenAt = now;
+      if (c.state !== 'chase' && !(c.state === 'return' && homeD > leash)) c.state = 'chase';
+    }
   }
+  // being shot reveals the shooter's position
+  if (hostileNow && c.hurtUntil > now && c.lastHitBy && c.state !== 'return') {
+    const a = w.players.get(c.lastHitBy);
+    if (a && !a.dead && now - c.seenAt > 0.5) {
+      c.target = a.id;
+      c.seenX = a.x;
+      c.seenY = a.y;
+      c.seenAt = now;
+      if (c.state !== 'chase' && c.state !== 'search') {
+        c.state = 'search';
+        c.t = 99;
+      }
+    }
+  }
+  if (!hostileNow && (c.state === 'chase' || c.state === 'search')) c.state = homeD > c.homeR ? 'return' : 'idle';
+  if ((c.state === 'chase' || c.state === 'search') && homeD > leash && b !== 'ghost') c.state = 'return';
 
   if (c.state === 'return') {
-    moveCreature(w, c, c.homeX - c.x, c.homeY - c.y, def.speed * 0.8, dt);
+    navTo(w, c, c.homeX, c.homeY, def.speed * 0.8, dt);
     if (homeD < c.homeR * 0.5) c.state = 'idle';
     if (c.hp < c.maxHp) c.hp = Math.min(c.maxHp, c.hp + 5 * dt);
     return;
   }
+
   if (c.state === 'chase') {
     const t = w.players.get(c.target);
     if (!t || t.dead) {
-      c.state = 'idle';
+      c.state = 'return';
       return;
     }
-    const d = Math.hypot(t.x - c.x, t.y - c.y);
-    if (def.ranged) {
-      const keep = (def.attackRange ?? 300) * 0.6;
-      if (d > keep) moveCreature(w, c, t.x - c.x, t.y - c.y, def.speed, dt);
-      else {
-        // strafe a little
-        const s = Math.sin(now * 1.3 + c.id) > 0 ? 1 : -1;
-        moveCreature(w, c, -(t.y - c.y) * s, (t.x - c.x) * s, def.speed * 0.4, dt);
-      }
-      c.face = Math.atan2(t.y - c.y, t.x - c.x);
-      if (d < (def.attackRange ?? 300) && now - c.lastAttack > 1 / (def.attackRate ?? 1)) {
-        c.lastAttack = now;
-        const ang = Math.atan2(t.y - c.y, t.x - c.x) + (w.rng.float() - 0.5) * 0.22;
-        const spd = 850;
-        const p: Proj = {
-          id: w.newId(), kind: 'bullet', x: c.x + Math.cos(ang) * 16, y: c.y + Math.sin(ang) * 16, sx: c.x, sy: c.y,
-          vx: Math.cos(ang) * spd, vy: Math.sin(ang) * spd, owner: c.id, ownerPid: '', dmg: def.dmg ?? 5, range: (def.attackRange ?? 300) + 60,
-          falloff: 0.3, radius: 0, structDmg: 0, pierce: false, fromCreature: true, item: 'enemy',
-        };
-        w.projs.set(p.id, p);
-        w.emitNear(c.x, c.y, { k: 'fx', fx: 'shot', x: c.x, y: c.y, id: c.id, v: Math.round(ang * 100) });
-      }
+    if (!c.seen) {
+      // lost sight: run to where it was last seen, then search around
+      c.state = 'search';
+      c.t = 99;
     } else {
-      if (d > (def.attackRange ?? 30) + 6) moveCreature(w, c, t.x - c.x, t.y - c.y, def.speed, dt);
-      else {
-        c.vx = c.vy = 0;
+      const d = Math.hypot(t.x - c.x, t.y - c.y);
+      if (def.ranged) {
+        const range = def.attackRange ?? 300;
+        const clear = d < range && shotClear(w, c.x, c.y, t.x, t.y);
+        if (!clear || d > range * 0.6) navTo(w, c, t.x, t.y, def.speed, dt);
+        else {
+          // in a firing position: strafe a little
+          const s = Math.sin(now * 1.3 + c.id) > 0 ? 1 : -1;
+          moveCreature(w, c, -(t.y - c.y) * s, (t.x - c.x) * s, def.speed * 0.4, dt);
+        }
         c.face = Math.atan2(t.y - c.y, t.x - c.x);
+        if (clear && now - c.lastAttack > 1 / (def.attackRate ?? 1)) {
+          c.lastAttack = now;
+          const ang = Math.atan2(t.y - c.y, t.x - c.x) + (w.rng.float() - 0.5) * 0.22;
+          const spd = 850;
+          const p: Proj = {
+            id: w.newId(), kind: 'bullet', x: c.x + Math.cos(ang) * 16, y: c.y + Math.sin(ang) * 16, sx: c.x, sy: c.y,
+            vx: Math.cos(ang) * spd, vy: Math.sin(ang) * spd, owner: c.id, ownerPid: '', dmg: def.dmg ?? 5, range: range + 60,
+            falloff: 0.3, radius: 0, structDmg: 0, pierce: false, fromCreature: true, item: 'enemy', z: feetZ(w, c.x, c.y),
+          };
+          w.projs.set(p.id, p);
+          w.emitNear(c.x, c.y, { k: 'fx', fx: 'shot', x: c.x, y: c.y, id: c.id, v: Math.round(ang * 100) });
+        }
+      } else {
+        const reach = (def.attackRange ?? 30) + def.radius + t.radius;
+        const level = bodyCovers(w, t.x, t.y, feetZ(w, c.x, c.y));
+        if (d > (def.attackRange ?? 30) + 6 || !level) navTo(w, c, t.x, t.y, def.speed, dt);
+        else {
+          c.vx = c.vy = 0;
+          c.face = Math.atan2(t.y - c.y, t.x - c.x);
+        }
+        if (d < reach && level && now - c.lastAttack > 1 / (def.attackRate ?? 1)) {
+          c.lastAttack = now;
+          damagePlayer(w, t, def.dmg ?? 5, null, { creature: true });
+        }
       }
-      if (d < (def.attackRange ?? 30) + def.radius + t.radius && now - c.lastAttack > 1 / (def.attackRate ?? 1)) {
-        c.lastAttack = now;
-        damagePlayer(w, t, def.dmg ?? 5, null, { creature: true });
+      return;
+    }
+  }
+
+  if (c.state === 'search') {
+    const d = Math.hypot(c.seenX - c.x, c.seenY - c.y);
+    if (d > 20 && now - c.seenAt < 10) navTo(w, c, c.seenX, c.seenY, def.speed * 0.9, dt);
+    else {
+      // look around for a moment, then give up
+      if (c.t > 50) c.t = 2.5; // arrived: look around for a few seconds
+      c.vx = c.vy = 0;
+      c.face += dt * 2.2;
+      if (c.t <= 0 || now - c.seenAt > 14) {
+        c.state = homeD > c.homeR ? 'return' : 'idle';
+        c.t = 0;
       }
     }
     return;
@@ -386,7 +538,7 @@ export function botThink(w: World, p: Player, dt: number) {
     for (const o of w.players.values()) {
       if (o === p || o.dead || o.bot) continue;
       const d = Math.hypot(o.x - p.x, o.y - p.y);
-      if (d < 260 && !w.townAt(p.x, p.y) && !w.townAt(o.x, o.y)) target = o;
+      if (d < 260 && !w.townAt(p.x, p.y) && !w.townAt(o.x, o.y) && canSee(w, p.x, p.y, o.x, o.y)) target = o;
     }
     if (target && (p.ammo > 0)) {
       p.fishing = null;

@@ -1195,7 +1195,7 @@ export class World3D implements SceneApi {
       if (swim && !boat) y = WATER_Y - v.size * 0.45;
       if (boat) y = WATER_Y + 0.12;
       if (e.k === 'c' && onWater) y = WATER_Y - 0.08;
-      if (e.k === 'b') y += 0.75;
+      if (e.k === 'b') y = e.n !== undefined ? e.n / 100 : y + 0.75;
       let falling = false;
       if (e.k === 'p' || e.k === 'c') {
         // stand on low objects such as pallets

@@ -95,22 +95,25 @@ export function initSheets(root: HTMLElement) {
   root.append(sheetHost);
 }
 
-export function openSheet(id: string, title: string, body: HTMLElement, opts: { onClose?: () => void; refresh?: () => void; wide?: boolean; tabs?: HTMLElement } = {}) {
+export function openSheet(id: string, title: string, body: HTMLElement, opts: { onClose?: () => void; refresh?: () => void; wide?: boolean; tabs?: HTMLElement; full?: boolean } = {}) {
   const wasOpen = current?.id === id;
   const scroll = wasOpen ? (current!.el.querySelector('.sheet-body') as HTMLElement)?.scrollTop ?? 0 : 0;
+  const paneScroll = wasOpen ? [...current!.el.querySelectorAll('.pane-body')].map((e) => e.scrollTop) : [];
   if (current && !wasOpen) current.onClose?.();
   clear(sheetHost);
   const el = h(
     'div',
-    { class: 'sheet' + (opts.wide ? ' wide' : '') + (wasOpen ? ' no-anim' : '') },
-    h('div', { class: 'sheet-head' }, h('div', { class: 'sheet-title' }, title), h('button', { class: 'x', onclick: () => closeSheet(), 'aria-label': '닫기' }, '✕')),
-    opts.tabs ?? null,
-    h('div', { class: 'sheet-body' }, body),
+    { class: 'sheet' + (opts.wide ? ' wide' : '') + (opts.full ? ' full' : '') + (wasOpen ? ' no-anim' : '') },
+    h('div', { class: 'sheet-head' }, h('div', { class: 'sheet-title' }, title), opts.tabs ?? h('div', { class: 'head-gap' }), h('button', { class: 'x', onclick: () => closeSheet(), 'aria-label': '닫기' }, '✕')),
+    h('div', { class: 'sheet-body' + (body.classList.contains('dual') ? ' fill' : '') }, body),
   );
   sheetHost.append(el);
   sheetHost.classList.add('open');
   current = { el, id, onClose: opts.onClose, refresh: opts.refresh };
-  if (wasOpen) (el.querySelector('.sheet-body') as HTMLElement).scrollTop = scroll;
+  if (wasOpen) {
+    (el.querySelector('.sheet-body') as HTMLElement).scrollTop = scroll;
+    el.querySelectorAll('.pane-body').forEach((e, i) => (e.scrollTop = paneScroll[i] ?? 0));
+  }
 }
 
 export function closeSheet() {
