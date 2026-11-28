@@ -7,7 +7,7 @@ import { ITEMS } from '../../shared/data/items';
 import { ACHIEVEMENTS } from '../../shared/data/progress';
 import { SHOPS } from '../../shared/data/shops';
 import type { GameEvent, Struct } from '../../shared/sim/types';
-import { roomRect, structShape, COOK_STATIONS } from '../../shared/sim/world';
+import { doorOutside, roomRect, structShape, COOK_STATIONS } from '../../shared/sim/world';
 import { Biome, NODE_KINDS } from '../../shared/world/mapgen';
 import { controls } from '../controls';
 import { ctx } from '../ctx';
@@ -530,11 +530,10 @@ function boatMenu(s: Struct, mine: boolean) {
 
 function structDist(s: Struct, x: number, y: number): number {
   const sh = structShape(s);
-  if (s.house?.stage === 'house' && sh) {
-    // door at the bottom centre, or anywhere inside
-    const inside = Math.abs(x - s.x) < (sh.w ?? 0) / 2 && Math.abs(y - s.y) < (sh.h ?? 0) / 2;
-    if (inside) return 30;
-    return Math.hypot(x - s.x, y - (s.y + (sh.h ?? 0) / 2));
+  if (s.house && sh) {
+    // measured from the entrance (which turns with the house)
+    const d = doorOutside(s, 0);
+    return Math.max(0, Math.hypot(x - d.x, y - d.y) - 10);
   }
   return Math.hypot(x - s.x, y - s.y) - (sh?.type === 'circle' ? sh.r : 0);
 }

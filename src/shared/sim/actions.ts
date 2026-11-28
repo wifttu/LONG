@@ -11,7 +11,7 @@ import { Biome, FISH_TABLES, NODE_KINDS, T, isWaterTile } from '../world/mapgen'
 import { STRUCT_HP } from './combat';
 import { addItem, count, emptySlots, hasAll, removeItem, room } from './inventory';
 import type { ActionMsg, ClientMsg, Equip, Slot, Struct } from './types';
-import { COOK_STATIONS, HEAT_SOURCES, roomRect, structShape, type Player, type World } from './world';
+import { COOK_STATIONS, HEAT_SOURCES, doorDir, doorOutside, roomRect, structShape, type Player, type World } from './world';
 import { INSIDE_HOUSE, NEAR_TENT, placeProblem, type PlaceCtx } from './placement';
 
 const NEAR = INTERACT_RANGE + 30;
@@ -1100,11 +1100,11 @@ export function exitRoom(w: World, p: Player) {
   p.inside = 0;
   p.dirty = true;
   if (!h) return;
-  const sh = structShape(h);
-  const below = sh?.type === 'house' ? sh.h / 2 + 22 : sh?.type === 'circle' ? sh.r + 22 : 40;
-  p.x = h.x;
-  p.y = h.y + below;
-  p.face = Math.PI / 2;
+  const out = doorOutside(h);
+  p.x = out.x;
+  p.y = out.y;
+  const [dx, dy] = doorDir(h.rot);
+  p.face = Math.atan2(dy, dx);
 }
 
 /** Furniture placed inside the room the player is in. */

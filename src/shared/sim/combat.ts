@@ -215,7 +215,7 @@ function meleeHit(w: World, p: Player, wpn: WeaponDef) {
     if (kind.tool === 'pickaxe') amount = (hand?.weapon?.mine ?? 1) >= 1 ? 1 : w.rng.chance(hand?.weapon?.mine ?? 0.3) ? 1 : 0;
     if (kind.tool === 'pickaxe') amount = Math.round(amount * p.hatFx('mine', 1));
     if (amount > 0 && kind.item) w.give(p, kind.item, amount);
-    w.emitNear(n.x, n.y, { k: 'fx', fx: kind.tool === 'axe' ? 'chop' : 'mine', x: n.x, y: n.y, id: best });
+    w.emitNear(n.x, n.y, { k: 'fx', fx: kind.tool === 'axe' ? 'chop' : 'mine', x: n.x, y: n.y, id: best, on: 'node', h: Math.round((Math.max(0, hp) / (kind.hp ?? 3)) * 100) });
     if (hp <= 0) {
       w.nodeHp.delete(best);
       w.nodeDownUntil.set(best, w.time + kind.regrow);
@@ -238,7 +238,7 @@ function meleeHit(w: World, p: Player, wpn: WeaponDef) {
     const fp = Math.max(12, Math.min(40, Math.hypot(s.x - p.x, s.y - p.y)));
     if (!inCone(p, s.x, s.y, range + 18) && fp > 30) continue;
     s.breakHits = (s.breakHits ?? 0) + 1;
-    w.emitNear(s.x, s.y, { k: 'fx', fx: 'shit', x: s.x, y: s.y, id: s.id, v: 0 });
+    w.emitNear(s.x, s.y, { k: 'fx', fx: 'shit', x: s.x, y: s.y, id: s.id, v: 0, on: 'struct', h: Math.round((Math.max(0, 3 - s.breakHits) / 3) * 100) });
     if (s.breakHits >= 3) {
       const drop = (st: { id: string; n: number }) => {
         const d = w.dropItem(s.x, s.y, st);
@@ -367,7 +367,7 @@ export function damageStruct(w: World, s: Struct, dmg: number, attacker: Player 
     }
   }
   s.hp -= dmg;
-  w.emitNear(s.x, s.y, { k: 'fx', fx: 'shit', x: s.x, y: s.y, id: s.id, v: Math.round(dmg) });
+  w.emitNear(s.x, s.y, { k: 'fx', fx: 'shit', x: s.x, y: s.y, id: s.id, v: Math.round(dmg), on: 'struct', h: Math.round((Math.max(0, s.hp) / Math.max(1, s.maxHp)) * 100) });
   if (s.hp <= 0) {
     if (s.house) {
       if (s.house.stage === 'house') {

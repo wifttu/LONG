@@ -544,3 +544,7 @@ summary { cursor: pointer; padding: 6px 0; }
 .head-row .tabs { flex: 1; }
 .head-tools { display: flex; gap: 6px; margin-left: auto; flex: none; }
 .head-tools .btn.small { min-height: 32px; padding: 4px 12px; }
+.l3d.hpbar.obj { width: 64px; height: 9px; border-radius: 5px; border: 1.5px solid rgba(255,255,255,.85); position: relative; overflow: visible; background: rgba(0,0,0,.55); }
+.l3d.hpbar.obj i { border-radius: 4px; background: linear-gradient(90deg, #f6c453, #ffe08a); transition: width .15s; }
+.l3d.hpbar.obj.low i { background: linear-gradient(90deg, #ff5a5a, #ff9a8a); }
+.l3d.hpbar.obj b { position: absolute; left: 100%; top: 50%; transform: translate(5px, -50%); font-weight: normal; font-size: 11px; color: #fff; text-shadow: 0 1px 2px #000, 0 0 2px #000; white-space: nowrap; }

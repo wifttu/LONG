@@ -1015,6 +1015,7 @@ export class World3D implements SceneApi {
         g.add(h.body);
         view.roof = h.roof;
         h.roof.position.copy(g.position);
+        h.roof.rotation.y = -rot * (Math.PI / 2);
         this.scene.add(h.roof);
         view.light = { x, y: gy + 1.2, z, r: 6, when: 'night' };
       } else {
@@ -1103,7 +1104,7 @@ export class World3D implements SceneApi {
       if ((k === 'sprinkler' || k === 'elec_well' || k === 'fountain') && s.powered) view.light = { x, y: gy + 0.8, z, r: 3, when: 'night' };
     }
     // turn by the chosen quarter (fences and walls already face their way)
-    if (!s.house && !FENCES.includes(k) && k !== 'boat' && k !== 'bench' && k !== 'table') g.rotation.y = -rot * (Math.PI / 2);
+    if (!FENCES.includes(k) && k !== 'boat' && k !== 'bench' && k !== 'table') g.rotation.y = -rot * (Math.PI / 2); // tents and houses: the entrance turns
     if (!ghost) this.scene.add(g);
     return view;
   }
@@ -1357,8 +1358,7 @@ export class World3D implements SceneApi {
     let body: THREE.Object3D;
     if (e.k === 'b') {
       if (e.s === 'bullet' || e.s === 'arrow') {
-        const geo = new THREE.BoxGeometry(e.s === 'arrow' ? 0.5 : 0.35, 0.05, 0.05);
-        body = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: e.s === 'arrow' ? 0x8d6e63 : 0xffe27a }));
+        body = e.s === 'arrow' ? makeArrow() : makeBulletStreak();
       } else {
         body = new THREE.Sprite(new THREE.SpriteMaterial({ map: itemTexture(e.s!) }));
         body.scale.set(0.6, 0.6, 1);
@@ -1753,6 +1753,62 @@ export class World3D implements SceneApi {
     }
   }
 
+  // ---------------------------------------------------------------- HP bars of things being hit (shown 10 s)
+  private hpBars = new Map<string, { label: Label; until: number }>();
+  private showHp(on: 'node' | 'struct', id: number, pct: number, x: number, y: number, z: number) {
+    const key = on + id;
+    let b = this.hpBars.get(key);
+    if (!b) {
+      b = { label: this.labels.add('hpbar obj', '<i></i><b></b>'), until: 0 };
+      this.hpBars.set(key, b);
+    }
+    let top = 1.5;
+    if (on === 'node') {
+      const n = state.map.nodes[id - 1];
+      const k = n ? NODE_KINDS[n.kind] : undefined;
+      top = k?.tool === 'axe' ? 2.6 : 1.4;
+    } else {
+      const s = state.structs.get(id);
+      top = s?.house ? (s.house.stage === 'house' ? 3.9 : 2.3) : 1.6;
+    }
+    b.label.pos.set(x, (this.interior ? this.interior.floor : y) + top, z);
+    const bar = b.label.el.firstChild as HTMLElement;
+    bar.style.width = pct + '%';
+    (b.label.el.lastChild as HTMLElement).textContent = pct + '%';
+    b.label.el.classList.toggle('low', pct < 34);
+    b.label.visible = true;
+    b.until = performance.now() + 10000;
+    if (pct <= 0) b.until = performance.now() + 1200;
+  }
+  private updateHpBars(now: number) {
+    for (const [k, b] of this.hpBars) {
+      if (now < b.until) continue;
+      this.labels.remove(b.label);
+      this.hpBars.delete(k);
+    }
+  }
+
+  private flashTex: THREE.Texture | null = null;
+  private muzzleFlash(x: number, y: number, z: number) {
+    if (!this.flashTex) {
+      const c = document.createElement('canvas');
+      c.width = c.height = 64;
+      const g = c.getContext('2d')!;
+      const gr = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+      gr.addColorStop(0, 'rgba(255,255,230,1)');
+      gr.addColorStop(0.35, 'rgba(255,200,80,0.9)');
+      gr.addColorStop(1, 'rgba(255,120,0,0)');
+      g.fillStyle = gr;
+      g.fillRect(0, 0, 64, 64);
+      this.flashTex = new THREE.CanvasTexture(c);
+    }
+    const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.flashTex, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false }));
+    sp.position.set(x, y, z);
+    sp.scale.setScalar(0.55);
+    this.scene.add(sp);
+    this.particles.push({ m: sp as unknown as THREE.Mesh, v: new THREE.Vector3(0, 0, 0), life: 0, max: 0.07 });
+  }
+
   private tracer(x1: number, y1: number, z1: number, x2: number, y2: number, z2: number, color: number) {
     const g = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(x1, y1, z1), new THREE.Vector3(x2, y2, z2)]);
     const l = new THREE.Line(g, new THREE.LineBasicMaterial({ color, transparent: true }));
@@ -1768,11 +1824,13 @@ export class World3D implements SceneApi {
     const meE = state.myEnt();
     const dist = meE ? Math.hypot(ev.x - meE.rx, ev.y - meE.ry) : 0;
     const vol = Math.max(0, Math.min(1, 1 - dist / 900));
+    if (ev.h !== undefined && ev.id && ev.on) this.showHp(ev.on, ev.id, ev.h, x, y, z);
     switch (ev.fx) {
       case 'shot':
       case 'bow': {
         const ang = (ev.v ?? 0) / 100;
         this.burst(x + Math.cos(ang) * 0.5, y + 0.8, z + Math.sin(ang) * 0.5, 0xfff0a0, 2);
+        if (ev.fx === 'shot') this.muzzleFlash(x + Math.cos(ang) * 0.75, y + 0.78, z + Math.sin(ang) * 0.75);
         sfx(ev.fx === 'bow' ? 'bow' : 'shot', vol);
         break;
       }
@@ -1942,6 +2000,7 @@ export class World3D implements SceneApi {
     const dt = Math.min(0.1, (now - this.lastFrame) / 1000);
     this.lastFrame = now;
     this.syncInterior();
+    this.updateHpBars(now);
     this.updateEnts(dt, now);
     const me = state.myEnt();
     if (me) {
@@ -2213,7 +2272,7 @@ export class World3D implements SceneApi {
       fill.scale.set(rw, rh, 1);
       fill.position.y = 0.035;
       fill.name = 'ring';
-      if (fake.rot && !['fence', 'fence_mint', 'fence_blush', 'gate', 'lock_door', 'stone_wall', 'shooting_plate'].includes(fake.kind) && !fake.house) {
+      if (fake.rot && !['fence', 'fence_mint', 'fence_blush', 'gate', 'lock_door', 'stone_wall', 'shooting_plate'].includes(fake.kind)) {
         // the struct group is turned; keep the footprint ring axis-aligned
         ring.rotation.z = fill.rotation.z = -(fake.rot % 4) * (Math.PI / 2);
       }
@@ -2310,6 +2369,46 @@ function makeFishSpot(): THREE.Group {
   };
   // onBeforeRender only fires for renderable objects; drive it from the ring
   ring.onBeforeRender = g.onBeforeRender;
+  return g;
+}
+
+/** A bright tracer streak along +x (the bullet's head at the front). */
+let streakParts: { core: THREE.BufferGeometry; glow: THREE.BufferGeometry; head: THREE.BufferGeometry; mCore: THREE.Material; mGlow: THREE.Material } | null = null;
+function makeBulletStreak(): THREE.Object3D {
+  if (!streakParts) {
+    const core = new THREE.CylinderGeometry(0.022, 0.006, 1.1, 6);
+    core.rotateZ(Math.PI / 2);
+    core.translate(-0.55, 0, 0);
+    const glow = new THREE.CylinderGeometry(0.06, 0.01, 1.3, 8);
+    glow.rotateZ(Math.PI / 2);
+    glow.translate(-0.62, 0, 0);
+    streakParts = {
+      core, glow, head: new THREE.SphereGeometry(0.045, 8, 6),
+      mCore: new THREE.MeshBasicMaterial({ color: 0xfff6c8 }),
+      mGlow: new THREE.MeshBasicMaterial({ color: 0xffb43a, transparent: true, opacity: 0.45, blending: THREE.AdditiveBlending, depthWrite: false }),
+    };
+  }
+  const g = new THREE.Group();
+  g.add(new THREE.Mesh(streakParts.core, streakParts.mCore), new THREE.Mesh(streakParts.glow, streakParts.mGlow), new THREE.Mesh(streakParts.head, streakParts.mCore));
+  return g;
+}
+
+/** Wooden arrow along +x: shaft, steel head, red fletching. */
+function makeArrow(): THREE.Object3D {
+  const g = new THREE.Group();
+  const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, 0.75, 6), toon({ color: '#a8743f' }, 0.2));
+  shaft.rotation.z = Math.PI / 2;
+  shaft.position.x = -0.3;
+  const head = new THREE.Mesh(new THREE.ConeGeometry(0.045, 0.14, 6), toon({ color: '#c9ced3' }, 0.6));
+  head.rotation.z = -Math.PI / 2;
+  head.position.x = 0.12;
+  g.add(shaft, head);
+  for (const r of [0, Math.PI / 2]) {
+    const f = new THREE.Mesh(new THREE.PlaneGeometry(0.16, 0.08), new THREE.MeshBasicMaterial({ color: '#d94b3d', side: THREE.DoubleSide }));
+    f.position.x = -0.6;
+    f.rotation.x = r;
+    g.add(f);
+  }
   return g;
 }
 

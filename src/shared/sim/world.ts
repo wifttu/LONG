@@ -1399,6 +1399,19 @@ export type Shape = { type: 'circle'; r: number; w?: number; h?: number } | { ty
  * The room inside a tent or house: a separate space overlaid on the house's
  * own spot. Players inside see and touch only the room and what is in it.
  */
+/** Which way a tent's or house's entrance faces for its quarter turn (unit x,y in sim space). */
+export function doorDir(rot = 0): [number, number] {
+  return ([[0, 1], [-1, 0], [0, -1], [1, 0]] as [number, number][])[((rot % 4) + 4) % 4];
+}
+
+/** The spot just outside a tent's or house's entrance. */
+export function doorOutside(h: Struct, gap = 22): { x: number; y: number } {
+  const [dx, dy] = doorDir(h.rot);
+  const sh = structShape(h);
+  const ext = sh?.type === 'house' ? (dx ? sh.w / 2 : sh.h / 2) : sh?.type === 'circle' ? sh.r : 18;
+  return { x: h.x + dx * (ext + gap), y: h.y + dy * (ext + gap) };
+}
+
 export function roomRect(h: Struct): { x: number; y: number; w: number; h: number; doorX: number; doorY: number } {
   const big = h.house?.stage === 'house';
   const w = big ? 352 : 224;
@@ -1407,7 +1420,7 @@ export function roomRect(h: Struct): { x: number; y: number; w: number; h: numbe
 }
 
 export function structShape(s: Struct): Shape | null {
-  if (s.house) return s.house.stage === 'house' ? { type: 'house', w: 160, h: 128 } : { type: 'circle', r: 22 };
+  if (s.house) return s.house.stage === 'house' ? ((s.rot ?? 0) % 2 ? { type: 'house', w: 128, h: 160 } : { type: 'house', w: 160, h: 128 }) : { type: 'circle', r: 22 };
   switch (s.kind) {
     case 'fence':
     case 'fence_mint':
