@@ -116,7 +116,7 @@ export function fireGun(w: World, p: Player, wpn: WeaponDef, itemId: string) {
       id: w.newId(), kind: wpn.kind === 'bow' ? 'arrow' : 'bullet', x: p.x + Math.cos(ang) * 14, y: p.y + Math.sin(ang) * 14,
       sx: p.x, sy: p.y, vx: Math.cos(ang) * spd, vy: Math.sin(ang) * spd, owner: p.id, ownerPid: p.pid,
       dmg: wpn.dmg * p.hatFx('dmgDealt', 1), range: wpn.range, falloff: wpn.falloff ?? 0, radius: 0, structDmg: 0.3, pierce: false,
-      fromCreature: false, item: itemId, z: feetZ(w, p.x, p.y),
+      fromCreature: false, item: itemId, z: feetZ(w, p.x, p.y), room: p.inside || undefined,
     };
     w.projs.set(b.id, b);
   }
@@ -446,7 +446,7 @@ function stepProj(w: World, b: Proj, dt: number) {
   // walls
   if (!b.pierce) {
     // terrain rising above the bullet, wall tiles, trunks, rocks and house walls
-    const hitAt = rayBlock(w, x1, y1, b.z + SHOT_Z, x2, y2, b.z + SHOT_Z);
+    const hitAt = b.room ? null : rayBlock(w, x1, y1, b.z + SHOT_Z, x2, y2, b.z + SHOT_Z);
     if (hitAt) {
       w.emitNear(hitAt.x, hitAt.y, { k: 'fx', fx: 'spark', x: hitAt.x, y: hitAt.y });
       w.projs.delete(b.id);
@@ -455,7 +455,7 @@ function stepProj(w: World, b: Proj, dt: number) {
     // solid structures stop bullets; turrets take damage
     for (const id of w.gridQuery(w.structGrid, x2, y2, 100)) {
       const s = w.structs.get(id);
-      if (!s) continue;
+      if (!s || (s.room ?? 0) !== (b.room ?? 0)) continue;
       const sh = structShape(s);
       if (!sh) continue;
       const r = sh.type === 'circle' ? sh.r : Math.min(sh.w ?? 20, sh.h ?? 20) / 2 + 4;
@@ -482,7 +482,8 @@ function stepProj(w: World, b: Proj, dt: number) {
   for (const p of w.players.values()) {
     if (p.dead || p.id === b.owner) continue;
     if (Math.abs(p.x - x2) > 60 || Math.abs(p.y - y2) > 60) continue;
-    if (!b.pierce && !bodyCovers(w, p.x, p.y, b.z)) continue;
+    if ((b.room ?? 0) !== p.inside) continue;
+    if (!b.room && !b.pierce && !bodyCovers(w, p.x, p.y, b.z)) continue;
     if (segCircle(x1, y1, x2, y2, p.x, p.y, p.radius + 3)) {
       if (b.fromCreature) damagePlayer(w, p, b.dmg * falloff, null, { gun: true, creature: true });
       else if (b.owner === 0) damagePlayer(w, p, b.dmg, null, { gun: true, turret: true });
@@ -492,7 +493,7 @@ function stepProj(w: World, b: Proj, dt: number) {
     }
   }
   // creatures
-  if (!b.fromCreature) {
+  if (!b.fromCreature && !b.room) {
     for (const c of w.creatures.values()) {
       if (c.state === 'dead') continue;
       if (Math.abs(c.x - x2) > 70 || Math.abs(c.y - y2) > 70) continue;

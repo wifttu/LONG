@@ -54,7 +54,7 @@ function randomNear(w: World, x: number, y: number, r: number, type: string): { 
 
 export function updateAI(w: World, dt: number) {
   const now = w.time;
-  const players = [...w.players.values()].filter((p) => !p.dead);
+  const players = [...w.players.values()].filter((p) => !p.dead && !p.inside);
   const humans = players.filter((p) => !p.bot);
   const watchers = humans.length ? humans : players;
   for (const c of w.creatures.values()) {

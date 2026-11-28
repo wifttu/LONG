@@ -15,7 +15,7 @@ export const PLAYER_RADIUS = 10;
 export const WALK_SPEED = 115;       // px/s
 export const RUN_SPEED = 175;
 export const SWIM_SPEED = 70;
-export const BOAT_SPEED = 190;
+export const BOAT_SPEED = 95;        // rowing: slower than walking
 export const MOUNT_SPEED = 230;
 
 export const MAX_ENERGY = 100;

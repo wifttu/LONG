@@ -73,12 +73,25 @@ describe('world', () => {
     const tent = [...w.structs.values()].find((s) => s.kind === 'tent')!;
     expect(tent).toBeTruthy();
     expect(p.ach).toContain('camper');
+    // a workbench only goes inside the tent: walk in, set it up, add wood
     w.handle(p.id, { t: 'act', a: 'place', slot: p.inv.findIndex((s) => s?.id === 'workbench'), x: spot.x + 40, y: spot.y + 30, rot: 0 });
-    expect([...w.structs.values()].some((s) => s.kind === 'workbench')).toBe(true);
+    expect([...w.structs.values()].some((s) => s.kind === 'workbench')).toBe(false);
+    w.handle(p.id, { t: 'act', a: 'enter', id: tent.id });
+    expect(p.inside).toBe(tent.id);
+    w.handle(p.id, { t: 'act', a: 'place', slot: p.inv.findIndex((s) => s?.id === 'workbench'), x: spot.x - 40, y: spot.y - 30, rot: 0 });
+    const bench = [...w.structs.values()].find((s) => s.kind === 'workbench')!;
+    expect(bench.room).toBe(tent.id);
+    // the room is its own space: its walls hold you, the outside world doesn't
+    expect(w.blocked(spot.x + 200, spot.y, 10, p, false, p)).toBe(true);
     w.handle(p.id, { t: 'act', a: 'house', id: tent.id, op: 'deposit', n: 100 });
     expect(tent.house!.stage).toBe('house');
     w.handle(p.id, { t: 'act', a: 'house', id: tent.id, op: 'pin', pin: '12345' });
     expect(tent.house!.pin).toBe('12345');
+    w.handle(p.id, { t: 'act', a: 'exit' });
+    expect(p.inside).toBe(0);
+    expect(w.blocked(p.x, p.y, 10, p)).toBe(false);
+    // outside, the house is solid
+    expect(w.blocked(tent.x, tent.y, 10, p)).toBe(true);
     // tent limit
     w.give(p, 'tent', 1);
     w.handle(p.id, { t: 'act', a: 'place', slot: p.inv.findIndex((s) => s?.id === 'tent'), x: spot.x + 900, y: spot.y, rot: 0 });
@@ -440,5 +453,23 @@ describe('hostiles give up', () => {
     wolf.target = [...w.players.values()][0].id;
     w.step(TICK_DT);
     expect(wolf.state).not.toBe('chase');
+  });
+});
+
+describe('dropping', () => {
+  it('a dropped item stays on the ground until you walk away and come back', () => {
+    const w = createWorld({ ...DEFAULT_CONFIG, Bots: 0 }, undefined, { bots: 0 });
+    const p = w.addPlayer({ name: 'd', skin: 'player_orange', pid: 'd' });
+    w.give(p, 'metal_scrap', 3);
+    const i = p.inv.findIndex((s) => s?.id === 'metal_scrap');
+    w.handle(p.id, { t: 'act', a: 'drop', slot: i, n: 3 });
+    for (let k = 0; k < 20 * 4; k++) w.step(TICK_DT);
+    expect(p.inv.some((s) => s?.id === 'metal_scrap')).toBe(false);
+    const x0 = p.x;
+    p.x += 300;
+    for (let k = 0; k < 20; k++) w.step(TICK_DT);
+    p.x = x0;
+    for (let k = 0; k < 5; k++) w.step(TICK_DT);
+    expect(p.inv.some((s) => s?.id === 'metal_scrap')).toBe(true);
   });
 });

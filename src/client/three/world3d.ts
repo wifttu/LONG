@@ -8,9 +8,9 @@ import { ITEMS } from '../../shared/data/items';
 import { QUESTS } from '../../shared/data/progress';
 import { SHOPS } from '../../shared/data/shops';
 import { EntFlags, type EntSnap, type GameEvent, type Struct } from '../../shared/sim/types';
-import { structShape } from '../../shared/sim/world';
+import { roomRect, structShape } from '../../shared/sim/world';
 import { Biome, NODE_KINDS, T, isWaterTile } from '../../shared/world/mapgen';
-import { MAX_STEP, WATER_Y, groundAt } from '../../shared/world/height';
+import { MAX_STEP, WATER_Y, groundAt, standHeight } from '../../shared/world/height';
 import { hash2 } from '../../shared/rng';
 import type { Connection } from '../net';
 import { state } from '../state';
@@ -21,7 +21,7 @@ import { Terrain } from './terrain';
 import { GrassField } from './grass';
 import { getModel, hasAsset, loadModelManifest, type Model } from './models';
 import { animateRig, makeRig, type Rig, type RigKind } from './rig';
-import { fadeUniforms } from './toon';
+import { fadeUniforms, toon } from './toon';
 import { hasGunModel, makeGun } from './guns';
 import ATLAS from '../icon-atlas.json';
 import { MOUNT_SPEED, RUN_SPEED, WALK_SPEED } from '../../shared/constants';
@@ -141,6 +141,12 @@ function itemTexture(id: string, bg?: string): THREE.Texture {
   t = tex;
   return t;
 }
+function shade(hex: string, k: number): string {
+  const c = new THREE.Color(hex);
+  if (k > 0) c.lerp(new THREE.Color('#ffffff'), k);
+  else c.multiplyScalar(1 + k);
+  return '#' + c.getHexString();
+}
 function chainlinkTexture(): THREE.Texture {
   const key = 'chainlink';
   let t = texCache.get(key);
@@ -236,6 +242,8 @@ interface EntView {
   bar: Label | null;
   size: number;
   walkT: number;
+  rowT?: number;
+  rowLast?: number;
   hurtUntil: number;
   yaw: number;
   sayUntil: number;
@@ -812,7 +820,7 @@ export class World3D implements SceneApi {
       const d = (this.camDist * i) / N;
       const px = this.camTarget.x + dx * d;
       const pz = this.camTarget.z + dz * d;
-      const ground = groundAt(state.map, px * TILE, pz * TILE);
+      const ground = this.interior ? -99 : groundAt(state.map, px * TILE, pz * TILE);
       if (ground + 0.3 > this.camTarget.y + dy * d) {
         dist = Math.max(0.45, d - (this.camDist / N) * 1.5);
         break;
@@ -828,7 +836,7 @@ export class World3D implements SceneApi {
     }
     const d = this.camDistShown;
     this.camera.position.set(this.camTarget.x + dx * d + sx, this.camTarget.y + dy * d + sy, this.camTarget.z + dz * d);
-    const floor = groundAt(state.map, this.camera.position.x * TILE, this.camera.position.z * TILE);
+    const floor = this.floorAt(this.camera.position.x * TILE, this.camera.position.z * TILE);
     if (this.camera.position.y < Math.max(floor, WATER_Y) + 0.3) this.camera.position.y = Math.max(floor, WATER_Y) + 0.3;
     this.camera.lookAt(this.camTarget.x, this.camTarget.y, this.camTarget.z);
     this.camera.updateMatrixWorld();
@@ -975,7 +983,8 @@ export class World3D implements SceneApi {
     const m = state.map;
     const x = px2w(s.x);
     const z = px2w(s.y);
-    const gy = groundAt(m, s.x, s.y);
+    const host = s.room ? state.structs.get(s.room) : undefined;
+    const gy = host ? standHeight(m, host.x, host.y) + 0.03 : groundAt(m, s.x, s.y);
     const g = new THREE.Group();
     g.position.set(x, gy, z);
     const view: StructView = { obj: g, key: '' };
@@ -1126,6 +1135,186 @@ export class World3D implements SceneApi {
     };
   }
 
+  // ---------------------------------------------------------------- rooms inside tents and houses
+  private interior: { id: number; key: string; group: THREE.Group; hidden: THREE.Object3D[]; floor: number; bg: THREE.Color | null; fog: [number, number] } | null = null;
+
+  /** Ground height for things at sim position (px,py): the room floor while inside. */
+  private floorAt(px: number, py: number): number {
+    return this.interior ? this.interior.floor : groundAt(state.map, px, py);
+  }
+
+  private syncInterior() {
+    const id = state.me?.inside ?? 0;
+    const h = id ? state.structs.get(id) : undefined;
+    const key = h ? `${id}:${h.house?.stage}:${h.house?.color}` : '';
+    if ((this.interior?.key ?? '') === key) return;
+    this.leaveInterior();
+    if (h) this.enterInterior(h, key);
+  }
+
+  private leaveInterior() {
+    const it = this.interior;
+    if (!it) return;
+    this.scene.remove(it.group);
+    for (const o of it.hidden) o.visible = true;
+    this.scene.background = it.bg;
+    const fog = this.scene.fog as THREE.Fog;
+    fog.near = it.fog[0];
+    fog.far = it.fog[1];
+    this.interior = null;
+    for (const v of this.ents.values()) v.ry = undefined; // re-seat on the outside ground
+  }
+
+  private enterInterior(h: Struct, key: string) {
+    const floor = standHeight(state.map, h.x, h.y) + 0.03;
+    const group = this.buildRoom(h, floor);
+    // hide the outside world: terrain, water, sky, trees, other buildings...
+    const keep = new Set<THREE.Object3D>([this.hemi, this.sun, this.sun.target, group]);
+    for (const v of this.ents.values()) keep.add(v.root);
+    for (const v of this.structs.values()) keep.add(v.obj);
+    const hidden: THREE.Object3D[] = [];
+    for (const c of this.scene.children) {
+      if (keep.has(c) || (c as THREE.Light).isLight || !c.visible) continue;
+      c.visible = false;
+      hidden.push(c);
+    }
+    this.scene.add(group);
+    const fog = this.scene.fog as THREE.Fog;
+    this.interior = { id: h.id, key, group, hidden, floor, bg: (this.scene.background as THREE.Color | null) ?? null, fog: [fog.near, fog.far] };
+    this.scene.background = new THREE.Color('#1a140f');
+    fog.near = 200;
+    fog.far = 400;
+    for (const v of this.ents.values()) v.ry = undefined;
+  }
+
+  /** Floor, walls, door, storage chest and a warm lamp for a tent or house room. */
+  private buildRoom(h: Struct, floorY: number): THREE.Group {
+    const R = roomRect(h);
+    const house = h.house?.stage === 'house';
+    const g = new THREE.Group();
+    const cx = px2w(R.x + R.w / 2);
+    const cz = px2w(R.y + R.h / 2);
+    const W = R.w / TILE;
+    const D = R.h / TILE;
+    const T = 10 / TILE;
+    const H = house ? 2.7 : 2.1;
+    // floor: planks
+    const c = document.createElement('canvas');
+    c.width = 256;
+    c.height = 256;
+    const gc = c.getContext('2d')!;
+    const base = house ? (h.house?.darkFloor ? '#6b4a33' : '#b98757') : '#a4774c';
+    for (let i = 0; i < 8; i++) {
+      gc.fillStyle = i % 2 ? base : shade(base, -0.08);
+      gc.fillRect(0, i * 32, 256, 32);
+      gc.fillStyle = 'rgba(0,0,0,0.18)';
+      gc.fillRect(0, i * 32, 256, 2);
+      gc.fillRect(((i * 97) % 200) + 20, i * 32, 2, 32);
+    }
+    const ftex = new THREE.CanvasTexture(c);
+    ftex.colorSpace = THREE.SRGBColorSpace;
+    ftex.wrapS = ftex.wrapT = THREE.RepeatWrapping;
+    ftex.repeat.set(W / 4, D / 4);
+    const floor = new THREE.Mesh(new THREE.PlaneGeometry(W, D), toon({ map: ftex }, 0.1));
+    floor.rotation.x = -Math.PI / 2;
+    floor.position.set(cx, floorY, cz);
+    floor.receiveShadow = true;
+    g.add(floor);
+    // rug in the middle of a tent, mat at the door
+    if (!house) {
+      const rug = new THREE.Mesh(new THREE.CircleGeometry(1.4, 28), toon({ color: '#b5473a' }, 0.1));
+      rug.rotation.x = -Math.PI / 2;
+      rug.position.set(cx, floorY + 0.01, cz - 0.2);
+      rug.scale.set(1.3, 0.85, 1);
+      g.add(rug);
+    }
+    const mat = new THREE.Mesh(new THREE.PlaneGeometry(1.4, 0.7), toon({ color: '#d9c49a' }, 0.1));
+    mat.rotation.x = -Math.PI / 2;
+    mat.position.set(px2w(R.doorX), floorY + 0.012, px2w(R.doorY) + 0.15);
+    g.add(mat);
+    // walls (fade when between the camera and the player)
+    const wallCol = house ? h.house?.color ?? '#c0392b' : '#e8892f';
+    const wallMat = toon({ color: house ? shade(wallCol, 0.35) : wallCol }, 0.25, 0, true);
+    const trimMat = toon({ color: house ? '#7a5234' : '#b4561d' }, 0.2, 0, true);
+    // walls on the camera's side drop to a low rim (cutaway) so the room stays in view
+    const walls: { g: THREE.Group; axis: 'x' | 'z'; at: number; out: number }[] = [];
+    const wall = (w: number, d: number, x: number, z: number, axis: 'x' | 'z', out: number) => {
+      const wg = new THREE.Group();
+      wg.position.set(x, floorY, z);
+      const m = new THREE.Mesh(new THREE.BoxGeometry(w, H, d), wallMat);
+      m.position.y = H / 2;
+      m.receiveShadow = true;
+      const band = new THREE.Mesh(new THREE.BoxGeometry(w + 0.02, 0.22, d + 0.02), trimMat);
+      band.position.y = house ? 0.11 : H * 0.62;
+      wg.add(m, band);
+      g.add(wg);
+      walls.push({ g: wg, axis, at: axis === 'x' ? x : z, out });
+    };
+    const doorW = 1.5;
+    wall(W, T, cx, cz - D / 2 + T / 2, 'z', -1);
+    wall(T, D, cx - W / 2 + T / 2, cz, 'x', -1);
+    wall(T, D, cx + W / 2 - T / 2, cz, 'x', 1);
+    const side = (W - doorW) / 2;
+    wall(side, T, cx - W / 2 + side / 2, cz + D / 2 - T / 2, 'z', 1);
+    wall(side, T, cx + W / 2 - side / 2, cz + D / 2 - T / 2, 'z', 1);
+    g.userData.walls = walls;
+    // dark doorway
+    const gap = new THREE.Mesh(new THREE.PlaneGeometry(doorW, 0.06), new THREE.MeshBasicMaterial({ color: '#0d0a08' }));
+    gap.rotation.x = -Math.PI / 2;
+    gap.position.set(cx, floorY + 0.015, cz + D / 2 - T / 2);
+    g.add(gap);
+    // storage chest in the back-left corner
+    const chest = getModel('chest');
+    if (chest) {
+      const m = new THREE.Mesh(chest.geometry, chest.material);
+      m.position.set(px2w(R.x + 44), floorY, px2w(R.y + 40));
+      m.castShadow = true;
+      g.add(m);
+    }
+    // warm lamp
+    const lamp = new THREE.PointLight(0xffc98a, 2.2, Math.max(W, D) * 1.2, 1.2);
+    lamp.position.set(cx, floorY + H - 0.3, cz);
+    g.add(lamp);
+    const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.12, 10, 8), new THREE.MeshBasicMaterial({ color: '#ffe3a8' }));
+    bulb.position.copy(lamp.position);
+    g.add(bulb);
+    return g;
+  }
+
+  /** Rowing boat facing +z (the character's forward) with two animated oars. */
+  private makeRowboat(): THREE.Group {
+    const g = new THREE.Group();
+    const model = getModel('boat')!;
+    model.geometry.computeBoundingBox();
+    const bb = model.geometry.boundingBox!;
+    const lenX = bb.max.x - bb.min.x;
+    const lenZ = bb.max.z - bb.min.z;
+    const hull = new THREE.Mesh(model.geometry, model.material);
+    hull.rotation.y = lenX > lenZ ? Math.PI / 2 : 0; // bow along the rower's forward
+    hull.position.y = -0.05;
+    hull.castShadow = true;
+    g.add(hull);
+    const halfW = Math.max(0.25, Math.min(lenX, lenZ) / 2) * 0.92;
+    const top = bb.max.y * 0.55;
+    const wood = new THREE.MeshLambertMaterial({ color: '#a0703f' });
+    const oars: THREE.Object3D[] = [];
+    for (const side of [1, -1]) {
+      const pivot = new THREE.Group();
+      pivot.position.set(side * halfW, top, 0.05);
+      const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 1.1, 6), wood);
+      shaft.rotation.z = Math.PI / 2;
+      shaft.position.x = side * 0.35;
+      const blade = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.02, 0.12), wood);
+      blade.position.x = side * 0.85;
+      pivot.add(shaft, blade);
+      pivot.userData.side = side;
+      g.add(pivot);
+      oars.push(pivot);
+    }
+    g.userData.oars = oars;
+    return g;
+  }
+
   private makeEnt(e: EntSnap): EntView {
     if (e.k === 'p') {
       const v = this.makeCharacter(e.s ?? 'player_orange', 1.25);
@@ -1227,13 +1416,13 @@ export class World3D implements SceneApi {
       }
       const x = px2w(es.rx);
       const z = px2w(es.ry);
-      let y = groundAt(m, es.rx, es.ry);
+      let y = this.floorAt(es.rx, es.ry);
       const st = e.st ?? 0;
       const swim = !!(st & EntFlags.SWIM);
       const boat = !!(st & EntFlags.BOAT);
       const mount = !!(st & EntFlags.MOUNT);
       const dead = !!(st & EntFlags.DEAD);
-      const onWater = isWaterTile(m.tiles[Math.floor(es.ry / TILE) * m.w + Math.floor(es.rx / TILE)]);
+      const onWater = !this.interior && isWaterTile(m.tiles[Math.floor(es.ry / TILE) * m.w + Math.floor(es.rx / TILE)]);
       if (onWater) y = WATER_Y;
       if (swim && !boat) y = WATER_Y - v.size * 0.45;
       if (boat) y = WATER_Y + 0.12;
@@ -1314,7 +1503,8 @@ export class World3D implements SceneApi {
           run: (e.k === 'c' ? (CREATURES[e.s!]?.speed ?? 120) : RUN_SPEED) / TILE,
           sprint: (e.k === 'c' ? (CREATURES[e.s!]?.speed ?? 120) * 1.4 : MOUNT_SPEED) / TILE,
           air: hop > 0.03 || falling, attack: !!(st & EntFlags.ATTACK) && !gunKind, swim: swim && !boat, sit: boat || mount, dead, t: now / 1000,
-          gun: gunKind, aim: gunKind > 0 && now < (v.aimUntil ?? 0),
+          gun: boat ? 0 : gunKind, aim: gunKind > 0 && now < (v.aimUntil ?? 0),
+          row: boat ? v.rowT ?? 0 : undefined, rowing: boat && v.speed > 0.3,
         }, dt);
       } else {
         if (moving && !dead) v.walkT += dt * (st & EntFlags.RUN ? 15 : 10);
@@ -1365,9 +1555,7 @@ export class World3D implements SceneApi {
       v.under = null;
       v.underKey = underKey;
       if (underKey === 'boat') {
-        const model = getModel('boat')!;
-        v.under = new THREE.Mesh(model.geometry, model.material);
-        v.under.position.y = -0.05;
+        v.under = this.makeRowboat();
         v.root.add(v.under);
       } else if (underKey === 'mount_elk') {
         const mv = this.makeCharacter('mount_elk', 1.3);
@@ -1376,7 +1564,20 @@ export class World3D implements SceneApi {
         v.root.add(v.under);
       }
     }
-    if (v.under && underKey === 'boat') v.under.rotation.y = v.body.rotation.y + Math.PI / 2;
+    if (v.under && underKey === 'boat') {
+      v.under.rotation.y = v.body.rotation.y;
+      // stroke: oars sweep back through the water while moving
+      const rowing = (v.speed ?? 0) > 0.3;
+      v.rowT = (v.rowT ?? 0) + (rowing ? Math.min(0.1, (now - (v.rowLast ?? now)) / 1000) * 5.2 : 0);
+      v.rowLast = now;
+      const ph = v.rowT;
+      for (const oar of v.under.userData.oars as THREE.Object3D[]) {
+        const side = oar.userData.side as number;
+        const k = rowing ? 1 : 0.1;
+        oar.rotation.y = side * (Math.sin(ph) * 0.55 * k);
+        oar.rotation.z = side * (0.32 + Math.cos(ph) * 0.18 * k);
+      }
+    }
     // held item
     const eq = e.e ?? '';
     const isEmote = eq.startsWith('emote:');
@@ -1398,10 +1599,10 @@ export class World3D implements SceneApi {
     }
     if (v.held) {
       const face = (e.f ?? 0) / 100;
-      v.held.visible = !!heldId && !dead && !(swim && !boat) && !v.gun;
+      v.held.visible = !!heldId && !dead && !swim && !boat && !v.gun;
       if (v.gun && v.rig) {
         // grip in the right hand, barrel along the facing; tilted down when carried
-        v.gun.visible = !dead && !(swim && !boat);
+        v.gun.visible = !dead && !swim && !boat; // both hands on the oars in a boat
         v.root.updateMatrixWorld(true);
         const hand = v.rig.b[7].localToWorld(this.tmpV.set(0, -v.rig.armLen, 0.02));
         v.body.worldToLocal(hand);
@@ -1719,6 +1920,7 @@ export class World3D implements SceneApi {
     const now = performance.now();
     const dt = Math.min(0.1, (now - this.lastFrame) / 1000);
     this.lastFrame = now;
+    this.syncInterior();
     this.updateEnts(dt, now);
     const me = state.myEnt();
     if (me) {
@@ -1728,8 +1930,19 @@ export class World3D implements SceneApi {
     const myView = this.ents.get(state.myId);
     const gy = myView?.ry ?? groundAt(state.map, this.myX * TILE, this.myZ * TILE);
     this.updateCamera(dt, Math.max(WATER_Y - 0.3, gy));
-    this.terrain.update(this.camTarget.x, this.camTarget.z, 34);
-    this.grass.update(this.myX, this.myZ, now / 1000);
+    if (this.interior) {
+      const cam = this.camera.position;
+      for (const wl of this.interior.group.userData.walls as { g: THREE.Group; axis: 'x' | 'z'; at: number; out: number }[]) {
+        const c = wl.axis === 'x' ? cam.x : cam.z;
+        const low = (c - wl.at) * wl.out > 0.1;
+        const k = low ? 0.14 : 1;
+        wl.g.scale.y += (k - wl.g.scale.y) * Math.min(1, dt * 10);
+      }
+    }
+    if (!this.interior) {
+      this.terrain.update(this.camTarget.x, this.camTarget.z, 34);
+      this.grass.update(this.myX, this.myZ, now / 1000);
+    }
     this.updateNodes();
     this.updateTraveler();
     this.animateIdleRigs(dt, now);
@@ -1738,13 +1951,14 @@ export class World3D implements SceneApi {
       const inside = this.myX > r.x0 && this.myX < r.x1 && this.myZ > r.y0 && this.myZ < r.y1;
       r.obj.visible = !inside;
     }
+    // things inside a room exist only for those in it; outside things vanish inside
+    const inRoom = state.me?.inside ?? 0;
     for (const [id, v] of this.structs) {
-      if (!v.roof) continue;
       const s = state.structs.get(id);
-      if (!s) continue;
-      const sh = structShape(s);
-      const inside = !!sh && Math.abs(this.myX * TILE - s.x) < (sh.w ?? 0) / 2 && Math.abs(this.myZ * TILE - s.y) < (sh.h ?? 0) / 2 + 4;
-      v.roof.visible = !inside;
+      const show = (s?.room ?? 0) === inRoom;
+      v.obj.visible = show;
+      if (v.label) v.label.visible = show;
+      if (v.roof) v.roof.visible = show && !inRoom;
     }
     for (let i = 0; i < this.ferries.length; i++) {
       const f = this.ferries[i];
@@ -1955,7 +2169,7 @@ export class World3D implements SceneApi {
     const p = this.ghostPos();
     const t = state.map.tiles[Math.floor(p.y / TILE) * state.map.w + Math.floor(p.x / TILE)];
     const bad = isWaterTile(t) || t === T.CLIFF || t === T.WALL;
-    this.ghost!.position.set(px2w(p.x), groundAt(state.map, p.x, p.y) + 0.02, px2w(p.y));
+    this.ghost!.position.set(px2w(p.x), this.floorAt(p.x, p.y) + 0.02, px2w(p.y));
     this.ghost!.traverse((o) => {
       const m = o as THREE.Mesh;
       const mat = m.material as THREE.MeshLambertMaterial | undefined;

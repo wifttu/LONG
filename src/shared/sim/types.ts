@@ -79,6 +79,7 @@ export interface Struct {
   house?: HouseData;
   plots?: (Plot | null)[];
   expires?: number;
+  room?: number;       // placed inside this tent/house's room
   turret?: { disabledUntil: number; dmgTaken: number; lastShot: number };
   vend?: { sells: { stack: Stack; price: number }[]; buys: { id: string; n: number; price: number }[]; escrow: number };
   text?: string;
@@ -104,6 +105,7 @@ export interface CrateState {
 }
 
 export interface PlayerSave {
+  inside?: number;
   pid: string;
   name: string;
   skin: string;
@@ -235,6 +237,7 @@ export interface MeState {
   region: string;
   stats: Record<string, number>;
   unlocks: string[];
+  inside: number;
 }
 
 export type GameEvent =

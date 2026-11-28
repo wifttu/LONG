@@ -344,6 +344,9 @@ export interface AnimInput {
   gun?: number;
   /** gun raised to shoot */
   aim?: boolean;
+  /** rowing a boat: stroke phase (radians) */
+  row?: number;
+  rowing?: boolean;
   t: number;
 }
 
@@ -379,7 +382,16 @@ function animateBiped(r: Rig, a: AnimInput, dt: number) {
   const breathe = Math.sin(t * 2.1) * 0.03 * idle;
   armL.rotation.z = damp(armL.rotation.z, -0.12 - breathe - air * 0.6 - runK * 0.12, 10, dt);
   armR.rotation.z = damp(armR.rotation.z, 0.12 + breathe + air * 0.6 + runK * 0.12, 10, dt);
-  if (a.gun && !a.swim && !a.dead) {
+  if (a.row !== undefined && !a.dead) {
+    // both hands on the oars, pulling together
+    const k = a.rowing ? 1 : 0.12;
+    const st = Math.sin(a.row);
+    armL.rotation.x = damp(armL.rotation.x, -1.05 + st * 0.6 * k, 20, dt);
+    armR.rotation.x = damp(armR.rotation.x, -1.05 + st * 0.6 * k, 20, dt);
+    armL.rotation.z = damp(armL.rotation.z, -0.45, 12, dt);
+    armR.rotation.z = damp(armR.rotation.z, 0.45, 12, dt);
+    spine.rotation.x = r.lean + st * 0.16 * k;
+  } else if (a.gun && !a.swim && !a.dead) {
     // weapon poses: raised to the shoulder when shooting, carried low otherwise
     const two = a.gun === 2;
     const aim = a.aim ? 1 : 0;

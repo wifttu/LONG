@@ -40,6 +40,13 @@ for k, sh in enumerate(sheets):
     for i, iid in enumerate(sh['ids']):
         cx, cy = (i % gx) * cw, (i // gx) * chh
         put(iid, im.crop((cx, cy, cx + cw, cy + chh)))
+# matches: keep only the matchbox from the wood-and-matches picture
+from PIL import ImageDraw
+m = Image.open(os.path.join(RAW, 'sheet18.png')).convert('RGBA').crop((0, 0, 256, 256))
+mask = Image.new('L', m.size, 0)
+ImageDraw.Draw(mask).polygon([(113, 200), (170, 145), (239, 165), (237, 206), (187, 224), (110, 217)], fill=255)
+m.putalpha(Image.composite(m.split()[3], Image.new('L', m.size, 0), mask))
+put('matches', m)
 ids = sorted(icons)
 cols = 18
 rows = (len(ids) + cols - 1) // cols

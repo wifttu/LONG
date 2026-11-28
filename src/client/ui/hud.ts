@@ -7,7 +7,7 @@ import { ITEMS } from '../../shared/data/items';
 import { ACHIEVEMENTS } from '../../shared/data/progress';
 import { SHOPS } from '../../shared/data/shops';
 import type { GameEvent, Struct } from '../../shared/sim/types';
-import { structShape, COOK_STATIONS } from '../../shared/sim/world';
+import { roomRect, structShape, COOK_STATIONS } from '../../shared/sim/world';
 import { Biome, NODE_KINDS } from '../../shared/world/mapgen';
 import { controls } from '../controls';
 import { ctx } from '../ctx';
@@ -40,9 +40,10 @@ let placing = false;
  */
 function multiTouchButtons() {
   const downs = new Map<number, HTMLElement>();
-  let fired: { el: HTMLElement; at: number } | null = null;
+  let fired: { at: number; x: number; y: number } | null = null;
   const btn = (t: EventTarget | null) => (t instanceof Element ? (t.closest('button') as HTMLElement | null) : null);
   document.addEventListener('pointerdown', (e) => {
+    fired = null; // a new touch: any later native click belongs to it
     if (e.pointerType !== 'touch') return;
     const b = btn(e.target);
     if (b) downs.set(e.pointerId, b);
@@ -54,13 +55,15 @@ function multiTouchButtons() {
     if (!b || e.pointerType !== 'touch' || !b.isConnected) return;
     const under = btn(document.elementFromPoint(e.clientX, e.clientY));
     if (under !== b) return;
-    fired = { el: b, at: performance.now() };
+    fired = { at: performance.now(), x: e.clientX, y: e.clientY };
     b.click();
   }, true);
   document.addEventListener('click', (e) => {
     if (!e.isTrusted || !fired) return;
-    const b = btn(e.target);
-    if (performance.now() - fired.at < 700 && (b === fired.el || !b)) {
+    // the browser's own click for a tap we already handled: the screen may
+    // have been redrawn under the finger (new button or a popup), so match
+    // by time and place rather than by element
+    if (performance.now() - fired.at < 2500 && Math.hypot(e.clientX - fired.x, e.clientY - fired.y) < 40) {
       e.stopPropagation();
       e.preventDefault();
       fired = null;
@@ -323,7 +326,7 @@ function updateStats() {
   els.ammo.textContent = hand ? hand.name : '맨손';
   els.ammo.style.display = 'none';
   els.eqName.textContent = hand ? hand.name : '맨손';
-  document.getElementById('crosshair')?.classList.toggle('on', !!w && w.kind !== 'melee' && w.kind !== 'throw');
+  document.getElementById('crosshair')?.classList.toggle('on', !!w && w.kind !== 'melee' && w.kind !== 'throw' && !me.inBoat && !me.inside);
   const handKey = (me.equip.hand?.id ?? '') + ':' + (me.equip.hand?.n ?? 0);
   if (els.eqSlot.dataset.k !== handKey) {
     els.eqSlot.dataset.k = handKey;
@@ -412,6 +415,23 @@ function findInteractables(x: number, y: number): Interactable[] {
   const me = state.me!;
   const out: Interactable[] = [];
   const dist = (ax: number, ay: number) => Math.hypot(ax - x, ay - y);
+  if (me.inside) {
+    // inside a tent or house: the door, the house storage and the furniture in this room
+    const h = state.structs.get(me.inside);
+    if (h) {
+      const R = roomRect(h);
+      const dd = dist(R.doorX, R.doorY + 10);
+      if (dd < 56) out.push({ label: '밖으로 나가기', icon: '🚪', d: dd, pri: 0, run: () => act('exit') });
+      const cd = dist(R.x + 44, R.y + 40);
+      if (cd < 60) out.push({ label: h.house?.stage === 'house' ? '집 보관함' : '텐트 보관함', icon: '📦', d: cd, pri: 1, run: () => act('open', { kind: 'struct', id: h.id }) });
+    }
+    for (const s of state.structs.values()) {
+      if (s.room !== me.inside) continue;
+      const d = structDist(s, x, y);
+      if (d < 70) out.push(structInteract(s, d));
+    }
+    return out;
+  }
   // death bags
   for (const v of state.ents.values()) {
     if (v.snap.k !== 'd' || v.snap.s !== 'bag') continue;
@@ -436,6 +456,7 @@ function findInteractables(x: number, y: number): Interactable[] {
   if (tr && dist(tr.x, tr.y) < 90) out.push({ label: '떠돌이 상인', icon: '🧳', d: dist(tr.x, tr.y), pri: 2, run: () => act('open', { kind: 'shop', shop: 'traveler', x: tr.x, y: tr.y }) });
   // structures
   for (const s of state.structs.values()) {
+    if (s.room) continue;
     const d = structDist(s, x, y);
     if (d > 70) continue;
     out.push(structInteract(s, d));
@@ -518,7 +539,7 @@ function structInteract(s: Struct, d: number): Interactable {
     return { label, icon: ic, d, pri: 3, run: () => (ready ? act('harvest', { id: s.id, plot: 0 }) : act('open', { kind: 'struct', id: s.id })) };
   }
   if (COOK_STATIONS.includes(s.kind)) return { label: '요리하기', icon: '🍳', d, pri: 3, run: () => openCook(s.id, name) };
-  if (s.house) ic = s.house.stage === 'house' ? '🏠' : '⛺';
+  if (s.house) return { label: name + ' 들어가기', icon: s.house.stage === 'house' ? '🏠' : '⛺', d, pri: 2, run: () => act('enter', { id: s.id }) };
   if (s.kind === 'gate' || s.kind === 'lock_door') return { label: name, icon: '🚪', d, pri: 6, run: () => act('open', { kind: 'struct', id: s.id }) };
   if (s.kind.startsWith('fence') || s.kind === 'stone_wall' || s.kind === 'shooting_plate') return { label: name, icon: '🚧', d: d + 20, pri: 7, run: () => act('open', { kind: 'struct', id: s.id }) };
   return { label, icon: ic, d, pri: 3, run: () => act('open', { kind: 'struct', id: s.id }) };

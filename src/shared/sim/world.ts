@@ -78,6 +78,7 @@ export interface Proj {
   item: string;
   landAt?: number;     // throwables: time they explode
   z: number;           // shooter's feet height (tiles); bullets fly SHOT_Z above it
+  room?: number;       // fired inside a tent/house room
 }
 
 export interface Drop {
@@ -91,6 +92,9 @@ export interface Drop {
   ownerName?: string;
   expires: number;
   marker?: string;     // treasure marker etc.
+  room?: number;       // dropped inside a tent/house room
+  lockPid?: string;    // whoever dropped it can't pick it up until they walk away
+  lockUntil?: number;
 }
 
 export interface TravelerState {
@@ -137,6 +141,8 @@ export class Player {
   deadAt = 0;
   inBoat = false;
   riding = false;
+  /** id of the tent/house whose room the player is in (0 = outside) */
+  inside = 0;
   hasMount = false;
   fishing: FishingState | null = null;
   cooking: CookJob | null = null;
@@ -399,13 +405,14 @@ export class World {
       ammo: p.ammo, arrows: p.arrows, fuel: p.fuel, comp: clone(p.comp), quests: clone(p.quests), questsDone: [...p.questsDone],
       ach: [...p.ach], stats: { ...p.stats }, blueprints: [...p.blueprints], known: [...p.known], fame: p.fame, houseSlots: p.houseSlots,
       vaultUnlocked: p.vaultUnlocked, vault: clone(p.vault), pins: [...p.pins], visited: [...p.visited], hasMount: p.hasMount,
-      treasure: clone(p.treasure), team: p.team, unlocks: [...p.unlocks], dead: p.dead,
+      treasure: clone(p.treasure), team: p.team, unlocks: [...p.unlocks], dead: p.dead, inside: p.inside,
     };
   }
 
   applySave(p: Player, s: PlayerSave) {
     p.name = s.name;
     p.skin = s.skin;
+    p.inside = s.inside && this.structs.get(s.inside)?.house ? s.inside : 0;
     p.x = s.x;
     p.y = s.y;
     p.energy = s.energy;
@@ -480,6 +487,20 @@ export class World {
   // ---------------------------------------------------------------- collision
   /** Is the circle at (x,y) blocked for this mover? `from` enables the cliff check (terrace levels). */
   blocked(x: number, y: number, r: number, who: Player | null, boat = false, from?: { x: number; y: number }): boolean {
+    if (who?.inside) {
+      // inside a tent or house: only the room walls and the furniture in it
+      const h = this.structs.get(who.inside);
+      if (h) {
+        const R = roomRect(h);
+        const wall = 10;
+        if (x - r < R.x + wall || x + r > R.x + R.w - wall || y - r < R.y + wall || y + r > R.y + R.h - wall) return true;
+        for (const id of this.gridQuery(this.structGrid, x, y, r + 90)) {
+          const s = this.structs.get(id);
+          if (s && s.room === who.inside && this.structBlocks(s, x, y, r, who)) return true;
+        }
+        return false;
+      }
+    }
     if (x < r || y < r || x > WORLD_W - r || y > WORLD_H - r) return true;
     // tiles
     const x0 = Math.floor((x - r) / TILE);
@@ -515,7 +536,7 @@ export class World {
     // structures
     for (const id of this.gridQuery(this.structGrid, x, y, r + 90)) {
       const s = this.structs.get(id);
-      if (s && this.structBlocks(s, x, y, r, who)) return true;
+      if (s && !s.room && this.structBlocks(s, x, y, r, who)) return true;
     }
     // map gates
     for (const g of this.map.gates) {
@@ -573,8 +594,9 @@ export class World {
       if ((s.kind === 'gate' || s.kind === 'lock_door') && who && this.canAccess(who, s)) return false;
       return circleRect(x, y, r, s.x - shape.w / 2, s.y - shape.h / 2, shape.w, shape.h);
     }
-    // house: four walls with a door gap at the bottom centre
+    // house: solid from outside, entered through its door into the room
     const { w, h } = shape;
+    if (shape.type === 'house') return circleRect(x, y, r, s.x - w / 2, s.y - h / 2, w, h);
     const L = s.x - w / 2;
     const Tp = s.y - h / 2;
     const th = 10;
@@ -600,6 +622,10 @@ export class World {
   removeStruct(id: number) {
     const s = this.structs.get(id);
     if (!s) return;
+    if (s.house) {
+      for (const p of this.players.values()) if (p.inside === id) { p.inside = 0; p.dirty = true; }
+      for (const o of [...this.structs.values()]) if (o.room === id) this.removeStruct(o.id);
+    }
     this.structs.delete(id);
     const cell = this.structGrid[this.cellOf(s.x, s.y)];
     const i = cell.indexOf(id);
@@ -616,7 +642,7 @@ export class World {
     }
     p.buffs = p.buffs.filter((b) => b.until > now);
     const tile = this.tileAt(p.x, p.y);
-    const water = isWaterTile(tile);
+    const water = isWaterTile(tile) && !p.inside;
     p.swimming = water && !p.inBoat;
     if (p.riding && (water || p.inBoat)) p.riding = false;
     if (p.inBoat && !water) p.inBoat = false;
@@ -695,8 +721,17 @@ export class World {
 
     // pickups
     for (const d of this.drops.values()) {
-      if (d.bag || d.marker) continue;
+      if (d.bag || d.marker || (d.room ?? 0) !== p.inside) continue;
       if (Math.abs(d.x - p.x) > PICKUP_RANGE || Math.abs(d.y - p.y) > PICKUP_RANGE) continue;
+      if (d.lockPid === p.pid) {
+        // dropped on purpose: stays put while the dropper keeps standing by it;
+        // walk away and come back to pick it up again
+        if (now < (d.lockUntil ?? 0)) {
+          d.lockUntil = now + 0.6;
+          continue;
+        }
+        d.lockPid = undefined;
+      }
       if (d.mk) {
         p.mk += d.mk;
         this.notice(p, `+${d.mk}mk`, 'good');
@@ -725,6 +760,7 @@ export class World {
   }
 
   isIndoors(p: Player): boolean {
+    if (p.inside) return true;
     for (const id of this.gridQuery(this.structGrid, p.x, p.y, 120)) {
       const s = this.structs.get(id);
       if (s?.house?.stage === 'house') {
@@ -890,6 +926,7 @@ export class World {
   dropMk(x: number, y: number, mk: number) {
     const d: Drop = { id: this.newId(), x: x + this.rng.range(-10, 10), y: y + this.rng.range(-10, 10), mk, expires: this.time + DROP_DESPAWN };
     this.drops.set(d.id, d);
+    return d;
   }
 
   /** Compendium + lumberjack checks when an item enters the backpack. */
@@ -1198,6 +1235,7 @@ export class World {
     const now = this.time;
     for (const o of this.players.values()) {
       if (Math.abs(o.x - p.x) > R || Math.abs(o.y - p.y) > R) continue;
+      if (o.inside !== p.inside) continue; // rooms are separate spaces
       let st = 0;
       if (o.dead) st |= EntFlags.DEAD;
       if (o.swimming) st |= EntFlags.SWIM;
@@ -1218,6 +1256,7 @@ export class World {
       });
     }
     for (const c of this.creatures.values()) {
+      if (p.inside) break;
       if (Math.abs(c.x - p.x) > R || Math.abs(c.y - p.y) > R) continue;
       if (c.state === 'dead' && now - c.respawnAt > -CREATURES[c.type].respawn + 1.5) continue;
       let st = 0;
@@ -1229,10 +1268,12 @@ export class World {
     }
     for (const d of this.drops.values()) {
       if (Math.abs(d.x - p.x) > R || Math.abs(d.y - p.y) > R) continue;
+      if ((d.room ?? 0) !== p.inside) continue;
       ents.push({ id: d.id, k: 'd', x: Math.round(d.x), y: Math.round(d.y), s: d.bag ? 'bag' : d.mk ? 'mk' : d.stack!.id, n: d.mk ?? d.stack?.n ?? 0, nm: d.ownerName });
     }
     for (const b of this.projs.values()) {
       if (Math.abs(b.x - p.x) > R || Math.abs(b.y - p.y) > R) continue;
+      if ((b.room ?? 0) !== p.inside) continue;
       ents.push({
         id: b.id, k: 'b', x: Math.round(b.x), y: Math.round(b.y), s: b.kind === 'throw' ? b.item : b.kind, vx: Math.round(b.vx), vy: Math.round(b.vy),
         n: b.kind === 'throw' ? undefined : Math.round((b.z + 0.75) * 100),
@@ -1267,7 +1308,7 @@ export class World {
       houseSlots: p.houseSlots, houseMax: this.houseMax(p), vaultUnlocked: p.vaultUnlocked, vault: p.vault, pins: p.pins,
       hasMount: p.hasMount, riding: p.riding, inBoat: p.inBoat, treasure: p.treasure, team: p.team, dead: p.dead,
       respawnOptions: p.dead ? this.respawnOptions(p) : [], aggro: p.aggroUntil > this.time ? Math.ceil(p.aggroUntil - this.time) : 0,
-      admin: p.admin, climate: p.climate, region: p.region, stats: p.stats, unlocks: p.unlocks,
+      admin: p.admin, inside: p.inside, climate: p.climate, region: p.region, stats: p.stats, unlocks: p.unlocks,
     };
   }
 
@@ -1347,6 +1388,17 @@ export const COOK_SPEED: Record<string, number> = {
 export const COOK_STATIONS = Object.keys(COOK_SPEED);
 
 export type Shape = { type: 'circle'; r: number; w?: number; h?: number } | { type: 'rect'; w: number; h: number; r?: number } | { type: 'house'; w: number; h: number; r?: number };
+
+/**
+ * The room inside a tent or house: a separate space overlaid on the house's
+ * own spot. Players inside see and touch only the room and what is in it.
+ */
+export function roomRect(h: Struct): { x: number; y: number; w: number; h: number; doorX: number; doorY: number } {
+  const big = h.house?.stage === 'house';
+  const w = big ? 352 : 224;
+  const hh = big ? 256 : 176;
+  return { x: h.x - w / 2, y: h.y - hh / 2, w, h: hh, doorX: h.x, doorY: h.y + hh / 2 - 26 };
+}
 
 export function structShape(s: Struct): Shape | null {
   if (s.house) return s.house.stage === 'house' ? { type: 'house', w: 160, h: 128 } : { type: 'circle', r: 22 };
