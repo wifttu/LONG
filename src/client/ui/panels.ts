@@ -543,6 +543,17 @@ export function showStruct(data: typeof lastStruct) {
   renderStruct();
 }
 
+/** Move or pick up your own placed thing (not houses or crops). */
+function ownerTools(s: Struct, isOwner: boolean): HTMLElement | null {
+  if (!isOwner || s.house || s.kind === 'crop') return null;
+  return h(
+    'div',
+    { class: 'head-tools' },
+    h('button', { class: 'btn small', onclick: () => { closeSheet(); act('move', { id: s.id }); } }, '↔ 옮기기'),
+    h('button', { class: 'btn ghost small', onclick: () => confirmBox(`${itemName(s.kind)}을(를) 회수할까요? 안에 든 물건도 가방으로 옵니다.`, () => { closeSheet(); act('pickup', { id: s.id }); }, '회수') }, '📦 회수'),
+  );
+}
+
 function renderStruct() {
   const d = lastStruct!;
   const s = d.s;
@@ -560,7 +571,7 @@ function renderStruct() {
   else if (structTab === 'storage' || s.kind === 'container' || s.kind === 'cabinet') {
     const src = 'struct:' + s.id;
     const view = transferView(name, s.inv ?? [], me, (i) => act('take', { src, i }), (i) => act('put', { slot: i, dst: src }), null);
-    if (!tabBar) return openSheet('struct:' + s.id, name, view, { refresh: renderStruct, full: true });
+    if (!tabBar) return openSheet('struct:' + s.id, name, view, { refresh: renderStruct, full: true, tabs: ownerTools(s, d.isOwner) ?? undefined });
     body.append(view);
   } else if (d.canCook) {
     return openCook(s.id, name);
@@ -597,7 +608,9 @@ function renderStruct() {
   const paintSlot = me.inv.findIndex((x) => x && ITEMS[x.id]?.paint);
   if (paintSlot >= 0 && !s.house && s.kind !== 'crop') foot.append(h('button', { class: 'btn ghost', onclick: () => act('paint', { id: s.id, slot: paintSlot }) }, `🎨 ${itemName(me.inv[paintSlot]!.id)} 칠하기`));
   if (foot.childNodes.length) body.append(foot);
-  openSheet('struct:' + s.id, name, body.childElementCount === 1 && body.firstElementChild?.classList.contains('dual') ? (body.firstElementChild as HTMLElement) : body, { tabs: tabBar, refresh: renderStruct, full: structTab === 'storage' });
+  const tools = ownerTools(s, d.isOwner);
+  const head = tabBar && tools ? h('div', { class: 'head-row' }, tabBar, tools) : tabBar ?? tools ?? undefined;
+  openSheet('struct:' + s.id, name, body.childElementCount === 1 && body.firstElementChild?.classList.contains('dual') ? (body.firstElementChild as HTMLElement) : body, { tabs: head, refresh: renderStruct, full: structTab === 'storage' });
 }
 
 function seedPicker(onPick: (slot: number) => void): HTMLElement {

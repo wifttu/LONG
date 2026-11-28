@@ -80,6 +80,8 @@ export interface Struct {
   plots?: (Plot | null)[];
   expires?: number;
   room?: number;       // placed inside this tent/house's room
+  face?: number;       // moored boats: heading
+  breakHits?: number;  // hits taken while its owner knocks it down
   turret?: { disabledUntil: number; dmgTaken: number; lastShot: number };
   vend?: { sells: { stack: Stack; price: number }[]; buys: { id: string; n: number; price: number }[]; escrow: number };
   text?: string;
@@ -106,6 +108,7 @@ export interface CrateState {
 
 export interface PlayerSave {
   inside?: number;
+  inBoat?: boolean;
   pid: string;
   name: string;
   skin: string;

@@ -537,3 +537,10 @@ summary { cursor: pointer; padding: 6px 0; }
 .server-name { color: #ece5d8; font-size: 16px; }
 .howto { display: flex; flex-direction: column; gap: 6px; font-size: 13px; color: #c9c3b6; }
 .howto b { color: #d3bc8e; font-weight: normal; margin-right: 4px; }
+.place-why { position: absolute; left: 50%; bottom: calc(100% + 6px); transform: translateX(-50%); white-space: nowrap; font-size: 13px; color: #ffd2cc; background: rgba(150,30,30,.85); padding: 3px 10px; border-radius: 10px; pointer-events: none; }
+.place-why:empty { display: none; }
+#place-ok.disabled { opacity: .45; filter: grayscale(.6); }
+.head-row { flex: 1; display: flex; align-items: center; gap: 8px; min-width: 0; }
+.head-row .tabs { flex: 1; }
+.head-tools { display: flex; gap: 6px; margin-left: auto; flex: none; }
+.head-tools .btn.small { min-height: 32px; padding: 4px 12px; }

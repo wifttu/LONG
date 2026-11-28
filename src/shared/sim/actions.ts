@@ -12,6 +12,7 @@ import { STRUCT_HP } from './combat';
 import { addItem, count, emptySlots, hasAll, removeItem, room } from './inventory';
 import type { ActionMsg, ClientMsg, Equip, Slot, Struct } from './types';
 import { COOK_STATIONS, HEAT_SOURCES, roomRect, structShape, type Player, type World } from './world';
+import { INSIDE_HOUSE, NEAR_TENT, placeProblem, type PlaceCtx } from './placement';
 
 const NEAR = INTERACT_RANGE + 30;
 
@@ -106,7 +107,7 @@ const ACTIONS: Record<string, Handler> = {
       p.dirty = true;
     }
   },
-  place: (w, p, m) => place(w, p, num(m.slot, -1), num(m.x), num(m.y), num(m.rot) ? 1 : 0),
+  place: (w, p, m) => place(w, p, num(m.slot, -1), num(m.x), num(m.y), num(m.rot)),
   pickup: (w, p, m) => pickupStruct(w, p, num(m.id)),
   house: (w, p, m) => houseOp(w, p, num(m.id), str(m.op), m),
   pin: (w, p, m) => enterPin(w, p, num(m.id), str(m.pin)),
@@ -158,6 +159,18 @@ const ACTIONS: Record<string, Handler> = {
     p.dirty = true;
   },
   boat: (w, p) => toggleBoat(w, p),
+  board: (w, p, m) => boardBoat(w, p, num(m.id)),
+  move: (w, p, m) => {
+    // pick it up and go straight back to placing it
+    const id = num(m.id);
+    const s = w.structs.get(id);
+    if (!s || s.house || s.owner !== p.pid) return;
+    const kind = s.kind;
+    pickupStruct(w, p, id);
+    if (w.structs.has(id)) return;
+    const slot = p.inv.findIndex((x) => x?.id === kind);
+    if (slot >= 0 && ITEMS[kind]?.place) w.emitTo(p, { k: 'ui', ui: 'place', data: { slot, kind: ITEMS[kind].place } });
+  },
   fuelGen: (w, p, m) => {
     const s = w.structs.get(num(m.id));
     if (!s || s.kind !== 'portable_gen' || !w.canAccess(p, s) || !near(p, s.x, s.y)) return;
@@ -250,8 +263,6 @@ function useItem(w: World, p: Player, i: number) {
       p.dirty = true;
       return;
     }
-    case 'boat':
-      return toggleBoat(w, p);
     case 'saddle': {
       let best = null;
       for (const c of w.creatures.values()) if (c.type === 'mount_elk' && c.state !== 'dead' && near(p, c.x, c.y, 90)) best = c;
@@ -289,34 +300,20 @@ function nearWater(w: World, x: number, y: number, tiles: number): boolean {
   return false;
 }
 
+/** Step out of the boat onto nearby land; the boat stays moored where it was. */
 function toggleBoat(w: World, p: Player) {
-  if (p.inBoat) {
-    // leave the boat onto adjacent land
-    for (let a = 0; a < 16; a++) {
-      const ang = (a / 16) * Math.PI * 2;
-      for (const d of [36, 60]) {
-        const x = p.x + Math.cos(ang) * d;
-        const y = p.y + Math.sin(ang) * d;
-        if (!isWaterTile(w.tileAt(x, y)) && !w.blocked(x, y, p.radius, p)) {
-          p.inBoat = false;
-          p.x = x;
-          p.y = y;
-          p.dirty = true;
-          return;
-        }
-      }
-    }
-    return w.notice(p, '육지 가까이에서 내리세요.', 'bad');
-  }
-  if (count(p.inv, 'boat') < 1) return w.notice(p, '보트가 없습니다. 선장에게 살 수 있습니다.', 'bad');
+  if (!p.inBoat) return w.notice(p, '보트는 가방에서 설치한 뒤 물가에서 타세요.', 'bad');
   for (let a = 0; a < 16; a++) {
     const ang = (a / 16) * Math.PI * 2;
-    for (const d of [0, 30, 50]) {
+    for (const d of [36, 60]) {
       const x = p.x + Math.cos(ang) * d;
       const y = p.y + Math.sin(ang) * d;
-      if (isWaterTile(w.tileAt(x, y)) && !w.blocked(x, y, p.radius, p, true)) {
-        p.inBoat = true;
-        p.riding = false;
+      if (!isWaterTile(w.tileAt(x, y)) && !w.blocked(x, y, p.radius, p)) {
+        const boat: Struct = { id: w.newId(), kind: 'boat', x: p.x, y: p.y, rot: 0, owner: p.boatOwner || p.pid, ownerName: p.boatOwnerName || p.name, team: p.team, hp: 100, maxHp: 100, face: p.face };
+        w.addStruct(boat);
+        p.inBoat = false;
+        p.boatOwner = '';
+        p.boatOwnerName = '';
         p.x = x;
         p.y = y;
         p.dirty = true;
@@ -324,7 +321,24 @@ function toggleBoat(w: World, p: Player) {
       }
     }
   }
-  w.notice(p, '물가에서 사용하세요.', 'bad');
+  return w.notice(p, '육지 가까이에서 내리세요.', 'bad');
+}
+
+/** Climb into a moored boat. */
+function boardBoat(w: World, p: Player, id: number) {
+  const b = w.structs.get(id);
+  if (!b || b.kind !== 'boat' || p.inBoat || p.inside || p.dead || !near(p, b.x, b.y, 90)) return;
+  if (b.owner && b.owner !== p.pid && !(b.team && b.team === p.team)) return w.notice(p, `${b.ownerName}의 보트입니다.`, 'bad');
+  w.removeStruct(b.id);
+  p.inBoat = true;
+  p.riding = false;
+  p.fishing = null;
+  p.boatOwner = b.owner;
+  p.boatOwnerName = b.ownerName;
+  p.x = b.x;
+  p.y = b.y;
+  p.face = b.face ?? p.face;
+  p.dirty = true;
 }
 
 const EQUIP_ACH: Record<string, string> = { satcom: 'north' };
@@ -829,10 +843,6 @@ function cook(w: World, p: Player, station: number, slots: number[], times: numb
 }
 
 // ---------------------------------------------------------------- building
-const ANYWHERE = new Set(['tent', 'fence', 'fence_mint', 'fence_blush', 'gate', 'stone_wall', 'planter', 'slab_planter', 'matches', 'bonfire', 'lock_door', 'shooting_plate', 'scarecrow', 'sign']);
-const OUTSIDE_ONLY = new Set(['matches', 'bonfire', 'garden_firepit']);
-const INSIDE_HOUSE = new Set(['fireplace']);
-const NEAR_TENT = new Set(['workbench', 'adv_workbench']);
 
 function insideHouse(h: Struct, x: number, y: number): boolean {
   if (h.house?.stage !== 'house') return false;
@@ -858,42 +868,30 @@ function foreignClaim(w: World, p: Player, x: number, y: number): Struct | null 
   return null;
 }
 
+export function placeCtx(w: World, p: Player): PlaceCtx {
+  return {
+    map: w.map, structs: w.structs.values(), pid: p.pid, team: p.team, inside: p.inside, px: p.x, py: p.y,
+    townAt: (x, y) => !!w.townAt(x, y), nodeAlive: (id) => w.nodeAlive(id), getStruct: (id) => w.structs.get(id),
+  };
+}
+
 function place(w: World, p: Player, i: number, x: number, y: number, rot: number) {
   const s = p.inv[i];
   if (!s) return;
   const def = ITEMS[s.id];
   const kind = def.place;
   if (!kind) return;
-  if (Math.hypot(x - p.x, y - p.y) > 140) return w.notice(p, '너무 멉니다.', 'bad');
+  rot = ((Math.round(rot) % 4) + 4) % 4;
+  const problem = placeProblem(placeCtx(w, p), kind, x, y, rot);
+  if (problem) return w.notice(p, problem, 'bad');
   if (p.inside) return placeInRoom(w, p, i, x, y, rot);
-  if (NEAR_TENT.has(kind) || INSIDE_HOUSE.has(kind)) return w.notice(p, '텐트나 집 안에 들어가서 설치하세요.', 'bad');
-  if (w.townAt(x, y)) return w.notice(p, '마을 안에는 설치할 수 없습니다.', 'bad');
-  const t = w.tileAt(x, y);
-  if (isWaterTile(t) || t === T.CLIFF || t === T.WALL) return w.notice(p, '여기에는 설치할 수 없습니다.', 'bad');
-  if (kind === 'tent' && [T.ROAD, T.FLOOR, T.CONCRETE, T.PLANK, T.CAVE, T.ARENA].includes(t)) return w.notice(p, '여기에는 텐트를 칠 수 없습니다.', 'bad');
-  const foreign = foreignClaim(w, p, x, y);
-  if (foreign && kind !== 'matches') return w.notice(p, `${foreign.ownerName}의 구역입니다.`, 'bad');
-  const claim = ownClaim(w, p, x, y);
   if (kind === 'tent') {
     if (w.houseCount(p) >= w.houseMax(p)) return w.notice(p, `텐트·집은 최대 ${w.houseMax(p)}개까지 가질 수 있습니다. (복지센터에서 슬롯 구매)`, 'bad');
-    for (const o of w.structs.values()) if (o.house && Math.hypot(o.x - x, o.y - y) < CLAIM_RADIUS * 2) return w.notice(p, '다른 집과 너무 가깝습니다.', 'bad');
-    for (const tw of w.map.towns) if (Math.hypot(tw.x - x, tw.y - y) < tw.r + CLAIM_RADIUS) return w.notice(p, '마을과 너무 가깝습니다.', 'bad');
     if (w.blocked(x, y, 40, p)) return w.notice(p, '공간이 부족합니다.', 'bad');
-  } else if (NEAR_TENT.has(kind)) {
-    const h = claim;
-    if (!h || !(h.house!.stage === 'tent' ? Math.hypot(h.x - x, h.y - y) < 70 : insideHouse(h, x, y))) return w.notice(p, '작업대는 내 텐트 바로 옆이나 집 안에만 설치할 수 있습니다.', 'bad');
-  } else if (INSIDE_HOUSE.has(kind)) {
-    if (!claim || !insideHouse(claim, x, y)) return w.notice(p, '집 안에만 설치할 수 있습니다.', 'bad');
-  } else if (!ANYWHERE.has(kind)) {
-    if (!claim) return w.notice(p, '내 텐트·집 구역 안에만 설치할 수 있습니다.', 'bad');
   }
-  if (OUTSIDE_ONLY.has(kind) && claim && insideHouse(claim, x, y)) return w.notice(p, '바깥에만 설치할 수 있습니다.', 'bad');
-  if ((kind === 'planter' || kind === 'slab_planter') && false) return;
-  // overlap check for solid things
   const probe: Struct = { id: 0, kind, x, y, rot, owner: p.pid, ownerName: p.name, team: p.team, hp: 1, maxHp: 1 };
-  const sh = structShape(probe);
-  if (sh) {
-    for (const o of w.players.values()) if (!o.dead && w.structBlocks(probe, o.x, o.y, o.radius, null)) return w.notice(p, '사람이 서 있는 곳에는 설치할 수 없습니다.', 'bad');
+  if (structShape(probe)) {
+    for (const o of w.players.values()) if (!o.dead && !o.inside && w.structBlocks(probe, o.x, o.y, o.radius, null)) return w.notice(p, '사람이 서 있는 곳에는 설치할 수 없습니다.', 'bad');
   }
   removeItem(p.inv, s.id, 1);
   const hp = STRUCT_HP[kind] ?? 100;
@@ -935,14 +933,13 @@ function pickupStruct(w: World, p: Player, id: number) {
   const s = w.structs.get(id);
   if (!s || !near(p, s.x, s.y, 110) || (s.room ?? 0) !== p.inside) return;
   if (s.owner !== p.pid) return w.notice(p, '내 물건만 회수할 수 있습니다.', 'bad');
-  if (p.equip.hand) return w.notice(p, '맨손일 때만 회수할 수 있습니다.', 'bad');
   if (s.house?.stage === 'house') return w.notice(p, '집은 회수할 수 없습니다.', 'bad');
   if (s.house) {
     // everything inside the tent's room comes along
     for (const o of [...w.structs.values()]) if (o.room === s.id) pickupInto(w, p, o);
     for (const o of w.players.values()) if (o.inside === s.id) exitRoom(w, o);
   }
-  if (s.inv) for (const it of s.inv) if (it) w.dropItem(s.x, s.y, it);
+  if (s.inv) for (const it of s.inv) if (it) w.give(p, it.id, it.n);
   if (s.vend) {
     for (const v of s.vend.sells) w.dropItem(s.x, s.y, v.stack);
     p.mk += s.vend.escrow;
@@ -1117,12 +1114,6 @@ function placeInRoom(w: World, p: Player, i: number, x: number, y: number, rot: 
   const h = w.structs.get(p.inside);
   if (!h?.house) return;
   if (!w.canAccess(p, h)) return w.notice(p, '다른 사람의 집에는 설치할 수 없습니다.', 'bad');
-  if (kind === 'tent' || OUTSIDE_ONLY.has(kind) || kind === 'greenhouse' || kind === 'sauna' || kind === 'vending')
-    return w.notice(p, '바깥에만 설치할 수 있습니다.', 'bad');
-  if (INSIDE_HOUSE.has(kind) && h.house.stage !== 'house') return w.notice(p, '집으로 업그레이드한 뒤에 설치할 수 있습니다.', 'bad');
-  const R = roomRect(h);
-  if (x < R.x + 24 || x > R.x + R.w - 24 || y < R.y + 24 || y > R.y + R.h - 24) return w.notice(p, '방 안에 놓으세요.', 'bad');
-  if (Math.hypot(x - R.doorX, y - R.doorY) < 40) return w.notice(p, '문 앞은 비워 두세요.', 'bad');
   const probe: Struct = { id: 0, kind, x, y, rot, owner: p.pid, ownerName: p.name, team: p.team, hp: 1, maxHp: 1, room: h.id };
   for (const o of w.players.values()) if (!o.dead && o.inside === h.id && w.structBlocks(probe, o.x, o.y, o.radius, null)) return w.notice(p, '사람이 서 있는 곳에는 설치할 수 없습니다.', 'bad');
   removeItem(p.inv, s.id, 1);

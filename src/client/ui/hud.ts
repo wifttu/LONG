@@ -111,7 +111,7 @@ export function initHud(root: HTMLElement) {
     h('button', { class: 'round', onclick: () => toggleChat(true), title: '채팅' }, '💬'),
     h('button', { class: 'round', id: 'btn-emote', onclick: () => emoteMenu(), title: '감정 표현' }, '😀'),
     h('button', { class: 'round', id: 'btn-mount', onclick: () => act('mount'), title: '탈것' }, '🦌'),
-    h('button', { class: 'round', id: 'btn-boat', onclick: () => act('boat'), title: '보트' }, '🛶'),
+    h('button', { class: 'round', id: 'btn-boat', onclick: () => act('boat'), title: '보트에서 내리기' }, '🛶'),
     h('button', { class: 'round cheat-btn', onclick: () => cheatMenu(), title: '치트 (테스트용)' }, '🛠'),
     h('button', { class: 'round', id: 'btn-full', onclick: () => toggleFullscreen(), title: '전체 화면' }, '⛶'),
     h('button', { class: 'round', id: 'btn-run', onclick: () => { controls.runToggle = !controls.runToggle; document.getElementById('btn-run')!.classList.toggle('on', controls.runToggle); }, title: '달리기' }, '🏃'),
@@ -134,7 +134,7 @@ export function initHud(root: HTMLElement) {
   attackBtn.addEventListener('pointercancel', releaseAttack);
 
   const fishing = h('div', { class: 'fishing', id: 'fishing' }, h('div', { class: 'fish-title' }, ''), h('div', { class: 'bar big' }, h('div', { class: 'fill' })), h('button', { class: 'reel-btn', onclick: () => act('reel') }, '릴 감기!'), h('button', { class: 'btn small ghost', onclick: () => act('fishStop') }, '그만두기'));
-  const placeBar = h('div', { class: 'place-bar', id: 'place-bar' }, h('button', { class: 'btn ghost', onclick: () => { if (ctx.scene?.placing) ctx.scene.placing.rot = ctx.scene.placing.rot ? 0 : 1; } }, '↻ 회전'), h('button', { class: 'btn', onclick: () => confirmPlace() }, '✔ 설치'), h('button', { class: 'btn ghost', onclick: () => stopPlacing() }, '✕ 취소'));
+  const placeBar = h('div', { class: 'place-bar', id: 'place-bar' }, h('button', { class: 'btn ghost', onclick: () => { if (ctx.scene?.placing) ctx.scene.placing.rot = (ctx.scene.placing.rot + 1) % 4; } }, '↻ 회전'), h('button', { class: 'btn', id: 'place-ok', onclick: () => confirmPlace() }, '✔ 설치'), h('button', { class: 'btn ghost', onclick: () => stopPlacing() }, '✕ 취소'), h('div', { class: 'place-why', id: 'place-why' }));
   const death = h('div', { class: 'death', id: 'death' });
   const cookBar = h('div', { class: 'cookbar', id: 'cookbar' });
   root.append(
@@ -197,7 +197,7 @@ export function initHud(root: HTMLElement) {
     }
     if (code === 'Space' || (code === 'KeyF' && state.me?.fishing)) act('reel');
     if (code === 'Backquote') cheatMenu();
-    if (code === 'KeyR' && ctx.scene?.placing) ctx.scene.placing.rot = ctx.scene.placing.rot ? 0 : 1;
+    if (code === 'KeyR' && ctx.scene?.placing) ctx.scene.placing.rot = (ctx.scene.placing.rot + 1) % 4;
     if (code === 'KeyQ') act('mount');
     if (/^Digit[1-6]$/.test(code)) quickUse(Number(code.slice(5)) - 1);
   };
@@ -358,7 +358,7 @@ function updateStats() {
   els.clock.classList.toggle('night', phase === '밤' || phase === '저녁');
   els.mount.style.display = me.hasMount ? '' : 'none';
   els.mount.classList.toggle('on', me.riding);
-  els.boat.style.display = me.inv.some((s) => s?.id === 'boat') ? '' : 'none';
+  els.boat.style.display = me.inBoat ? '' : 'none';
   els.boat.classList.toggle('on', me.inBoat);
 }
 
@@ -514,6 +514,20 @@ function tableHint(table: string): string {
   return T[table] ?? '';
 }
 
+function boatMenu(s: Struct, mine: boolean) {
+  popup(
+    h(
+      'div',
+      null,
+      h('div', { class: 'pop-title' }, '🛶 ' + (mine ? '내 보트' : `${s.ownerName}의 보트`)),
+      h('div', { class: 'muted' }, '타고 나서 육지 가까이에서 🛶 버튼을 누르면 내립니다. 보트는 그 자리에 묶여 있어요.'),
+      h('div', { class: 'row end' },
+        mine ? h('button', { class: 'btn ghost', onclick: () => { closePopup(); act('pickup', { id: s.id }); } }, '회수') : null,
+        h('button', { class: 'btn', onclick: () => { closePopup(); act('board', { id: s.id }); } }, '타기')),
+    ),
+  );
+}
+
 function structDist(s: Struct, x: number, y: number): number {
   const sh = structShape(s);
   if (s.house?.stage === 'house' && sh) {
@@ -539,6 +553,7 @@ function structInteract(s: Struct, d: number): Interactable {
     return { label, icon: ic, d, pri: 3, run: () => (ready ? act('harvest', { id: s.id, plot: 0 }) : act('open', { kind: 'struct', id: s.id })) };
   }
   if (COOK_STATIONS.includes(s.kind)) return { label: '요리하기', icon: '🍳', d, pri: 3, run: () => openCook(s.id, name) };
+  if (s.kind === 'boat') return { label: mine ? '내 보트' : `${s.ownerName}의 보트`, icon: '🛶', d, pri: 2, run: () => boatMenu(s, mine) };
   if (s.house) return { label: name + ' 들어가기', icon: s.house.stage === 'house' ? '🏠' : '⛺', d, pri: 2, run: () => act('enter', { id: s.id }) };
   if (s.kind === 'gate' || s.kind === 'lock_door') return { label: name, icon: '🚪', d, pri: 6, run: () => act('open', { kind: 'struct', id: s.id }) };
   if (s.kind.startsWith('fence') || s.kind === 'stone_wall' || s.kind === 'shooting_plate') return { label: name, icon: '🚧', d: d + 20, pri: 7, run: () => act('open', { kind: 'struct', id: s.id }) };
@@ -626,6 +641,7 @@ function confirmPlace() {
   const sc = ctx.scene;
   if (!sc?.placing) return;
   const t = sc.ghostTarget();
+  if (sc.placeProblem) return toast(sc.placeProblem, 'bad');
   act('place', { slot: sc.placing.slot, x: t.x, y: t.y, rot: sc.placing.rot });
   const me = state.me;
   const s = me?.inv[sc.placing.slot];

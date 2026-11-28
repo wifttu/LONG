@@ -62,7 +62,7 @@ describe('world', () => {
     for (const n of w.map.nodes) {
       if (n.kind !== 'oak') continue;
       const x = n.x + 140, y = n.y;
-      if (!w.townAt(x, y) && w.map.towns.every((t) => Math.hypot(t.x - x, t.y - y) > t.r + 260) && !w.blocked(x, y, 44, p) && w.tileAt(x, y) === 3) { spot = { x, y }; break; }
+      if (!w.townAt(x, y) && w.map.towns.every((t) => Math.hypot(t.x - x, t.y - y) > t.r + 260) && !w.blocked(x, y, 44, p) && w.tileAt(x, y) === 3 && Math.abs(standHeight(w.map, x, y) - standHeight(w.map, x, y + 60)) < 0.3) { spot = { x, y }; break; }
     }
     expect(spot.x).toBeGreaterThan(0);
     p.x = spot.x; p.y = spot.y + 60;
@@ -78,7 +78,7 @@ describe('world', () => {
     expect([...w.structs.values()].some((s) => s.kind === 'workbench')).toBe(false);
     w.handle(p.id, { t: 'act', a: 'enter', id: tent.id });
     expect(p.inside).toBe(tent.id);
-    w.handle(p.id, { t: 'act', a: 'place', slot: p.inv.findIndex((s) => s?.id === 'workbench'), x: spot.x - 40, y: spot.y - 30, rot: 0 });
+    w.handle(p.id, { t: 'act', a: 'place', slot: p.inv.findIndex((s) => s?.id === 'workbench'), x: spot.x + 40, y: spot.y - 30, rot: 0 });
     const bench = [...w.structs.values()].find((s) => s.kind === 'workbench')!;
     expect(bench.room).toBe(tent.id);
     // the room is its own space: its walls hold you, the outside world doesn't
@@ -471,5 +471,62 @@ describe('dropping', () => {
     p.x = x0;
     for (let k = 0; k < 5; k++) w.step(TICK_DT);
     expect(p.inv.some((s) => s?.id === 'metal_scrap')).toBe(true);
+  });
+});
+
+describe('placing things', () => {
+  it('refuses overlaps, allows a rug under a sofa, rotates in quarter turns', () => {
+    const { w, p } = setup();
+    let spot = { x: 0, y: 0 };
+    for (const n of w.map.nodes) {
+      if (n.kind !== 'oak') continue;
+      const x = n.x + 140, y = n.y;
+      if (!w.townAt(x, y) && w.map.towns.every((t) => Math.hypot(t.x - x, t.y - y) > t.r + 260) && !w.blocked(x, y, 44, p) && w.tileAt(x, y) === 3 && Math.abs(standHeight(w.map, x, y) - standHeight(w.map, x, y + 60)) < 0.3) { spot = { x, y }; break; }
+    }
+    p.x = spot.x; p.y = spot.y + 60;
+    w.give(p, 'tent', 1); w.give(p, 'cabinet', 2); w.give(p, 'rug_blue', 1); w.give(p, 'sofa', 1);
+    const slot = (id: string) => p.inv.findIndex((s) => s?.id === id);
+    w.handle(p.id, { t: 'act', a: 'place', slot: slot('tent'), x: spot.x, y: spot.y, rot: 0 });
+    const tent = [...w.structs.values()].find((s) => s.kind === 'tent')!;
+    w.handle(p.id, { t: 'act', a: 'enter', id: tent.id });
+    w.handle(p.id, { t: 'act', a: 'place', slot: slot('cabinet'), x: spot.x + 50, y: spot.y - 20, rot: 3 });
+    w.handle(p.id, { t: 'act', a: 'place', slot: slot('cabinet'), x: spot.x + 55, y: spot.y - 15, rot: 0 });
+    const cabs = [...w.structs.values()].filter((s) => s.kind === 'cabinet');
+    expect(cabs.length).toBe(1);
+    expect(cabs[0].rot).toBe(3);
+    w.handle(p.id, { t: 'act', a: 'place', slot: slot('rug_blue'), x: spot.x - 30, y: spot.y + 10, rot: 0 });
+    w.handle(p.id, { t: 'act', a: 'place', slot: slot('sofa'), x: spot.x - 30, y: spot.y + 10, rot: 0 });
+    expect([...w.structs.values()].filter((s) => s.kind === 'rug_blue' || s.kind === 'sofa').length).toBe(2);
+  });
+
+  it('a boat is set on the water, boarded, moored again and picked up', () => {
+    const { w, p } = setup();
+    // a beach tile next to water
+    let pair: { land: { x: number; y: number }; water: { x: number; y: number } } | null = null;
+    for (let y = 5; y < w.map.h - 5 && !pair; y++) for (let x = 5; x < w.map.w - 5 && !pair; x++) {
+      const i = y * w.map.w + x;
+      if (w.map.tiles[i] !== 1 || w.map.tiles[i + 1] > 1 || [0, 1, 17].includes(w.map.tiles[i - 1])) continue;
+      const land = { x: (x - 1) * 32 + 16, y: y * 32 + 16 };
+      if (w.townAt(land.x, land.y) || w.blocked(land.x, land.y, 10, p)) continue;
+      pair = { land, water: { x: x * 32 + 16, y: y * 32 + 16 } };
+    }
+    expect(pair).not.toBeNull();
+    p.x = pair!.land.x; p.y = pair!.land.y;
+    w.give(p, 'boat', 1);
+    w.handle(p.id, { t: 'act', a: 'place', slot: p.inv.findIndex((s) => s?.id === 'boat'), x: pair!.water.x, y: pair!.water.y, rot: 0 });
+    let boat = [...w.structs.values()].find((s) => s.kind === 'boat')!;
+    expect(boat).toBeTruthy();
+    expect(p.inv.some((s) => s?.id === 'boat')).toBe(false);
+    w.handle(p.id, { t: 'act', a: 'board', id: boat.id });
+    expect(p.inBoat).toBe(true);
+    expect(w.structs.has(boat.id)).toBe(false);
+    // boats can't drive onto land
+    expect(w.blocked(pair!.land.x, pair!.land.y, 10, p, true)).toBe(true);
+    w.handle(p.id, { t: 'act', a: 'boat' });
+    expect(p.inBoat).toBe(false);
+    boat = [...w.structs.values()].find((s) => s.kind === 'boat')!;
+    expect(boat).toBeTruthy();
+    w.handle(p.id, { t: 'act', a: 'pickup', id: boat.id });
+    expect(p.inv.some((s) => s?.id === 'boat')).toBe(true);
   });
 });

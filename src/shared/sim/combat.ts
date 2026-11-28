@@ -231,10 +231,29 @@ function meleeHit(w: World, p: Player, wpn: WeaponDef) {
     }
     return;
   }
+  // your own furniture breaks after three hits and drops back as its item
+  for (const id of w.gridQuery(w.structGrid, p.x, p.y, range + 40)) {
+    const s = w.structs.get(id);
+    if (!s || s.house || s.kind === 'crop' || s.owner !== p.pid || (s.room ?? 0) !== p.inside) continue;
+    const fp = Math.max(12, Math.min(40, Math.hypot(s.x - p.x, s.y - p.y)));
+    if (!inCone(p, s.x, s.y, range + 18) && fp > 30) continue;
+    s.breakHits = (s.breakHits ?? 0) + 1;
+    w.emitNear(s.x, s.y, { k: 'fx', fx: 'shit', x: s.x, y: s.y, id: s.id, v: 0 });
+    if (s.breakHits >= 3) {
+      const drop = (st: { id: string; n: number }) => {
+        const d = w.dropItem(s.x, s.y, st);
+        if (s.room) d.room = s.room;
+      };
+      if (s.inv) for (const it of s.inv) if (it) drop(it);
+      if (s.kind !== 'matches') drop({ id: s.kind, n: 1 });
+      w.removeStruct(s.id);
+    }
+    return;
+  }
   // structures (fences can be cut by anyone with a chainsaw)
   for (const id of w.gridQuery(w.structGrid, p.x, p.y, range + 40)) {
     const s = w.structs.get(id);
-    if (!s) continue;
+    if (!s || (s.room ?? 0) !== p.inside) continue;
     const sh = structShape(s);
     if (!sh) continue;
     const rr = sh.type === 'circle' ? sh.r : Math.max(sh.w ?? 0, sh.h ?? 0) / 2;

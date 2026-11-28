@@ -1,0 +1,113 @@
+// Where things may be placed. Shared by the simulation (which enforces it)
+// and the client (which tints the placement preview red with the reason).
+
+import { CLAIM_RADIUS, TILE } from '../constants';
+import { MAX_STEP, groundAt } from '../world/height';
+import { NODE_KINDS, T, isWaterTile, type WorldMap } from '../world/mapgen';
+import type { Struct } from './types';
+import { roomRect, structShape } from './world';
+
+export const ANYWHERE = new Set(['tent', 'fence', 'fence_mint', 'fence_blush', 'gate', 'stone_wall', 'planter', 'slab_planter', 'matches', 'bonfire', 'lock_door', 'shooting_plate', 'scarecrow', 'sign', 'boat']);
+export const OUTSIDE_ONLY = new Set(['matches', 'bonfire', 'garden_firepit', 'tent', 'greenhouse', 'sauna', 'vending', 'boat']);
+export const INSIDE_HOUSE = new Set(['fireplace']);
+export const NEAR_TENT = new Set(['workbench', 'adv_workbench']);
+const FLOOR = new Set(['rug_grey', 'rug_blue', 'garden_tile', 'garden_tile2', 'crop']);
+
+export interface PlaceCtx {
+  map: WorldMap;
+  structs: Iterable<Struct>;
+  pid: string;
+  team: string;
+  inside: number;
+  px: number;
+  py: number;
+  townAt(x: number, y: number): boolean;
+  nodeAlive(id: number): boolean;
+  getStruct(id: number): Struct | undefined;
+}
+
+/** Axis-aligned footprint of a placed thing (px). Floor things (rugs, tiles) may lie under others. */
+export function footprint(s: { kind: string; x: number; y: number; rot?: number; house?: Struct['house'] }): { x0: number; y0: number; x1: number; y1: number; floor: boolean } {
+  const sh = structShape(s as Struct);
+  let hw = 12;
+  let hh = 12;
+  if (sh?.type === 'circle') hw = hh = sh.r;
+  else if (sh) {
+    hw = sh.w / 2;
+    hh = sh.h / 2;
+  } else if (s.kind === 'garden_tile2') hw = hh = 32;
+  else if (s.kind === 'garden_tile' || s.kind.startsWith('rug')) hw = hh = 16;
+  else if (s.kind === 'sofa' || s.kind === 'bench' || s.kind === 'table') hw = hh = 16;
+  else if (s.kind === 'boat') hw = hh = 18;
+  return { x0: s.x - hw, y0: s.y - hh, x1: s.x + hw, y1: s.y + hh, floor: FLOOR.has(s.kind) };
+}
+
+function overlaps(a: ReturnType<typeof footprint>, b: ReturnType<typeof footprint>): boolean {
+  const e = 1.5;
+  return a.x0 < b.x1 - e && a.x1 > b.x0 + e && a.y0 < b.y1 - e && a.y1 > b.y0 + e;
+}
+
+function claimOf(c: PlaceCtx, x: number, y: number, own: boolean): Struct | null {
+  for (const s of c.structs) {
+    if (!s.house || s.room) continue;
+    if (Math.hypot(s.x - x, s.y - y) > CLAIM_RADIUS) continue;
+    const mine = s.owner === c.pid || (!!s.team && s.team === c.team && (own ? s.house.shareTeam : true));
+    if (own ? mine : !mine) return s;
+  }
+  return null;
+}
+
+/** Why this thing can't go here, or null when it can. */
+export function placeProblem(c: PlaceCtx, kind: string, x: number, y: number, rot: number): string | null {
+  if (Math.hypot(x - c.px, y - c.py) > 140) return '너무 멉니다.';
+  const probe = { kind, x, y, rot } as Struct;
+  if (kind === 'tent') probe.house = { stage: 'tent' } as Struct['house'];
+  const fp = footprint(probe);
+  const room = c.inside;
+  if (room) {
+    const h = c.getStruct(room);
+    if (!h?.house) return '여기에는 설치할 수 없습니다.';
+    if (OUTSIDE_ONLY.has(kind)) return '바깥에만 설치할 수 있습니다.';
+    if (INSIDE_HOUSE.has(kind) && h.house.stage !== 'house') return '집으로 업그레이드한 뒤에 설치할 수 있습니다.';
+    const R = roomRect(h);
+    if (fp.x0 < R.x + 10 || fp.x1 > R.x + R.w - 10 || fp.y0 < R.y + 10 || fp.y1 > R.y + R.h - 10) return '방 안에 놓으세요.';
+    if (Math.hypot(x - R.doorX, y - R.doorY) < 40) return '문 앞은 비워 두세요.';
+    if (Math.hypot(x - (R.x + 44), y - (R.y + 40)) < 36) return '보관함 자리입니다.';
+  } else {
+    const t = c.map.tiles[Math.floor(y / TILE) * c.map.w + Math.floor(x / TILE)];
+    if (kind === 'boat') {
+      if (!isWaterTile(t)) return '보트는 물 위에만 놓을 수 있습니다.';
+    } else {
+      if (NEAR_TENT.has(kind) || INSIDE_HOUSE.has(kind)) return '텐트나 집 안에 들어가서 설치하세요.';
+      if (c.townAt(x, y)) return '마을 안에는 설치할 수 없습니다.';
+      if (Math.abs(groundAt(c.map, x, y) - groundAt(c.map, c.px, c.py)) > 0.8) return '높이가 달라 설치할 수 없습니다.';
+      if (isWaterTile(t) || t === T.CLIFF || t === T.WALL) return '여기에는 설치할 수 없습니다.';
+      if (kind === 'tent') {
+        if ([T.ROAD, T.FLOOR, T.CONCRETE, T.PLANK, T.CAVE, T.ARENA].includes(t)) return '여기에는 텐트를 칠 수 없습니다.';
+        for (const o of c.structs) if (o.house && Math.hypot(o.x - x, o.y - y) < CLAIM_RADIUS * 2) return '다른 집과 너무 가깝습니다.';
+        for (const tw of c.map.towns) if (Math.hypot(tw.x - x, tw.y - y) < tw.r + CLAIM_RADIUS) return '마을과 너무 가깝습니다.';
+      }
+      const foreign = claimOf(c, x, y, false);
+      if (foreign && kind !== 'matches') return `${foreign.ownerName}의 구역입니다.`;
+      if (!ANYWHERE.has(kind) && !claimOf(c, x, y, true)) return '내 텐트·집 구역 안에만 설치할 수 있습니다.';
+      // trees, rocks and other solid things in the way
+      for (const n of c.map.nodes) {
+        if (Math.abs(n.x - x) > 60 || Math.abs(n.y - y) > 60) continue;
+        const k = NODE_KINDS[n.kind];
+        if (!k.radius || (k.height ?? 3) <= MAX_STEP || !c.nodeAlive(n.id)) continue;
+        const cx = Math.max(fp.x0, Math.min(n.x, fp.x1));
+        const cy = Math.max(fp.y0, Math.min(n.y, fp.y1));
+        if (Math.hypot(n.x - cx, n.y - cy) < k.radius) return '나무나 바위와 겹칩니다.';
+      }
+    }
+  }
+  // other placed things (in the same room, or outside)
+  for (const o of c.structs) {
+    if ((o.room ?? 0) !== room || o.kind === 'crop' && kind !== 'crop') continue;
+    if (Math.abs(o.x - x) > 200 || Math.abs(o.y - y) > 200) continue;
+    const ofp = footprint(o);
+    if (fp.floor !== ofp.floor) continue; // a rug may lie under a sofa
+    if (overlaps(fp, ofp)) return '다른 물건과 겹칩니다.';
+  }
+  return null;
+}

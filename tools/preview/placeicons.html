@@ -1,0 +1,52 @@
+<!doctype html>
+<html><head><meta charset="utf-8"></head><body style="margin:0;background:transparent">
+<script type="module">
+// Renders placeable items from the very models they use in the world, so their
+// inventory icons match what you see after placing them (window.__icons).
+import * as THREE from 'three';
+import { getModel, loadModelManifest } from '/src/client/three/models.ts';
+import { makeBarrier } from '/src/client/three/world3d.ts';
+await loadModelManifest('/assets/models/');
+const MODEL = {
+  tent: ['tent'], workbench: ['workbench'], adv_workbench: ['adv_workbench'], container: ['chest'], cabinet: ['cabinet'],
+  lamp_post: ['lamp'], village_lamp: ['lamp'], sign: ['sign'], mini_turret: ['turret'], auto_defender: ['turret', '#d06050'],
+  marksman: ['turret', '#9a6bc0'], planter: ['planter'], slab_planter: ['planter'], bench: ['bench'], table: ['picnic'], boat: ['boat'],
+};
+const BARRIER = ['fence', 'fence_mint', 'fence_blush', 'gate', 'lock_door', 'stone_wall', 'shooting_plate'];
+const S = 256;
+const r = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true });
+r.setSize(S, S);
+r.setClearColor(0x000000, 0);
+r.outputColorSpace = THREE.SRGBColorSpace;
+document.body.appendChild(r.domElement);
+const out = {};
+const shot = (id, obj) => {
+  const scene = new THREE.Scene();
+  scene.add(new THREE.HemisphereLight(0xffffff, 0x99aabb, 2.0));
+  const sun = new THREE.DirectionalLight(0xfff4e0, 2.2);
+  sun.position.set(3, 5, 4);
+  scene.add(sun);
+  scene.add(obj);
+  const box = new THREE.Box3().setFromObject(obj);
+  const c = box.getCenter(new THREE.Vector3());
+  const sz = box.getSize(new THREE.Vector3()).length();
+  const cam = new THREE.PerspectiveCamera(26, 1, 0.01, 100);
+  const dir = new THREE.Vector3(0.75, 0.62, 1).normalize();
+  cam.position.copy(c).addScaledVector(dir, sz * 2.05);
+  cam.lookAt(c);
+  r.render(scene, cam);
+  out[id] = r.domElement.toDataURL('image/png');
+};
+for (const [id, [key, tint]] of Object.entries(MODEL)) {
+  const m = getModel(key);
+  if (!m) continue;
+  const mat = tint ? m.material.clone() : m.material;
+  if (tint) mat.color.set(tint);
+  const mesh = new THREE.Mesh(m.geometry, mat);
+  if (id === 'slab_planter') mesh.scale.set(1.6, 1, 0.55);
+  shot(id, mesh);
+}
+for (const id of BARRIER) shot(id, makeBarrier(id, 0));
+window.__icons = out;
+document.title = 'done';
+</script></body></html>

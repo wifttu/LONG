@@ -143,6 +143,9 @@ export class Player {
   riding = false;
   /** id of the tent/house whose room the player is in (0 = outside) */
   inside = 0;
+  /** who owns the boat being rowed (it is moored again in their name) */
+  boatOwner = '';
+  boatOwnerName = '';
   hasMount = false;
   fishing: FishingState | null = null;
   cooking: CookJob | null = null;
@@ -405,7 +408,7 @@ export class World {
       ammo: p.ammo, arrows: p.arrows, fuel: p.fuel, comp: clone(p.comp), quests: clone(p.quests), questsDone: [...p.questsDone],
       ach: [...p.ach], stats: { ...p.stats }, blueprints: [...p.blueprints], known: [...p.known], fame: p.fame, houseSlots: p.houseSlots,
       vaultUnlocked: p.vaultUnlocked, vault: clone(p.vault), pins: [...p.pins], visited: [...p.visited], hasMount: p.hasMount,
-      treasure: clone(p.treasure), team: p.team, unlocks: [...p.unlocks], dead: p.dead, inside: p.inside,
+      treasure: clone(p.treasure), team: p.team, unlocks: [...p.unlocks], dead: p.dead, inside: p.inside, inBoat: p.inBoat || undefined,
     };
   }
 
@@ -413,6 +416,7 @@ export class World {
     p.name = s.name;
     p.skin = s.skin;
     p.inside = s.inside && this.structs.get(s.inside)?.house ? s.inside : 0;
+    p.inBoat = !!s.inBoat && isWaterTile(this.tileAt(s.x, s.y));
     p.x = s.x;
     p.y = s.y;
     p.energy = s.energy;
@@ -502,6 +506,8 @@ export class World {
       }
     }
     if (x < r || y < r || x > WORLD_W - r || y > WORLD_H - r) return true;
+    // boats stay on the water
+    if (boat && !isWaterTile(this.map.tiles[Math.floor(y / TILE) * this.map.w + Math.floor(x / TILE)])) return true;
     // tiles
     const x0 = Math.floor((x - r) / TILE);
     const x1 = Math.floor((x + r) / TILE);
@@ -1410,7 +1416,7 @@ export function structShape(s: Struct): Shape | null {
     case 'gate':
     case 'lock_door':
     case 'shooting_plate':
-      return s.rot ? { type: 'rect', w: 12, h: 32 } : { type: 'rect', w: 32, h: 12 };
+      return (s.rot ?? 0) % 2 ? { type: 'rect', w: 12, h: 32 } : { type: 'rect', w: 32, h: 12 };
     case 'container':
     case 'cabinet':
     case 'workbench':
@@ -1434,7 +1440,7 @@ export function structShape(s: Struct): Shape | null {
     case 'planter':
       return { type: 'rect', w: 52, h: 52 };
     case 'slab_planter':
-      return s.rot ? { type: 'rect', w: 80, h: 28 } : { type: 'rect', w: 28, h: 80 };
+      return (s.rot ?? 0) % 2 ? { type: 'rect', w: 80, h: 28 } : { type: 'rect', w: 28, h: 80 };
     default:
       return null;
   }

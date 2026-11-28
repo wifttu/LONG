@@ -40,11 +40,18 @@ for k, sh in enumerate(sheets):
     for i, iid in enumerate(sh['ids']):
         cx, cy = (i % gx) * cw, (i // gx) * chh
         put(iid, im.crop((cx, cy, cx + cw, cy + chh)))
+# placeables: rendered from the same models they use in the world
+for iid in ['tent', 'workbench', 'adv_workbench', 'container', 'cabinet', 'lamp_post', 'village_lamp', 'sign', 'mini_turret', 'auto_defender',
+            'marksman', 'planter', 'slab_planter', 'bench', 'table', 'boat', 'fence', 'fence_mint', 'fence_blush', 'gate', 'lock_door',
+            'stone_wall', 'shooting_plate']:
+    f = os.path.join(RAW, f'render_{iid}.png')
+    if os.path.exists(f):
+        put(iid, Image.open(f).convert('RGBA'))
 # matches: keep only the matchbox from the wood-and-matches picture
 from PIL import ImageDraw
 m = Image.open(os.path.join(RAW, 'sheet18.png')).convert('RGBA').crop((0, 0, 256, 256))
 mask = Image.new('L', m.size, 0)
-ImageDraw.Draw(mask).polygon([(113, 200), (170, 145), (239, 165), (237, 206), (187, 224), (110, 217)], fill=255)
+ImageDraw.Draw(mask).polygon([(110, 199), (138, 177), (182, 140), (239, 159), (236, 203), (191, 222), (188, 234), (109, 217)], fill=255)
 m.putalpha(Image.composite(m.split()[3], Image.new('L', m.size, 0), mask))
 put('matches', m)
 ids = sorted(icons)

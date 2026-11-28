@@ -337,7 +337,7 @@ add({ id: 'satcom', name: '위성 통신기', icon: '📡', cat: 'gadget', value
 add({ id: 'ammo_pouch', name: '탄약 파우치', icon: '👝', cat: 'belt', value: 1500, stack: 1, equip: 'belt', desc: '탄약 최대치 2배.' });
 add({ id: 'hot_pack', name: '핫팩', icon: '🔥', cat: 'misc', value: 120, stack: 10, tool: 'hot_pack', desc: '5분 동안 추위 피해 90% 감소.' });
 add({ id: 'saddle', name: '안장', icon: '🐎', cat: 'tool', value: 3000, stack: 1, tool: 'saddle', desc: '야생 탈것 순록에게 사용해 길들인다.' });
-add({ id: 'boat', name: '노 젓는 보트', icon: '🛶', cat: 'tool', value: 2500, stack: 1, tool: 'boat', desc: '물가에서 사용하면 보트를 탄다. 깊은 바다도 건널 수 있다.' });
+add({ id: 'boat', name: '노 젓는 보트', icon: '🛶', cat: 'tool', value: 2500, stack: 1, place: 'boat', desc: '물 위에 띄워 놓고 타는 보트. 깊은 바다도 건널 수 있다. 내리면 그 자리에 묶어 두고, 회수하면 가방으로 돌아온다.' });
 add({ id: 'map_item', name: '지도', icon: '🗺️', cat: 'tool', value: 100, stack: 1, tool: 'map', desc: '모든 섬과 이름, 좌표를 보여준다.' });
 add({ id: 'crafting_book', name: '제작 책', icon: '📖', cat: 'misc', value: 60, stack: 1, tool: 'book_craft', desc: '모든 제작 레시피를 볼 수 있다.' });
 add({ id: 'cooking_book', name: '요리 책', icon: '📕', cat: 'misc', value: 65, stack: 1, tool: 'book_cook', desc: '모든 요리 레시피를 볼 수 있다.' });

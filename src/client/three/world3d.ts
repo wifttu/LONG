@@ -9,6 +9,7 @@ import { QUESTS } from '../../shared/data/progress';
 import { SHOPS } from '../../shared/data/shops';
 import { EntFlags, type EntSnap, type GameEvent, type Struct } from '../../shared/sim/types';
 import { roomRect, structShape } from '../../shared/sim/world';
+import { footprint, placeProblem } from '../../shared/sim/placement';
 import { Biome, NODE_KINDS, T, isWaterTile } from '../../shared/world/mapgen';
 import { MAX_STEP, WATER_Y, groundAt, standHeight } from '../../shared/world/height';
 import { hash2 } from '../../shared/rng';
@@ -276,6 +277,8 @@ export interface SceneApi {
   startPlacing(slot: number, kind: string): void;
   stopPlacing(): void;
   ghostTarget(): { x: number; y: number };
+  /** why the current placement spot is not allowed (null = fine) */
+  placeProblem: string | null;
 }
 
 export class World3D implements SceneApi {
@@ -1002,8 +1005,10 @@ export class World3D implements SceneApi {
       g.add(mesh);
       return mesh;
     };
-    const yaw = s.rot ? Math.PI / 2 : 0;
+    const rot = ((s.rot ?? 0) % 4 + 4) % 4;
+    const yaw = rot % 2 ? Math.PI / 2 : 0;
     const k = s.kind;
+    const FENCES = ['fence', 'fence_mint', 'fence_blush', 'gate', 'lock_door', 'stone_wall', 'shooting_plate'];
     if (s.house) {
       if (s.house.stage === 'house') {
         const h = makeHouse(s.house.color, s.house.darkFloor, s.house.floors === 2, s.house.broken);
@@ -1019,12 +1024,26 @@ export class World3D implements SceneApi {
         view.label = this.labels.add('name owner', `${escapeHtml(s.ownerName)}의 ${s.house.stage === 'house' ? '집' : '텐트'}${s.house.broken ? ' (문 부서짐)' : ''}`);
         view.label.pos.set(x, gy + (s.house.stage === 'house' ? 3.6 : 2), z);
       }
-    } else if (k === 'fence' || k === 'fence_mint' || k === 'fence_blush') {
-      g.add(makeFence(k === 'fence' ? '#c8ccce' : k === 'fence_mint' ? '#8fd3c1' : '#e8a0b4', yaw));
-    } else if (['gate', 'lock_door', 'stone_wall', 'shooting_plate'].includes(k)) {
-      add(k, yaw, s.color);
+    } else if (FENCES.includes(k)) {
+      g.add(makeBarrier(k, yaw, s.color));
+    } else if (k === 'boat') {
+      const b = getModel('boat');
+      if (b) {
+        b.geometry.computeBoundingBox();
+        const bb = b.geometry.boundingBox!;
+        const hull = new THREE.Mesh(b.geometry, b.material);
+        hull.rotation.y = (bb.max.x - bb.min.x > bb.max.z - bb.min.z ? Math.PI / 2 : 0) + Math.PI + Math.atan2(Math.cos(s.face ?? 0), Math.sin(s.face ?? 0));
+        hull.castShadow = !ghost;
+        g.add(hull);
+      }
+      g.position.y = WATER_Y + 0.07;
+    } else if (k === 'bench') {
+      add('bench', yaw);
+    } else if (k === 'table') {
+      add('picnic', yaw);
     } else if (k === 'planter' || k === 'slab_planter') {
-      add(k);
+      const pm = add('planter');
+      if (pm && k === 'slab_planter') pm.scale.set(0.55, 1, 1.6); // the group's quarter turn lays it either way
       const n = s.plots?.length ?? 0;
       s.plots?.forEach((pl, i) => {
         if (!pl) return;
@@ -1071,18 +1090,20 @@ export class World3D implements SceneApi {
       p.receiveShadow = true;
       g.add(p);
     } else {
-      // everything else: a small pedestal with the item's picture
-      const def = ITEMS[k];
-      const ped = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.36, 0.16, 12), new THREE.MeshLambertMaterial({ color: '#d7c3a5' }));
-      ped.position.y = 0.08;
-      ped.castShadow = !ghost;
-      g.add(ped);
-      const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: emojiTexture(def?.icon ?? '📦'), transparent: true }));
-      sp.scale.set(k === 'greenhouse' || k === 'sauna' ? 1.6 : 0.9, k === 'greenhouse' || k === 'sauna' ? 1.6 : 0.9, 1);
-      sp.position.y = 0.6;
+      // everything else stands in the world as its own painted picture
+      const big = k === 'greenhouse' || k === 'sauna' ? 2.1 : k === 'sofa' || k === 'fountain' || k === 'scarecrow' ? 1.35 : 1.05;
+      const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: itemTexture(k), transparent: true, alphaTest: 0.05 }));
+      sp.scale.set(big, big, 1);
+      sp.center.set(0.5, 0.06);
       g.add(sp);
+      const sh = new THREE.Mesh(new THREE.CircleGeometry(big * 0.36, 20), new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.22, depthWrite: false }));
+      sh.rotation.x = -Math.PI / 2;
+      sh.position.y = 0.02;
+      g.add(sh);
       if ((k === 'sprinkler' || k === 'elec_well' || k === 'fountain') && s.powered) view.light = { x, y: gy + 0.8, z, r: 3, when: 'night' };
     }
+    // turn by the chosen quarter (fences and walls already face their way)
+    if (!s.house && !FENCES.includes(k) && k !== 'boat' && k !== 'bench' && k !== 'table') g.rotation.y = -rot * (Math.PI / 2);
     if (!ghost) this.scene.add(g);
     return view;
   }
@@ -1290,7 +1311,7 @@ export class World3D implements SceneApi {
     const lenX = bb.max.x - bb.min.x;
     const lenZ = bb.max.z - bb.min.z;
     const hull = new THREE.Mesh(model.geometry, model.material);
-    hull.rotation.y = lenX > lenZ ? Math.PI / 2 : 0; // bow along the rower's forward
+    hull.rotation.y = (lenX > lenZ ? Math.PI / 2 : 0) + Math.PI; // pointed bow ahead of the rower
     hull.position.y = -0.05;
     hull.castShadow = true;
     g.add(hull);
@@ -2067,7 +2088,14 @@ export class World3D implements SceneApi {
     let ay = -cs;
     // guns, bows and throwables go exactly where the camera looks; melee and tools get a little help
     const wpn = ITEMS[state.me?.equip.hand?.id ?? '']?.weapon;
-    const ranged = !!wpn && wpn.kind !== 'melee';
+    const ranged = !!wpn && (wpn.kind === 'gun' || wpn.kind === 'bow');
+    if (!ranged) {
+      // swings, chops and throws go where the character faces
+      const f = (state.myEnt()?.snap.f ?? 0) / 100;
+      const mv = Math.hypot(mx, my);
+      ax = mv > 0.1 ? mx / mv : Math.cos(f);
+      ay = mv > 0.1 ? my / mv : Math.sin(f);
+    }
     if (c.fire && !ranged) {
       const t = this.aimAssist(ax, ay);
       if (t) {
@@ -2119,6 +2147,7 @@ export class World3D implements SceneApi {
   }
 
   // ---------------------------------------------------------------- placement ghost
+  placeProblem: string | null = null;
   startPlacing(slot: number, kind: string) {
     this.placing = { slot, kind, rot: 0 };
   }
@@ -2130,10 +2159,12 @@ export class World3D implements SceneApi {
   }
   private ghostPos(): { x: number; y: number } {
     const me = state.myEnt();
-    const face = ((me?.snap.f ?? 0) / 100) || Math.PI / 2;
-    const d = this.placing?.kind === 'tent' ? 70 : 48;
-    const bx = (me?.rx ?? 0) + Math.cos(face) * d;
-    const by = (me?.ry ?? 0) + Math.sin(face) * d;
+    // ahead of the player in the direction the camera looks, so it is in view
+    const fx = -Math.sin(this.camYaw);
+    const fy = -Math.cos(this.camYaw);
+    const d = this.placing?.kind === 'tent' ? 96 : this.placing?.kind === 'boat' ? 72 : 56;
+    const bx = (me?.rx ?? 0) + fx * d;
+    const by = (me?.ry ?? 0) + fy * d;
     const fenceLike = this.placing && ['fence', 'fence_mint', 'fence_blush', 'stone_wall', 'gate', 'lock_door', 'shooting_plate'].includes(this.placing.kind);
     if (fenceLike) {
       const rot = this.placing!.rot;
@@ -2153,28 +2184,70 @@ export class World3D implements SceneApi {
       if (this.placing.kind === 'tent') fake.house = { stage: 'tent', placedAt: 0, woodIn: 0, wood: 0, color: '', pin: '', shareTeam: false, power: 'none', transmitter: false, solar: false, windmill: false, generator: false, fuelUntil: 0, darkFloor: false, floors: 1, broken: false };
       if (this.placing.kind === 'planter' || this.placing.kind === 'slab_planter') fake.plots = [];
       const v = this.buildStruct(fake, true);
+      // plain see-through copies: never dithered away like things between the camera and the player
       v.obj.traverse((o) => {
         const m = o as THREE.Mesh;
-        if (m.material) {
-          const mat = (m.material as THREE.Material).clone();
-          mat.transparent = true;
-          mat.opacity = 0.55;
-          m.material = mat;
+        if (!m.material) return;
+        const src = m.material as THREE.MeshLambertMaterial;
+        if ((m as unknown as THREE.Sprite).isSprite) {
+          const sm = (src as unknown as THREE.SpriteMaterial).clone();
+          sm.transparent = true;
+          sm.opacity = 0.75;
+          m.material = sm;
+          return;
         }
+        m.material = new THREE.MeshLambertMaterial({ map: src.map ?? null, color: src.color ? src.color.clone() : new THREE.Color('#ffffff'), transparent: true, opacity: 0.7 });
+        m.renderOrder = 20; // after the (blended) terrain and water
       });
+      // footprint ring on the ground: green where it fits, red where it can't go
+      const fp = footprint(fake);
+      const rw = px2w(fp.x1 - fp.x0) / 2 + 0.12;
+      const rh = px2w(fp.y1 - fp.y0) / 2 + 0.12;
+      const ring = new THREE.Mesh(new THREE.RingGeometry(0.9, 1, 40), new THREE.MeshBasicMaterial({ color: 0x5be37a, transparent: true, opacity: 0.85, depthWrite: false }));
+      ring.rotation.x = -Math.PI / 2;
+      ring.scale.set(rw, rh, 1);
+      ring.position.y = 0.04;
+      ring.name = 'ring';
+      const fill = new THREE.Mesh(new THREE.CircleGeometry(0.9, 40), new THREE.MeshBasicMaterial({ color: 0x5be37a, transparent: true, opacity: 0.18, depthWrite: false }));
+      fill.rotation.x = -Math.PI / 2;
+      fill.scale.set(rw, rh, 1);
+      fill.position.y = 0.035;
+      fill.name = 'ring';
+      if (fake.rot && !['fence', 'fence_mint', 'fence_blush', 'gate', 'lock_door', 'stone_wall', 'shooting_plate'].includes(fake.kind) && !fake.house) {
+        // the struct group is turned; keep the footprint ring axis-aligned
+        ring.rotation.z = fill.rotation.z = -(fake.rot % 4) * (Math.PI / 2);
+      }
+      ring.renderOrder = fill.renderOrder = 21;
+      v.obj.add(ring, fill);
       this.ghost = v.obj;
       this.scene.add(this.ghost);
       this.ghostKind = key;
     }
     const p = this.ghostPos();
-    const t = state.map.tiles[Math.floor(p.y / TILE) * state.map.w + Math.floor(p.x / TILE)];
-    const bad = isWaterTile(t) || t === T.CLIFF || t === T.WALL;
-    this.ghost!.position.set(px2w(p.x), this.floorAt(p.x, p.y) + 0.02, px2w(p.y));
+    const me = state.me;
+    const my = state.myEnt();
+    const problem = me && my
+      ? placeProblem({
+        map: state.map, structs: state.structs.values(), pid: me.pid, team: me.team ?? '', inside: me.inside ?? 0, px: my.rx, py: my.ry,
+        townAt: (x, y) => state.map.towns.some((t) => Math.hypot(t.x - x, t.y - y) < t.r), nodeAlive: (id) => !state.nodesDown.has(id), getStruct: (id) => state.structs.get(id),
+      }, this.placing.kind, p.x, p.y, this.placing.rot)
+      : null;
+    this.placeProblem = problem;
+    const bad = !!problem;
+    const water = this.placing.kind === 'boat' ? WATER_Y + 0.07 : this.floorAt(p.x, p.y) + 0.02;
+    this.ghost!.position.set(px2w(p.x), water, px2w(p.y));
+    // red where it can't go, green where it can
     this.ghost!.traverse((o) => {
-      const m = o as THREE.Mesh;
-      const mat = m.material as THREE.MeshLambertMaterial | undefined;
-      if (mat && 'emissive' in mat) mat.emissive.setRGB(bad ? 0.6 : 0, 0, 0);
+      const m = o as THREE.Mesh | THREE.Sprite;
+      const mat = m.material as THREE.MeshLambertMaterial | THREE.SpriteMaterial | undefined;
+      if (!mat) return;
+      if (o.name === 'ring') (mat as unknown as THREE.MeshBasicMaterial).color.set(bad ? 0xff4d4d : 0x5be37a);
+      else if ('emissive' in mat) (mat as THREE.MeshLambertMaterial).emissive.setRGB(bad ? 0.75 : 0, bad ? 0 : 0.06, 0);
+      else if (mat.color) mat.color.setRGB(1, bad ? 0.35 : 1, bad ? 0.35 : 1);
     });
+    const why = document.getElementById('place-why');
+    if (why) why.textContent = problem ?? '';
+    document.getElementById('place-ok')?.classList.toggle('disabled', bad);
   }
 
   dispose() {
@@ -2240,27 +2313,74 @@ function makeFishSpot(): THREE.Group {
   return g;
 }
 
-function makeFence(color: string, yaw: number): THREE.Group {
+/** Fences, gates, doors, stone walls and target plates: one tile wide, facing x (yaw turns them). */
+export function makeBarrier(kind: string, yaw: number, color?: string): THREE.Group {
   const g = new THREE.Group();
-  const postMat = new THREE.MeshLambertMaterial({ color: '#9aa3a8' });
-  const postGeo = new THREE.CylinderGeometry(0.04, 0.04, 1.05, 6);
-  for (const dx of [-0.5, 0.5]) {
-    const p = new THREE.Mesh(postGeo, postMat);
-    p.position.set(dx, 0.52, 0);
-    p.castShadow = true;
-    g.add(p);
+  const box = (w: number, h: number, d: number, x: number, y: number, mat: THREE.Material, rz = 0) => {
+    const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+    m.position.set(x, y, 0);
+    m.rotation.z = rz;
+    m.castShadow = true;
+    m.receiveShadow = true;
+    g.add(m);
+    return m;
+  };
+  const woodCol = kind === 'fence_mint' ? '#8fd3c1' : kind === 'fence_blush' ? '#e8a0b4' : color ?? '#b07a45';
+  const wood = toon({ color: woodCol }, 0.25);
+  const dark = toon({ color: kind === 'fence' || kind === 'gate' || kind === 'lock_door' ? '#7d5330' : '#ffffff' }, 0.25);
+  if (kind === 'fence' || kind === 'fence_mint' || kind === 'fence_blush') {
+    // picket fence: two posts, two rails, five pointed pickets
+    for (const dx of [-0.48, 0.48]) box(0.1, 1.0, 0.1, dx, 0.5, dark);
+    box(1.0, 0.08, 0.05, 0, 0.3, wood);
+    box(1.0, 0.08, 0.05, 0, 0.72, wood);
+    for (let i = 0; i < 5; i++) {
+      const x = -0.36 + i * 0.18;
+      box(0.12, 0.82, 0.04, x, 0.45, wood);
+      const tip = new THREE.Mesh(new THREE.ConeGeometry(0.085, 0.14, 4), wood);
+      tip.position.set(x, 0.93, 0);
+      tip.rotation.y = Math.PI / 4;
+      g.add(tip);
+    }
+  } else if (kind === 'gate') {
+    for (const dx of [-0.48, 0.48]) box(0.12, 1.1, 0.12, dx, 0.55, dark);
+    box(0.84, 0.08, 0.05, 0, 0.25, wood);
+    box(0.84, 0.08, 0.05, 0, 0.8, wood);
+    for (let i = 0; i < 4; i++) box(0.16, 0.72, 0.04, -0.3 + i * 0.2, 0.52, wood);
+    box(1.0, 0.07, 0.05, 0, 0.52, dark, 0.55);
+  } else if (kind === 'lock_door') {
+    for (const dx of [-0.5, 0.5]) box(0.12, 1.9, 0.14, dx, 0.95, dark);
+    box(1.12, 0.12, 0.14, 0, 1.9, dark);
+    for (let i = 0; i < 4; i++) box(0.22, 1.78, 0.08, -0.33 + i * 0.22, 0.89, wood);
+    box(0.88, 0.1, 0.1, 0, 0.45, dark);
+    box(0.88, 0.1, 0.1, 0, 1.35, dark);
+    const lock = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.16, 0.06), toon({ color: '#e0b83a' }, 0.6));
+    lock.position.set(0.3, 0.95, 0.09);
+    g.add(lock);
+  } else if (kind === 'stone_wall') {
+    const stone = toon({ color: color ?? '#9a9a96' }, 0.2);
+    const stone2 = toon({ color: shade(color ?? '#9a9a96', -0.12) }, 0.2);
+    for (let r = 0; r < 4; r++) {
+      const off = r % 2 ? 0.25 : 0;
+      for (let c = -1; c < 2; c++) {
+        const x = c * 0.5 + off - 0.0;
+        if (Math.abs(x) > 0.55) continue;
+        box(0.48, 0.3, 0.34, Math.max(-0.26, Math.min(0.26, x)), 0.16 + r * 0.31, (r + c) % 2 ? stone : stone2);
+      }
+    }
+  } else {
+    // shooting plate: a round steel target on a post
+    const steel = toon({ color: '#c9ced3' }, 0.6);
+    box(0.08, 0.9, 0.08, 0, 0.45, toon({ color: '#5b6066' }, 0.3));
+    const disc = new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.36, 0.05, 24), steel);
+    disc.rotation.x = Math.PI / 2;
+    disc.position.y = 1.0;
+    g.add(disc);
+    for (const [r, col] of [[0.24, '#e74c3c'], [0.12, '#ffffff'], [0.05, '#e74c3c']] as [number, string][]) {
+      const ring = new THREE.Mesh(new THREE.CircleGeometry(r, 24), toon({ color: col }, 0.2));
+      ring.position.set(0, 1.0, 0.03);
+      g.add(ring);
+    }
   }
-  const bar = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 1.0, 6), postMat);
-  bar.rotation.z = Math.PI / 2;
-  bar.position.y = 1.02;
-  g.add(bar);
-  const mesh = new THREE.Mesh(
-    new THREE.PlaneGeometry(1.0, 0.95),
-    new THREE.MeshLambertMaterial({ color, map: chainlinkTexture(), transparent: true, alphaTest: 0.3, side: THREE.DoubleSide }),
-  );
-  mesh.position.y = 0.52;
-  mesh.castShadow = true;
-  g.add(mesh);
   g.rotation.y = yaw;
   return g;
 }
