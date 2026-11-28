@@ -326,7 +326,6 @@ summary { cursor: pointer; padding: 6px 0; }
   border: 3px solid rgba(255,255,255,.85); background: rgba(30, 45, 70, .5); color: #fff; font-size: 14px; z-index: 4; touch-action: none; }
 .tps-jump:active { transform: scale(.93); }
 .act-btn { bottom: calc(212px + var(--sab)); }
-@media (pointer: fine) { .tps-attack, .tps-jump { display: none; } }
 @media (min-aspect-ratio: 4/3) {
   .tps-attack { bottom: calc(96px + var(--sab)); }
   .tps-jump { bottom: calc(80px + var(--sab)); right: calc(108px + var(--sar)); }
@@ -354,10 +353,12 @@ summary { cursor: pointer; padding: 6px 0; }
 .fishing { bottom: calc(70px + var(--sab)); width: min(60vw, 300px); padding: 6px 10px; gap: 4px; background: rgba(22,30,38,.75); }
 .fishing .reel-btn, .fishing .bar { display: none; }
 .fish-title { font-size: 14px; }
-.tps-attack.fishing::after { content: '🎣'; position: absolute; right: -4px; top: -6px; font-size: 22px; }
+.tps-attack.reeling::after { content: '🎣'; position: absolute; right: -4px; top: -6px; font-size: 22px; }
 .tps-attack.bite { animation: pulse .35s infinite; background: rgba(242, 201, 76, .95); }
 .eq-name { position: absolute; left: 50%; bottom: calc(100% + 4px); transform: translateX(-50%); font-size: 12px; white-space: nowrap; padding: 1px 8px;
   border-radius: 8px; background: rgba(10,16,22,.6); color: #fff; pointer-events: none; }
 .chip.clock, .chip.clock.night { position: static; transform: none; left: auto; top: auto; font-size: 12px; padding: 3px 9px; background: rgba(10,16,22,.42); color: rgba(255,255,255,.88); }
 .fishing { bottom: calc(10px + var(--sab)); width: min(46vw, 280px); }
 .fishing .btn.small { min-height: 28px; padding: 3px 10px; }
+
+.tp-map { display: block; width: min(80vw, 70vh); height: auto; aspect-ratio: 1; margin-top: 8px; border-radius: 10px; image-rendering: pixelated; touch-action: manipulation; }

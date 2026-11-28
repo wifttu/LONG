@@ -117,7 +117,7 @@ const ACTIONS: Record<string, Handler> = {
     if (p.dead || p.swimming || p.inBoat || p.riding || p.fishing || w.time - p.jumpAt < 0.6) return;
     p.jumpAt = w.time;
   },
-  cheat: (w, p, m) => cheat(w, p, str(m.op)),
+  cheat: (w, p, m) => cheat(w, p, str(m.op), num(m.x), num(m.y)),
   emote: (w, p, m) => {
     p.emote = str(m.e).slice(0, 12);
     p.emoteUntil = w.time + 3;
@@ -1649,7 +1649,7 @@ function command(w: World, p: Player, text: string) {
 }
 
 /** Test-version cheats: solo players (admins) or servers with Cheats on. */
-function cheat(w: World, p: Player, op: string) {
+function cheat(w: World, p: Player, op: string, tx = 0, ty = 0) {
   if (!p.admin && !w.cfg.Cheats) return w.notice(p, '이 서버에서는 치트를 쓸 수 없습니다.', 'bad');
   const say = (t: string) => w.notice(p, '🛠 ' + t, 'good');
   switch (op) {
@@ -1701,6 +1701,24 @@ function cheat(w: World, p: Player, op: string) {
       w.airdropNext = w.time;
       say('곧 공중 보급이 떨어집니다');
       break;
+    case 'tp': {
+      // nearest free spot to the tapped point (spiral search)
+      for (let rr = 0; rr <= 12; rr++) {
+        for (let a = 0; a < Math.max(1, rr * 8); a++) {
+          const x = tx + Math.cos((a / Math.max(1, rr * 8)) * Math.PI * 2) * rr * TILE;
+          const y = ty + Math.sin((a / Math.max(1, rr * 8)) * Math.PI * 2) * rr * TILE;
+          if (!w.blocked(x, y, p.radius, p)) {
+            p.x = x;
+            p.y = y;
+            p.fishing = null;
+            say('순간이동');
+            p.dirty = true;
+            return;
+          }
+        }
+      }
+      return w.notice(p, '그곳으로는 이동할 수 없습니다.', 'bad');
+    }
     default:
       return;
   }

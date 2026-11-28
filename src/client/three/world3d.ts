@@ -741,8 +741,7 @@ export class World3D implements SceneApi {
       clearTimeout(holdTimer);
       controls.setFireHold(false);
       if (p && !p.drag && performance.now() - p.t < 220 && e.type === 'pointerup') {
-        if (state.me?.fishing) this.conn.send({ t: 'act', a: 'reel' });
-        else controls.tapFire();
+        if (!state.me?.fishing) controls.tapFire();
       }
     };
     el.addEventListener('pointerup', end);

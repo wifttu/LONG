@@ -203,3 +203,25 @@ describe('terraces, ramps and falling', () => {
     expect(w.blocked(crate.x, crate.y, 8, null, false)).toBe(true);
   });
 });
+
+describe('piers', () => {
+  const w = createWorld({ ...DEFAULT_CONFIG, Bots: 0 }, undefined, { bots: 0 });
+  const m = w.map;
+  it('you can step off a pier into the water but not climb back up', () => {
+    let pair: { plank: { x: number; y: number }; water: { x: number; y: number } } | null = null;
+    for (let y = 2; y < m.h - 2 && !pair; y++) for (let x = 2; x < m.w - 2 && !pair; x++) {
+      if (m.tiles[y * m.w + x] !== 15 /* PLANK */) continue;
+      for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+        const t = m.tiles[(y + dy) * m.w + x + dx];
+        if (t !== 1 /* WATER */) continue;
+        const plank = { x: x * 32 + 16 + dx * 10, y: y * 32 + 16 + dy * 10 };
+        const water = { x: (x + dx) * 32 + 16 - dx * 6, y: (y + dy) * 32 + 16 - dy * 6 };
+        if (!w.blocked(plank.x, plank.y, 4, null) && !w.blocked(water.x, water.y, 4, null)) pair = { plank, water };
+      }
+    }
+    expect(pair).not.toBeNull();
+    const { plank, water } = pair!;
+    expect(w.blocked(water.x, water.y, 4, null, false, plank)).toBe(false);
+    expect(w.blocked(plank.x, plank.y, 4, null, false, water)).toBe(true);
+  });
+});

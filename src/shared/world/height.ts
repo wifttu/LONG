@@ -47,6 +47,11 @@ export function tileCorners(map: WorldMap, tx: number, ty: number): [number, num
   }
 }
 
+function tileAt(map: WorldMap, px: number, py: number): number {
+  const i = tileIndex(map, Math.floor(px / TILE), Math.floor(py / TILE));
+  return i < 0 ? T.DEEP : map.tiles[i];
+}
+
 /** Ground height under a point given in simulation pixels. */
 export function groundAt(map: WorldMap, px: number, py: number): number {
   const fx = px / TILE;
@@ -87,6 +92,8 @@ export function standHeight(map: WorldMap, px: number, py: number): number {
  * step taller than MAX_STEP at its centre or edges. Going down is allowed.
  */
 export function climbTooHigh(map: WorldMap, fx: number, fy: number, x: number, y: number, r: number): boolean {
+  // piers stand too high above the water to climb out onto: swim to the beach
+  if (isWaterTile(tileAt(map, fx, fy)) && tileAt(map, x, y) === T.PLANK) return true;
   const k = r * 0.75;
   const off = [0, 0, k, 0, -k, 0, 0, k, 0, -k];
   for (let p = 0; p < off.length; p += 2) {

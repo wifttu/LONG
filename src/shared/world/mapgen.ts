@@ -411,11 +411,17 @@ export function generateWorld(seed: number): WorldMap {
       cx += dx;
       cy += dy;
     }
+    const planks: [number, number][] = [];
     for (let k = 0; k < len; k++) {
       set(cx, cy, T.PLANK);
       set(cx + Math.abs(dy), cy + Math.abs(dx), T.PLANK);
+      planks.push([cx, cy], [cx + Math.abs(dy), cy + Math.abs(dx)]);
       cx += dx;
       cy += dy;
+    }
+    // water around a pier is shallow enough to swim in after falling off
+    for (const [px0, py0] of planks) {
+      for (let oy = -2; oy <= 2; oy++) for (let ox = -2; ox <= 2; ox++) if (get(px0 + ox, py0 + oy) === T.DEEP) set(px0 + ox, py0 + oy, T.WATER);
     }
     return { x: cx - dx, y: cy - dy };
   };

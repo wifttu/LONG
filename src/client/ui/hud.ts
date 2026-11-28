@@ -216,17 +216,47 @@ async function toggleFullscreen() {
   }
 }
 
+/** Cheat: tap a point on the island map to teleport there. */
+function cheatTeleportMap() {
+  closePopup();
+  const m = state.map;
+  const cv = h('canvas', { class: 'tp-map' }) as HTMLCanvasElement;
+  cv.width = m.w;
+  cv.height = m.h;
+  const g = cv.getContext('2d')!;
+  g.drawImage(mapImage(), 0, 0);
+  const ent = state.myEnt();
+  if (ent) {
+    g.fillStyle = '#ff3b3b';
+    g.beginPath();
+    g.arc(ent.rx / TILE, ent.ry / TILE, 4, 0, Math.PI * 2);
+    g.fill();
+  }
+  g.fillStyle = '#ffd54f';
+  for (const t of m.towns) g.fillRect(t.x / TILE - 3, t.y / TILE - 3, 6, 6);
+  cv.addEventListener('click', (e) => {
+    const r = cv.getBoundingClientRect();
+    const x = ((e.clientX - r.left) / r.width) * m.w * TILE;
+    const y = ((e.clientY - r.top) / r.height) * m.h * TILE;
+    act('cheat', { op: 'tp', x, y });
+    closePopup();
+  });
+  popup(h('div', null, h('div', { class: 'pop-title' }, '🗺️ 순간이동할 곳을 누르세요'), h('div', { class: 'muted' }, '빨간 점: 내 위치 · 노란 점: 마을'), cv));
+}
+
 function cheatMenu() {
   const ops: [string, string][] = [
     ['mk', '💰 +10,000mk'], ['energy', '⚡ 에너지 가득'], ['tools', '🪓 도구·무기 세트'], ['mats', '🪵 재료 세트'],
     ['god', '🛡️ 무적 켜기/끄기'], ['speed', '🏃 빠른 이동 켜기/끄기'], ['day', '☀️ 낮으로'], ['night', '🌙 밤으로'],
     ['town', '📍 다음 마을로 이동'], ['airdrop', '📦 공중 보급 부르기'],
   ];
+  const tpBtn = h('button', { class: 'btn', onclick: () => cheatTeleportMap() }, '🗺️ 지도에서 골라 순간이동');
   popup(
     h('div', null,
       h('div', { class: 'pop-title' }, '🛠 테스트 치트'),
       h('div', { class: 'muted' }, '테스트 버전 전용입니다. 혼자 하기에서는 항상, 서버에서는 Cheats=true일 때만 동작합니다.'),
       h('div', { class: 'cheat-grid' }, ...ops.map(([op, label]) => h('button', { class: 'btn ghost', onclick: () => act('cheat', { op }) }, label))),
+      tpBtn,
     ),
   );
 }
@@ -477,12 +507,12 @@ function updateOverlays() {
   // fishing
   const f = me.fishing;
   els.fishing.classList.toggle('open', !!f);
-  if (!f) document.querySelector('.tps-attack')?.classList.remove('fishing', 'bite');
+  if (!f) document.querySelector('.tps-attack')?.classList.remove('reeling', 'bite');
   if (f) {
     const title = els.fishing.querySelector('.fish-title')!;
     const fill = els.fishing.querySelector('.fill') as HTMLElement;
     const reel = els.fishing.querySelector('.reel-btn') as HTMLElement;
-    document.querySelector('.tps-attack')?.classList.toggle('fishing', true);
+    document.querySelector('.tps-attack')?.classList.toggle('reeling', true);
     document.querySelector('.tps-attack')?.classList.toggle('bite', f.phase === 'bite');
     if (f.phase === 'wait') {
       title.textContent = '찌를 보는 중… 🎣';

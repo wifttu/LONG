@@ -25,13 +25,13 @@ const { chromium } = require('playwright');
   await page.evaluate((s) => window.__nordvik.ctx.act('fishCast', { spot: s.spot }), setup);
   await page.waitForFunction(() => window.__nordvik.state.me.fishing && window.__nordvik.state.me.fishing.phase === 'bite', null, { timeout: 20000 });
   await page.waitForTimeout(150);
-  await page.screenshot({ path: out + '-bite.png' });
+  if (process.env.SHOT) await page.screenshot({ path: out + "-bite.png" });
   const btn = page.locator('.tps-attack');
   const bx = await btn.boundingBox();
   for (let i = 0; i < 25; i++) {
-    await page.evaluate(() => { const b = document.querySelector('.tps-attack'); b.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerId: 1 })); b.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerId: 1 })); });
+    const t0 = Date.now(); await page.mouse.click(bx.x + bx.width / 2, bx.y + bx.height / 2); const st = await page.evaluate(() => { const f = window.__nordvik.state.me.fishing; return f ? f.phase + ":" + Math.round(f.progress ?? 0) : "none"; }); console.log(i, Date.now() - t0, st);
     await page.waitForTimeout(90);
-    if (i === 6) await page.screenshot({ path: out + '-reel.png' });
+    if (i === 6 && process.env.SHOT) await page.screenshot({ path: out + '-reel.png' });
   }
   await page.waitForTimeout(500);
   const res = await page.evaluate(() => ({ fishing: window.__nordvik.state.me.fishing, inv: window.__nordvik.state.me.inv.filter(Boolean).map((s) => s.id) }));
