@@ -59,6 +59,8 @@ function claimOf(c: PlaceCtx, x: number, y: number, own: boolean): Struct | null
 
 /** Why this thing can't go here, or null when it can. */
 export function placeProblem(c: PlaceCtx, kind: string, x: number, y: number, rot: number): string | null {
+  // the structs are walked several times: take a list, not a one-shot iterator
+  c = { ...c, structs: [...c.structs] };
   if (Math.hypot(x - c.px, y - c.py) > 140) return '너무 멉니다.';
   const probe = { kind, x, y, rot } as Struct;
   if (kind === 'tent') probe.house = { stage: 'tent' } as Struct['house'];

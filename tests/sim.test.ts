@@ -488,7 +488,22 @@ describe('placing things', () => {
     const slot = (id: string) => p.inv.findIndex((s) => s?.id === id);
     w.handle(p.id, { t: 'act', a: 'place', slot: slot('tent'), x: spot.x, y: spot.y, rot: 0 });
     const tent = [...w.structs.values()].find((s) => s.kind === 'tent')!;
+    // outside, near the tent: a vending machine goes up
+    w.give(p, 'vending', 1);
+    w.handle(p.id, { t: 'act', a: 'place', slot: slot('vending'), x: spot.x, y: spot.y + 100, rot: 0 });
+    expect([...w.structs.values()].some((s) => s.kind === 'vending')).toBe(true);
+    // a wolf on the player's heels gives up once they are inside
+    const wolf = w.spawnCreature('wolf', p.x + 60, p.y, -1);
+    wolf.homeR = 600;
+    wolf.state = 'chase';
+    wolf.target = p.id;
+    wolf.chaseStart = w.time;
     w.handle(p.id, { t: 'act', a: 'enter', id: tent.id });
+    const e0 = p.energy;
+    for (let k = 0; k < 20 * 3; k++) w.step(TICK_DT);
+    expect(wolf.state).not.toBe('chase');
+    expect(p.energy).toBeGreaterThan(e0 - 2);
+    w.creatures.delete(wolf.id);
     w.handle(p.id, { t: 'act', a: 'place', slot: slot('cabinet'), x: spot.x + 50, y: spot.y - 20, rot: 3 });
     w.handle(p.id, { t: 'act', a: 'place', slot: slot('cabinet'), x: spot.x + 55, y: spot.y - 15, rot: 0 });
     const cabs = [...w.structs.values()].filter((s) => s.kind === 'cabinet');

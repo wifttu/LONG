@@ -286,7 +286,7 @@ function thinkCreature(w: World, c: Creature, dt: number, players: Player[]) {
   // being shot reveals the shooter's position
   if (hostileNow && c.hurtUntil > now && c.lastHitBy && c.state !== 'return') {
     const a = w.players.get(c.lastHitBy);
-    if (a && !a.dead && now - c.seenAt > 0.5) {
+    if (a && !a.dead && !a.inside && now - c.seenAt > 0.5) {
       c.target = a.id;
       c.seenX = a.x;
       c.seenY = a.y;
@@ -317,8 +317,10 @@ function thinkCreature(w: World, c: Creature, dt: number, players: Player[]) {
 
   if (c.state === 'chase') {
     const t = w.players.get(c.target);
-    if (!t || t.dead) {
+    if (!t || t.dead || t.inside) {
+      // gone, or safe inside a tent or house: give up
       c.state = 'return';
+      c.calmUntil = now + 10;
       return;
     }
     if (!c.seen) {
@@ -366,6 +368,10 @@ function thinkCreature(w: World, c: Creature, dt: number, players: Player[]) {
     }
   }
 
+  if (c.state === 'search' && w.players.get(c.target)?.inside) {
+    c.state = homeD > c.homeR ? 'return' : 'idle';
+    c.calmUntil = now + 10;
+  }
   if (c.state === 'search') {
     const d = Math.hypot(c.seenX - c.x, c.seenY - c.y);
     if (d > 20 && now - c.seenAt < 6) navTo(w, c, c.seenX, c.seenY, def.speed * 0.9, dt);
@@ -556,7 +562,7 @@ export function botThink(w: World, p: Player, dt: number) {
   if (brain.bandit && w.cfg.PVP) {
     let target: Player | null = null;
     for (const o of w.players.values()) {
-      if (o === p || o.dead || o.bot) continue;
+      if (o === p || o.dead || o.bot || o.inside) continue;
       const d = Math.hypot(o.x - p.x, o.y - p.y);
       if (d < 260 && !w.townAt(p.x, p.y) && !w.townAt(o.x, o.y) && canSee(w, p.x, p.y, o.x, o.y)) target = o;
     }

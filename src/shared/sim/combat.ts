@@ -65,7 +65,7 @@ export function playerAttack(w: World, p: Player) {
     const b: Proj = {
       id: w.newId(), kind: 'throw', x: p.x, y: p.y, sx: p.x, sy: p.y, vx: ax * spd, vy: ay * spd, owner: p.id, ownerPid: p.pid,
       dmg: wpn.dmg * p.hatFx('dmgDealt', 1), range: dist, falloff: 0, radius: wpn.radius ?? 40, structDmg: wpn.structDmg ?? 1, pierce: true,
-      fromCreature: false, item: hand!.id, landAt: now + dist / spd + 0.6, z: feetZ(w, p.x, p.y),
+      fromCreature: false, item: hand!.id, landAt: now + dist / spd + 0.6, z: feetZ(w, p.x, p.y), room: p.inside || undefined,
     };
     w.projs.set(b.id, b);
     return;
@@ -542,6 +542,7 @@ function explode(w: World, b: Proj) {
   const owner = w.players.get(b.owner) ?? null;
   w.emitNear(b.x, b.y, { k: 'fx', fx: 'boom', x: b.x, y: b.y, v: b.radius });
   for (const p of w.players.values()) {
+    if (p.inside !== (b.room ?? 0)) continue; // a room is its own space
     const d = Math.hypot(p.x - b.x, p.y - b.y);
     if (d < b.radius + p.radius) damagePlayer(w, p, b.dmg * (1 - (d / (b.radius + p.radius)) * 0.5), owner === p ? null : owner, { gun: false });
   }
@@ -573,7 +574,7 @@ function updateTownTurrets(w: World) {
       let target: Player | null = null;
       let bestD = TOWN_TURRET_RANGE;
       for (const p of w.players.values()) {
-        if (p.dead || p.aggroUntil <= now) continue;
+        if (p.dead || p.aggroUntil <= now || p.inside) continue;
         const d = Math.hypot(p.x - tur.x, p.y - tur.y);
         if (d < bestD) {
           bestD = d;
@@ -612,7 +613,7 @@ function updatePlayerTurrets(w: World) {
     let bestD = spec.range;
     if (w.cfg.PVP) {
       for (const p of w.players.values()) {
-        if (p.dead || w.canAccess(p, s)) continue;
+        if (p.dead || p.inside || w.canAccess(p, s)) continue;
         const d = Math.hypot(p.x - s.x, p.y - s.y);
         if (d > bestD) continue;
         const intruder = house ? Math.hypot(p.x - house.x, p.y - house.y) <= CLAIM_RADIUS : d < 160;
