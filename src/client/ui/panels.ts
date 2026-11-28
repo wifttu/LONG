@@ -261,6 +261,7 @@ function settingsTab(): HTMLElement {
     null,
     h('div', { class: 'card' }, h('div', { class: 'card-title' }, String(cfg.ServerName ?? '')), h('div', null, String(cfg.ServerMOTD ?? '')), h('div', { class: 'row wrap' }, h('span', { class: 'chip' }, cfg.PVP ? '⚔️ PVP' : '🕊️ PVE'), cfg.Hardcore ? h('span', { class: 'chip' }, '💀 하드코어') : null, h('span', { class: 'chip' }, `집 최대 ${cfg.MaxTents}`), cfg.TentDecay ? h('span', { class: 'chip' }, `텐트 ${cfg.TentUpgradeHours}시간`) : null)),
     h('label', { class: 'field' }, '화면 확대', zoom),
+    h('label', { class: 'field row' }, h('input', { type: 'checkbox', checked: (ctx.scene?.quality ?? 'high') === 'high', onchange: (e: Event) => ctx.scene?.setQuality((e.target as HTMLInputElement).checked ? 'high' : 'low') }), ' 고품질 그래픽 (그림자·풀·외곽선)'),
     h('label', { class: 'field row' }, h('input', { type: 'checkbox', checked: !isMuted(), onchange: (e: Event) => setMuted(!(e.target as HTMLInputElement).checked) }), ' 소리 켜기'),
     h(
       'div',

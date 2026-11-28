@@ -20,7 +20,7 @@ import { LabelLayer, type Label } from './labels';
 import { Terrain } from './terrain';
 import { GrassField } from './grass';
 import { getModel, hasAsset, loadModelManifest, type Model } from './models';
-import { animateRig, makeRig, type Rig } from './rig';
+import { animateRig, makeRig, type Rig, type RigKind } from './rig';
 import { fadeUniforms } from './toon';
 import { MOUNT_SPEED, RUN_SPEED, WALK_SPEED } from '../../shared/constants';
 
@@ -128,9 +128,23 @@ function chainlinkTexture(): THREE.Texture {
   return t;
 }
 
+/** How each Higgsfield model is rigged and animated. */
+const RIG_KIND: Record<string, RigKind> = {
+  bear: 'quad', boar: 'quad', fox: 'quad', goat: 'quad', lynx: 'quad', moose: 'quad', mount_elk: 'quad', reindeer: 'quad', wolf: 'quad', wolverine: 'quad',
+  hare: 'hop', seal: 'seal', duck: 'bird', capercaillie: 'bird', hazel_hen: 'bird', ptarmigan: 'bird', peacock: 'bird', ghost: 'float',
+};
+const HUMANOIDS = new Set(['soldier', 'soldier_boss', 'bunker_guard', 'casino_guard', 'commander', 'hermit', 'traveler']);
+const MODEL_ALIAS: Record<string, string> = { ghost_big: 'ghost' };
+/** Model height relative to the sprite size (sprites include empty margins). */
+const KIND_SCALE: Partial<Record<RigKind, number>> = { quad: 0.85, hop: 0.75, bird: 0.7, seal: 0.6, float: 0.95 };
+
 /** Hue rotation (radians) from the orange base model to each player skin. */
 const SKIN_HUE: Record<string, number> = {
   player_orange: 0, player_green: 1.75, player_blue: 3.3, player_purple: 4.3, player_red: -0.42, player_yellow: 0.48, player_grey: 3.0, player_pink: -0.95,
+};
+
+const CRATE_TINT: Record<string, string> = {
+  common: '#d9a066', military: '#7f9a5a', orange: '#f3a14a', vault: '#aab4b8', casino: '#e8c34a', airdrop: '#6f9fdc', heli: '#7c8790', treasure: '#c8955a',
 };
 
 const BARREL_COLORS = ['#f2c14e', '#5b9bd5', '#e05a47', '#6cc26a', '#f2c14e', '#5b9bd5'];
@@ -152,7 +166,7 @@ function nodeVisual(kind: string, down: boolean, id: number): { key: string; col
     const color = kind === 'ore' ? new THREE.Color('#d9a066') : kind === 'titanium' ? new THREE.Color('#9fd0f2') : undefined;
     return { key: 'rock', color, scale: s };
   }
-  if (kind.startsWith('bush_')) return { key: down ? 'bush_empty' : kind, scale: s * 0.95 };
+  if (kind.startsWith('bush_')) return { key: down ? (hasAsset('bush') ? 'bush' : 'bush_empty') : hasAsset('bush_berry') ? 'bush_berry' : kind, scale: s * 0.95 };
   return { key: down ? 'sprout' : kind, scale: 1 };
 }
 
@@ -201,6 +215,8 @@ interface LightSrc {
 
 export interface SceneApi {
   zoomMul: number;
+  quality: 'high' | 'low';
+  setQuality(q: 'high' | 'low'): void;
   setZoomMul(m: number): void;
   placing: { slot: number; kind: string; rot: number } | null;
   startPlacing(slot: number, kind: string): void;
@@ -223,6 +239,7 @@ export class World3D implements SceneApi {
   hemi: THREE.HemisphereLight;
   sun: THREE.DirectionalLight;
   zoomMul = 1;
+  quality: 'high' | 'low' = 'high';
   placing: { slot: number; kind: string; rot: number } | null = null;
   private ghost: THREE.Object3D | null = null;
   private ghostKind = '';
@@ -241,6 +258,8 @@ export class World3D implements SceneApi {
   private ferries: THREE.Object3D[] = [];
   private billboardMats = new Set<THREE.MeshBasicMaterial>();
   private billboards = new Set<THREE.Mesh>();
+  /** NPCs and the traveler: rigged, idle, turning to face a player who comes close */
+  private idleRigs: EntView[] = [];
   private lightK = 1;
   camYaw = 0;
   camPitch = 0.38;
@@ -342,8 +361,8 @@ export class World3D implements SceneApi {
     this.bindCameraInput();
   }
 
-  async init() {
-    await loadModelManifest();
+  async init(onProgress?: (done: number, total: number) => void) {
+    await loadModelManifest('assets/models/', onProgress);
     this.terrain = new Terrain(state.map);
     this.scene.add(this.terrain.group);
     this.grass = new GrassField(state.map, matchMedia('(pointer:coarse)').matches ? 11 : 16);
@@ -365,6 +384,13 @@ export class World3D implements SceneApi {
       this.myZ = px2w(me.snap.y);
       this.camTarget.set(this.myX, 0, this.myZ);
     }
+    let saved: string | null = null;
+    try {
+      saved = localStorage.getItem('nordvik-quality');
+    } catch {
+      /* ignore */
+    }
+    if (saved === 'low') this.setQuality('low');
     this.renderer.setAnimationLoop(() => this.frame());
   }
 
@@ -384,6 +410,26 @@ export class World3D implements SceneApi {
     this.camera.updateProjectionMatrix();
     this.camDistTarget = 4.6 / this.zoomMul;
   }
+  /** low: no shadows, grass or outlines and a lower resolution, for older phones */
+  setQuality(q: 'high' | 'low') {
+    this.quality = q;
+    try {
+      localStorage.setItem('nordvik-quality', q);
+    } catch {
+      /* ignore */
+    }
+    const mobile = matchMedia('(pointer:coarse)').matches;
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, q === 'low' ? 1 : mobile ? 1.75 : 2));
+    this.renderer.shadowMap.enabled = q === 'high';
+    this.sun.castShadow = q === 'high';
+    this.scene.traverse((o) => {
+      const m = (o as THREE.Mesh).material as THREE.Material | THREE.Material[] | undefined;
+      if (m) for (const mm of Array.isArray(m) ? m : [m]) mm.needsUpdate = true;
+    });
+    if (this.grass) this.grass.group.visible = q === 'high';
+    this.onResize();
+  }
+
   setZoomMul(m: number) {
     this.zoomMul = Math.max(0.6, Math.min(1.6, m));
     this.applyZoom();
@@ -418,6 +464,7 @@ export class World3D implements SceneApi {
         const view = this.makeCharacter(def.sprite ?? 'npc_clerk', 1.3);
         view.root.position.set(x, gy, z);
         this.scene.add(view.root);
+        if (view.rig) this.idleRigs.push(view);
       }
       const name = this.labels.add('name npc', def.name);
       name.pos.set(x, gy + (n.kind === 'vending' ? 2.3 : 1.75), z);
@@ -469,7 +516,7 @@ export class World3D implements SceneApi {
         const tz = Math.floor(z + dz);
         const t = m.tiles[tz * m.w + tx];
         if (t === T.DEEP || t === T.WATER) {
-          const f = this.placeModel('ferry', x + dx * 1.05, WATER_Y - 0.42, z + dz * 1.05, dx !== 0 ? 0 : Math.PI / 2);
+          const f = this.placeModel('ferry', x + dx * 1.45, WATER_Y - 0.3, z + dz * 1.45, dx !== 0 ? 0 : Math.PI / 2);
           if (f) this.ferries.push(f);
           break;
         }
@@ -741,6 +788,10 @@ export class World3D implements SceneApi {
     this.frustum.setFromProjectionMatrix(this.projView);
     this.sky.position.copy(this.camera.position);
     this.clouds.position.set(this.camTarget.x * 0.9, 0, this.camTarget.z * 0.9);
+    // character outlines only close to the camera (they double the triangles)
+    const olR = this.quality === 'high' ? 110 : 0;
+    for (const v of this.ents.values()) if (v.rig?.root.children[1]) v.rig.root.children[1].visible = v.root.position.distanceToSquared(this.camera.position) < olR;
+    for (const v of this.idleRigs) if (v.rig!.root.children[1]) v.rig!.root.children[1].visible = v.root.position.distanceToSquared(this.camera.position) < olR;
     const wp = this.tmpV;
     for (const b of this.billboards) {
       b.rotation.y = this.camYaw;
@@ -837,7 +888,10 @@ export class World3D implements SceneApi {
     if (cur) this.scene.remove(cur.obj);
     const x = px2w(c.x);
     const z = px2w(c.y);
-    const obj = this.placeModel(key, x, groundAt(state.map, c.x, c.y), z, hash2(id, 2, 2) * 0.6 - 0.3)!;
+    const gy = groundAt(state.map, c.x, c.y);
+    const yawC = hash2(id, 2, 2) * 0.6 - 0.3;
+    const glbKey = c.type === 'treasure' && hasAsset('treasure') ? 'treasure' : hasAsset('lootcrate') ? 'lootcrate' : '';
+    const obj = (c.ready && glbKey ? this.placeModel(glbKey, x, gy, z, yawC, glbKey === 'lootcrate' ? CRATE_TINT[c.type] : undefined) : null) ?? this.placeModel(key, x, gy, z, yawC)!;
     let label = cur?.label;
     if (c.dynamic && !label) {
       const names: Record<string, string> = { airdrop: '📦 공중 보급', heli: '🚁 헬기 보급', treasure: '💎 보물' };
@@ -984,7 +1038,11 @@ export class World3D implements SceneApi {
     let body: THREE.Object3D;
     const mats: THREE.Material[] = [];
     // players: the rigged Higgsfield model, clothes recoloured per skin
-    const rig = key.startsWith('player_') ? makeRig('player_orange', size, SKIN_HUE[key] ?? 0) : null;
+    const modelKey = MODEL_ALIAS[key] ?? key;
+    const kind = RIG_KIND[modelKey] ?? (modelKey.startsWith('player_') || modelKey.startsWith('npc_') || HUMANOIDS.has(modelKey) ? 'biped' : null);
+    let rig: Rig | null = null;
+    if (kind && hasAsset(modelKey)) rig = makeRig(modelKey, size * (KIND_SCALE[kind] ?? 1), 0, true, kind);
+    else if (key.startsWith('player_')) rig = makeRig('player_orange', size, SKIN_HUE[key] ?? 0);
     const glb = !!rig || hasAsset(key);
     if (rig) {
       body = rig.root;
@@ -1179,7 +1237,10 @@ export class World3D implements SceneApi {
         v.body.rotation.z = dead ? 1.45 : 0;
         v.body.rotation.x = 0;
         animateRig(v.rig, {
-          speed: boat || mount ? 0 : v.speed, walk: WALK_SPEED / TILE, run: RUN_SPEED / TILE, sprint: MOUNT_SPEED / TILE,
+          speed: boat || mount ? 0 : v.speed,
+          walk: (e.k === 'c' ? (CREATURES[e.s!]?.speed ?? 120) * 0.45 : WALK_SPEED) / TILE,
+          run: (e.k === 'c' ? (CREATURES[e.s!]?.speed ?? 120) : RUN_SPEED) / TILE,
+          sprint: (e.k === 'c' ? (CREATURES[e.s!]?.speed ?? 120) * 1.4 : MOUNT_SPEED) / TILE,
           air: hop > 0.03, attack: !!(st & EntFlags.ATTACK), swim: swim && !boat, sit: boat || mount, dead, t: now / 1000,
         }, dt);
       } else {
@@ -1305,10 +1366,26 @@ export class World3D implements SceneApi {
     v.bubble.pos.set(p.x, p.y + v.size + 0.75, p.z);
   }
 
+  private animateIdleRigs(dt: number, now: number) {
+    for (const v of this.idleRigs) {
+      const p = v.root.position;
+      const near = Math.abs(p.x - this.myX) < 4 && Math.abs(p.z - this.myZ) < 4;
+      const sp = v.lastX === undefined ? 0 : Math.hypot(p.x - v.lastX, p.z - (v.lastZ ?? p.z)) / Math.max(dt, 1e-3);
+      v.speed = (v.speed ?? 0) + (Math.min(sp, 8) - (v.speed ?? 0)) * Math.min(1, dt * 8);
+      if (v.speed > 0.3 && v.lastX !== undefined) v.yaw = Math.atan2(p.x - v.lastX, p.z - (v.lastZ ?? p.z));
+      else if (near) v.yaw += angleDiff(Math.atan2(this.myX - p.x, this.myZ - p.z), v.yaw) * Math.min(1, dt * 4);
+      v.lastX = p.x;
+      v.lastZ = p.z;
+      v.body.rotation.y = v.yaw;
+      animateRig(v.rig!, { speed: v.speed, walk: 1.5, run: 3.5, sprint: 6, t: now / 1000 + p.x }, dt);
+    }
+  }
+
   private updateTraveler() {
     const t = state.traveler;
     if (!t) {
       if (this.travelerView) {
+        this.idleRigs = this.idleRigs.filter((r) => r !== this.travelerView);
         this.scene.remove(this.travelerView.root);
         this.labels.remove(this.travelerView.label);
         this.travelerView = null;
@@ -1319,6 +1396,7 @@ export class World3D implements SceneApi {
       this.travelerView = this.makeCharacter('traveler', 1.3);
       this.travelerView.label = this.labels.add('name npc', '떠돌이 상인');
       this.scene.add(this.travelerView.root);
+      if (this.travelerView.rig) this.idleRigs.push(this.travelerView);
     }
     const x = px2w(t.x);
     const z = px2w(t.y);
@@ -1537,6 +1615,7 @@ export class World3D implements SceneApi {
     this.grass.update(this.myX, this.myZ, now / 1000);
     this.updateNodes();
     this.updateTraveler();
+    this.animateIdleRigs(dt, now);
     // roofs fade when the local player is inside
     for (const r of this.roofs) {
       const inside = this.myX > r.x0 && this.myX < r.x1 && this.myZ > r.y0 && this.myZ < r.y1;
@@ -1552,7 +1631,7 @@ export class World3D implements SceneApi {
     }
     for (let i = 0; i < this.ferries.length; i++) {
       const f = this.ferries[i];
-      f.position.y = WATER_Y - 0.42 + Math.sin(now / 900 + i) * 0.05;
+      f.position.y = WATER_Y - 0.3 + Math.sin(now / 900 + i) * 0.05;
       f.rotation.z = Math.sin(now / 1300 + i) * 0.02;
     }
     // flames
@@ -1764,6 +1843,16 @@ export class World3D implements SceneApi {
 // ---------------------------------------------------------------- builders
 function makeVending(color: string): THREE.Group {
   const g = new THREE.Group();
+  const model = hasAsset('vending') ? getModel('vending') : null;
+  if (model) {
+    const mat = (model.material as THREE.MeshToonMaterial).clone();
+    mat.color.set(color).lerp(new THREE.Color('#ffffff'), 0.45);
+    const m = new THREE.Mesh(model.geometry, mat);
+    m.castShadow = true;
+    m.receiveShadow = true;
+    g.add(m);
+    return g;
+  }
   const body = new THREE.Mesh(new THREE.BoxGeometry(0.95, 1.85, 0.62), new THREE.MeshLambertMaterial({ color }));
   body.position.y = 0.925;
   body.castShadow = true;
@@ -1930,4 +2019,11 @@ function structKey(s: Struct): string {
   const plots = s.plots?.map((p) => (p ? p.seed + (ripe(p) ? 'R' : 'G') : '-')).join(',') ?? '';
   const h = s.house;
   return [s.kind, s.rot, s.color, s.text, s.powered, s.turret && s.turret.disabledUntil > state.serverTime, h?.stage, h?.color, h?.broken, h?.darkFloor, h?.floors, h?.windmill, h?.solar, plots, s.ownerName].join('|');
+}
+
+function angleDiff(a: number, b: number): number {
+  let d = a - b;
+  while (d > Math.PI) d -= Math.PI * 2;
+  while (d < -Math.PI) d += Math.PI * 2;
+  return d;
 }

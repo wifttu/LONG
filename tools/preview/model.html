@@ -23,8 +23,9 @@ const ground = new THREE.Mesh(new THREE.PlaneGeometry(40, 10), new THREE.MeshLam
 ground.rotation.x = -Math.PI / 2;
 ground.receiveShadow = true;
 scene.add(ground);
-const cam = new THREE.OrthographicCamera(-W / H * 1.6, W / H * 1.6, 1.6, -1.6, 0.1, 100);
-const pitch = 55 * Math.PI / 180;
+const Z = Number(params.get('zoom') || 1.6);
+const cam = new THREE.OrthographicCamera(-W / H * Z, W / H * Z, Z, -Z, 0.1, 100);
+const pitch = Number(params.get('pitch') || 55) * Math.PI / 180;
 cam.position.set(0, Math.sin(pitch) * 20, Math.cos(pitch) * 20);
 cam.lookAt(0, 0.5, 0);
 const loader = new GLTFLoader();

@@ -186,7 +186,10 @@ async function boot() {
   host.innerHTML = '';
   world = new World3D(host, ctx.conn!);
   try {
-    await world.init();
+    const loading = menu.querySelector('.loading');
+    await world.init((done, total) => {
+      if (loading) loading.textContent = `섬을 그리는 중… ${Math.round((done / Math.max(1, total)) * 100)}%`;
+    });
   } catch (err) {
     console.error(err);
     toast('3D 화면을 시작하지 못했습니다. WebGL을 지원하는 브라우저인지 확인하세요.', 'bad');

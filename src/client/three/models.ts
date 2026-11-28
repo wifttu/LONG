@@ -21,7 +21,8 @@ export interface Model {
 export const MODEL_HEIGHT: Record<string, number> = {
   pine: 3.6, cypress: 3.9, oak: 3.3, snowpine: 3.5, autumntree: 3.2, appletree: 3.0, deadtree: 2.8, rock: 1.05, stump: 0.45,
   bush: 0.9, player: 1.25, npc: 1.3, tent: 1.6, workbench: 0.9, chest: 0.7, barrel: 0.95, crate: 0.85, vending: 1.9, lamp: 2.4,
-  bench: 0.6, turret: 1.3, town_turret: 2.3, boat: 0.7, ferry: 2.9, sign: 1.3,
+  bench: 0.6, turret: 1.3, town_turret: 2.3, boat: 0.7, ferry: 2.3, sign: 1.3,
+  bush_berry: 0.9, pallet: 0.3, picnic: 0.8, cabinet: 1.3, adv_workbench: 1.0, research_table: 1.0, planter: 0.5, campfire: 0.45, lootcrate: 0.8, treasure: 0.7,
 };
 
 // ---------------------------------------------------------------- procedural parts
@@ -194,17 +195,27 @@ const models = new Map<string, Model>();
  * (used where .glb files can't be hosted). */
 let manifest: Record<string, { file?: string; data?: string; height?: number; yaw?: number }> = {};
 
-export async function loadModelManifest(base = 'assets/models/'): Promise<void> {
+export async function loadModelManifest(base = 'assets/models/', onProgress?: (done: number, total: number) => void): Promise<void> {
   try {
     const res = await fetch(base + 'manifest.json');
     if (res.ok) manifest = await res.json();
   } catch {
     manifest = {};
   }
+  const entries = Object.entries(manifest);
+  let done = 0;
+  onProgress?.(0, entries.length);
   await Promise.all(
-    Object.entries(manifest).map(([key, m]) => {
-      const src = m.data ? base64ToBuffer(m.data) : base + m.file;
-      return loadGlb(key, src, m.height, m.yaw).catch((err) => console.warn('model', key, err));
+    entries.map(async ([key, m]) => {
+      try {
+        let src: string | ArrayBuffer = base + m.file;
+        if (m.data) src = base64ToBuffer(m.data);
+        else if (m.file?.endsWith('.json')) src = base64ToBuffer(((await (await fetch(base + m.file)).json()) as { data: string }).data);
+        await loadGlb(key, src, m.height, m.yaw);
+      } catch (err) {
+        console.warn('model', key, err);
+      }
+      onProgress?.(++done, entries.length);
     }),
   );
 }

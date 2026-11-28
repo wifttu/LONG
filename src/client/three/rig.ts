@@ -1,5 +1,7 @@
-// Automatic rig + procedural animation for the two-heads-tall Higgsfield
-// characters, and the toon materials that give the anime-game look.
+// Automatic rigs + procedural animation for the Higgsfield character and
+// animal models. The skeleton is placed by measuring each mesh (crotch,
+// shoulders, neck, belly, legs), skin weights come from those regions, and
+// the motion (walk, run, hop, waddle, swim, attack...) is procedural.
 
 import * as THREE from 'three';
 import { getModel } from './models';
@@ -7,19 +9,20 @@ import { getModel } from './models';
 import { outlineMat, toon } from './toon';
 export { outlineMat, toon } from './toon';
 
-// ---------------------------------------------------------------- rig
+/** biped: people and robots; quad: four-legged animals; bird: two-legged
+ * birds; hop: hares; seal: crawls; float: ghosts. */
+export type RigKind = 'biped' | 'quad' | 'bird' | 'hop' | 'seal' | 'float';
+
 export interface Rig {
+  kind: RigKind;
   root: THREE.Group;
   body: THREE.SkinnedMesh;
   mats: THREE.Material[];
-  hips: THREE.Bone;
-  spine: THREE.Bone;
-  head: THREE.Bone;
-  legL: THREE.Bone;
-  legR: THREE.Bone;
-  armL: THREE.Bone;
-  armR: THREE.Bone;
-  hipsY: number;
+  /** biped: root,hips,spine,head,legL,legR,armL,armR
+   *  quad/hop/seal: root,body,head,tail,FL,FR,BL,BR
+   *  bird: root,body,head,tail,legL,legR,wingL,wingR */
+  b: THREE.Bone[];
+  restY: number;
   height: number;
   phase: number;
   lean: number;
@@ -32,39 +35,237 @@ const smooth = (a: number, b: number, x: number) => {
 };
 const damp = (cur: number, to: number, k: number, dt: number) => cur + (to - cur) * (1 - Math.exp(-k * dt));
 
-const skinned = new Map<string, THREE.BufferGeometry>();
+interface Layout {
+  joints: THREE.Vector3[]; // world-space joint positions per bone (unit height)
+  parents: number[];
+  weights: (x: number, y: number, z: number, out: Float32Array) => void;
+}
 
-/** Skinned geometry of a model, normalised to unit height (cached). */
-function skinnedGeometry(key: string): THREE.BufferGeometry | null {
-  const hit = skinned.get(key);
+// ---------------------------------------------------------------- measuring
+function bounds(pos: THREE.BufferAttribute) {
+  const min = new THREE.Vector3(Infinity, Infinity, Infinity);
+  const max = new THREE.Vector3(-Infinity, -Infinity, -Infinity);
+  for (let i = 0; i < pos.count; i++) {
+    min.min(new THREE.Vector3(pos.getX(i), pos.getY(i), pos.getZ(i)));
+    max.max(new THREE.Vector3(pos.getX(i), pos.getY(i), pos.getZ(i)));
+  }
+  return { min, max };
+}
+
+function bipedLayout(pos: THREE.BufferAttribute): Layout {
+  const n = pos.count;
+  const X = (i: number) => pos.getX(i);
+  const Y = (i: number) => pos.getY(i);
+  // crotch: lowest height where the centre line is filled
+  let crotch = 0.2;
+  for (let s = 0.04; s < 0.42; s += 0.01) {
+    let c = 0;
+    for (let i = 0; i < n; i++) if (Math.abs(X(i)) < 0.025 && Math.abs(Y(i) - s) < 0.012) c++;
+    if (c >= 3) {
+      crotch = s;
+      break;
+    }
+  }
+  crotch = Math.min(0.34, Math.max(0.12, crotch));
+  // arms: a gap in |x| between torso and hanging arms
+  const bins = new Array(40).fill(0);
+  for (let i = 0; i < n; i++) {
+    const y = Y(i);
+    if (y < crotch + 0.03 || y > crotch + 0.2) continue;
+    const b = Math.floor(Math.abs(X(i)) / 0.01);
+    if (b < 40) bins[b]++;
+  }
+  let armX = 0.19;
+  let best = Infinity;
+  for (let b = 11; b < 30; b++) {
+    const v = bins[b] + bins[b + 1] * 0.5 + bins[b - 1] * 0.5;
+    if (v < best && bins.slice(b + 1).some((c) => c > 4)) {
+      best = v;
+      armX = (b + 0.5) * 0.01;
+    }
+  }
+  // shoulders: top of the arm region
+  let shoulder = crotch + 0.2;
+  for (let i = 0; i < n; i++) if (Math.abs(X(i)) > armX + 0.02 && Y(i) < 0.62 && Y(i) > shoulder) shoulder = Y(i);
+  shoulder = Math.min(0.58, shoulder) - 0.02;
+  // neck: narrowest torso slice just above the shoulders
+  let neck = shoulder + 0.04;
+  let minW = Infinity;
+  for (let s = shoulder - 0.03; s < shoulder + 0.14; s += 0.01) {
+    let w = 0;
+    for (let i = 0; i < n; i++) if (Math.abs(Y(i) - s) < 0.008 && Math.abs(X(i)) < armX) w = Math.max(w, Math.abs(X(i)));
+    if (w > 0 && w < minW) {
+      minW = w;
+      neck = s;
+    }
+  }
+  const legX = Math.max(0.05, armX * 0.5);
+  const joints = [
+    new THREE.Vector3(0, 0, 0),
+    new THREE.Vector3(0, crotch, 0),
+    new THREE.Vector3(0, (crotch + shoulder) / 2, 0),
+    new THREE.Vector3(0, neck, 0),
+    new THREE.Vector3(legX, crotch, 0),
+    new THREE.Vector3(-legX, crotch, 0),
+    new THREE.Vector3(armX, shoulder, 0),
+    new THREE.Vector3(-armX, shoulder, 0),
+  ];
+  return {
+    joints,
+    parents: [-1, 0, 1, 2, 1, 1, 2, 2],
+    weights: (x, y, _z, w) => {
+      const leg = smooth(crotch + 0.035, crotch - 0.025, y);
+      const side = smooth(-0.03, 0.03, x);
+      w[4] = leg * side;
+      w[5] = leg * (1 - side);
+      const band = smooth(crotch - 0.01, crotch + 0.04, y) * smooth(shoulder + 0.05, shoulder - 0.01, y);
+      const arm = band * smooth(armX - 0.025, armX + 0.02, Math.abs(x)) * (1 - leg);
+      w[x > 0 ? 6 : 7] = arm;
+      const rest = Math.max(0, 1 - leg - arm);
+      const head = smooth(neck - 0.03, neck + 0.04, y);
+      w[3] = rest * head;
+      const lower = smooth(crotch + 0.1, crotch + 0.02, y);
+      w[1] = rest * (1 - head) * lower;
+      w[2] = rest * (1 - head) * (1 - lower);
+    },
+  };
+}
+
+/** Four-legged (and hopping / crawling) animals, head towards +z. */
+function quadLayout(pos: THREE.BufferAttribute, kind: RigKind): Layout {
+  const n = pos.count;
+  const { min, max } = bounds(pos);
+  const L = max.z - min.z;
+  const zc = (min.z + max.z) / 2;
+  // belly: lowest point of the middle of the body (no legs there)
+  let belly = Infinity;
+  for (let i = 0; i < n; i++) if (Math.abs(pos.getZ(i) - zc) < L * 0.07) belly = Math.min(belly, pos.getY(i));
+  if (!isFinite(belly) || kind === 'seal') belly = kind === 'seal' ? 0.02 : 0.3;
+  belly = Math.min(0.6, Math.max(0.02, belly));
+  // leg columns
+  let fz = 0;
+  let fn = 0;
+  let bz = 0;
+  let bn = 0;
+  let lx = 0;
+  for (let i = 0; i < n; i++) {
+    const y = pos.getY(i);
+    if (y > belly * 0.55) continue;
+    const z = pos.getZ(i);
+    lx += Math.abs(pos.getX(i));
+    if (z > zc) {
+      fz += z;
+      fn++;
+    } else {
+      bz += z;
+      bn++;
+    }
+  }
+  const zF = fn ? fz / fn : zc + L * 0.25;
+  const zB = bn ? bz / bn : zc - L * 0.25;
+  const legX = fn + bn ? Math.max(0.03, lx / (fn + bn)) : 0.08;
+  const zNeck = Math.min(max.z - L * 0.12, zF + L * 0.08);
+  const zTail = Math.max(min.z + L * 0.08, zB - L * 0.12);
+  const top = max.y;
+  const joints = [
+    new THREE.Vector3(0, 0, 0),
+    new THREE.Vector3(0, belly + (top - belly) * 0.35, zc),
+    new THREE.Vector3(0, belly + (top - belly) * 0.55, zNeck),
+    new THREE.Vector3(0, belly + (top - belly) * 0.5, zTail),
+    new THREE.Vector3(legX, belly, zF),
+    new THREE.Vector3(-legX, belly, zF),
+    new THREE.Vector3(legX, belly, zB),
+    new THREE.Vector3(-legX, belly, zB),
+  ];
+  return {
+    joints,
+    parents: [-1, 0, 1, 1, 1, 1, 1, 1],
+    weights: (x, y, z, w) => {
+      const leg = kind === 'seal' ? 0 : smooth(belly + 0.04, belly - 0.03, y);
+      const front = smooth(zc - L * 0.05, zc + L * 0.05, z);
+      const side = smooth(-0.02, 0.02, x);
+      w[4] = leg * front * side;
+      w[5] = leg * front * (1 - side);
+      w[6] = leg * (1 - front) * side;
+      w[7] = leg * (1 - front) * (1 - side);
+      const rest = 1 - leg;
+      const head = smooth(zNeck - L * 0.04, zNeck + L * 0.05, z);
+      const tail = kind === 'seal' ? smooth(zc + L * 0.05, zc - L * 0.15, z) : smooth(zTail + L * 0.04, zTail - L * 0.04, z);
+      w[2] = rest * head;
+      w[3] = rest * tail * (1 - head);
+      w[1] = Math.max(0, rest - w[2] - w[3]);
+    },
+  };
+}
+
+/** Two-legged birds, head towards +z. */
+function birdLayout(pos: THREE.BufferAttribute): Layout {
+  const n = pos.count;
+  const { min, max } = bounds(pos);
+  const L = max.z - min.z;
+  const zc = (min.z + max.z) / 2;
+  let belly = Infinity;
+  for (let i = 0; i < n; i++) if (Math.abs(pos.getZ(i) - zc) < L * 0.12 && Math.abs(pos.getX(i)) > 0.06) belly = Math.min(belly, pos.getY(i));
+  if (!isFinite(belly)) belly = 0.2;
+  belly = Math.min(0.4, Math.max(0.06, belly));
+  let lz = 0;
+  let ln = 0;
+  for (let i = 0; i < n; i++) if (pos.getY(i) < belly * 0.6) {
+    lz += pos.getZ(i);
+    ln++;
+  }
+  const zL = ln ? lz / ln : zc;
+  const zNeck = zc + L * 0.18;
+  const top = max.y;
+  const joints = [
+    new THREE.Vector3(0, 0, 0),
+    new THREE.Vector3(0, belly + (top - belly) * 0.3, zc),
+    new THREE.Vector3(0, belly + (top - belly) * 0.55, zNeck),
+    new THREE.Vector3(0, belly + (top - belly) * 0.3, zc - L * 0.2),
+    new THREE.Vector3(0.05, belly, zL),
+    new THREE.Vector3(-0.05, belly, zL),
+    new THREE.Vector3(0.1, belly + (top - belly) * 0.45, zc),
+    new THREE.Vector3(-0.1, belly + (top - belly) * 0.45, zc),
+  ];
+  return {
+    joints,
+    parents: [-1, 0, 1, 1, 1, 1, 1, 1],
+    weights: (x, y, z, w) => {
+      const leg = smooth(belly + 0.03, belly - 0.02, y);
+      const side = smooth(-0.015, 0.015, x);
+      w[4] = leg * side;
+      w[5] = leg * (1 - side);
+      const rest = 1 - leg;
+      const head = smooth(zNeck - L * 0.05, zNeck + L * 0.06, z) * smooth(belly + (top - belly) * 0.3, belly + (top - belly) * 0.5, y);
+      const tail = smooth(zc - L * 0.15, zc - L * 0.3, z);
+      w[2] = rest * head;
+      w[3] = rest * tail * (1 - head);
+      w[1] = Math.max(0, rest - w[2] - w[3]);
+    },
+  };
+}
+
+// ---------------------------------------------------------------- skinning
+const skinned = new Map<string, { geo: THREE.BufferGeometry; layout: Layout }>();
+
+function skinnedGeometry(key: string, kind: RigKind) {
+  const id = key + ':' + kind;
+  const hit = skinned.get(id);
   if (hit) return hit;
   const model = getModel(key);
   if (!model || !model.fromAsset) return null;
   const geo = model.geometry.clone();
   const s = 1 / model.height;
   geo.scale(s, s, s);
-  const pos = geo.attributes.position;
+  const pos = geo.attributes.position as THREE.BufferAttribute;
+  const layout = kind === 'biped' || kind === 'float' ? bipedLayout(pos) : kind === 'bird' ? birdLayout(pos) : quadLayout(pos, kind);
   const n = pos.count;
   const skinIndex = new Uint16Array(n * 4);
   const skinWeight = new Float32Array(n * 4);
-  // bones: 0 root, 1 hips, 2 spine, 3 head, 4 legL, 5 legR, 6 armL, 7 armR
+  const w = new Float32Array(8);
   for (let i = 0; i < n; i++) {
-    const x = pos.getX(i);
-    const y = pos.getY(i);
-    const w = new Float32Array(8);
-    const leg = smooth(0.235, 0.175, y);
-    const side = smooth(-0.035, 0.035, x);
-    w[4] = leg * side;
-    w[5] = leg * (1 - side);
-    const armBand = smooth(0.19, 0.24, y) * smooth(0.46, 0.41, y);
-    const arm = armBand * smooth(0.17, 0.235, Math.abs(x)) * (1 - leg);
-    w[x > 0 ? 6 : 7] = arm;
-    const rest = Math.max(0, 1 - leg - arm);
-    const head = smooth(0.42, 0.5, y);
-    w[3] = rest * head;
-    const lower = smooth(0.3, 0.22, y);
-    w[1] = rest * (1 - head) * lower;
-    w[2] = rest * (1 - head) * (1 - lower);
+    w.fill(0);
+    layout.weights(pos.getX(i), pos.getY(i), pos.getZ(i), w);
     const order = [...w.keys()].sort((a, b) => w[b] - w[a]).slice(0, 4);
     let sum = 0;
     for (const k of order) sum += w[k];
@@ -72,50 +273,37 @@ function skinnedGeometry(key: string): THREE.BufferGeometry | null {
       skinIndex[i * 4 + j] = k;
       skinWeight[i * 4 + j] = sum > 0 ? w[k] / sum : j === 0 ? 1 : 0;
     });
-    if (sum === 0) skinIndex[i * 4] = 2;
+    if (sum === 0) skinIndex[i * 4] = 1;
   }
   geo.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(skinIndex, 4));
   geo.setAttribute('skinWeight', new THREE.Float32BufferAttribute(skinWeight, 4));
   geo.computeBoundingSphere();
-  skinned.set(key, geo);
-  return geo;
+  // animated limbs stay well inside a slightly larger sphere, so culling is safe
+  geo.boundingSphere!.radius *= 1.35;
+  const out = { geo, layout };
+  skinned.set(id, out);
+  return out;
 }
 
-const matCache = new Map<string, THREE.Material>();
+const matCache = new Map<string, THREE.MeshToonMaterial>();
+let outline: THREE.MeshBasicMaterial | null = null;
 
-/** A rigged, outlined, toon-shaded character, or null if the model has no GLB. */
-export function makeRig(key: string, height: number, hue = 0, outline = true): Rig | null {
-  const geo = skinnedGeometry(key);
-  if (!geo) return null;
-  const H = 1; // geometry is unit height; the root is scaled
-  const J = {
-    hips: new THREE.Vector3(0, 0.2 * H, 0),
-    spine: new THREE.Vector3(0, 0.3 * H, 0),
-    head: new THREE.Vector3(0, 0.46 * H, 0),
-    legL: new THREE.Vector3(0.1 * H, 0.2 * H, 0),
-    legR: new THREE.Vector3(-0.1 * H, 0.2 * H, 0),
-    armL: new THREE.Vector3(0.19 * H, 0.4 * H, 0),
-    armR: new THREE.Vector3(-0.19 * H, 0.4 * H, 0),
-  };
-  const bone = (p: THREE.Vector3, parent?: THREE.Bone, parentPos?: THREE.Vector3) => {
-    const b = new THREE.Bone();
-    b.position.copy(parentPos ? p.clone().sub(parentPos) : p);
-    parent?.add(b);
-    return b;
-  };
-  const root = bone(new THREE.Vector3());
-  const hips = bone(J.hips, root, new THREE.Vector3());
-  const spine = bone(J.spine, hips, J.hips);
-  const head = bone(J.head, spine, J.spine);
-  const legL = bone(J.legL, hips, J.hips);
-  const legR = bone(J.legR, hips, J.hips);
-  const armL = bone(J.armL, spine, J.spine);
-  const armR = bone(J.armR, spine, J.spine);
-  const skeleton = new THREE.Skeleton([root, hips, spine, head, legL, legR, armL, armR]);
+/** A rigged, outlined, toon-shaded model, or null if the key has no GLB. */
+export function makeRig(key: string, height: number, hue = 0, withOutline = true, kind: RigKind = 'biped'): Rig | null {
+  const sk = skinnedGeometry(key, kind);
+  if (!sk) return null;
+  const { geo, layout } = sk;
+  const bones = layout.joints.map(() => new THREE.Bone());
+  layout.joints.forEach((j, i) => {
+    const p = layout.parents[i];
+    bones[i].position.copy(p < 0 ? j : j.clone().sub(layout.joints[p]));
+    if (p >= 0) bones[p].add(bones[i]);
+  });
+  const skeleton = new THREE.Skeleton(bones);
   const mkey = key + ':' + hue;
-  let mat = matCache.get(mkey) as THREE.MeshToonMaterial | undefined;
+  let mat = matCache.get(mkey);
   if (!mat) {
-    const src = getModel(key)!.material as THREE.MeshLambertMaterial;
+    const src = getModel(key)!.material as THREE.MeshToonMaterial;
     mat = toon({ map: src.map ?? null }, 0.45, hue);
     matCache.set(mkey, mat);
   }
@@ -123,25 +311,19 @@ export function makeRig(key: string, height: number, hue = 0, outline = true): R
   bodyMat.onBeforeCompile = mat.onBeforeCompile;
   bodyMat.customProgramCacheKey = mat.customProgramCacheKey;
   const body = new THREE.SkinnedMesh(geo, bodyMat);
-  body.add(root);
+  body.add(bones[0]);
   body.bind(skeleton);
   body.castShadow = true;
-  body.frustumCulled = false;
   const group = new THREE.Group();
   group.add(body);
-  if (outline) {
-    let om = matCache.get('outline') as THREE.MeshBasicMaterial | undefined;
-    if (!om) {
-      om = outlineMat(0.0085);
-      matCache.set('outline', om);
-    }
-    const ol = new THREE.SkinnedMesh(geo, om);
+  if (withOutline) {
+    if (!outline) outline = outlineMat(0.0085);
+    const ol = new THREE.SkinnedMesh(geo, outline);
     ol.bind(skeleton, body.bindMatrix);
-    ol.frustumCulled = false;
     group.add(ol);
   }
   group.scale.setScalar(height);
-  return { root: group, body, mats: [bodyMat], hips, spine, head, legL, legR, armL, armR, hipsY: hips.position.y, height, phase: Math.random() * 6, lean: 0, swing: 0 };
+  return { kind, root: group, body, mats: [bodyMat], b: bones, restY: bones[1].position.y, height, phase: Math.random() * 6, lean: 0, swing: 0 };
 }
 
 export interface AnimInput {
@@ -158,8 +340,15 @@ export interface AnimInput {
   t: number;
 }
 
-/** Procedural idle / walk / run / sprint / jump / attack / swim / sit pose. */
 export function animateRig(r: Rig, a: AnimInput, dt: number) {
+  if (r.kind === 'biped' || r.kind === 'float') animateBiped(r, a, dt);
+  else if (r.kind === 'bird') animateBird(r, a, dt);
+  else animateQuad(r, a, dt);
+}
+
+function animateBiped(r: Rig, a: AnimInput, dt: number) {
+  const [, hips, spine, head, legL, legR, armL, armR] = r.b;
+  const float = r.kind === 'float';
   const sp = a.speed;
   const runK = smooth(a.walk, a.run, sp);
   const sprintK = smooth(a.run, a.sprint, sp);
@@ -168,27 +357,97 @@ export function animateRig(r: Rig, a: AnimInput, dt: number) {
   const ph = r.phase;
   const air = a.air ? 1 : 0;
   const sit = a.sit ? 1 : 0;
-  const legAmp = (0.5 + 0.45 * runK + 0.15 * sprintK) * moveK * (1 - air);
-  const armAmp = (0.45 + 0.6 * runK) * moveK * (1 - air);
+  const legAmp = float ? 0 : (0.5 + 0.45 * runK + 0.15 * sprintK) * moveK * (1 - air);
+  const armAmp = (0.45 + 0.6 * runK) * moveK * (1 - air) * (float ? 0.4 : 1);
   const idle = (1 - moveK) * (a.dead ? 0 : 1);
   const t = a.t;
-  r.legL.rotation.x = damp(r.legL.rotation.x, Math.sin(ph) * legAmp - air * 0.75 - sit * 1.3, 18, dt);
-  r.legR.rotation.x = damp(r.legR.rotation.x, -Math.sin(ph) * legAmp + air * 0.35 - sit * 1.3, 18, dt);
-  // attack: right arm winds back and chops forward
+  legL.rotation.x = damp(legL.rotation.x, Math.sin(ph) * legAmp - air * 0.75 - sit * 1.3, 18, dt);
+  legR.rotation.x = damp(legR.rotation.x, -Math.sin(ph) * legAmp + air * 0.35 - sit * 1.3, 18, dt);
   r.swing = a.attack ? Math.min(1, r.swing + dt * 6) : Math.max(0, r.swing - dt * 4);
   const chop = a.attack ? Math.sin(t * 14) : 0;
   const armSwing = Math.sin(ph) * armAmp;
-  r.armL.rotation.x = damp(r.armL.rotation.x, -armSwing + sprintK * 0.9 - air * 0.4 + (a.swim ? Math.sin(t * 5) * 0.8 : 0), 14, dt);
-  r.armR.rotation.x = damp(r.armR.rotation.x, armSwing + sprintK * 0.9 - air * 0.4 + r.swing * (-1.2 + chop * 0.9) + (a.swim ? -Math.sin(t * 5) * 0.8 : 0), 16, dt);
+  const swimK = a.swim ? Math.sin(t * 5) * 0.8 : 0;
+  armL.rotation.x = damp(armL.rotation.x, -armSwing + sprintK * 0.9 - air * 0.4 + swimK, 14, dt);
+  armR.rotation.x = damp(armR.rotation.x, armSwing + sprintK * 0.9 - air * 0.4 + r.swing * (-1.2 + chop * 0.9) - swimK, 16, dt);
   const breathe = Math.sin(t * 2.1) * 0.03 * idle;
-  r.armL.rotation.z = damp(r.armL.rotation.z, -0.12 - breathe - air * 0.6 - runK * 0.12, 10, dt);
-  r.armR.rotation.z = damp(r.armR.rotation.z, 0.12 + breathe + air * 0.6 + runK * 0.12, 10, dt);
+  armL.rotation.z = damp(armL.rotation.z, -0.12 - breathe - air * 0.6 - runK * 0.12, 10, dt);
+  armR.rotation.z = damp(armR.rotation.z, 0.12 + breathe + air * 0.6 + runK * 0.12, 10, dt);
   const bob = Math.abs(Math.sin(ph)) * (0.016 + 0.03 * runK) * moveK * (1 - air);
-  r.hips.position.y = r.hipsY + bob + Math.sin(t * 2.1) * 0.004 * idle - sit * 0.08;
+  hips.position.y = r.restY + bob + Math.sin(t * 2.1) * 0.004 * idle - sit * 0.08 + (float ? 0.05 + Math.sin(t * 2.4) * 0.04 : 0);
   r.lean = damp(r.lean, 0.08 * moveK + 0.16 * runK + 0.2 * sprintK - air * 0.1 + r.swing * 0.12, 8, dt);
-  r.spine.rotation.x = r.lean;
-  r.hips.rotation.y = Math.sin(ph) * 0.12 * moveK * (1 - air);
-  r.spine.rotation.y = -Math.sin(ph) * 0.1 * moveK * (1 - air) + r.swing * chop * 0.25;
-  r.head.rotation.x = -r.lean * 0.6 + Math.sin(t * 2.1 + 0.6) * 0.03 * idle;
-  r.head.rotation.z = Math.sin(t * 0.9) * 0.04 * idle;
+  spine.rotation.x = r.lean;
+  hips.rotation.y = Math.sin(ph) * 0.12 * moveK * (1 - air);
+  spine.rotation.y = -Math.sin(ph) * 0.1 * moveK * (1 - air) + r.swing * chop * 0.25;
+  head.rotation.x = -r.lean * 0.6 + Math.sin(t * 2.1 + 0.6) * 0.03 * idle;
+  head.rotation.z = Math.sin(t * 0.9) * 0.04 * idle;
+}
+
+function animateQuad(r: Rig, a: AnimInput, dt: number) {
+  const [, body, head, tail, FL, FR, BL, BR] = r.b;
+  const sp = a.speed;
+  const runK = smooth(a.walk, a.run, sp);
+  const moveK = smooth(0.1, a.walk * 0.4, sp) * (a.dead ? 0 : 1);
+  r.phase += dt * ((sp / r.height) * 1.3 + (sp > 0.2 ? 3 : 0));
+  const ph = r.phase;
+  const t = a.t;
+  const idle = (1 - moveK) * (a.dead ? 0 : 1);
+  r.swing = a.attack ? Math.min(1, r.swing + dt * 6) : Math.max(0, r.swing - dt * 4);
+  if (r.kind === 'hop') {
+    // hares: both pairs push off together, body arcs through the air
+    const hop = Math.max(0, Math.sin(ph * 0.8));
+    const legs = (Math.sin(ph * 0.8) * 0.7) * moveK;
+    FL.rotation.x = damp(FL.rotation.x, -legs, 20, dt);
+    FR.rotation.x = damp(FR.rotation.x, -legs, 20, dt);
+    BL.rotation.x = damp(BL.rotation.x, legs, 20, dt);
+    BR.rotation.x = damp(BR.rotation.x, legs, 20, dt);
+    body.position.y = r.restY + hop * 0.22 * moveK + Math.sin(t * 3) * 0.006 * idle;
+    body.rotation.x = -Math.cos(ph * 0.8) * 0.2 * moveK;
+  } else if (r.kind === 'seal') {
+    // seals: the body undulates, front half pushes, back half drags
+    const u = Math.sin(ph * 0.7) * moveK;
+    body.rotation.x = u * 0.12;
+    tail.rotation.x = -u * 0.25 + Math.sin(t * 1.5) * 0.05 * idle;
+    body.position.y = r.restY + Math.max(0, u) * 0.06;
+    FL.rotation.x = FR.rotation.x = 0;
+  } else {
+    // walk: diagonal pairs; run: a looser gallop with a bigger stride
+    const amp = (0.45 + 0.35 * runK) * moveK;
+    const gallop = runK * 0.8;
+    const sF = Math.sin(ph);
+    const sB = Math.sin(ph + Math.PI * (1 - gallop) + gallop * 0.6);
+    FL.rotation.x = damp(FL.rotation.x, sF * amp, 20, dt);
+    BR.rotation.x = damp(BR.rotation.x, sB * amp, 20, dt);
+    FR.rotation.x = damp(FR.rotation.x, -sF * amp * (1 - gallop) + sF * amp * gallop, 20, dt);
+    BL.rotation.x = damp(BL.rotation.x, -sB * amp * (1 - gallop) + sB * amp * gallop, 20, dt);
+    body.position.y = r.restY + Math.abs(Math.sin(ph)) * (0.015 + 0.04 * runK) * moveK + Math.sin(t * 2) * 0.004 * idle;
+    body.rotation.x = Math.sin(ph * 2) * 0.03 * moveK * (1 + runK * 2);
+  }
+  // head: nods with the stride, looks around when idle, lunges on attack
+  head.rotation.x = damp(head.rotation.x, Math.sin(ph * 2) * 0.05 * moveK + Math.sin(t * 0.7) * 0.06 * idle + r.swing * (0.35 + Math.sin(t * 16) * 0.2), 10, dt);
+  head.rotation.y = damp(head.rotation.y, Math.sin(t * 0.45) * 0.35 * idle, 3, dt);
+  if (r.kind !== 'seal') tail.rotation.y = Math.sin(t * (moveK > 0.5 ? 9 : 2.5)) * (0.15 + 0.2 * moveK);
+}
+
+function animateBird(r: Rig, a: AnimInput, dt: number) {
+  const [, body, head, tail, legL, legR, wingL, wingR] = r.b;
+  const sp = a.speed;
+  const runK = smooth(a.walk, a.run, sp);
+  const moveK = smooth(0.1, a.walk * 0.4, sp) * (a.dead ? 0 : 1);
+  r.phase += dt * ((sp / r.height) * 2.2 + (sp > 0.2 ? 4 : 0));
+  const ph = r.phase;
+  const t = a.t;
+  const idle = (1 - moveK) * (a.dead ? 0 : 1);
+  const amp = (0.5 + 0.3 * runK) * moveK;
+  legL.rotation.x = damp(legL.rotation.x, Math.sin(ph) * amp, 20, dt);
+  legR.rotation.x = damp(legR.rotation.x, -Math.sin(ph) * amp, 20, dt);
+  body.rotation.z = Math.sin(ph) * 0.12 * moveK;
+  body.position.y = r.restY + Math.abs(Math.sin(ph)) * 0.03 * moveK;
+  // the head pecks forward with each step, and now and then when idle
+  const peck = idle * Math.max(0, Math.sin(t * 0.9) - 0.85) * 4;
+  head.rotation.x = Math.sin(ph * 2) * 0.12 * moveK + peck * 0.6;
+  head.rotation.y = Math.sin(t * 0.6) * 0.3 * idle;
+  tail.rotation.x = Math.sin(t * 3) * 0.05;
+  const flap = runK * Math.sin(t * 22) * 0.5;
+  wingL.rotation.z = flap;
+  wingR.rotation.z = -flap;
 }

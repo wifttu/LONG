@@ -52,6 +52,17 @@ const { chromium } = require('playwright');
           if (!best || d < best.d) best = { d, x: x * 32 + 16, y: y * 32 + 48 };
         }
         t = best;
+      } else if (spot.startsWith('zoo')) {
+        // a row of animals in front of the player at the first town's edge
+        const tw = m.towns[0];
+        t = { x: tw.x, y: tw.y + 120 };
+        const kinds = spot === 'zoo2' ? ['moose', 'reindeer', 'goat', 'lynx', 'wolverine', 'boar'] : spot === 'zoo3' ? ['hare', 'seal', 'duck', 'capercaillie', 'peacock', 'ghost'] : ['wolf', 'bear', 'fox', 'soldier', 'hare', 'duck'];
+        for (const c of [...w.creatures.values()]) if (Math.hypot(c.x - t.x, c.y - t.y) < 600) w.creatures.delete(c.id);
+        kinds.forEach((k, i) => {
+          const c = w.spawnCreature(k, t.x - 125 + i * 50, t.y - 200, -1);
+          c.state = 'idle'; c.t = 99; c.face = Math.PI / 2;
+        });
+        n.world().camYaw = 0; n.world().camPitch = 0.2; n.world().setZoomMul(0.5); for (const c of w.creatures.values()) c.speed = 0;
       } else if (spot.includes(':')) {
         const [x, y] = spot.split(':').map(Number);
         t = { x: x * 32 + 16, y: y * 32 + 16 };
