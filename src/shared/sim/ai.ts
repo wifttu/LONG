@@ -347,7 +347,7 @@ function thinkCreature(w: World, c: Creature, dt: number, players: Player[]) {
             falloff: 0.3, radius: 0, structDmg: 0, pierce: false, fromCreature: true, item: 'enemy', z: feetZ(w, c.x, c.y),
           };
           w.projs.set(p.id, p);
-          w.emitNear(c.x, c.y, { k: 'fx', fx: 'shot', x: c.x, y: c.y, id: c.id, v: Math.round(ang * 100) });
+          w.emitNear(c.x, c.y, { k: 'fx', fx: 'shot', x: c.x, y: c.y, id: c.id, v: Math.round(ang * 100), sp: spd, rg: range + 60, h: Math.round((p.z + 0.75) * 100) });
         }
       } else {
         const reach = (def.attackRange ?? 30) + def.radius + t.radius;

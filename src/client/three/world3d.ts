@@ -1358,7 +1358,8 @@ export class World3D implements SceneApi {
     let body: THREE.Object3D;
     if (e.k === 'b') {
       if (e.s === 'bullet' || e.s === 'arrow') {
-        body = e.s === 'arrow' ? makeArrow() : makeBulletStreak();
+        // bullets are drawn as client tracers from the muzzle (see shot fx); arrows fly as they are
+        body = e.s === 'arrow' ? makeArrow() : new THREE.Group();
       } else {
         body = new THREE.Sprite(new THREE.SpriteMaterial({ map: itemTexture(e.s!) }));
         body.scale.set(0.6, 0.6, 1);
@@ -1789,6 +1790,91 @@ export class World3D implements SceneApi {
     }
   }
 
+  // ---------------------------------------------------------------- bullets in flight and the holes they leave
+  private vbullets: { obj: THREE.Object3D; x: number; y: number; dx: number; dy: number; h: number; sp: number; d: number; max: number }[] = [];
+  private holes: { obj: THREE.Sprite; t: number }[] = [];
+  private holeTex: THREE.Texture | null = null;
+
+  /** A visible bullet from the muzzle along the shot, until it reaches its impact or range. */
+  private fireTracer(px: number, py: number, ang: number, h: number, sp: number, range: number) {
+    const obj = makeBulletStreak();
+    const dx = Math.cos(ang);
+    const dy = Math.sin(ang);
+    obj.rotation.y = -ang;
+    this.scene.add(obj);
+    const vb = { obj, x: px + dx * 22, y: py + dy * 22, dx, dy, h, sp, d: 0, max: range };
+    this.vbullets.push(vb);
+    this.placeTracer(vb);
+  }
+  private placeTracer(b: (typeof this.vbullets)[number]) {
+    b.obj.position.set(px2w(b.x + b.dx * b.d), b.h, px2w(b.y + b.dy * b.d));
+    // the streak is never longer than the way already travelled
+    const len = Math.min(1, (b.d + 22) / 40);
+    b.obj.scale.set(len, 1, 1);
+  }
+  /** An impact at (x,y) ends the flight of tracers passing through it. */
+  private stopTracers(x: number, y: number) {
+    for (const b of this.vbullets) {
+      const t = (x - b.x) * b.dx + (y - b.y) * b.dy;
+      if (t < -20) continue;
+      const off = Math.abs((x - b.x) * b.dy - (y - b.y) * b.dx);
+      if (off < 34) b.max = Math.min(b.max, Math.max(0, t));
+    }
+  }
+  private updateTracers(dt: number) {
+    for (let i = this.vbullets.length - 1; i >= 0; i--) {
+      const b = this.vbullets[i];
+      b.d = Math.min(b.max, b.d + b.sp * dt);
+      this.placeTracer(b);
+      if (b.d >= b.max) {
+        this.scene.remove(b.obj);
+        this.vbullets.splice(i, 1);
+      }
+    }
+    for (let i = this.holes.length - 1; i >= 0; i--) {
+      const hl = this.holes[i];
+      hl.t -= dt;
+      (hl.obj.material as THREE.SpriteMaterial).opacity = Math.min(1, hl.t / 2);
+      if (hl.t <= 0) {
+        this.scene.remove(hl.obj);
+        this.holes.splice(i, 1);
+      }
+    }
+  }
+  /** A small dark bullet hole where a shot struck a wall, the ground, a tree or a rock (fades after 20 s). */
+  private bulletHole(x: number, y: number, z: number) {
+    if (!this.holeTex) {
+      const c = document.createElement('canvas');
+      c.width = c.height = 64;
+      const g = c.getContext('2d')!;
+      const gr = g.createRadialGradient(32, 32, 2, 32, 32, 30);
+      gr.addColorStop(0, 'rgba(12,10,8,1)');
+      gr.addColorStop(0.32, 'rgba(30,24,20,0.95)');
+      gr.addColorStop(0.45, 'rgba(120,110,100,0.7)');
+      gr.addColorStop(0.62, 'rgba(60,52,46,0.35)');
+      gr.addColorStop(1, 'rgba(0,0,0,0)');
+      g.fillStyle = gr;
+      g.fillRect(0, 0, 64, 64);
+      // a few cracks
+      g.strokeStyle = 'rgba(25,20,16,0.7)';
+      g.lineWidth = 1.5;
+      for (let k = 0; k < 6; k++) {
+        const a = (k / 6) * Math.PI * 2 + 0.4;
+        g.beginPath();
+        g.moveTo(32 + Math.cos(a) * 9, 32 + Math.sin(a) * 9);
+        g.lineTo(32 + Math.cos(a) * (16 + (k % 3) * 4), 32 + Math.sin(a) * (16 + (k % 3) * 4));
+        g.stroke();
+      }
+      this.holeTex = new THREE.CanvasTexture(c);
+    }
+    const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.holeTex, transparent: true, depthWrite: false }));
+    sp.position.set(x, y, z);
+    sp.scale.setScalar(0.22);
+    this.scene.add(sp);
+    this.holes.push({ obj: sp, t: 20 });
+    while (this.holes.length > 80) this.scene.remove(this.holes.shift()!.obj);
+  }
+
   private flashTex: THREE.Texture | null = null;
   private muzzleFlash(x: number, y: number, z: number) {
     if (!this.flashTex) {
@@ -1831,7 +1917,10 @@ export class World3D implements SceneApi {
       case 'bow': {
         const ang = (ev.v ?? 0) / 100;
         this.burst(x + Math.cos(ang) * 0.5, y + 0.8, z + Math.sin(ang) * 0.5, 0xfff0a0, 2);
-        if (ev.fx === 'shot') this.muzzleFlash(x + Math.cos(ang) * 0.75, y + 0.78, z + Math.sin(ang) * 0.75);
+        if (ev.fx === 'shot') {
+          this.muzzleFlash(x + Math.cos(ang) * 0.75, y + 0.78, z + Math.sin(ang) * 0.75);
+          this.fireTracer(ev.x, ev.y, ang, ev.h !== undefined ? ev.h / 100 : y + 0.75, ev.sp ?? 900, ev.rg ?? 420);
+        }
         sfx(ev.fx === 'bow' ? 'bow' : 'shot', vol);
         break;
       }
@@ -1840,6 +1929,7 @@ export class World3D implements SceneApi {
         sfx('shot', vol * 0.7);
         break;
       case 'hit':
+        this.stopTracers(ev.x, ev.y);
         this.labels.float(new THREE.Vector3(x, y + 1.5, z), String(ev.v ?? ''), 'dmg');
         this.burst(x, y + 0.7, z, 0xff6b6b, 4);
         sfx('hit', vol);
@@ -1901,6 +1991,13 @@ export class World3D implements SceneApi {
         sfx('pick', vol);
         break;
       case 'spark':
+        if (ev.hole) {
+          const hy = (ev.v ?? 75) / 100;
+          this.stopTracers(ev.x, ev.y);
+          this.bulletHole(x, hy, z);
+          this.burst(x, hy, z, 0xd7ccc8, 4);
+        } else this.burst(x, y + 0.6, z, 0xfff176, 3);
+        break;
       case 'shit':
         this.burst(x, y + 0.6, z, 0xfff176, 3);
         break;
@@ -2002,6 +2099,7 @@ export class World3D implements SceneApi {
     this.lastFrame = now;
     this.syncInterior();
     this.updateHpBars(now);
+    this.updateTracers(dt);
     this.updateEnts(dt, now);
     const me = state.myEnt();
     if (me) {

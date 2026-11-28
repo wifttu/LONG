@@ -125,7 +125,7 @@ export function fireGun(w: World, p: Player, wpn: WeaponDef, itemId: string) {
     };
     w.projs.set(b.id, b);
   }
-  w.emitNear(p.x, p.y, { k: 'fx', fx: wpn.kind === 'bow' ? 'bow' : 'shot', x: p.x, y: p.y, id: p.id, v: Math.round(baseAng * 100) });
+  w.emitNear(p.x, p.y, { k: 'fx', fx: wpn.kind === 'bow' ? 'bow' : 'shot', x: p.x, y: p.y, id: p.id, v: Math.round(baseAng * 100), sp: wpn.speed ?? 900, rg: wpn.range, h: Math.round((feetZ(w, p.x, p.y) + SHOT_Z) * 100) });
   if (!p.equip.hand || ITEMS[p.equip.hand.id]?.weapon?.kind !== 'bow') {
     // gunshots scare wildlife nearby
     for (const c of w.creatures.values()) {
@@ -242,8 +242,8 @@ function meleeHit(w: World, p: Player, wpn: WeaponDef) {
     if (!s || s.house || s.kind === 'crop' || s.owner !== p.pid || (s.room ?? 0) !== p.inside) continue;
     const fp = Math.max(12, Math.min(40, Math.hypot(s.x - p.x, s.y - p.y)));
     if (!inCone(p, s.x, s.y, range + 18) && fp > 30) continue;
-    // knocking down your own things: hits count ten-fold (an axe: 40, bare hands: 20)
-    const hit = Math.max(20, Math.round(wpn.dmg * 10));
+    // knocking down your own things: the weapon's own damage
+    const hit = Math.max(1, Math.round(wpn.dmg));
     s.hp = Math.max(0, s.hp - hit);
     w.emitNear(s.x, s.y, { k: 'fx', fx: 'shit', x: s.x, y: s.y, id: s.id, v: hit, on: 'struct', h: s.hp, mx: s.maxHp });
     if (s.hp <= 0) {
@@ -474,7 +474,7 @@ function stepProj(w: World, b: Proj, dt: number) {
     // terrain rising above the bullet, wall tiles, trunks, rocks and house walls
     const hitAt = b.room ? null : rayBlock(w, x1, y1, b.z + SHOT_Z, x2, y2, b.z + SHOT_Z);
     if (hitAt) {
-      w.emitNear(hitAt.x, hitAt.y, { k: 'fx', fx: 'spark', x: hitAt.x, y: hitAt.y });
+      w.emitNear(hitAt.x, hitAt.y, { k: 'fx', fx: 'spark', x: hitAt.x, y: hitAt.y, v: Math.round((b.z + SHOT_Z) * 100), hole: 1 });
       w.projs.delete(b.id);
       return;
     }
@@ -497,7 +497,7 @@ function stepProj(w: World, b: Proj, dt: number) {
       }
       if (segCircle(x1, y1, x2, y2, s.x, s.y, r)) {
         if (s.turret && !b.fromCreature) damageStruct(w, s, b.dmg, owner);
-        w.emitNear(x2, y2, { k: 'fx', fx: 'spark', x: x2, y: y2 });
+        w.emitNear(x2, y2, { k: 'fx', fx: 'spark', x: x2, y: y2, v: Math.round((b.z + SHOT_Z) * 100), hole: 1 });
         w.projs.delete(b.id);
         return;
       }
