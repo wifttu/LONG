@@ -39,7 +39,7 @@ export function initHud(root: HTMLElement) {
     b.innerHTML = BOLT_SVG + '<i>' + BOLT_SVG + '</i>';
     return b;
   }));
-  const eqSlot = h('button', { class: 'eq-slot', onclick: () => (sheetOpen('inv') ? closeSheet() : openInventory('bag')), title: '손에 든 물건' }, h('span', { class: 'eq-icon' }, '✋'), h('span', { class: 'eq-count' }, ''));
+  const eqSlot = h('button', { class: 'eq-slot', onclick: () => (sheetOpen('inv') ? closeSheet() : openInventory('bag')), title: '손에 든 물건' }, h('span', { class: 'eq-name' }, '맨손'), h('span', { class: 'eq-icon' }, '✋'), h('span', { class: 'eq-count' }, ''));
   const br = h('div', { class: 'hud-br' }, bolts, eqSlot);
   const top = h(
     'div',
@@ -73,12 +73,18 @@ export function initHud(root: HTMLElement) {
     h('button', { class: 'round', id: 'btn-mount', onclick: () => act('mount'), title: '탈것' }, '🦌'),
     h('button', { class: 'round', id: 'btn-boat', onclick: () => act('boat'), title: '보트' }, '🛶'),
     h('button', { class: 'round cheat-btn', onclick: () => cheatMenu(), title: '치트 (테스트용)' }, '🛠'),
+    h('button', { class: 'round', id: 'btn-full', onclick: () => toggleFullscreen(), title: '전체 화면' }, '⛶'),
     h('button', { class: 'round', id: 'btn-run', onclick: () => { controls.runToggle = !controls.runToggle; document.getElementById('btn-run')!.classList.toggle('on', controls.runToggle); }, title: '달리기' }, '🏃'),
   );
   const quick = h('div', { class: 'quickbar', id: 'quickbar' });
   // third-person: hold to attack / use the held tool, and a jump button
   const attackBtn = h('button', { class: 'tps-attack', title: '공격 (누르고 있기)' }, '⚔️');
   attackBtn.addEventListener('pointerdown', (e) => {
+    if (state.me?.fishing) {
+      act('reel');
+      e.preventDefault();
+      return;
+    }
     controls.setFireHold(true);
     attackBtn.setPointerCapture(e.pointerId);
     e.preventDefault();
@@ -114,6 +120,7 @@ export function initHud(root: HTMLElement) {
     eqSlot,
     eqIcon: eqSlot.querySelector('.eq-icon') as HTMLElement,
     eqCount: eqSlot.querySelector('.eq-count') as HTMLElement,
+    eqName: eqSlot.querySelector('.eq-name') as HTMLElement,
     mk: top.querySelector('#hud-mk') as HTMLElement,
     ammo: top.querySelector('#hud-ammo') as HTMLElement,
     buffs: top.querySelector('#hud-buffs') as HTMLElement,
@@ -147,7 +154,7 @@ export function initHud(root: HTMLElement) {
       closeSheet();
       if (placing) stopPlacing();
     }
-    if (code === 'Space') act('reel');
+    if (code === 'Space' || (code === 'KeyF' && state.me?.fishing)) act('reel');
     if (code === 'Backquote') cheatMenu();
     if (code === 'KeyR' && ctx.scene?.placing) ctx.scene.placing.rot = ctx.scene.placing.rot ? 0 : 1;
     if (code === 'KeyQ') act('mount');
@@ -197,6 +204,18 @@ function addChat(ev: Extract<GameEvent, { k: 'chat' }>) {
   setTimeout(() => line.classList.add('old'), 9000);
 }
 
+async function toggleFullscreen() {
+  try {
+    if (document.fullscreenElement) await document.exitFullscreen();
+    else {
+      await document.documentElement.requestFullscreen();
+      await (screen.orientation as ScreenOrientation & { lock?: (o: string) => Promise<void> }).lock?.('landscape').catch(() => undefined);
+    }
+  } catch {
+    toast('이 화면에서는 전체 화면이 막혀 있습니다. 링크를 휴대폰 브라우저(크롬)에서 열어 주세요.', 'bad');
+  }
+}
+
 function cheatMenu() {
   const ops: [string, string][] = [
     ['mk', '💰 +10,000mk'], ['energy', '⚡ 에너지 가득'], ['tools', '🪓 도구·무기 세트'], ['mats', '🪵 재료 세트'],
@@ -234,6 +253,8 @@ function updateStats() {
   const w = hand?.weapon;
   const ammoTxt = w?.ammo === 'arrow' ? `${me.arrows}` : w?.ammo === 'ammo' ? `${me.ammo}/${me.ammoMax}` : w?.ammo === 'fuel' ? `${me.fuel}s` : '';
   els.ammo.textContent = hand ? hand.name : '맨손';
+  els.ammo.style.display = 'none';
+  els.eqName.textContent = hand ? hand.name : '맨손';
   const handKey = (me.equip.hand?.id ?? '') + ':' + (me.equip.hand?.n ?? 0);
   if (els.eqSlot.dataset.k !== handKey) {
     els.eqSlot.dataset.k = handKey;
@@ -456,20 +477,23 @@ function updateOverlays() {
   // fishing
   const f = me.fishing;
   els.fishing.classList.toggle('open', !!f);
+  if (!f) document.querySelector('.tps-attack')?.classList.remove('fishing', 'bite');
   if (f) {
     const title = els.fishing.querySelector('.fish-title')!;
     const fill = els.fishing.querySelector('.fill') as HTMLElement;
     const reel = els.fishing.querySelector('.reel-btn') as HTMLElement;
+    document.querySelector('.tps-attack')?.classList.toggle('fishing', true);
+    document.querySelector('.tps-attack')?.classList.toggle('bite', f.phase === 'bite');
     if (f.phase === 'wait') {
       title.textContent = '찌를 보는 중… 🎣';
       fill.style.width = '0%';
       reel.classList.add('dim');
     } else if (f.phase === 'bite') {
-      title.textContent = '❗ 입질! 지금 감으세요!';
+      title.textContent = '❗ 입질! 공격 버튼을 누르세요!';
       reel.classList.remove('dim');
       reel.classList.add('pulse');
     } else {
-      title.textContent = '연타해서 끌어올리세요!';
+      title.textContent = '공격 버튼을 연타해서 끌어올리세요!';
       fill.style.width = Math.min(100, f.progress) + '%';
       reel.classList.remove('dim', 'pulse');
     }

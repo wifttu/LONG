@@ -345,3 +345,19 @@ summary { cursor: pointer; padding: 6px 0; }
 .cheat-btn { background: rgba(120, 70, 20, .75); }
 .cheat-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; margin-top: 8px; }
 .cheat-grid .btn { font-size: 14px; padding: 9px 6px; }
+
+/* ---------------------------------------------------------------- fishing, held item, clock (right, subtle) */
+.l3d.bite-mark { font-size: 46px; color: #ffd24a; text-shadow: 0 3px 0 #7a4a00, 0 0 10px rgba(0,0,0,.6); animation: bitepop .35s ease-in-out infinite alternate; }
+@keyframes bitepop { from { transform-origin: bottom; margin-top: 0; } to { margin-top: -8px; } }
+.l3d.reel-gauge { width: 90px; height: 10px; border-radius: 6px; background: rgba(0,0,0,.55); overflow: hidden; border: 2px solid rgba(255,255,255,.85); }
+.l3d.reel-gauge i { display: block; height: 100%; width: 0; background: linear-gradient(90deg, #6fcf97, #f2c94c); transition: width .1s; }
+.fishing { bottom: calc(70px + var(--sab)); width: min(60vw, 300px); padding: 6px 10px; gap: 4px; background: rgba(22,30,38,.75); }
+.fishing .reel-btn, .fishing .bar { display: none; }
+.fish-title { font-size: 14px; }
+.tps-attack.fishing::after { content: '🎣'; position: absolute; right: -4px; top: -6px; font-size: 22px; }
+.tps-attack.bite { animation: pulse .35s infinite; background: rgba(242, 201, 76, .95); }
+.eq-name { position: absolute; left: 50%; bottom: calc(100% + 4px); transform: translateX(-50%); font-size: 12px; white-space: nowrap; padding: 1px 8px;
+  border-radius: 8px; background: rgba(10,16,22,.6); color: #fff; pointer-events: none; }
+.chip.clock, .chip.clock.night { position: static; transform: none; left: auto; top: auto; font-size: 12px; padding: 3px 9px; background: rgba(10,16,22,.42); color: rgba(255,255,255,.88); }
+.fishing { bottom: calc(10px + var(--sab)); width: min(46vw, 280px); }
+.fishing .btn.small { min-height: 28px; padding: 3px 10px; }

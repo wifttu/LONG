@@ -259,6 +259,8 @@ export class World3D implements SceneApi {
   private pointLights: THREE.PointLight[] = [];
   private flames: THREE.Mesh[] = [];
   private ferries: THREE.Object3D[] = [];
+  private biteMark: Label | null = null;
+  private reelGauge: Label | null = null;
   private billboardMats = new Set<THREE.MeshBasicMaterial>();
   private billboards = new Set<THREE.Mesh>();
   /** NPCs and the traveler: rigged, idle, turning to face a player who comes close */
@@ -706,7 +708,7 @@ export class World3D implements SceneApi {
         // holding still for a moment = keep attacking (guns, chopping)
         holdTimer = window.setTimeout(() => {
           const p = pts.get(e.pointerId);
-          if (p && !p.drag && pts.size === 1) controls.setFireHold(true);
+          if (p && !p.drag && pts.size === 1 && !state.me?.fishing) controls.setFireHold(true);
         }, 220);
       }
     });
@@ -738,7 +740,10 @@ export class World3D implements SceneApi {
       pinch = 0;
       clearTimeout(holdTimer);
       controls.setFireHold(false);
-      if (p && !p.drag && performance.now() - p.t < 220 && e.type === 'pointerup') controls.tapFire();
+      if (p && !p.drag && performance.now() - p.t < 220 && e.type === 'pointerup') {
+        if (state.me?.fishing) this.conn.send({ t: 'act', a: 'reel' });
+        else controls.tapFire();
+      }
     };
     el.addEventListener('pointerup', end);
     el.addEventListener('pointercancel', end);
@@ -1725,10 +1730,20 @@ export class World3D implements SceneApi {
       pos.needsUpdate = true;
       this.fishLine.visible = true;
       this.bobber.visible = true;
-      this.bobber.position.set(bx, WATER_Y + (f.phase === 'bite' ? -0.04 : 0.04), bz);
+      const dunk = f.phase === 'bite' ? -0.08 + Math.abs(Math.sin(now / 90)) * -0.06 : 0.04;
+      this.bobber.position.set(bx, WATER_Y + dunk, bz);
+      if (!this.biteMark) this.biteMark = this.labels.add('bite-mark', '❗');
+      if (!this.reelGauge) this.reelGauge = this.labels.add('reel-gauge', '<i></i>');
+      this.biteMark.visible = f.phase === 'bite';
+      this.biteMark.pos.set(bx, WATER_Y + 1.5, bz);
+      this.reelGauge.visible = f.phase === 'reel';
+      this.reelGauge.pos.set(bx, WATER_Y + 1.3, bz);
+      (this.reelGauge.el.firstChild as HTMLElement).style.width = Math.min(100, f.progress) + '%';
     } else {
       this.fishLine.visible = false;
       this.bobber.visible = false;
+      if (this.biteMark) this.biteMark.visible = false;
+      if (this.reelGauge) this.reelGauge.visible = false;
     }
     // snow
     const cold = state.me?.climate === Biome.COLD;
@@ -1779,7 +1794,7 @@ export class World3D implements SceneApi {
       if (now - this.lastInputSent < 45 && key !== this.lastInputKey && !c.fire) return;
       this.lastInputKey = key;
       this.lastInputSent = now;
-      this.conn.send({ t: 'in', mx: typing ? 0 : mx, my: typing ? 0 : my, run: c.run, ax, ay, fire: typing ? false : c.fire });
+      this.conn.send({ t: 'in', mx: typing ? 0 : mx, my: typing ? 0 : my, run: c.run, ax, ay, fire: typing || state.me?.fishing ? false : c.fire });
     }
   }
 
