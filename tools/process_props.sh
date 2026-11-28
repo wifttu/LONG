@@ -4,10 +4,10 @@
 # Props rendered from the front get yaw -90 (Tripo faces them along -x).
 cd "$(dirname "$0")/.."
 mkdir -p tools/raw/props
-declare -A TRIS=( [rock]=1200 [stump]=800 [bush]=1200 [bush_berry]=1500 [deadtree]=1500 [appletree]=2000 [barrel]=800 [crate]=800
-  [vending]=2500 [town_turret]=2500 [turret]=2000 [tent]=1500 [workbench]=2000 [campfire]=1200 [boat]=1500 [ferry]=4000
-  [chest]=1200 [lamp]=1000 [sign]=800 [research_table]=2000 [lootcrate]=1000 [treasure]=1200 [pallet]=600 [bench]=800
-  [picnic]=1000 [cabinet]=1000 [planter]=800 [adv_workbench]=2000 )
+declare -A TRIS=( [rock]=2400 [stump]=1600 [bush]=2400 [bush_berry]=3000 [deadtree]=3000 [appletree]=4000 [barrel]=1600 [crate]=1600
+  [vending]=5000 [town_turret]=5000 [turret]=4000 [tent]=3000 [workbench]=4000 [campfire]=2400 [boat]=3000 [ferry]=8000
+  [chest]=2400 [lamp]=2000 [sign]=1600 [research_table]=4000 [lootcrate]=2000 [treasure]=2400 [pallet]=1200 [bench]=1600
+  [picnic]=2000 [cabinet]=2000 [planter]=1600 [adv_workbench]=4000 )
 FRONT=" vending town_turret turret tent workbench chest lamp sign research_table lootcrate treasure bench picnic cabinet adv_workbench "
 while read -r k u; do
   [ -z "$k" ] && continue

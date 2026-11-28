@@ -332,3 +332,12 @@ summary { cursor: pointer; padding: 6px 0; }
   .tps-jump { bottom: calc(80px + var(--sab)); right: calc(108px + var(--sar)); }
   .act-btn { bottom: calc(100px + var(--sab)); right: calc(190px + var(--sar)); }
 }
+
+/* ---------------------------------------------------------------- clock + landscape only */
+.chip.clock { position: fixed; top: calc(8px + var(--sat)); left: 38%; transform: translateX(-50%); font-size: 15px; padding: 5px 14px; background: rgba(255,255,255,.88); color: #2b3a46; text-shadow: none; z-index: 5; }
+.chip.clock.night { background: rgba(28,36,70,.85); color: #ffe9a8; }
+.rotate-lock { position: fixed; inset: 0; z-index: 100; display: none; flex-direction: column; align-items: center; justify-content: center; gap: 16px;
+  background: #1d3550; color: #fff; text-align: center; padding: 24px; font-size: 18px; }
+.rotate-lock .phone { font-size: 64px; animation: rot 1.6s ease-in-out infinite; }
+@keyframes rot { 0%, 30% { transform: rotate(0); } 60%, 100% { transform: rotate(-90deg); } }
+@media (orientation: portrait) and (pointer: coarse) { .rotate-lock { display: flex; } }

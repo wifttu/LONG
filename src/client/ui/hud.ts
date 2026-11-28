@@ -241,7 +241,12 @@ function updateStats() {
   const t = state.dayTime();
   const hh = Math.floor(t * 24);
   const mm = Math.floor((t * 24 - hh) * 60);
-  els.clock.textContent = `${t > 0.25 && t < 0.75 ? '☀️' : '🌙'} ${String(hh).padStart(2, '0')}:${String(Math.floor(mm / 10) * 10).padStart(2, '0')}`;
+  const dayLen = Number(state.cfg.DayLengthMinutes ?? 24);
+  const phase = t >= 0.25 && t < 0.79 ? '낮' : t >= 0.79 && t < 0.86 ? '저녁' : t >= 0.2 && t < 0.25 ? '새벽' : '밤';
+  const dIcon = phase === '낮' ? '☀️' : phase === '저녁' ? '🌇' : phase === '새벽' ? '🌅' : '🌙';
+  const toMorning = Math.ceil((((0.25 - t + 1) % 1) * dayLen));
+  els.clock.textContent = `${dIcon} ${phase} ${String(hh).padStart(2, '0')}:${String(Math.floor(mm / 10) * 10).padStart(2, '0')}${phase === '밤' || phase === '저녁' ? ` · 아침까지 ${toMorning}분` : ''}`;
+  els.clock.classList.toggle('night', phase === '밤' || phase === '저녁');
   els.mount.style.display = me.hasMount ? '' : 'none';
   els.mount.classList.toggle('on', me.riding);
   els.boat.style.display = me.inv.some((s) => s?.id === 'boat') ? '' : 'none';

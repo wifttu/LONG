@@ -8,7 +8,7 @@ while read -r k u; do
   [ -z "$k" ] && continue
   [ -f "tools/raw/tripo/$k.glb" ] || curl -s -o "tools/raw/tripo/$k.glb" "$u"
   if [ -f "public/assets/models/$k.glb" ] && [ "public/assets/models/$k.glb" -nt "tools/raw/tripo/$k.glb" ] && [ -z "$FORCE" ]; then continue; fi
-  if [[ "$ANIMALS" == *" $k "* ]]; then node tools/optimize_glb.mjs "tools/raw/tripo/$k.glb" "$k" 2800 "" 180 | grep -v prune
-  elif [ "$k" = ghost ]; then node tools/optimize_glb.mjs "tools/raw/tripo/$k.glb" "$k" 3000 "" -90 | grep -v prune
-  else node tools/optimize_glb.mjs "tools/raw/tripo/$k.glb" "$k" 3000 "" -90 | grep -v prune; fi
+  if [[ "$ANIMALS" == *" $k "* ]]; then node tools/optimize_glb.mjs "tools/raw/tripo/$k.glb" "$k" 5000 "" 180 | grep -v prune
+  elif [ "$k" = ghost ]; then node tools/optimize_glb.mjs "tools/raw/tripo/$k.glb" "$k" 4000 "" -90 | grep -v prune
+  else node tools/optimize_glb.mjs "tools/raw/tripo/$k.glb" "$k" 6000 "" -90 | grep -v prune; fi
 done < tools/raw/tripo_urls.txt

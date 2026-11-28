@@ -47,7 +47,7 @@ const ratio = Math.min(1, target / Math.max(1, countTris()));
 await doc.transform(
   simplify({ simplifier: MeshoptSimplifier, ratio, error: 0.02 }),
   normals({ overwrite: true }),
-  textureCompress({ encoder: sharp, targetFormat: 'webp', resize: [512, 512], quality: 82 }),
+  textureCompress({ encoder: sharp, targetFormat: 'webp', resize: [Number(process.env.TEX || 512), Number(process.env.TEX || 512)], quality: 86 }),
   prune(),
   dedup(),
   weld(),

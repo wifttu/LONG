@@ -209,6 +209,23 @@ async function boot() {
 }
 
 document.addEventListener('pointerdown', () => unlockAudio(), { once: true });
+// landscape only: an overlay asks to rotate the phone, and the first tap tries
+// to go fullscreen and lock the orientation where the browser allows it
+{
+  const lock = document.createElement('div');
+  lock.className = 'rotate-lock';
+  lock.innerHTML = '<div class="phone">📱</div><div>휴대폰을 가로로 돌려 주세요</div><div style="font-size:14px;opacity:.75">노르빅 섬은 가로 화면 전용입니다</div>';
+  document.body.append(lock);
+  const tryLock = async () => {
+    try {
+      if (!document.fullscreenElement && document.documentElement.requestFullscreen) await document.documentElement.requestFullscreen();
+      await (screen.orientation as ScreenOrientation & { lock?: (o: string) => Promise<void> }).lock?.('landscape');
+    } catch {
+      /* not allowed here (iframe, iOS): the overlay still asks */
+    }
+  };
+  if (matchMedia('(pointer:coarse)').matches) document.addEventListener('pointerdown', () => void tryLock(), { once: true });
+}
 // debug/testing handle
 (window as unknown as { __nordvik: unknown }).__nordvik = { state, ctx, world: () => world };
 showMenu();

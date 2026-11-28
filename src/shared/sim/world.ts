@@ -303,7 +303,7 @@ export class World {
   }
   isNight(): boolean {
     const t = this.dayTime();
-    return t < 0.22 || t > 0.8;
+    return t < 0.22 || t > 0.84;
   }
   nodeAlive(id: number): boolean {
     const until = this.nodeDownUntil.get(id);

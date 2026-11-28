@@ -1535,29 +1535,31 @@ export class World3D implements SceneApi {
   private updateLighting(now: number) {
     const me = state.me;
     const t = state.dayTime();
+    // full daylight 06:00-19:00, dusk to 20:30, dawn from 04:50; nights stay
+    // readable (moonlight) instead of going dark
     let day = 1;
-    if (t < 0.2 || t > 0.8) day = 0;
-    else if (t < 0.3) day = (t - 0.2) / 0.1;
-    else if (t > 0.7) day = (0.8 - t) / 0.1;
+    if (t < 0.2 || t > 0.86) day = 0;
+    else if (t < 0.25) day = (t - 0.2) / 0.05;
+    else if (t > 0.79) day = (0.86 - t) / 0.07;
     const cave = me?.climate === Biome.CAVE;
-    const k = cave ? 0.3 : 1;
-    this.sun.intensity = (0.25 + 1.65 * day) * k;
-    this.sun.color.setRGB(1 - (1 - day) * 0.45, 0.95 - (1 - day) * 0.3, 0.86 + (1 - day) * 0.14);
-    this.hemi.intensity = (0.4 + 0.75 * day) * k;
-    this.hemi.color.setRGB(0.55 + 0.3 * day, 0.62 + 0.3 * day, 0.85 + 0.15 * day);
-    this.terrain.setLight((0.42 + 0.58 * day) * (cave ? 0.5 : 1), now / 1000);
+    const k = cave ? 0.45 : 1;
+    this.sun.intensity = (0.7 + 1.5 * day) * k;
+    this.sun.color.setRGB(0.72 + 0.28 * day, 0.8 + 0.15 * day, 1 - 0.14 * day);
+    this.hemi.intensity = (0.85 + 0.45 * day) * k;
+    this.hemi.color.setRGB(0.7 + 0.17 * day, 0.76 + 0.16 * day, 0.95 + 0.05 * day);
+    this.terrain.setLight((0.68 + 0.32 * day) * (cave ? 0.6 : 1), now / 1000);
     // unlit billboards follow the scene brightness
-    const bk = (0.5 + 0.5 * day) * (cave ? 0.65 : 1);
+    const bk = (0.72 + 0.28 * day) * (cave ? 0.7 : 1);
     if (Math.abs(bk - this.lightK) > 0.004) {
       this.lightK = bk;
       for (const m of this.billboardMats) m.color.setScalar(bk);
     }
     // sky and fog dim with the day; caves are dark
-    const sk = (0.18 + 0.82 * day) * (cave ? 0.35 : 1);
+    const sk = (0.42 + 0.58 * day) * (cave ? 0.45 : 1);
     (this.sky.material as THREE.ShaderMaterial).uniforms.k.value = sk;
     (this.scene.fog as THREE.Fog).color.copy(HORIZON).multiplyScalar(sk);
     this.grass.uniforms.uFogColor.value.copy((this.scene.fog as THREE.Fog).color);
-    this.grass.uniforms.uLight.value = (0.45 + 0.55 * day) * (cave ? 0.5 : 1);
+    this.grass.uniforms.uLight.value = (0.7 + 0.3 * day) * (cave ? 0.6 : 1);
     for (const c of this.clouds.children) ((c as THREE.Sprite).material as THREE.SpriteMaterial).color.setScalar(0.3 + 0.7 * day);
     // sun follows the camera target so shadows stay sharp near the player
     const tx = this.camTarget.x;

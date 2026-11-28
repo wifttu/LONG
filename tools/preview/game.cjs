@@ -29,7 +29,10 @@ const { chromium } = require('playwright');
       const p = w.players.get(conn.playerId);
       const m = w.map;
       let t = null;
-      if (spot === 'night') {
+      if (spot === 'dusk') {
+        n.state.dayTime = () => 0.806;
+        t = m.towns[0];
+      } else if (spot === 'night') {
         n.state.dayTime = () => 0.93;
         t = m.towns[0];
       } else if (spot === 'snow' || spot === 'swamp' || spot === 'cave' || spot === 'warm') {
