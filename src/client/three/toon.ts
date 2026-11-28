@@ -1,0 +1,81 @@
+// Toon (cel-shaded) materials shared by the world and the characters.
+
+import * as THREE from 'three';
+
+export const gradientMap = (() => {
+  const t = new THREE.DataTexture(new Uint8Array([90, 90, 90, 255, 175, 175, 175, 255, 255, 255, 255, 255]), 3, 1);
+  t.minFilter = t.magFilter = THREE.NearestFilter;
+  t.needsUpdate = true;
+  return t;
+})();
+
+/** Shared see-through state: objects between the camera and this point
+ * (view space) and objects right in front of the lens are dithered away. */
+export const fadeUniforms = {
+  uFadeTarget: { value: new THREE.Vector3(0, 0, -5) },
+  uFadeOn: { value: 0 },
+};
+
+/** Cel-shaded material with a soft rim light. hue: rotate strongly coloured
+ * texels (clothes) by this many radians to make skin variants of one model. */
+export function toon(opts: THREE.MeshToonMaterialParameters, rim = 0.35, hue = 0, fade = false): THREE.MeshToonMaterial {
+  const m = new THREE.MeshToonMaterial({ gradientMap, ...opts });
+  m.onBeforeCompile = (sh) => {
+    if (fade) {
+      sh.uniforms.uFadeTarget = fadeUniforms.uFadeTarget;
+      sh.uniforms.uFadeOn = fadeUniforms.uFadeOn;
+      sh.fragmentShader = sh.fragmentShader.replace(
+        '#include <clipping_planes_fragment>',
+        `#include <clipping_planes_fragment>
+        if (uFadeOn > 0.5) {
+          vec3 P = -vViewPosition;
+          vec3 S = uFadeTarget;
+          float t = clamp(dot(P, S) / dot(S, S), 0.0, 1.0);
+          float d = length(P - S * t);
+          float hole = (1.0 - smoothstep(0.55, 1.0, d)) * (1.0 - smoothstep(0.82, 0.95, t));
+          float nearCam = 1.0 - smoothstep(0.7, 1.6, length(P));
+          float cut = max(hole * 0.8, nearCam);
+          vec2 q = mod(floor(gl_FragCoord.xy), 4.0);
+          float bayer = mod(q.x * 2.0 + q.y * 3.0 + q.x * q.y, 4.0) / 4.0 + 0.125;
+          if (cut > bayer) discard;
+        }`,
+      ).replace('void main() {', 'uniform vec3 uFadeTarget;\nuniform float uFadeOn;\nvoid main() {');
+    }
+    if (hue) {
+      sh.fragmentShader = sh.fragmentShader.replace(
+        '#include <map_fragment>',
+        `#include <map_fragment>
+        {
+          vec3 c = diffuseColor.rgb;
+          float mx = max(c.r, max(c.g, c.b)), mn = min(c.r, min(c.g, c.b));
+          float sat = mx > 0.0 ? (mx - mn) / mx : 0.0;
+          float k = smoothstep(0.42, 0.6, sat);
+          // Rodrigues rotation around the grey axis
+          vec3 ax = vec3(0.57735);
+          float cs = cos(${hue.toFixed(3)}), sn = sin(${hue.toFixed(3)});
+          vec3 r = c * cs + cross(ax, c) * sn + ax * dot(ax, c) * (1.0 - cs);
+          diffuseColor.rgb = mix(c, clamp(r, 0.0, 1.0), k);
+        }`,
+      );
+    }
+    sh.fragmentShader = sh.fragmentShader.replace(
+      '#include <opaque_fragment>',
+      `float rimK = pow(1.0 - clamp(dot(normal, normalize(vViewPosition)), 0.0, 1.0), 3.0);
+       outgoingLight += vec3(1.0, 0.96, 0.9) * rimK * ${rim.toFixed(2)};
+       #include <opaque_fragment>`,
+    );
+  };
+  m.customProgramCacheKey = () => `toon-${rim}-${hue}-${fade}`;
+  return m;
+}
+
+/** Inverted-hull outline (works for skinned meshes). */
+export function outlineMat(thick: number, color = 0x2a2230): THREE.MeshBasicMaterial {
+  const m = new THREE.MeshBasicMaterial({ color, side: THREE.BackSide });
+  m.onBeforeCompile = (sh) => {
+    sh.vertexShader = sh.vertexShader.replace('#include <begin_vertex>', `vec3 transformed = vec3(position) + normalize(normal) * ${thick.toFixed(4)};`);
+  };
+  m.customProgramCacheKey = () => `outline-${thick}`;
+  return m;
+}
+

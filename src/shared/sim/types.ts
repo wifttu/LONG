@@ -190,6 +190,7 @@ export const EntFlags = {
   BITE: 512,
   ATTACK: 1024,
   SLEEP: 2048,
+  JUMP: 4096,
 } as const;
 
 /** Private state for the controlling client. */

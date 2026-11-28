@@ -75,6 +75,17 @@ export function initHud(root: HTMLElement) {
     h('button', { class: 'round', id: 'btn-run', onclick: () => { controls.runToggle = !controls.runToggle; document.getElementById('btn-run')!.classList.toggle('on', controls.runToggle); }, title: '달리기' }, '🏃'),
   );
   const quick = h('div', { class: 'quickbar', id: 'quickbar' });
+  // third-person: hold to attack / use the held tool, and a jump button
+  const attackBtn = h('button', { class: 'tps-attack', title: '공격 (누르고 있기)' }, '⚔️');
+  attackBtn.addEventListener('pointerdown', (e) => {
+    controls.setFireHold(true);
+    attackBtn.setPointerCapture(e.pointerId);
+    e.preventDefault();
+  });
+  const releaseAttack = () => controls.setFireHold(false);
+  attackBtn.addEventListener('pointerup', releaseAttack);
+  attackBtn.addEventListener('pointercancel', releaseAttack);
+  const jumpBtn = h('button', { class: 'tps-jump', onclick: () => act('jump'), title: '점프' }, '점프');
   const fishing = h('div', { class: 'fishing', id: 'fishing' }, h('div', { class: 'fish-title' }, ''), h('div', { class: 'bar big' }, h('div', { class: 'fill' })), h('button', { class: 'reel-btn', onclick: () => act('reel') }, '릴 감기!'), h('button', { class: 'btn small ghost', onclick: () => act('fishStop') }, '그만두기'));
   const placeBar = h('div', { class: 'place-bar', id: 'place-bar' }, h('button', { class: 'btn ghost', onclick: () => { if (ctx.scene?.placing) ctx.scene.placing.rot = ctx.scene.placing.rot ? 0 : 1; } }, '↻ 회전'), h('button', { class: 'btn', onclick: () => confirmPlace() }, '✔ 설치'), h('button', { class: 'btn ghost', onclick: () => stopPlacing() }, '✕ 취소'));
   const death = h('div', { class: 'death', id: 'death' });
@@ -89,6 +100,8 @@ export function initHud(root: HTMLElement) {
     side,
     quick,
     br,
+    attackBtn,
+    jumpBtn,
     fishing,
     placeBar,
     cookBar,
@@ -134,7 +147,7 @@ export function initHud(root: HTMLElement) {
       closeSheet();
       if (placing) stopPlacing();
     }
-    if (code === 'Space') act('reel');
+    if (code === 'Space') act(state.me?.fishing ? 'reel' : 'jump');
     if (code === 'KeyR' && ctx.scene?.placing) ctx.scene.placing.rot = ctx.scene.placing.rot ? 0 : 1;
     if (code === 'KeyQ') act('mount');
     if (/^Digit[1-6]$/.test(code)) quickUse(Number(code.slice(5)) - 1);

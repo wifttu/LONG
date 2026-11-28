@@ -200,6 +200,7 @@ async function boot() {
   initHud(ui);
   controls.attach(ui, host);
   window.addEventListener('orientationchange', () => setTimeout(() => world?.onResize(), 200));
+  toast(matchMedia('(pointer:coarse)').matches ? '화면 드래그: 시점 회전 · 두 손가락: 확대 · 탭/⚔️: 공격' : 'WASD 이동 · 드래그: 시점 · 휠: 확대 · 클릭/F: 공격 · Space: 점프 · E: 상호작용');
   // ping for latency display / keepalive
   setInterval(() => ctx.send({ t: 'ping', at: Date.now() }), 5000);
 }

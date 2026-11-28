@@ -18,9 +18,15 @@ import { controls } from '../controls';
 import { sfx } from '../sound';
 import { LabelLayer, type Label } from './labels';
 import { Terrain } from './terrain';
+import { GrassField } from './grass';
 import { getModel, hasAsset, loadModelManifest, type Model } from './models';
+import { animateRig, makeRig, type Rig } from './rig';
+import { fadeUniforms } from './toon';
+import { MOUNT_SPEED, RUN_SPEED, WALK_SPEED } from '../../shared/constants';
 
-const PITCH = (46 * Math.PI) / 180;
+const HORIZON = new THREE.Color('#cfe8f7');
+const FOG_NEAR = 16;
+const FOG_FAR = 34;
 const NODE_CHUNK = 6; // tiles
 const EMOJI_FONT = '"Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji",sans-serif';
 
@@ -122,6 +128,11 @@ function chainlinkTexture(): THREE.Texture {
   return t;
 }
 
+/** Hue rotation (radians) from the orange base model to each player skin. */
+const SKIN_HUE: Record<string, number> = {
+  player_orange: 0, player_green: 1.75, player_blue: 3.3, player_purple: 4.3, player_red: -0.42, player_yellow: 0.48, player_grey: 3.0, player_pink: -0.95,
+};
+
 const BARREL_COLORS = ['#f2c14e', '#5b9bd5', '#e05a47', '#6cc26a', '#f2c14e', '#5b9bd5'];
 const TREE_MODEL: Record<string, string> = { oak: 'oak', pine: 'pine', snowpine: 'snowpine', juniper: 'cypress', appletree: 'appletree', autumntree: 'autumntree', deadtree: 'deadtree' };
 
@@ -148,6 +159,11 @@ function nodeVisual(kind: string, down: boolean, id: number): { key: string; col
 interface EntView {
   root: THREE.Group;
   body: THREE.Object3D;
+  rig?: Rig | null;
+  speed?: number;
+  lastX?: number;
+  lastZ?: number;
+  jumpT?: number;
   mats: THREE.Material[];
   glb: boolean;
   shadow: THREE.Mesh;
@@ -195,8 +211,14 @@ export interface SceneApi {
 export class World3D implements SceneApi {
   renderer: THREE.WebGLRenderer;
   scene = new THREE.Scene();
-  camera: THREE.OrthographicCamera;
+  camera: THREE.PerspectiveCamera;
+  private sky!: THREE.Mesh;
+  private clouds = new THREE.Group();
+  private frustum = new THREE.Frustum();
+  private tmpV = new THREE.Vector3();
+  private projView = new THREE.Matrix4();
   terrain!: Terrain;
+  private grass!: GrassField;
   labels: LabelLayer;
   hemi: THREE.HemisphereLight;
   sun: THREE.DirectionalLight;
@@ -218,7 +240,13 @@ export class World3D implements SceneApi {
   private flames: THREE.Mesh[] = [];
   private ferries: THREE.Object3D[] = [];
   private billboardMats = new Set<THREE.MeshBasicMaterial>();
+  private billboards = new Set<THREE.Mesh>();
   private lightK = 1;
+  camYaw = 0;
+  camPitch = 0.38;
+  camDist = 4.6;
+  private camDistTarget = 4.6;
+  private camDistShown = 4.6;
   private roofs: { obj: THREE.Object3D; x0: number; y0: number; x1: number; y1: number }[] = [];
   private particles: { m: THREE.Mesh; v: THREE.Vector3; life: number; max: number }[] = [];
   private tracers: { l: THREE.Line; life: number }[] = [];
@@ -249,9 +277,10 @@ export class World3D implements SceneApi {
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.NoToneMapping;
     host.appendChild(this.renderer.domElement);
-    this.camera = new THREE.OrthographicCamera(-10, 10, 10, -10, 0.1, 400);
+    this.camera = new THREE.PerspectiveCamera(60, 1, 0.05, 400);
     this.labels = new LabelLayer(host);
-    this.scene.background = new THREE.Color('#2e5fae');
+    this.scene.fog = new THREE.Fog(HORIZON.clone(), FOG_NEAR, FOG_FAR);
+    this.buildSky();
 
     this.hemi = new THREE.HemisphereLight(0xd8ecff, 0x5a7d3c, 1.15);
     this.scene.add(this.hemi);
@@ -260,10 +289,10 @@ export class World3D implements SceneApi {
     const sm = mobile ? 1024 : 2048;
     this.sun.shadow.mapSize.set(sm, sm);
     const sc = this.sun.shadow.camera as THREE.OrthographicCamera;
-    sc.left = -26;
-    sc.right = 26;
-    sc.top = 26;
-    sc.bottom = -26;
+    sc.left = -20;
+    sc.right = 20;
+    sc.top = 20;
+    sc.bottom = -20;
     sc.near = 1;
     sc.far = 120;
     this.sun.shadow.bias = -0.0008;
@@ -309,13 +338,16 @@ export class World3D implements SceneApi {
 
     window.addEventListener('resize', this.onResize);
     this.onResize();
-    controls.aimYScale = 1 / Math.sin(PITCH);
+    controls.tps = true;
+    this.bindCameraInput();
   }
 
   async init() {
     await loadModelManifest();
     this.terrain = new Terrain(state.map);
     this.scene.add(this.terrain.group);
+    this.grass = new GrassField(state.map, matchMedia('(pointer:coarse)').matches ? 11 : 16);
+    this.scene.add(this.grass.group);
     this.buildStatic();
     for (const s of state.structs.values()) this.upsertStruct(s);
     for (const c of state.crates.values()) this.upsertCrate(c.id);
@@ -347,15 +379,10 @@ export class World3D implements SceneApi {
   };
   private applyZoom() {
     const aspect = this.viewW / Math.max(1, this.viewH);
-    // about 11 tiles across the short side of the screen
-    const short = 11 / this.zoomMul;
-    const halfH = aspect >= 1 ? short / 2 : short / 2 / aspect;
-    const halfW = halfH * aspect;
-    this.camera.left = -halfW;
-    this.camera.right = halfW;
-    this.camera.top = halfH;
-    this.camera.bottom = -halfH;
+    this.camera.aspect = aspect;
+    this.camera.fov = aspect < 1 ? 68 : 56;
     this.camera.updateProjectionMatrix();
+    this.camDistTarget = 4.6 / this.zoomMul;
   }
   setZoomMul(m: number) {
     this.zoomMul = Math.max(0.6, Math.min(1.6, m));
@@ -557,18 +584,196 @@ export class World3D implements SceneApi {
   }
 
   // ---------------------------------------------------------------- resource nodes (streamed)
+  // ---------------------------------------------------------------- third-person camera
+  private buildSky() {
+    const geo = new THREE.SphereGeometry(300, 32, 16);
+    const mat = new THREE.ShaderMaterial({
+      side: THREE.BackSide,
+      depthWrite: false,
+      fog: false,
+      uniforms: { top: { value: new THREE.Color('#3f8fe0') }, mid: { value: new THREE.Color('#8ec5f0') }, bottom: { value: HORIZON.clone() }, k: { value: 1 } },
+      vertexShader: 'varying vec3 vP; void main(){ vP = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }',
+      fragmentShader: `uniform vec3 top; uniform vec3 mid; uniform vec3 bottom; uniform float k; varying vec3 vP;
+        void main(){ float h = normalize(vP).y;
+          vec3 c = h > 0.0 ? mix(mid, top, smoothstep(0.05, 0.6, h)) : bottom;
+          c = mix(bottom, c, smoothstep(-0.02, 0.12, h));
+          gl_FragColor = vec4(c * k, 1.0);
+          #include <colorspace_fragment>
+        }`,
+    });
+    this.sky = new THREE.Mesh(geo, mat);
+    this.sky.renderOrder = -1;
+    this.sky.frustumCulled = false;
+    this.scene.add(this.sky);
+    const c = document.createElement('canvas');
+    c.width = c.height = 128;
+    const g = c.getContext('2d')!;
+    for (const [x, y, r] of [[40, 74, 30], [66, 60, 38], [92, 76, 28], [64, 84, 30]]) {
+      const grd = g.createRadialGradient(x, y, r * 0.2, x, y, r);
+      grd.addColorStop(0, 'rgba(255,255,255,1)');
+      grd.addColorStop(0.7, 'rgba(255,255,255,0.9)');
+      grd.addColorStop(1, 'rgba(255,255,255,0)');
+      g.fillStyle = grd;
+      g.beginPath();
+      g.arc(x, y, r, 0, Math.PI * 2);
+      g.fill();
+    }
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    for (let i = 0; i < 22; i++) {
+      const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, fog: false, transparent: true, opacity: 0.9, depthWrite: false }));
+      const a = Math.random() * Math.PI * 2;
+      const d = 120 + Math.random() * 120;
+      sp.position.set(Math.cos(a) * d, 45 + Math.random() * 40, Math.sin(a) * d);
+      const k = 35 + Math.random() * 45;
+      sp.scale.set(k, k * 0.55, 1);
+      this.clouds.add(sp);
+    }
+    this.scene.add(this.clouds);
+  }
+
+  /** Drag to orbit, pinch / wheel to zoom, tap (or hold without dragging) to attack. */
+  private bindCameraInput() {
+    const el = this.renderer.domElement;
+    el.style.touchAction = 'none';
+    const pts = new Map<number, { x: number; y: number; sx: number; sy: number; t: number; drag: boolean }>();
+    let pinch = 0;
+    let holdTimer = 0;
+    el.addEventListener('pointerdown', (e) => {
+      pts.set(e.pointerId, { x: e.clientX, y: e.clientY, sx: e.clientX, sy: e.clientY, t: performance.now(), drag: false });
+      try {
+        el.setPointerCapture(e.pointerId);
+      } catch {
+        /* ignore */
+      }
+      if (pts.size === 2) {
+        const [a, b] = [...pts.values()];
+        pinch = Math.hypot(a.x - b.x, a.y - b.y);
+        a.drag = b.drag = true;
+        controls.setFireHold(false);
+        clearTimeout(holdTimer);
+      } else {
+        // holding still for a moment = keep attacking (guns, chopping)
+        holdTimer = window.setTimeout(() => {
+          const p = pts.get(e.pointerId);
+          if (p && !p.drag && pts.size === 1) controls.setFireHold(true);
+        }, 220);
+      }
+    });
+    el.addEventListener('pointermove', (e) => {
+      const p = pts.get(e.pointerId);
+      if (!p) return;
+      if (!p.drag && Math.hypot(e.clientX - p.sx, e.clientY - p.sy) > 8) {
+        p.drag = true;
+        clearTimeout(holdTimer);
+      }
+      if (pts.size === 1 && p.drag) {
+        this.camYaw -= (e.clientX - p.x) * 0.0065;
+        this.camPitch = Math.max(-0.15, Math.min(1.2, this.camPitch + (e.clientY - p.y) * 0.0045));
+      } else if (pts.size === 2) {
+        p.x = e.clientX;
+        p.y = e.clientY;
+        const [a, b] = [...pts.values()];
+        const d = Math.hypot(a.x - b.x, a.y - b.y);
+        if (pinch) this.camDistTarget = Math.max(2.2, Math.min(10, this.camDistTarget * (pinch / Math.max(1, d))));
+        pinch = d;
+        return;
+      }
+      p.x = e.clientX;
+      p.y = e.clientY;
+    });
+    const end = (e: PointerEvent) => {
+      const p = pts.get(e.pointerId);
+      pts.delete(e.pointerId);
+      pinch = 0;
+      clearTimeout(holdTimer);
+      controls.setFireHold(false);
+      if (p && !p.drag && performance.now() - p.t < 220 && e.type === 'pointerup') controls.tapFire();
+    };
+    el.addEventListener('pointerup', end);
+    el.addEventListener('pointercancel', end);
+    el.addEventListener('wheel', (e) => {
+      this.camDistTarget = Math.max(2.2, Math.min(10, this.camDistTarget * (1 + Math.sign(e.deltaY) * 0.1)));
+      e.preventDefault();
+    }, { passive: false });
+  }
+
+  private updateCamera(dt: number, gy: number) {
+    const k = 1 - Math.exp(-10 * dt);
+    this.camTarget.x += (this.myX - this.camTarget.x) * k;
+    this.camTarget.z += (this.myZ - this.camTarget.z) * k;
+    this.camTarget.y += (gy + 0.95 - this.camTarget.y) * (1 - Math.exp(-6 * dt));
+    this.camDist += (this.camDistTarget - this.camDist) * (1 - Math.exp(-8 * dt));
+    // pull in when a cliff or wall is between the player and the camera
+    let dist = this.camDist;
+    const cp = Math.cos(this.camPitch);
+    const dx = Math.sin(this.camYaw) * cp;
+    const dz = Math.cos(this.camYaw) * cp;
+    const dy = Math.sin(this.camPitch);
+    const N = 18;
+    for (let i = 1; i <= N; i++) {
+      const d = (this.camDist * i) / N;
+      const px = this.camTarget.x + dx * d;
+      const pz = this.camTarget.z + dz * d;
+      const ground = groundAt(state.map, px * TILE, pz * TILE);
+      if (ground + 0.3 > this.camTarget.y + dy * d) {
+        dist = Math.max(0.45, d - (this.camDist / N) * 1.5);
+        break;
+      }
+    }
+    this.camDistShown += (dist - this.camDistShown) * (dist < this.camDistShown ? 1 - Math.exp(-20 * dt) : 1 - Math.exp(-4 * dt));
+    let sx = 0;
+    let sy = 0;
+    if (this.shake > 0) {
+      sx = (Math.random() - 0.5) * this.shake * 0.4;
+      sy = (Math.random() - 0.5) * this.shake * 0.4;
+      this.shake = Math.max(0, this.shake - dt * 1.5);
+    }
+    const d = this.camDistShown;
+    this.camera.position.set(this.camTarget.x + dx * d + sx, this.camTarget.y + dy * d + sy, this.camTarget.z + dz * d);
+    const floor = groundAt(state.map, this.camera.position.x * TILE, this.camera.position.z * TILE);
+    if (this.camera.position.y < Math.max(floor, WATER_Y) + 0.3) this.camera.position.y = Math.max(floor, WATER_Y) + 0.3;
+    this.camera.lookAt(this.camTarget.x, this.camTarget.y, this.camTarget.z);
+    this.camera.updateMatrixWorld();
+    this.projView.multiplyMatrices(this.camera.projectionMatrix, this.camera.matrixWorldInverse);
+    fadeUniforms.uFadeOn.value = 1;
+    fadeUniforms.uFadeTarget.value.set(this.myX, this.camTarget.y - 0.2, this.myZ).applyMatrix4(this.camera.matrixWorldInverse);
+    this.frustum.setFromProjectionMatrix(this.projView);
+    this.sky.position.copy(this.camera.position);
+    this.clouds.position.set(this.camTarget.x * 0.9, 0, this.camTarget.z * 0.9);
+    const wp = this.tmpV;
+    for (const b of this.billboards) {
+      b.rotation.y = this.camYaw;
+      // flat pictures right in front of the lens would fill the screen
+      b.getWorldPosition(wp);
+      wp.y += 0.6;
+      b.visible = wp.distanceToSquared(this.camera.position) > 2.2;
+    }
+  }
+
   private updateNodes() {
-    // stream node chunks that can appear on screen: the ground rectangle the
-    // tilted camera sees plus room for tall trees just south of the bottom edge
-    const halfW = this.camera.right;
-    const halfZ = this.camera.top / Math.sin(PITCH);
-    const x0 = this.camTarget.x - halfW - 2;
-    const x1 = this.camTarget.x + halfW + 2;
-    const z0 = this.camTarget.z - halfZ - 2;
-    const z1 = this.camTarget.z + halfZ + 4;
+    // stream node chunks in view (plus a ring around the player for shadows)
+    const R = 30;
+    const box = new THREE.Box3();
     const want = new Set<string>();
-    for (let cz = Math.floor(z0 / NODE_CHUNK); cz <= Math.floor(z1 / NODE_CHUNK); cz++)
-      for (let cx = Math.floor(x0 / NODE_CHUNK); cx <= Math.floor(x1 / NODE_CHUNK); cx++) want.add(cx + ',' + cz);
+    const cx0 = Math.floor((this.myX - R) / NODE_CHUNK);
+    const cx1 = Math.floor((this.myX + R) / NODE_CHUNK);
+    const cz0 = Math.floor((this.myZ - R) / NODE_CHUNK);
+    const cz1 = Math.floor((this.myZ + R) / NODE_CHUNK);
+    for (let cz = cz0; cz <= cz1; cz++) {
+      for (let cx = cx0; cx <= cx1; cx++) {
+        const mx = (cx + 0.5) * NODE_CHUNK - this.myX;
+        const mz = (cz + 0.5) * NODE_CHUNK - this.myZ;
+        const d = Math.hypot(mx, mz);
+        if (d > R + NODE_CHUNK) continue;
+        if (d > 9) {
+          box.min.set(cx * NODE_CHUNK - 2, -1, cz * NODE_CHUNK - 2);
+          box.max.set((cx + 1) * NODE_CHUNK + 2, 7, (cz + 1) * NODE_CHUNK + 2);
+          if (!this.frustum.intersectsBox(box)) continue;
+        }
+        want.add(cx + ',' + cz);
+      }
+    }
     for (const [k, ids] of this.nodeChunks) {
       if (want.has(k)) continue;
       for (const id of ids) this.hideNode(id);
@@ -576,7 +781,7 @@ export class World3D implements SceneApi {
     }
     let built = 0;
     for (const k of want) {
-      if (this.nodeChunks.has(k) || built > 6) continue;
+      if (this.nodeChunks.has(k) || built > 14) continue;
       const [cx, cz] = k.split(',').map(Number);
       const ids = nodesInChunk(cx, cz);
       for (const id of ids) this.showNode(id);
@@ -778,8 +983,14 @@ export class World3D implements SceneApi {
     root.add(shadow);
     let body: THREE.Object3D;
     const mats: THREE.Material[] = [];
-    const glb = hasAsset(key);
-    if (glb) {
+    // players: the rigged Higgsfield model, clothes recoloured per skin
+    const rig = key.startsWith('player_') ? makeRig('player_orange', size, SKIN_HUE[key] ?? 0) : null;
+    const glb = !!rig || hasAsset(key);
+    if (rig) {
+      body = rig.root;
+      mats.push(...rig.mats);
+      shadow.visible = false;
+    } else if (glb) {
       const model = getModel(key)!;
       const mat = (model.material as THREE.MeshLambertMaterial).clone();
       mats.push(mat);
@@ -795,14 +1006,14 @@ export class World3D implements SceneApi {
       mats.push(mat);
       this.billboardMats.add(mat);
       const mesh = new THREE.Mesh(geo, mat);
-      mesh.rotation.x = -PITCH * 0.55;
+      this.billboards.add(mesh);
       body = mesh;
     }
     const pivot = new THREE.Group();
     pivot.add(body);
     root.add(pivot);
     return {
-      root, body: pivot, mats, glb, shadow, under: null, underKey: '', held: null, heldId: '', label: null, bubble: null, bar: null, size,
+      root, body: pivot, rig, mats, glb, shadow, under: null, underKey: '', held: null, heldId: '', label: null, bubble: null, bar: null, size,
       walkT: Math.random() * 10, hurtUntil: 0, yaw: 0, sayUntil: 0, bubbleKind: '',
     };
   }
@@ -858,6 +1069,7 @@ export class World3D implements SceneApi {
 
   private disposeEnt(v: EntView) {
     for (const m of v.mats) this.billboardMats.delete(m as THREE.MeshBasicMaterial);
+    v.root.traverse((o) => this.billboards.delete(o as THREE.Mesh));
     this.scene.remove(v.root);
     this.labels.remove(v.label);
     this.labels.remove(v.bubble);
@@ -940,21 +1152,44 @@ export class World3D implements SceneApi {
         v.yaw += d * Math.min(1, dt * 12);
         v.body.rotation.y = v.yaw;
       } else {
-        // billboards face the camera; mirror to face left/right
-        let left = Math.cos(face) < -0.15;
+        // billboards turn to the camera; mirror by facing relative to the view
+        const side = Math.cos(face) * Math.cos(this.camYaw) - Math.sin(face) * Math.sin(this.camYaw);
+        let left = side < -0.15;
         if (e.k === 'c') {
           const def = CREATURES[e.s!];
-          const goingLeft = Math.cos(face) < 0;
+          const goingLeft = side < 0;
           left = def?.facesLeft ? !goingLeft : goingLeft;
         }
-        v.body.scale.x = left ? -1 : 1;
+        (v.body.children[0] ?? v.body).scale.x = left ? -1 : 1;
       }
-      if (moving && !dead) v.walkT += dt * (st & EntFlags.RUN ? 15 : 10);
-      const bob = moving && !dead ? Math.abs(Math.sin(v.walkT)) * 0.09 : Math.sin(now / 600 + id) * 0.012;
-      const inner = v.body.children[0] ?? v.body;
-      inner.position.y = bob + (mount ? 0.55 : 0);
-      v.body.rotation.z = dead ? 1.45 : moving ? Math.sin(v.walkT) * 0.07 : 0;
-      v.body.rotation.x = st & EntFlags.ATTACK ? 0.18 : moving && st & EntFlags.RUN ? 0.1 : 0;
+      if (v.rig) {
+        const sp = v.lastX === undefined ? 0 : Math.hypot(x - v.lastX, z - (v.lastZ ?? z)) / Math.max(dt, 1e-3);
+        v.lastX = x;
+        v.lastZ = z;
+        v.speed = (v.speed ?? 0) + (Math.min(sp, 12) - (v.speed ?? 0)) * Math.min(1, dt * 10);
+        if (st & EntFlags.JUMP && v.jumpT === undefined) v.jumpT = 0;
+        let hop = 0;
+        if (v.jumpT !== undefined) {
+          v.jumpT += dt;
+          const T = 0.55;
+          if (v.jumpT >= T) v.jumpT = undefined;
+          else hop = 3.4 * (v.jumpT / T) * (1 - v.jumpT / T);
+        }
+        v.body.position.y = hop + (mount ? 0.55 : 0);
+        v.body.rotation.z = dead ? 1.45 : 0;
+        v.body.rotation.x = 0;
+        animateRig(v.rig, {
+          speed: boat || mount ? 0 : v.speed, walk: WALK_SPEED / TILE, run: RUN_SPEED / TILE, sprint: MOUNT_SPEED / TILE,
+          air: hop > 0.03, attack: !!(st & EntFlags.ATTACK), swim: swim && !boat, sit: boat || mount, dead, t: now / 1000,
+        }, dt);
+      } else {
+        if (moving && !dead) v.walkT += dt * (st & EntFlags.RUN ? 15 : 10);
+        const bob = moving && !dead ? Math.abs(Math.sin(v.walkT)) * 0.09 : Math.sin(now / 600 + id) * 0.012;
+        const inner = v.body.children[0] ?? v.body;
+        inner.position.y = bob + (mount ? 0.55 : 0);
+        v.body.rotation.z = dead ? 1.45 : moving ? Math.sin(v.walkT) * 0.07 : 0;
+        v.body.rotation.x = st & EntFlags.ATTACK ? 0.18 : moving && st & EntFlags.RUN ? 0.1 : 0;
+      }
       v.shadow.visible = !swim && !v.glb;
       // hurt flash
       if (st & EntFlags.HURT) v.hurtUntil = now + 120;
@@ -1239,6 +1474,13 @@ export class World3D implements SceneApi {
       this.lightK = bk;
       for (const m of this.billboardMats) m.color.setScalar(bk);
     }
+    // sky and fog dim with the day; caves are dark
+    const sk = (0.18 + 0.82 * day) * (cave ? 0.35 : 1);
+    (this.sky.material as THREE.ShaderMaterial).uniforms.k.value = sk;
+    (this.scene.fog as THREE.Fog).color.copy(HORIZON).multiplyScalar(sk);
+    this.grass.uniforms.uFogColor.value.copy((this.scene.fog as THREE.Fog).color);
+    this.grass.uniforms.uLight.value = (0.45 + 0.55 * day) * (cave ? 0.5 : 1);
+    for (const c of this.clouds.children) ((c as THREE.Sprite).material as THREE.SpriteMaterial).color.setScalar(0.3 + 0.7 * day);
     // sun follows the camera target so shadows stay sharp near the player
     const tx = this.camTarget.x;
     const tz = this.camTarget.z;
@@ -1290,21 +1532,9 @@ export class World3D implements SceneApi {
       this.myZ = px2w(me.ry);
     }
     const gy = groundAt(state.map, this.myX * TILE, this.myZ * TILE);
-    const k = 1 - Math.pow(0.002, dt);
-    this.camTarget.x += (this.myX - this.camTarget.x) * k;
-    this.camTarget.z += (this.myZ - this.camTarget.z) * k;
-    this.camTarget.y += (Math.max(0, gy) - this.camTarget.y) * k;
-    const D = 60;
-    let sx = 0;
-    let sz = 0;
-    if (this.shake > 0) {
-      sx = (Math.random() - 0.5) * this.shake;
-      sz = (Math.random() - 0.5) * this.shake;
-      this.shake = Math.max(0, this.shake - dt * 1.5);
-    }
-    this.camera.position.set(this.camTarget.x + sx, this.camTarget.y + Math.sin(PITCH) * D, this.camTarget.z + Math.cos(PITCH) * D + sz);
-    this.camera.lookAt(this.camTarget.x + sx, this.camTarget.y, this.camTarget.z + sz);
-    this.terrain.update(this.camTarget.x, this.camTarget.z, 26);
+    this.updateCamera(dt, Math.max(WATER_Y - 0.3, gy));
+    this.terrain.update(this.camTarget.x, this.camTarget.z, 34);
+    this.grass.update(this.myX, this.myZ, now / 1000);
     this.updateNodes();
     this.updateTraveler();
     // roofs fade when the local player is inside
@@ -1408,13 +1638,61 @@ export class World3D implements SceneApi {
     const now = performance.now();
     const c = controls.read();
     const typing = !!document.querySelector('.chat-input-wrap.open');
-    const key = [c.mx.toFixed(2), c.my.toFixed(2), c.run, c.ax.toFixed(2), c.ay.toFixed(2), c.fire].join('|');
+    // joystick / WASD are relative to where the camera looks
+    const cs = Math.cos(this.camYaw);
+    const sn = Math.sin(this.camYaw);
+    const mx = cs * c.mx + sn * c.my;
+    const my = -sn * c.mx + cs * c.my;
+    let ax = -sn;
+    let ay = -cs;
+    if (c.fire) {
+      const t = this.aimAssist(ax, ay);
+      if (t) {
+        ax = t.x;
+        ay = t.y;
+      }
+    }
+    const key = [mx.toFixed(2), my.toFixed(2), c.run, ax.toFixed(2), ay.toFixed(2), c.fire].join('|');
     if (key !== this.lastInputKey || now - this.lastInputSent > 250) {
       if (now - this.lastInputSent < 45 && key !== this.lastInputKey && !c.fire) return;
       this.lastInputKey = key;
       this.lastInputSent = now;
-      this.conn.send({ t: 'in', mx: typing ? 0 : c.mx, my: typing ? 0 : c.my, run: c.run, ax: c.ax, ay: c.ay, fire: typing ? false : c.fire });
+      this.conn.send({ t: 'in', mx: typing ? 0 : mx, my: typing ? 0 : my, run: c.run, ax, ay, fire: typing ? false : c.fire });
     }
+  }
+
+  /** Nearest creature, player, tree or rock roughly in front of the camera. */
+  private aimAssist(fx: number, fy: number): { x: number; y: number } | null {
+    const me = state.myEnt();
+    if (!me) return null;
+    let best: { x: number; y: number; score: number } | null = null;
+    const consider = (tx: number, ty: number, maxD: number) => {
+      const dx = tx - me.rx;
+      const dy = ty - me.ry;
+      const d = Math.hypot(dx, dy);
+      if (d < 1 || d > maxD) return;
+      const cosA = (dx * fx + dy * fy) / d;
+      if (cosA < 0.35) return;
+      const score = d * (2 - cosA);
+      if (!best || score < best.score) best = { x: dx / d, y: dy / d, score };
+    };
+    for (const [id, v] of state.ents) {
+      if (id === state.myId || (v.snap.k !== 'c' && v.snap.k !== 'p') || (v.snap.st ?? 0) & EntFlags.DEAD) continue;
+      consider(v.rx, v.ry, 130);
+    }
+    const mxC = Math.floor(me.rx / TILE / NODE_CHUNK);
+    const mzC = Math.floor(me.ry / TILE / NODE_CHUNK);
+    for (let cz = mzC - 1; cz <= mzC + 1; cz++) {
+      for (let cx = mxC - 1; cx <= mxC + 1; cx++) {
+        for (const id of nodesInChunk(cx, cz)) {
+          const n = state.map.nodes[id - 1];
+          const k = NODE_KINDS[n.kind];
+          if (!k.tool || k.tool === 'hand' || state.nodesDown.has(id)) continue;
+          consider(n.x, n.y, 72);
+        }
+      }
+    }
+    return best;
   }
 
   // ---------------------------------------------------------------- placement ghost

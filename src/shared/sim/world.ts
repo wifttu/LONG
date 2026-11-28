@@ -135,6 +135,8 @@ export class Player {
   typing = false;
   emote = '';
   emoteUntil = 0;
+  /** world time of the last jump (cosmetic hop, seen by everyone) */
+  jumpAt = -10;
   aggroUntil = 0;
   turretHits = 0;
   team = '';
@@ -1195,6 +1197,7 @@ export class World {
       if (o.aggroUntil > now) st |= EntFlags.AGGRO;
       if (o.input.run && (o.vx || o.vy)) st |= EntFlags.RUN;
       if (o.hurtUntil > now) st |= EntFlags.HURT;
+      if (this.time - o.jumpAt < 0.55) st |= EntFlags.JUMP;
       if (o.attackUntil > now) st |= EntFlags.ATTACK;
       ents.push({
         id: o.id, k: 'p', x: Math.round(o.x), y: Math.round(o.y), s: o.skin, nm: o.name, f: Math.round(o.face * 100),

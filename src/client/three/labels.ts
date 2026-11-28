@@ -14,6 +14,8 @@ export class LabelLayer {
   root: HTMLDivElement;
   private labels = new Set<Label>();
   private v = new THREE.Vector3();
+  /** labels further than this from the camera are hidden (squared units) */
+  maxDist2 = 22 * 22;
 
   constructor(host: HTMLElement) {
     this.root = document.createElement('div');
@@ -51,8 +53,9 @@ export class LabelLayer {
         if (l.el.style.display !== 'none') l.el.style.display = 'none';
         continue;
       }
+      const far = camera.position.distanceToSquared(l.pos) > this.maxDist2;
       this.v.copy(l.pos).project(camera);
-      if (this.v.x < -1.2 || this.v.x > 1.2 || this.v.y < -1.2 || this.v.y > 1.2) {
+      if (far || this.v.z > 1 || this.v.x < -1.2 || this.v.x > 1.2 || this.v.y < -1.2 || this.v.y > 1.2) {
         l.el.style.display = 'none';
         continue;
       }

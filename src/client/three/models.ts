@@ -6,6 +6,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { toon } from './toon';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 
 export interface Model {
@@ -95,7 +96,7 @@ function merge(parts: Part[]): THREE.BufferGeometry {
   return g;
 }
 
-const vcMat = () => new THREE.MeshLambertMaterial({ vertexColors: true });
+const vcMat = () => toon({ vertexColors: true }, 0.2, 0, true);
 
 const TRUNK = '#8a5a3b';
 const BUILDERS: Record<string, () => Part[]> = {
@@ -250,7 +251,7 @@ async function loadGlb(key: string, src: string | ArrayBuffer, height?: number, 
     geos.push(g);
     if (!mat) {
       const src = m.material as THREE.MeshStandardMaterial;
-      mat = new THREE.MeshLambertMaterial({ map: src.map ?? null, color: src.map ? 0xffffff : src.color });
+      mat = toon({ map: src.map ?? null, color: src.map ? 0xffffff : src.color }, 0.25, 0, true);
       if (src.map) src.map.colorSpace = THREE.SRGBColorSpace;
     }
   });

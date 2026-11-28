@@ -113,6 +113,10 @@ const ACTIONS: Record<string, Handler> = {
   },
   quest: (w, p, m) => questOp(w, p, str(m.op), str(m.id), m),
   respawn: (w, p, m) => w.respawn(p, str(m.choice)),
+  jump: (w, p) => {
+    if (p.dead || p.swimming || p.inBoat || p.riding || p.fishing || w.time - p.jumpAt < 0.6) return;
+    p.jumpAt = w.time;
+  },
   emote: (w, p, m) => {
     p.emote = str(m.e).slice(0, 12);
     p.emoteUntil = w.time + 3;

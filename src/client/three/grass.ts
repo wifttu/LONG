@@ -1,0 +1,137 @@
+// Wind-swayed grass blades on grass tiles near the player (instanced, built
+// per 8x8-tile cell as the player moves). Blades lean away from the player.
+
+import * as THREE from 'three';
+import { TILE } from '../../shared/constants';
+import { hash2 } from '../../shared/rng';
+import { T, type WorldMap } from '../../shared/world/mapgen';
+import { groundAt } from '../../shared/world/height';
+
+const CELL = 8;
+const RADIUS = 15; // tiles
+const PER_TILE = 16;
+
+export class GrassField {
+  group = new THREE.Group();
+  uniforms = {
+    uTime: { value: 0 },
+    uPlayer: { value: new THREE.Vector3() },
+    uFogColor: { value: new THREE.Color() },
+    uFogNear: { value: 16 },
+    uFogFar: { value: 34 },
+    uLight: { value: 1 },
+    uRadius: { value: RADIUS },
+  };
+  private cells = new Map<string, THREE.Mesh>();
+  private blade: THREE.BufferGeometry;
+  private mat: THREE.ShaderMaterial;
+
+  constructor(private map: WorldMap, perTile = PER_TILE) {
+    this.perTile = perTile;
+    const b = new THREE.BufferGeometry();
+    const H = 0.26;
+    const v = [-0.035, 0, 0, 0.035, 0, 0, -0.027, H * 0.36, 0, 0.027, H * 0.36, 0, -0.016, H * 0.72, 0, 0.016, H * 0.72, 0, 0, H, 0];
+    b.setAttribute('position', new THREE.Float32BufferAttribute(v, 3));
+    b.setIndex([0, 1, 2, 2, 1, 3, 2, 3, 4, 4, 3, 5, 4, 5, 6]);
+    this.blade = b;
+    this.mat = new THREE.ShaderMaterial({
+      side: THREE.DoubleSide,
+      uniforms: this.uniforms,
+      vertexShader: /* glsl */ `
+        uniform float uTime; uniform vec3 uPlayer; uniform float uFogNear; uniform float uFogFar; uniform float uRadius;
+        attribute vec4 aOff; attribute vec3 aTint;
+        varying float vH; varying float vFog; varying vec3 vTint;
+        void main(){
+          vec2 p = aOff.xz;
+          float d = length(p - uPlayer.xz);
+          float fade = 1.0 - smoothstep(uRadius * 0.7, uRadius, d);
+          float h = position.y * aOff.w * fade;
+          float c = cos(p.x * 7.13 + p.y * 3.7), s = sin(p.x * 7.13 + p.y * 3.7);
+          vec3 lp = vec3(position.x * c, h, position.x * s);
+          float k = h * h * 14.0;
+          vec2 wind = vec2(sin(uTime * 1.7 + p.x * 0.45 + p.y * 0.3), cos(uTime * 1.3 + p.y * 0.4)) * 0.06;
+          vec2 away = p - uPlayer.xz; float ad = length(away);
+          vec2 push = ad < 0.6 ? normalize(away + 1e-4) * (0.6 - ad) * 0.5 : vec2(0.0);
+          lp.xz += (wind + push) * k;
+          lp.y -= length(push) * k * 0.3;
+          vec4 mv = modelViewMatrix * vec4(lp.x + p.x, lp.y + aOff.y, lp.z + p.y, 1.0);
+          vH = position.y / 0.26; vTint = aTint;
+          vFog = smoothstep(uFogNear, uFogFar, -mv.z);
+          gl_Position = projectionMatrix * mv;
+        }`,
+      fragmentShader: /* glsl */ `
+        uniform vec3 uFogColor; uniform float uLight;
+        varying float vH; varying float vFog; varying vec3 vTint;
+        void main(){
+          vec3 base = vTint * 0.62;
+          vec3 tip = mix(vTint, vec3(0.95, 0.97, 0.6), 0.35);
+          vec3 c = mix(base, tip, smoothstep(0.0, 1.0, vH)) * uLight;
+          gl_FragColor = vec4(mix(c, uFogColor, vFog), 1.0);
+          #include <colorspace_fragment>
+        }`,
+    });
+  }
+  private perTile: number;
+
+  update(x: number, z: number, time: number) {
+    this.uniforms.uTime.value = time;
+    this.uniforms.uPlayer.value.set(x, 0, z);
+    const want = new Set<string>();
+    const r = Math.ceil(RADIUS / CELL) + 1;
+    const ccx = Math.floor(x / CELL);
+    const ccz = Math.floor(z / CELL);
+    let built = 0;
+    for (let cz = ccz - r; cz <= ccz + r; cz++) {
+      for (let cx = ccx - r; cx <= ccx + r; cx++) {
+        const dx = Math.max(0, Math.abs((cx + 0.5) * CELL - x) - CELL / 2);
+        const dz = Math.max(0, Math.abs((cz + 0.5) * CELL - z) - CELL / 2);
+        if (Math.hypot(dx, dz) > RADIUS) continue;
+        const k = cx + ',' + cz;
+        want.add(k);
+        if (!this.cells.has(k) && built < 2) {
+          this.cells.set(k, this.buildCell(cx, cz));
+          built++;
+        }
+      }
+    }
+    for (const [k, m] of this.cells) {
+      if (want.has(k)) continue;
+      this.group.remove(m);
+      m.geometry.dispose();
+      this.cells.delete(k);
+    }
+  }
+
+  private buildCell(cx: number, cz: number): THREE.Mesh {
+    const m = this.map;
+    const off: number[] = [];
+    const tint: number[] = [];
+    const col = new THREE.Color();
+    for (let ty = cz * CELL; ty < (cz + 1) * CELL; ty++) {
+      for (let tx = cx * CELL; tx < (cx + 1) * CELL; tx++) {
+        if (tx < 0 || ty < 0 || tx >= m.w || ty >= m.h) continue;
+        const t = m.tiles[ty * m.w + tx];
+        if (t !== T.GRASS && t !== T.FOREST && t !== T.AUTUMN) continue;
+        col.set(t === T.AUTUMN ? '#e0a64a' : t === T.FOREST ? '#5fa83e' : '#7cc554');
+        for (let i = 0; i < this.perTile; i++) {
+          const px = tx + hash2(tx * 31 + i, ty, 1);
+          const pz = ty + hash2(tx, ty * 29 + i, 2);
+          const y = groundAt(m, px * TILE, pz * TILE);
+          const tone = 0.88 + hash2(i, tx + ty, 3) * 0.24;
+          off.push(px, y, pz, 0.6 + hash2(tx + i, ty - i, 4) * 0.8);
+          tint.push(col.r * tone, col.g * tone, col.b * tone);
+        }
+      }
+    }
+    const geo = new THREE.InstancedBufferGeometry();
+    geo.index = this.blade.index;
+    geo.attributes.position = this.blade.attributes.position;
+    geo.setAttribute('aOff', new THREE.InstancedBufferAttribute(new Float32Array(off), 4));
+    geo.setAttribute('aTint', new THREE.InstancedBufferAttribute(new Float32Array(tint), 3));
+    geo.instanceCount = off.length / 4;
+    const mesh = new THREE.Mesh(geo, this.mat);
+    mesh.frustumCulled = false;
+    this.group.add(mesh);
+    return mesh;
+  }
+}

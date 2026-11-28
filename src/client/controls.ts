@@ -22,6 +22,15 @@ class Controls {
   onKey: (key: string) => void = () => {};
   /** Screen-to-ground stretch of the vertical axis (tilted 3D camera). */
   aimYScale = 1;
+  /** third-person mode: the view handles camera drag and taps; aim comes from the camera */
+  tps = false;
+  private fireHold = false;
+  setFireHold(on: boolean) {
+    this.fireHold = on;
+  }
+  tapFire() {
+    this.tapFireUntil = performance.now() + 140;
+  }
 
   attach(root: HTMLElement, canvasHost: HTMLElement) {
     this.stick(root.querySelector('#stick-move') as HTMLElement, (x, y, active) => {
@@ -51,6 +60,7 @@ class Controls {
       this.fireMouse = false;
     });
     canvasHost.addEventListener('mousemove', (e) => {
+      if (this.tps) return;
       const r = canvasHost.getBoundingClientRect();
       const dx = e.clientX - (r.left + r.width / 2);
       const dy = (e.clientY - (r.top + r.height / 2 - 20)) * this.aimYScale;
@@ -60,7 +70,7 @@ class Controls {
       this.lastAim = { ...this.aim };
     });
     canvasHost.addEventListener('mousedown', (e) => {
-      if (e.button === 0) this.fireMouse = true;
+      if (e.button === 0 && !this.tps) this.fireMouse = true;
     });
     window.addEventListener('mouseup', () => (this.fireMouse = false));
     canvasHost.addEventListener('contextmenu', (e) => e.preventDefault());
@@ -137,7 +147,7 @@ class Controls {
       my /= len;
     }
     const run = this.runToggle || k.has('ShiftLeft') || k.has('ShiftRight') || Math.hypot(this.move.x, this.move.y) > 0.92;
-    const fire = this.enabled && (this.fireTouch || this.fireMouse || performance.now() < this.tapFireUntil || k.has('KeyF'));
+    const fire = this.enabled && (this.fireTouch || this.fireMouse || this.fireHold || performance.now() < this.tapFireUntil || k.has('KeyF'));
     let ax = this.aim.x;
     let ay = this.aim.y;
     // when not aiming explicitly, aim where we walk

@@ -2,6 +2,7 @@
 // and one animated water surface for the whole archipelago.
 
 import * as THREE from 'three';
+import { toon } from './toon';
 import { Biome, T, isWaterTile, type WorldMap } from '../../shared/world/mapgen';
 import { SEABED_Y, WATER_Y, tileCorners } from '../../shared/world/height';
 import { hash2, fbm } from '../../shared/rng';
@@ -95,15 +96,15 @@ function toGeometry(b: Buf): THREE.BufferGeometry {
 export class Terrain {
   group = new THREE.Group();
   chunks = new Map<string, THREE.Group>();
-  topMat: THREE.MeshLambertMaterial;
-  sideMat: THREE.MeshLambertMaterial;
+  topMat: THREE.Material;
+  sideMat: THREE.Material;
   water: THREE.Mesh;
   waterMat: THREE.ShaderMaterial;
   private tmpC = new THREE.Color();
 
   constructor(private map: WorldMap) {
-    this.topMat = new THREE.MeshLambertMaterial({ vertexColors: true, map: noiseTexture() });
-    this.sideMat = new THREE.MeshLambertMaterial({ vertexColors: true, map: stripeTexture(), side: THREE.DoubleSide });
+    this.topMat = toon({ vertexColors: true, map: noiseTexture() }, 0);
+    this.sideMat = toon({ vertexColors: true, map: stripeTexture(), side: THREE.DoubleSide }, 0.1);
     this.waterMat = makeWaterMaterial(map);
     const wg = new THREE.PlaneGeometry(map.w + 200, map.h + 200, 1, 1);
     wg.rotateX(-Math.PI / 2);
@@ -355,7 +356,9 @@ function makeWaterMaterial(map: WorldMap): THREE.ShaderMaterial {
   tex.minFilter = THREE.LinearFilter;
   tex.needsUpdate = true;
   return new THREE.ShaderMaterial({
+    fog: true,
     uniforms: {
+      ...THREE.UniformsUtils.clone(THREE.UniformsLib.fog),
       uShore: { value: tex },
       uSize: { value: new THREE.Vector2(w, h) },
       uTime: { value: 0 },
@@ -367,10 +370,13 @@ function makeWaterMaterial(map: WorldMap): THREE.ShaderMaterial {
     },
     vertexShader: /* glsl */ `
       varying vec2 vWorld;
+      #include <fog_pars_vertex>
       void main() {
         vec4 wp = modelMatrix * vec4(position, 1.0);
         vWorld = wp.xz;
-        gl_Position = projectionMatrix * viewMatrix * wp;
+        vec4 mvPosition = viewMatrix * wp;
+        gl_Position = projectionMatrix * mvPosition;
+        #include <fog_vertex>
       }`,
     fragmentShader: /* glsl */ `
       uniform sampler2D uShore;
@@ -382,6 +388,7 @@ function makeWaterMaterial(map: WorldMap): THREE.ShaderMaterial {
       uniform vec3 uSwamp;
       uniform vec3 uFoam;
       varying vec2 vWorld;
+      #include <fog_pars_fragment>
       float hash(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
       void main() {
         vec4 s = texture2D(uShore, vWorld / uSize);
@@ -403,6 +410,7 @@ function makeWaterMaterial(map: WorldMap): THREE.ShaderMaterial {
         col += vec3(tw) * 0.85 * (1.0 - foam) * (1.0 - s.g);
         gl_FragColor = vec4(col * uLight, 1.0);
         #include <colorspace_fragment>
+        #include <fog_fragment>
       }`,
   });
 }

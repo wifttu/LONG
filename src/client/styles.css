@@ -316,3 +316,19 @@ summary { cursor: pointer; padding: 6px 0; }
 @media (min-aspect-ratio: 4/3) {
   .side-btns { flex-direction: row; top: calc(8px + var(--sat)); right: calc(132px + var(--sar)); }
 }
+
+/* ---------------------------------------------------------------- third-person controls */
+#stick-aim { display: none; }
+.tps-attack { position: absolute; right: calc(22px + var(--sar)); bottom: calc(118px + var(--sab)); width: 76px; height: 76px; border-radius: 50%;
+  border: 3px solid rgba(255,255,255,.9); background: rgba(214, 72, 60, .72); font-size: 30px; box-shadow: 0 4px 12px rgba(0,0,0,.3); z-index: 4; touch-action: none; }
+.tps-attack:active { transform: scale(.93); background: rgba(240, 90, 70, .9); }
+.tps-jump { position: absolute; right: calc(110px + var(--sar)); bottom: calc(100px + var(--sab)); width: 58px; height: 58px; border-radius: 50%;
+  border: 3px solid rgba(255,255,255,.85); background: rgba(30, 45, 70, .5); color: #fff; font-size: 14px; z-index: 4; touch-action: none; }
+.tps-jump:active { transform: scale(.93); }
+.act-btn { bottom: calc(212px + var(--sab)); }
+@media (pointer: fine) { .tps-attack, .tps-jump { display: none; } }
+@media (min-aspect-ratio: 4/3) {
+  .tps-attack { bottom: calc(96px + var(--sab)); }
+  .tps-jump { bottom: calc(80px + var(--sab)); right: calc(108px + var(--sar)); }
+  .act-btn { bottom: calc(100px + var(--sab)); right: calc(190px + var(--sar)); }
+}
