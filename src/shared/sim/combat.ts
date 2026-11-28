@@ -10,9 +10,14 @@ import { SHOT_Z, bodyCovers, feetZ, rayBlock, shotClear } from './los';
 import type { Struct } from './types';
 import { structShape, type Creature, type Player, type Proj, type World } from './world';
 
+/** Trees and rocks show 25 HP per hit they can take (a 4-hit oak: 100). */
+export const NODE_HP_UNIT = 25;
+
 export const STRUCT_HP: Record<string, number> = {
-  fence: 60, fence_mint: 60, fence_blush: 60, gate: 80, lock_door: 300, stone_wall: 600, shooting_plate: 99999,
-  container: 150, cabinet: 200, mini_turret: 200, auto_defender: 260, marksman: 220, tent: 200, house: 1500,
+  // anything not listed has 100
+  fence: 300, fence_mint: 300, fence_blush: 300, gate: 300, lock_door: 500, stone_wall: 800, shooting_plate: 99999,
+  container: 100, cabinet: 200, workbench: 250, adv_workbench: 350, mini_turret: 200, auto_defender: 260, marksman: 220,
+  planter: 120, slab_planter: 120, sign: 60, matches: 30, bonfire: 80, boat: 150, tent: 200, house: 1500,
 };
 
 export const POWER_USE: Record<string, number> = {
@@ -215,7 +220,7 @@ function meleeHit(w: World, p: Player, wpn: WeaponDef) {
     if (kind.tool === 'pickaxe') amount = (hand?.weapon?.mine ?? 1) >= 1 ? 1 : w.rng.chance(hand?.weapon?.mine ?? 0.3) ? 1 : 0;
     if (kind.tool === 'pickaxe') amount = Math.round(amount * p.hatFx('mine', 1));
     if (amount > 0 && kind.item) w.give(p, kind.item, amount);
-    w.emitNear(n.x, n.y, { k: 'fx', fx: kind.tool === 'axe' ? 'chop' : 'mine', x: n.x, y: n.y, id: best, on: 'node', h: Math.round((Math.max(0, hp) / (kind.hp ?? 3)) * 100) });
+    w.emitNear(n.x, n.y, { k: 'fx', fx: kind.tool === 'axe' ? 'chop' : 'mine', x: n.x, y: n.y, id: best, on: 'node', h: Math.max(0, hp) * NODE_HP_UNIT, mx: (kind.hp ?? 3) * NODE_HP_UNIT });
     if (hp <= 0) {
       w.nodeHp.delete(best);
       w.nodeDownUntil.set(best, w.time + kind.regrow);
@@ -237,9 +242,11 @@ function meleeHit(w: World, p: Player, wpn: WeaponDef) {
     if (!s || s.house || s.kind === 'crop' || s.owner !== p.pid || (s.room ?? 0) !== p.inside) continue;
     const fp = Math.max(12, Math.min(40, Math.hypot(s.x - p.x, s.y - p.y)));
     if (!inCone(p, s.x, s.y, range + 18) && fp > 30) continue;
-    s.breakHits = (s.breakHits ?? 0) + 1;
-    w.emitNear(s.x, s.y, { k: 'fx', fx: 'shit', x: s.x, y: s.y, id: s.id, v: 0, on: 'struct', h: Math.round((Math.max(0, 3 - s.breakHits) / 3) * 100) });
-    if (s.breakHits >= 3) {
+    // knocking down your own things: hits count ten-fold (an axe: 40, bare hands: 20)
+    const hit = Math.max(20, Math.round(wpn.dmg * 10));
+    s.hp = Math.max(0, s.hp - hit);
+    w.emitNear(s.x, s.y, { k: 'fx', fx: 'shit', x: s.x, y: s.y, id: s.id, v: hit, on: 'struct', h: s.hp, mx: s.maxHp });
+    if (s.hp <= 0) {
       const drop = (st: { id: string; n: number }) => {
         const d = w.dropItem(s.x, s.y, st);
         if (s.room) d.room = s.room;
@@ -367,7 +374,7 @@ export function damageStruct(w: World, s: Struct, dmg: number, attacker: Player 
     }
   }
   s.hp -= dmg;
-  w.emitNear(s.x, s.y, { k: 'fx', fx: 'shit', x: s.x, y: s.y, id: s.id, v: Math.round(dmg), on: 'struct', h: Math.round((Math.max(0, s.hp) / Math.max(1, s.maxHp)) * 100) });
+  w.emitNear(s.x, s.y, { k: 'fx', fx: 'shit', x: s.x, y: s.y, id: s.id, v: Math.round(dmg), on: 'struct', h: Math.max(0, Math.round(s.hp)), mx: s.maxHp });
   if (s.hp <= 0) {
     if (s.house) {
       if (s.house.stage === 'house') {

@@ -1755,7 +1755,8 @@ export class World3D implements SceneApi {
 
   // ---------------------------------------------------------------- HP bars of things being hit (shown 10 s)
   private hpBars = new Map<string, { label: Label; until: number }>();
-  private showHp(on: 'node' | 'struct', id: number, pct: number, x: number, y: number, z: number) {
+  private showHp(on: 'node' | 'struct', id: number, hp: number, max: number, x: number, y: number, z: number) {
+    const pct = Math.max(0, Math.min(100, (hp / Math.max(1, max)) * 100));
     const key = on + id;
     let b = this.hpBars.get(key);
     if (!b) {
@@ -1774,7 +1775,7 @@ export class World3D implements SceneApi {
     b.label.pos.set(x, (this.interior ? this.interior.floor : y) + top, z);
     const bar = b.label.el.firstChild as HTMLElement;
     bar.style.width = pct + '%';
-    (b.label.el.lastChild as HTMLElement).textContent = pct + '%';
+    (b.label.el.lastChild as HTMLElement).textContent = `${Math.max(0, Math.round(hp))} / ${max}`;
     b.label.el.classList.toggle('low', pct < 34);
     b.label.visible = true;
     b.until = performance.now() + 10000;
@@ -1824,7 +1825,7 @@ export class World3D implements SceneApi {
     const meE = state.myEnt();
     const dist = meE ? Math.hypot(ev.x - meE.rx, ev.y - meE.ry) : 0;
     const vol = Math.max(0, Math.min(1, 1 - dist / 900));
-    if (ev.h !== undefined && ev.id && ev.on) this.showHp(ev.on, ev.id, ev.h, x, y, z);
+    if (ev.h !== undefined && ev.id && ev.on) this.showHp(ev.on, ev.id, ev.h, ev.mx ?? 100, x, y, z);
     switch (ev.fx) {
       case 'shot':
       case 'bow': {
