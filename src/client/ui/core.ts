@@ -3,6 +3,7 @@
 import { ITEMS, compendiumItems, type CompendiumCat } from '../../shared/data/items';
 import type { MeState } from '../../shared/sim/types';
 import { sfx } from '../sound';
+import ATLAS from '../icon-atlas.json';
 
 type Child = Node | string | number | null | undefined | false;
 type Attrs = Record<string, unknown> & { class?: string; style?: string; onclick?: (e: MouseEvent) => void };
@@ -49,10 +50,25 @@ export function rarityLabel(r?: string) {
   return r ? RARITY_LABEL[r] ?? r : '';
 }
 
+/** Painted icon for an item from the generated atlas, or null (emoji fallback). */
+export function iconArt(id: string, cls = 'ico'): HTMLElement | null {
+  const k = (ATLAS.ids as Record<string, number>)[id];
+  if (k === undefined) return null;
+  const col = k % ATLAS.cols;
+  const row = Math.floor(k / ATLAS.cols);
+  return h('span', {
+    class: cls,
+    style: `background-image:url(assets/icons.webp);background-size:${ATLAS.cols * 100}% ${ATLAS.rows * 100}%;background-position:${(col / (ATLAS.cols - 1)) * 100}% ${(row / Math.max(1, ATLAS.rows - 1)) * 100}%`,
+  });
+}
+
 /** Square item icon with optional count badge. */
 export function icon(id: string, n?: number, opts: { small?: boolean; unknown?: boolean } = {}): HTMLElement {
   const def = ITEMS[id];
-  const el = h('div', { class: 'icon' + (opts.small ? ' small' : '') + (opts.unknown ? ' unknown' : ''), style: def?.tint && !opts.unknown ? `background:${def.tint}55` : '' }, opts.unknown ? '?' : def?.icon ?? '❔');
+  const art = iconArt(id);
+  const el = art && !opts.unknown
+    ? h('div', { class: 'icon art' + (opts.small ? ' small' : '') }, art)
+    : h('div', { class: 'icon' + (opts.small ? ' small' : '') + (opts.unknown ? ' unknown' : ''), style: def?.tint && !opts.unknown ? `background:${def.tint}55` : '' }, opts.unknown ? '?' : def?.icon ?? '❔');
   if (n !== undefined && n > 1) el.append(h('span', { class: 'count' }, n > 999 ? Math.floor(n / 1000) + 'k' : n));
   if (def?.rarity && !opts.unknown) el.classList.add('r-' + def.rarity);
   return el;

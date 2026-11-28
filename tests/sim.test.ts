@@ -410,3 +410,35 @@ describe('cliffs, line of sight and chasing', () => {
     w.players.delete(p.id);
   });
 });
+
+describe('hostiles give up', () => {
+  const w = createWorld({ ...DEFAULT_CONFIG, Bots: 0 }, undefined, { bots: 0 });
+  it('stop chasing a player who reaches a ferry dock', () => {
+    const dock = w.map.docks[0];
+    const p = w.addPlayer({ name: 'safe', skin: 'player_orange', pid: 'safe' });
+    p.x = dock.x;
+    p.y = dock.y;
+    const wolf = w.spawnCreature('wolf', dock.x + 150, dock.y, -1);
+    wolf.homeX = dock.x + 600;
+    wolf.homeY = dock.y;
+    wolf.homeR = 400;
+    wolf.state = 'chase';
+    wolf.target = p.id;
+    wolf.chaseStart = w.time;
+    wolf.seen = true;
+    for (let k = 0; k < 20 * 3; k++) {
+      p.energy = 100;
+      w.step(TICK_DT);
+    }
+    expect(['return', 'wander', 'idle']).toContain(wolf.state as string);
+    expect(p.energy).toBeGreaterThan(95);
+  });
+  it('stop chasing after a long chase far from home', () => {
+    const wolf = w.spawnCreature('wolf', 1000, 1000, -1);
+    wolf.state = 'chase';
+    wolf.chaseStart = w.time - 30;
+    wolf.target = [...w.players.values()][0].id;
+    w.step(TICK_DT);
+    expect(wolf.state).not.toBe('chase');
+  });
+});

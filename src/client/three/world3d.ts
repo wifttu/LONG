@@ -23,6 +23,7 @@ import { getModel, hasAsset, loadModelManifest, type Model } from './models';
 import { animateRig, makeRig, type Rig, type RigKind } from './rig';
 import { fadeUniforms } from './toon';
 import { hasGunModel, makeGun } from './guns';
+import ATLAS from '../icon-atlas.json';
 import { MOUNT_SPEED, RUN_SPEED, WALK_SPEED } from '../../shared/constants';
 
 const HORIZON = new THREE.Color('#cfe8f7');
@@ -100,6 +101,44 @@ function emojiTexture(emoji: string, bg?: string): THREE.Texture {
     t.colorSpace = THREE.SRGBColorSpace;
     texCache.set(key, t);
   }
+  return t;
+}
+// painted item icons from the generated atlas (falls back to the emoji)
+let atlasImg: HTMLImageElement | null = null;
+const atlasWaiting: (() => void)[] = [];
+function loadAtlas() {
+  if (atlasImg) return;
+  atlasImg = new Image();
+  atlasImg.onload = () => atlasWaiting.splice(0).forEach((f) => f());
+  atlasImg.src = 'assets/icons.webp';
+}
+function itemTexture(id: string, bg?: string): THREE.Texture {
+  const k = (ATLAS.ids as Record<string, number>)[id];
+  if (k === undefined) return emojiTexture(ITEMS[id]?.icon ?? '❔', bg);
+  const key = 'i:' + id + (bg ?? '');
+  let t = texCache.get(key);
+  if (t) return t;
+  const c = document.createElement('canvas');
+  c.width = c.height = 128;
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  texCache.set(key, tex);
+  const draw = () => {
+    const g = c.getContext('2d')!;
+    if (bg) {
+      g.fillStyle = bg;
+      g.beginPath();
+      g.arc(64, 64, 60, 0, Math.PI * 2);
+      g.fill();
+    }
+    const cell = ATLAS.cell;
+    g.drawImage(atlasImg!, (k % ATLAS.cols) * cell, Math.floor(k / ATLAS.cols) * cell, cell, cell, 10, 10, 108, 108);
+    tex.needsUpdate = true;
+  };
+  loadAtlas();
+  if (atlasImg!.complete && atlasImg!.naturalWidth) draw();
+  else atlasWaiting.push(draw);
+  t = tex;
   return t;
 }
 function chainlinkTexture(): THREE.Texture {
@@ -1111,12 +1150,12 @@ export class World3D implements SceneApi {
         const geo = new THREE.BoxGeometry(e.s === 'arrow' ? 0.5 : 0.35, 0.05, 0.05);
         body = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: e.s === 'arrow' ? 0x8d6e63 : 0xffe27a }));
       } else {
-        body = new THREE.Sprite(new THREE.SpriteMaterial({ map: emojiTexture(ITEMS[e.s!]?.icon ?? '💣') }));
+        body = new THREE.Sprite(new THREE.SpriteMaterial({ map: itemTexture(e.s!) }));
         body.scale.set(0.6, 0.6, 1);
       }
     } else {
       const icon = e.s === 'bag' ? '🎒' : e.s === 'mk' ? '💰' : ITEMS[e.s!]?.icon ?? '❔';
-      body = new THREE.Sprite(new THREE.SpriteMaterial({ map: emojiTexture(icon, e.s === 'bag' || e.s === 'mk' ? undefined : 'rgba(255,255,255,0.55)') }));
+      body = new THREE.Sprite(new THREE.SpriteMaterial({ map: e.s === 'bag' || e.s === 'mk' ? emojiTexture(icon) : itemTexture(e.s!, 'rgba(255,255,255,0.55)') }));
       body.scale.set(0.62, 0.62, 1);
       body.position.y = 0.45;
     }
@@ -1353,7 +1392,7 @@ export class World3D implements SceneApi {
         if (v.gun) v.body.add(v.gun);
       }
       if (heldId && ITEMS[heldId]) {
-        (v.held.material as THREE.SpriteMaterial).map = emojiTexture(ITEMS[heldId].icon);
+        (v.held.material as THREE.SpriteMaterial).map = itemTexture(heldId);
         (v.held.material as THREE.SpriteMaterial).needsUpdate = true;
       }
     }

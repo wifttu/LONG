@@ -32,7 +32,44 @@ let chatOpen = false;
 let chatCh: 'local' | 'global' | 'team' = 'local';
 let placing = false;
 
+/**
+ * Phones drop the click of a tap made while another finger is down (e.g. on
+ * the joystick). Touch taps on buttons are turned into clicks on pointerup,
+ * and the browser's own late click is swallowed, so every button works with
+ * several fingers on the screen at once.
+ */
+function multiTouchButtons() {
+  const downs = new Map<number, HTMLElement>();
+  let fired: { el: HTMLElement; at: number } | null = null;
+  const btn = (t: EventTarget | null) => (t instanceof Element ? (t.closest('button') as HTMLElement | null) : null);
+  document.addEventListener('pointerdown', (e) => {
+    if (e.pointerType !== 'touch') return;
+    const b = btn(e.target);
+    if (b) downs.set(e.pointerId, b);
+  }, true);
+  document.addEventListener('pointercancel', (e) => downs.delete(e.pointerId), true);
+  document.addEventListener('pointerup', (e) => {
+    const b = downs.get(e.pointerId);
+    downs.delete(e.pointerId);
+    if (!b || e.pointerType !== 'touch' || !b.isConnected) return;
+    const under = btn(document.elementFromPoint(e.clientX, e.clientY));
+    if (under !== b) return;
+    fired = { el: b, at: performance.now() };
+    b.click();
+  }, true);
+  document.addEventListener('click', (e) => {
+    if (!e.isTrusted || !fired) return;
+    const b = btn(e.target);
+    if (performance.now() - fired.at < 700 && (b === fired.el || !b)) {
+      e.stopPropagation();
+      e.preventDefault();
+      fired = null;
+    }
+  }, true);
+}
+
 export function initHud(root: HTMLElement) {
+  multiTouchButtons();
   initToasts(root);
   const bolts = h('div', { class: 'bolts', title: '에너지' }, ...Array.from({ length: 10 }, () => {
     const b = h('span', { class: 'bolt' });

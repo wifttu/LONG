@@ -1,0 +1,36 @@
+<!doctype html>
+<html><head><meta charset="utf-8"></head><body style="margin:0;background:transparent">
+<script type="module">
+// Renders each held weapon model to a transparent 256px PNG (window.__icons).
+import * as THREE from 'three';
+import { makeGun } from '/src/client/three/guns.ts';
+const ids = ['crossbow', 'pistol', 'auto_pistol', 'shotgun', 'auto_shotgun', 'assault', 'smg', 'semi_rifle', 'modern_rifle', 'burst_rifle', 'machinegun', 'sniper'];
+const S = 256;
+const r = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true });
+r.setSize(S, S);
+r.setClearColor(0x000000, 0);
+r.outputColorSpace = THREE.SRGBColorSpace;
+document.body.appendChild(r.domElement);
+const out = {};
+for (const id of ids) {
+  const scene = new THREE.Scene();
+  scene.add(new THREE.HemisphereLight(0xffffff, 0x8899aa, 2.2));
+  const sun = new THREE.DirectionalLight(0xfff4e0, 2.4);
+  sun.position.set(2, 3, 4);
+  scene.add(sun);
+  const g = makeGun(id);
+  g.rotation.set(0, -Math.PI / 2 + 0.35, 0.55); // side-on, muzzle up-right
+  scene.add(g);
+  const box = new THREE.Box3().setFromObject(g);
+  const c = box.getCenter(new THREE.Vector3());
+  const sz = box.getSize(new THREE.Vector3());
+  const m = Math.max(sz.x, sz.y) * 0.58;
+  const cam = new THREE.OrthographicCamera(-m, m, m, -m, 0.01, 20);
+  cam.position.set(c.x, c.y, c.z + 5);
+  cam.lookAt(c);
+  r.render(scene, cam);
+  out[id] = r.domElement.toDataURL('image/png');
+}
+window.__icons = out;
+document.title = 'done';
+</script></body></html>

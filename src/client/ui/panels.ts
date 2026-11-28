@@ -15,7 +15,7 @@ import { clearLocalSave } from '../net';
 import { isMuted, setMuted } from '../sound';
 import { state } from '../state';
 import {
-  amountBox, clear, closePopup, closeSheet, compPct, confirmBox, currentSheet, fmtTime, h, icon, itemName, mk, openSheet, popup,
+  amountBox, clear, iconArt, closePopup, closeSheet, compPct, confirmBox, currentSheet, fmtTime, h, icon, itemName, mk, openSheet, popup,
   rarityLabel, refreshSheet, sheetOpen, toast,
 } from './core';
 
@@ -165,7 +165,7 @@ function itemCard(id: string, n: number, buttons: HTMLElement[]): HTMLElement {
       'div',
       { class: 'item-card-head' },
       h('div', { class: 'item-card-text' }, h('div', { class: 'item-card-name' }, d.name), h('div', { class: 'item-card-sub' }, `${catLabel(d.cat)} · ${rarityLabel(r) || '일반'}`), h('div', { class: 'stars' }, '★'.repeat(RARITY_STARS[r] ?? 1))),
-      h('div', { class: 'item-card-icon' }, d.icon ?? '❔', n > 1 ? h('span', { class: 'item-card-n' }, '×' + n) : null),
+      h('div', { class: 'item-card-icon' }, iconArt(id) ?? d.icon ?? '❔', n > 1 ? h('span', { class: 'item-card-n' }, '×' + n) : null),
     ),
     h('div', { class: 'item-card-body' }, itemInfo(id)),
     buttons.length ? h('div', { class: 'item-card-btns' }, ...buttons) : null,
@@ -190,38 +190,56 @@ function itemDetail(i: number): HTMLElement {
 
 const EQUIP_LABEL: Record<EquipSlot, string> = { hand: '손', hat: '모자', back: '등', gadget: '장치', belt: '벨트' };
 
-function gearTab(me: MeState): HTMLElement {
-  const eq = h(
-    'div',
-    { class: 'equip' },
-    ...(Object.keys(EQUIP_LABEL) as EquipSlot[]).map((k) => {
-      const s = me.equip[k];
-      return h('button', { class: 'slot eq', onclick: () => s && act('unequip', { slot: k }) }, s ? icon(s.id, s.n) : h('div', { class: 'icon empty' }), h('div', { class: 'eq-label' }, EQUIP_LABEL[k]));
-    }),
+const EQUIP_ICON: Record<EquipSlot, string> = { hand: '✋', hat: '🧢', back: '🎒', gadget: '📡', belt: '🎗️' };
+const BUFF_NAMES: Record<string, string> = {
+  cold_resist_50: '추위 저항 50%', cold_resist_60: '추위 저항 60%', cold_resist_80: '추위 저항 80%', cold_resist_90: '추위 저항 90%', gun_resist_30: '총기 피해 -30%',
+  speed_5: '이동 +5%', speed_15: '이동 +15%', speed_25: '이동 +25%', speed_35: '이동 +35%', fish_luck: '낚시 행운', regen: '회복',
+};
+
+/** Item tile with its name right underneath. */
+function namedTile(id: string | null, opts: { n?: number; unknown?: boolean; sel?: boolean; label?: string; ph?: string; onTap?: () => void } = {}): HTMLElement {
+  const tile = h(
+    'button',
+    { class: 'slot' + (id ? ' full' : '') + (opts.unknown ? ' unknown' : '') + (opts.sel ? ' sel' : ''), onclick: () => opts.onTap?.() },
+    id ? icon(id, opts.n, { unknown: opts.unknown }) : h('div', { class: 'icon empty ph' }, opts.ph ?? ''),
   );
-  const buffNames: Record<string, string> = {
-    cold_resist_50: '추위 저항 50%', cold_resist_60: '추위 저항 60%', cold_resist_80: '추위 저항 80%', cold_resist_90: '추위 저항 90%', gun_resist_30: '총기 피해 -30%',
-    speed_5: '이동 +5%', speed_15: '이동 +15%', speed_25: '이동 +25%', speed_35: '이동 +35%', fish_luck: '낚시 행운', regen: '회복',
-  };
+  const name = opts.label ?? (id ? (opts.unknown ? '???' : itemName(id)) : '비어 있음');
+  return h('div', { class: 'named' + (opts.unknown ? ' dim' : '') }, tile, h('div', { class: 'tile-name' }, name));
+}
+
+function prog(pct: number, cls = ''): HTMLElement {
+  return h('div', { class: 'prog ' + cls }, h('i', { style: `width:${Math.max(0, Math.min(100, pct))}%` }));
+}
+
+function gearTab(me: MeState): HTMLElement {
   const now = state.serverTime;
   const st = me.stats;
-  return h(
-    'div',
-    null,
-    h('div', { class: 'muted' }, '장비를 누르면 해제합니다.'),
-    eq,
-    h('h4', null, '효과'),
-    me.buffs.length ? h('div', { class: 'row wrap' }, ...me.buffs.map((b) => h('span', { class: 'chip' }, `${buffNames[b.id] ?? b.id} ${fmtTime(b.until - now)}`))) : h('div', { class: 'muted' }, '없음'),
-    me.fullUntil > now ? h('div', { class: 'chip' }, `● 소화 중 ${fmtTime(me.fullUntil - now)}`) : null,
-    h('h4', null, '기록'),
-    h(
+  const slots = (Object.keys(EQUIP_LABEL) as EquipSlot[]).map((k) => {
+    const s = me.equip[k];
+    return h(
       'div',
-      { class: 'stats' },
-      ...[
-        ['명성', '★'.repeat(me.fame) || '0'], ['집 슬롯', `${me.houseSlots} (최대 ${me.houseMax})`], ['탈것', me.hasMount ? '순록' : '없음'], ['팀', me.team || '없음'],
-        ['잡은 물고기', st.fish ?? 0], ['벤 나무', st.trees ?? 0], ['제작', st.crafted ?? 0], ['설치', st.placed ?? 0], ['심은 씨앗', st.planted ?? 0],
-        ['처치', st.kills ?? 0], ['사망', st.deaths ?? 0],
-      ].map(([k, v]) => h('div', { class: 'stat' }, h('span', null, String(k)), h('b', null, String(v)))),
+      { class: 'eq-cell' },
+      h('div', { class: 'eq-kind' }, EQUIP_LABEL[k]),
+      namedTile(s?.id ?? null, { n: s?.n, ph: EQUIP_ICON[k], onTap: () => s && act('unequip', { slot: k }) }),
+    );
+  });
+  const buffs = me.buffs.map((b) => h('div', { class: 'buff' }, h('span', null, BUFF_NAMES[b.id] ?? b.id), h('b', null, fmtTime(b.until - now))));
+  if (me.fullUntil > now) buffs.push(h('div', { class: 'buff warn' }, h('span', null, '● 소화 중'), h('b', null, fmtTime(me.fullUntil - now))));
+  const stat = (icon: string, k: string, v: string | number) => h('div', { class: 'stat-card' }, h('div', { class: 'stat-ic' }, icon), h('div', { class: 'stat-v' }, String(v)), h('div', { class: 'stat-k' }, k));
+  return dual(
+    pane('🧢 장착 중', h('div', { class: 'tools' }, h('span', { class: 'move-hint' }, '누르면 해제')), h('div', { class: 'eq-grid' }, ...slots),
+      h('div', { class: 'sub-title' }, '효과'), buffs.length ? h('div', { class: 'buffs' }, ...buffs) : h('div', { class: 'hint' }, '지금 받고 있는 효과가 없습니다.')),
+    pane(
+      '📊 기록',
+      null,
+      h(
+        'div',
+        { class: 'stat-grid' },
+        stat('⭐', '명성', '★'.repeat(me.fame) || '0'), stat('🏠', '집 슬롯', `${me.houseSlots}/${me.houseMax}`), stat('🦌', '탈것', me.hasMount ? '순록' : '없음'),
+        stat('👥', '팀', me.team || '없음'), stat('🐟', '잡은 물고기', st.fish ?? 0), stat('🪓', '벤 나무', st.trees ?? 0),
+        stat('🔨', '제작', st.crafted ?? 0), stat('🪑', '설치', st.placed ?? 0), stat('🌱', '심은 씨앗', st.planted ?? 0),
+        stat('⚔️', '처치', st.kills ?? 0), stat('💀', '사망', st.deaths ?? 0),
+      ),
     ),
   );
 }
@@ -235,28 +253,35 @@ const COMP_TABS: [CompendiumCat, string, string][] = [
 ];
 
 function compTabView(me: MeState): HTMLElement {
-  const wrap = h('div');
-  const sub = h('div', { class: 'tabs small' }, ...COMP_TABS.map(([id, label]) => h('button', { class: 'tab' + (compTab === id ? ' on' : ''), onclick: () => { compTab = id; refreshSheet(); } }, `${label} ${compPct(me, id)}%`)));
-  wrap.append(sub);
-  const [, , note] = COMP_TABS.find((c) => c[0] === compTab)!;
-  wrap.append(h('div', { class: 'muted' }, note));
-  const grid = h('div', { class: 'grid comp' });
-  for (const id of compendiumItems(compTab)) {
+  const cats = COMP_TABS.map(([id, label]) => {
+    const pct = compPct(me, id);
+    return h('button', { class: 'side-tab' + (compTab === id ? ' on' : ''), onclick: () => { compTab = id; refreshSheet(); } },
+      h('div', { class: 'side-tab-row' }, h('span', null, label), h('b', null, pct + '%')), prog(pct, pct >= 100 ? 'gold' : ''));
+  });
+  const [, label, note] = COMP_TABS.find((c) => c[0] === compTab)!;
+  const all = compendiumItems(compTab);
+  const got = all.filter((id) => me.comp[compTab].includes(id)).length;
+  const grid = h('div', { class: 'grid named-grid' });
+  for (const id of all) {
     const known = me.comp[compTab].includes(id);
-    const cell = h('button', { class: 'slot full' + (known ? '' : ' unknown'), onclick: () => known && popup(itemCard(id, 1, [])) }, icon(id, undefined, { unknown: !known }));
-    cell.title = known ? itemName(id) : '???';
-    grid.append(cell);
+    grid.append(namedTile(id, { unknown: !known, onTap: () => known && popup(itemCard(id, 1, [])) }));
   }
-  wrap.append(grid);
-  return wrap;
+  return h(
+    'div',
+    { class: 'dual comp-layout' },
+    pane('📖 도감', null, h('div', { class: 'side-tabs' }, ...cats)),
+    pane(h('span', null, label + ' ', h('span', { class: 'cap' }, `${got}/${all.length}`)), null, h('div', { class: 'reward-note' }, '🎁 ' + note), grid),
+  );
 }
 
 export function questTab(me: MeState): HTMLElement {
-  const wrap = h('div');
-  if (!me.quests.length) wrap.append(h('div', { class: 'muted' }, '진행 중인 퀘스트가 없습니다. NPC 머리 위의 ! 표시를 찾아보세요.'));
-  for (const q of me.quests) wrap.append(questCard(me, q.id, false));
-  wrap.append(h('div', { class: 'muted' }, `완료한 퀘스트 ${me.questsDone.length}개`));
-  return wrap;
+  const list = me.quests.map((q) => questCard(me, q.id, false));
+  return h(
+    'div',
+    null,
+    h('div', { class: 'quest-head' }, h('span', null, `진행 중 ${me.quests.length}개`), h('span', { class: 'cap' }, `완료 ${me.questsDone.length}개`)),
+    list.length ? h('div', { class: 'quest-grid' }, ...list) : h('div', { class: 'empty-card' }, h('div', { class: 'empty-ic' }, '📜'), h('div', null, '진행 중인 퀘스트가 없습니다.'), h('div', { class: 'hint' }, 'NPC 머리 위의 ❗ 표시를 찾아 말을 걸어보세요.')),
+  );
 }
 
 function questCard(me: MeState, id: string, withButtons: boolean, shop?: { shop: string; x: number; y: number }): HTMLElement {
@@ -272,13 +297,16 @@ function questCard(me: MeState, id: string, withButtons: boolean, shop?: { shop:
     return v.cur >= v.need;
   });
   const reward = [...(def.reward.items ?? []).map((r) => `${itemName(r.id)} ×${r.n}`), def.reward.mk ? mk(def.reward.mk) : ''].filter(Boolean).join(', ');
+  let doneN = 0;
+  if (active) def.objectives.forEach((o, i) => { const v = objectiveValue(null, me, id, i, o, (c) => compPct(me, c)); if (v.cur >= v.need) doneN++; });
   return h(
     'div',
-    { class: 'card' },
-    h('div', { class: 'card-title' }, def.name, h('span', { class: 'muted' }, ' · ' + (SHOPS[def.giver]?.name ?? ''))),
-    h('div', null, def.desc),
+    { class: 'qcard' + (allDone ? ' ready' : '') },
+    h('div', { class: 'qcard-head' }, h('div', { class: 'qcard-title' }, def.name), h('div', { class: 'qcard-giver' }, SHOPS[def.giver]?.name ?? '')),
+    h('div', { class: 'qcard-desc' }, def.desc),
+    active ? prog((doneN / Math.max(1, def.objectives.length)) * 100, allDone ? 'gold' : '') : null,
     h('ul', { class: 'objs' }, ...objs),
-    h('div', { class: 'muted' }, '보상: ' + (reward || '특별한 거래')),
+    h('div', { class: 'qcard-reward' }, h('span', null, '🎁 보상'), h('b', null, reward || '특별한 거래')),
     withButtons && shop
       ? h('div', { class: 'row end' }, !active ? h('button', { class: 'btn', onclick: () => act('quest', { op: 'accept', id, ...shop }) }, '수락') : h('button', { class: 'btn' + (allDone ? '' : ' disabled'), onclick: () => act('quest', { op: 'turnin', id, ...shop }) }, allDone ? '완료하기' : '진행 중'))
       : null,
@@ -301,34 +329,51 @@ function objectiveText(o: (typeof QUESTS)[string]['objectives'][number]): string
 }
 
 function achTab(me: MeState): HTMLElement {
+  const got = me.ach.length;
   return h(
     'div',
-    { class: 'ach-list' },
-    h('div', { class: 'muted' }, `${me.ach.length} / ${ACHIEVEMENTS.length} 달성`),
-    ...ACHIEVEMENTS.map((a) => h('div', { class: 'ach' + (me.ach.includes(a.id) ? ' on' : '') }, h('span', { class: 'ach-icon' }, me.ach.includes(a.id) ? '🏆' : '🔒'), h('div', null, h('b', null, a.name), h('div', { class: 'muted' }, a.desc)))),
+    null,
+    h('div', { class: 'quest-head' }, h('span', null, `🏆 ${got} / ${ACHIEVEMENTS.length} 달성`), prog((got / Math.max(1, ACHIEVEMENTS.length)) * 100, 'gold wide')),
+    h('div', { class: 'ach-grid' }, ...ACHIEVEMENTS.map((a) => {
+      const on = me.ach.includes(a.id);
+      return h('div', { class: 'ach-card' + (on ? ' on' : '') }, h('div', { class: 'ach-badge' }, on ? '🏆' : '🔒'), h('div', { class: 'ach-text' }, h('div', { class: 'ach-name' }, a.name), h('div', { class: 'ach-desc' }, a.desc)));
+    })),
   );
+}
+
+function toggle(on: boolean, change: (v: boolean) => void): HTMLElement {
+  const input = h('input', { type: 'checkbox', checked: on, onchange: (e: Event) => change((e.target as HTMLInputElement).checked) });
+  return h('label', { class: 'switch' }, input, h('span', { class: 'knob' }));
 }
 
 function settingsTab(): HTMLElement {
   const cfg = state.cfg;
-  const zoom = h('input', { type: 'range', min: '60', max: '160', value: String(Math.round((ctx.scene?.zoomMul ?? 1) * 100)) }) as HTMLInputElement;
+  const zoom = h('input', { type: 'range', class: 'range', min: '60', max: '160', value: String(Math.round((ctx.scene?.zoomMul ?? 1) * 100)) }) as HTMLInputElement;
   zoom.addEventListener('input', () => ctx.scene?.setZoomMul(Number(zoom.value) / 100));
-  return h(
-    'div',
-    null,
-    h('div', { class: 'card' }, h('div', { class: 'card-title' }, String(cfg.ServerName ?? '')), h('div', null, String(cfg.ServerMOTD ?? '')), h('div', { class: 'row wrap' }, h('span', { class: 'chip' }, cfg.PVP ? '⚔️ PVP' : '🕊️ PVE'), cfg.Hardcore ? h('span', { class: 'chip' }, '💀 하드코어') : null, h('span', { class: 'chip' }, `집 최대 ${cfg.MaxTents}`), cfg.TentDecay ? h('span', { class: 'chip' }, `텐트 ${cfg.TentUpgradeHours}시간`) : null)),
-    h('label', { class: 'field' }, '화면 확대', zoom),
-    h('label', { class: 'field row' }, h('input', { type: 'checkbox', checked: (ctx.scene?.quality ?? 'high') === 'high', onchange: (e: Event) => ctx.scene?.setQuality((e.target as HTMLInputElement).checked ? 'high' : 'low') }), ' 고품질 그래픽 (그림자·풀·외곽선)'),
-    h('label', { class: 'field row' }, h('input', { type: 'checkbox', checked: !isMuted(), onchange: (e: Event) => setMuted(!(e.target as HTMLInputElement).checked) }), ' 소리 켜기'),
-    h(
-      'div',
-      { class: 'card' },
-      h('div', { class: 'card-title' }, '조작법'),
-      h('div', null, '왼쪽 화면: 이동 (끝까지 밀면 달리기) · 오른쪽 화면: 조준·공격 (짧게 누르면 한 번)'),
-      h('div', null, '키보드: WASD 이동, Shift 달리기, 마우스 조준·클릭 공격, E 상호작용, Tab 가방, M 지도, Enter 채팅, R 회전, Space 릴 감기'),
-      h('div', null, '채팅 명령어: /kill /roll /team /emote /help'),
+  const row = (ic: string, label: string, ctl: HTMLElement, sub?: string) => h('div', { class: 'set-row' }, h('div', { class: 'set-ic' }, ic), h('div', { class: 'set-text' }, h('div', null, label), sub ? h('div', { class: 'set-sub' }, sub) : null), ctl);
+  return dual(
+    pane(
+      '⚙️ 설정',
+      null,
+      row('🔍', '화면 거리', zoom),
+      row('✨', '고품질 그래픽', toggle((ctx.scene?.quality ?? 'high') === 'high', (v) => ctx.scene?.setQuality(v ? 'high' : 'low')), '그림자 · 풀 · 외곽선'),
+      row('🔊', '소리', toggle(!isMuted(), (v) => setMuted(!v))),
+      h('div', { class: 'set-btns' },
+        h('button', { class: 'btn ghost', onclick: () => location.reload() }, '타이틀로'),
+        ctx.conn?.local ? h('button', { class: 'btn danger', onclick: () => confirmBox('저장된 섬을 지우고 처음부터 시작할까요?', () => { (ctx.conn as unknown as { close(): void }).close(); clearLocalSave(); location.reload(); }, '지우기') }, '세이브 삭제') : null),
     ),
-    h('div', { class: 'row wrap' }, h('button', { class: 'btn ghost', onclick: () => location.reload() }, '타이틀로'), ctx.conn?.local ? h('button', { class: 'btn danger', onclick: () => confirmBox('저장된 섬을 지우고 처음부터 시작할까요?', () => { (ctx.conn as unknown as { close(): void }).close(); clearLocalSave(); location.reload(); }, '지우기') }, '세이브 삭제') : null),
+    pane(
+      '🏝️ 서버',
+      null,
+      h('div', { class: 'server-card' }, h('div', { class: 'server-name' }, String(cfg.ServerName ?? '')), h('div', { class: 'hint' }, String(cfg.ServerMOTD ?? '')),
+        h('div', { class: 'row wrap' }, h('span', { class: 'chip' }, cfg.PVP ? '⚔️ PVP' : '🕊️ PVE'), cfg.Hardcore ? h('span', { class: 'chip' }, '💀 하드코어') : null, h('span', { class: 'chip' }, `집 최대 ${cfg.MaxTents}`), cfg.TentDecay ? h('span', { class: 'chip' }, `텐트 ${cfg.TentUpgradeHours}시간`) : null)),
+      h('div', { class: 'sub-title' }, '조작법'),
+      h('div', { class: 'howto' },
+        h('div', null, h('b', null, '왼쪽 조이스틱'), ' 이동 (끝까지 밀면 달리기)'),
+        h('div', null, h('b', null, '화면 드래그'), ' 시점 회전 · 두 손가락 확대'),
+        h('div', null, h('b', null, '⚔️ 버튼'), ' 공격 · 총은 화면 정면으로'),
+        h('div', null, h('b', null, '채팅'), ' /kill /roll /team /emote /help')),
+    ),
   );
 }
 

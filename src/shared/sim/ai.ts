@@ -210,6 +210,13 @@ function navTo(w: World, c: Creature, gx: number, gy: number, speed: number, dt:
 
 // ---------------------------------------------------------------- behaviour
 
+/** Towns and the ground around ferry docks: hostiles never follow players there. */
+function safeSpot(w: World, x: number, y: number): boolean {
+  if (w.townAt(x, y)) return true;
+  for (const d of w.map.docks) if (Math.abs(d.x - x) < 260 && Math.abs(d.y - y) < 260) return true;
+  return false;
+}
+
 function thinkCreature(w: World, c: Creature, dt: number, players: Player[]) {
   const def = CREATURES[c.type];
   const now = w.time;
@@ -245,7 +252,8 @@ function thinkCreature(w: World, c: Creature, dt: number, players: Player[]) {
   }
 
   const hostileNow = b === 'aggressive' || b === 'ghost' || b === 'soldier' || b === 'boss' || (b === 'defensive' && c.angryUntil > now);
-  const leash = Math.max(c.homeR * 3.5, 700);
+  // how far from home a hostile follows; enemies guard their ground
+  const leash = Math.max(c.homeR * 1.8, 420);
 
   // ---- perception: look for the nearest player we can actually see
   if (hostileNow && now >= c.lookAt) {
@@ -255,7 +263,8 @@ function thinkCreature(w: World, c: Creature, dt: number, players: Player[]) {
     for (const p of players) {
       const d = Math.hypot(p.x - c.x, p.y - c.y);
       // the current target is tracked a little further than first noticed
-      const range = p.id === c.target && c.state === 'chase' ? sight * 1.5 : sight;
+      const range = p.id === c.target && c.state === 'chase' ? sight * 1.2 : sight;
+      if (safeSpot(w, p.x, p.y)) continue; // towns and ferry docks are safe
       if (d > range || d >= bd) continue;
       if (b === 'defensive' && c.lastHitBy && p.id !== c.lastHitBy && d > 60) continue;
       if (!canSee(w, c.x, c.y, p.x, p.y)) continue;
@@ -268,7 +277,10 @@ function thinkCreature(w: World, c: Creature, dt: number, players: Player[]) {
       c.seenX = best.x;
       c.seenY = best.y;
       c.seenAt = now;
-      if (c.state !== 'chase' && !(c.state === 'return' && homeD > leash)) c.state = 'chase';
+      if (c.state !== 'chase' && !(c.state === 'return' && homeD > c.homeR) && now >= (c.calmUntil ?? 0)) {
+        c.state = 'chase';
+        c.chaseStart = now;
+      }
     }
   }
   // being shot reveals the shooter's position
@@ -279,14 +291,22 @@ function thinkCreature(w: World, c: Creature, dt: number, players: Player[]) {
       c.seenX = a.x;
       c.seenY = a.y;
       c.seenAt = now;
-      if (c.state !== 'chase' && c.state !== 'search') {
+      if (c.state !== 'chase' && c.state !== 'search' && !safeSpot(w, a.x, a.y)) {
         c.state = 'search';
         c.t = 99;
+        c.chaseStart = now;
+        c.calmUntil = 0;
       }
     }
   }
   if (!hostileNow && (c.state === 'chase' || c.state === 'search')) c.state = homeD > c.homeR ? 'return' : 'idle';
-  if ((c.state === 'chase' || c.state === 'search') && homeD > leash && b !== 'ghost') c.state = 'return';
+  // give up: too far from home, chased too long, or the target reached a town or dock
+  const tgt = w.players.get(c.target);
+  if ((c.state === 'chase' || c.state === 'search') && b !== 'ghost' &&
+    (homeD > leash || now - (c.chaseStart ?? now) > 25 || (tgt && safeSpot(w, tgt.x, tgt.y)))) {
+    c.state = 'return';
+    c.calmUntil = now + 10;
+  }
 
   if (c.state === 'return') {
     navTo(w, c, c.homeX, c.homeY, def.speed * 0.8, dt);
@@ -348,13 +368,13 @@ function thinkCreature(w: World, c: Creature, dt: number, players: Player[]) {
 
   if (c.state === 'search') {
     const d = Math.hypot(c.seenX - c.x, c.seenY - c.y);
-    if (d > 20 && now - c.seenAt < 10) navTo(w, c, c.seenX, c.seenY, def.speed * 0.9, dt);
+    if (d > 20 && now - c.seenAt < 6) navTo(w, c, c.seenX, c.seenY, def.speed * 0.9, dt);
     else {
       // look around for a moment, then give up
       if (c.t > 50) c.t = 2.5; // arrived: look around for a few seconds
       c.vx = c.vy = 0;
       c.face += dt * 2.2;
-      if (c.t <= 0 || now - c.seenAt > 14) {
+      if (c.t <= 0 || now - c.seenAt > 9) {
         c.state = homeD > c.homeR ? 'return' : 'idle';
         c.t = 0;
       }

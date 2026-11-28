@@ -1,0 +1,432 @@
+[
+ {
+  "ids": [
+   "perch",
+   "pike",
+   "salmon",
+   "tuna",
+   "cave_crab",
+   "trout",
+   "haddock",
+   "catfish",
+   "eel",
+   "rainbow_trout",
+   "whitefish",
+   "cod",
+   "arctic_char",
+   "redfish",
+   "black_grouper",
+   "stingray"
+  ],
+  "prompt": "A 4x4 grid sprite sheet of 16 separate video game inventory item icons, in a cute polished stylized 3D anime-RPG item icon style: soft cel shading, clean bold shapes, gentle highlights, vibrant colors, thin dark outline. Each object is centered alone in its own equal square cell of the 4x4 grid, filling about 75% of the cell, viewed at a slight three-quarter angle, with empty space between cells. Transparent background, no grid lines, no frames, no text, no letters, no numbers, no shadows on the background. Cells in reading order (left to right, top to bottom): 1) a perch fish with green stripes and red fins. 2) a long green northern pike fish. 3) a silver-pink Atlantic salmon fish. 4) a big dark blue tuna fish. 5) a pale cave crab. 6) a brown trout fish with spots. 7) a grey haddock fish with dark lateral line. 8) a brown whiskered catfish. 9) a slimy dark green swamp eel. 10) a rainbow trout with pink iridescent stripe. 11) a slim silver whitefish. 12) a speckled olive Atlantic cod. 13) an arctic char fish with orange belly and white spots. 14) a bright red rockfish. 15) a dark black grouper fish. 16) a flat blue-grey stingray."
+ },
+ {
+  "ids": [
+   "misty_grouper",
+   "swordfish",
+   "axolotl",
+   "salmon_shark",
+   "cooked_perch",
+   "cooked_pike",
+   "cooked_salmon",
+   "cooked_tuna",
+   "cooked_cave_crab",
+   "cooked_trout",
+   "cooked_haddock",
+   "cooked_catfish",
+   "cooked_eel",
+   "cooked_rainbow_trout",
+   "cooked_whitefish",
+   "cooked_cod"
+  ],
+  "prompt": "A 4x4 grid sprite sheet of 16 separate video game inventory item icons, in a cute polished stylized 3D anime-RPG item icon style: soft cel shading, clean bold shapes, gentle highlights, vibrant colors, thin dark outline. Each object is centered alone in its own equal square cell of the 4x4 grid, filling about 75% of the cell, viewed at a slight three-quarter angle, with empty space between cells. Transparent background, no grid lines, no frames, no text, no letters, no numbers, no shadows on the background. Cells in reading order (left to right, top to bottom): 1) a misty grey-lavender grouper fish with glowing aura. 2) a blue swordfish with long bill. 3) a cute pink axolotl with frilly gills. 4) a small grey-blue salmon shark. 5) a grilled perch fish with green stripes and red fins with grill marks on a small plate. 6) a grilled long green northern pike fish with grill marks on a small plate. 7) a grilled silver-pink Atlantic salmon fish with grill marks on a small plate. 8) a grilled big dark blue tuna fish with grill marks on a small plate. 9) a bright red cooked crab on a small plate. 10) a grilled brown trout fish with spots with grill marks on a small plate. 11) a grilled grey haddock fish with dark lateral line with grill marks on a small plate. 12) a grilled brown whiskered catfish with grill marks on a small plate. 13) a grilled slimy dark green swamp eel with grill marks on a small plate. 14) a grilled rainbow trout with pink iridescent stripe with grill marks on a small plate. 15) a grilled slim silver whitefish with grill marks on a small plate. 16) a grilled speckled olive Atlantic cod with grill marks on a small plate."
+ },
+ {
+  "ids": [
+   "cooked_arctic_char",
+   "cooked_redfish",
+   "cooked_black_grouper",
+   "cooked_stingray",
+   "cooked_misty_grouper",
+   "cooked_swordfish",
+   "cooked_axolotl",
+   "cooked_salmon_shark",
+   "cooked_bird",
+   "steak",
+   "seasoned_fish",
+   "fish_sandwich",
+   "fish_chips",
+   "fish_soup",
+   "fish_veg",
+   "fish_bowl"
+  ],
+  "prompt": "A 4x4 grid sprite sheet of 16 separate video game inventory item icons, in a cute polished stylized 3D anime-RPG item icon style: soft cel shading, clean bold shapes, gentle highlights, vibrant colors, thin dark outline. Each object is centered alone in its own equal square cell of the 4x4 grid, filling about 75% of the cell, viewed at a slight three-quarter angle, with empty space between cells. Transparent background, no grid lines, no frames, no text, no letters, no numbers, no shadows on the background. Cells in reading order (left to right, top to bottom): 1) a grilled arctic char fish with orange belly and white spots with grill marks on a small plate. 2) a grilled bright red rockfish with grill marks on a small plate. 3) a grilled dark black grouper fish with grill marks on a small plate. 4) a grilled flat blue-grey stingray with grill marks on a small plate. 5) a grilled misty grey-lavender grouper fish with glowing aura with grill marks on a small plate. 6) a grilled blue swordfish with long bill with grill marks on a small plate. 7) a grilled cute pink axolotl with frilly gills with grill marks on a small plate. 8) a grilled small grey-blue salmon shark with grill marks on a small plate. 9) a roasted golden chicken drumstick. 10) a juicy grilled steak with herb. 11) a seasoned grilled fish fillet with herbs and lemon. 12) a fish fillet sandwich. 13) fish and chips in paper cone. 14) a bowl of creamy fish soup. 15) a pan of stir-fried fish and vegetables. 16) a rice bowl topped with fish."
+ },
+ {
+  "ids": [
+   "seasoned_meat",
+   "sauteed_meat",
+   "meat_pie",
+   "fried_meat",
+   "battered_meat",
+   "meat_veg",
+   "meat_soup",
+   "bread",
+   "croissant",
+   "cake",
+   "jam_croissant",
+   "berry_pie",
+   "pumpkin_pie",
+   "apple_pie",
+   "crab_shrooms",
+   "roasted_veg"
+  ],
+  "prompt": "A 4x4 grid sprite sheet of 16 separate video game inventory item icons, in a cute polished stylized 3D anime-RPG item icon style: soft cel shading, clean bold shapes, gentle highlights, vibrant colors, thin dark outline. Each object is centered alone in its own equal square cell of the 4x4 grid, filling about 75% of the cell, viewed at a slight three-quarter angle, with empty space between cells. Transparent background, no grid lines, no frames, no text, no letters, no numbers, no shadows on the background. Cells in reading order (left to right, top to bottom): 1) seasoned grilled meat skewers. 2) a pan of sauteed meat strips. 3) a golden Finnish meat pie pastry. 4) crispy fried meat cutlet. 5) golden battered meat nuggets. 6) a plate of meat with vegetables. 7) a bowl of hearty meat stew. 8) a loaf of rustic bread. 9) a flaky croissant. 10) a slice of strawberry cream cake. 11) a croissant filled with red jam. 12) a purple berry pie. 13) an orange pumpkin pie. 14) a lattice apple pie. 15) crab meat stuffed mushrooms. 16) a plate of roasted vegetables."
+ },
+ {
+  "ids": [
+   "roasted_mush",
+   "mush_salad",
+   "cabbage_roll",
+   "caramel_carrot",
+   "sandwich",
+   "chanterelle_soup",
+   "berry_salad",
+   "cloudberry_jam",
+   "raspberry_jam",
+   "blackberry_jam",
+   "blueberry_jam",
+   "lingonberry_jam",
+   "mezereon_jam",
+   "onion_rings",
+   "energy_mild",
+   "energy_normal"
+  ],
+  "prompt": "A 4x4 grid sprite sheet of 16 separate video game inventory item icons, in a cute polished stylized 3D anime-RPG item icon style: soft cel shading, clean bold shapes, gentle highlights, vibrant colors, thin dark outline. Each object is centered alone in its own equal square cell of the 4x4 grid, filling about 75% of the cell, viewed at a slight three-quarter angle, with empty space between cells. Transparent background, no grid lines, no frames, no text, no letters, no numbers, no shadows on the background. Cells in reading order (left to right, top to bottom): 1) skewer of roasted mushrooms. 2) a bowl of mushroom salad. 3) cabbage rolls in tomato sauce. 4) glazed caramel carrots. 5) a vegetable sandwich. 6) a bowl of golden chanterelle mushroom soup. 7) a bowl of mixed berry salad. 8) a jar of orange cloudberry jam. 9) a jar of red raspberry jam. 10) a jar of dark blackberry jam. 11) a jar of blueberry jam. 12) a jar of bright red lingonberry jam. 13) a jar of pinkish-red mezereon jam with warning skull label. 14) a pile of golden onion rings. 15) a green energy drink can. 16) a yellow energy drink can."
+ },
+ {
+  "ids": [
+   "energy_strong",
+   "energy_shock",
+   "coffee",
+   "tea",
+   "poison_extract",
+   "poison_bread",
+   "burnt_food",
+   "energy_bar",
+   "bird_meat",
+   "meat",
+   "cloudberry",
+   "mezereon",
+   "raspberry",
+   "blackberry",
+   "blueberry",
+   "lingonberry"
+  ],
+  "prompt": "A 4x4 grid sprite sheet of 16 separate video game inventory item icons, in a cute polished stylized 3D anime-RPG item icon style: soft cel shading, clean bold shapes, gentle highlights, vibrant colors, thin dark outline. Each object is centered alone in its own equal square cell of the 4x4 grid, filling about 75% of the cell, viewed at a slight three-quarter angle, with empty space between cells. Transparent background, no grid lines, no frames, no text, no letters, no numbers, no shadows on the background. Cells in reading order (left to right, top to bottom): 1) an orange energy drink can. 2) a purple energy drink can with lightning bolt. 3) a glass bottle of iced coffee. 4) a glass bottle of amber tea. 5) a small vial of glowing red poison extract. 6) a loaf of bread with a sinister purple tint. 7) a charred blackened lump of burnt food with smoke. 8) an energy bar in wrapper. 9) a raw pink poultry drumstick. 10) a raw red steak cut. 11) orange cloudberries. 12) red mezereon berries on twig. 13) red raspberries. 14) blackberries. 15) a cluster of blueberries. 16) bright red lingonberries with leaves."
+ },
+ {
+  "ids": [
+   "kingcup",
+   "windflower",
+   "hepatica",
+   "poppy",
+   "black_lotus",
+   "wheat",
+   "sugar_beet",
+   "pumpkin",
+   "potato",
+   "chili",
+   "carrot",
+   "onion",
+   "cucumber",
+   "cabbage",
+   "chanterelle",
+   "apple"
+  ],
+  "prompt": "A 4x4 grid sprite sheet of 16 separate video game inventory item icons, in a cute polished stylized 3D anime-RPG item icon style: soft cel shading, clean bold shapes, gentle highlights, vibrant colors, thin dark outline. Each object is centered alone in its own equal square cell of the 4x4 grid, filling about 75% of the cell, viewed at a slight three-quarter angle, with empty space between cells. Transparent background, no grid lines, no frames, no text, no letters, no numbers, no shadows on the background. Cells in reading order (left to right, top to bottom): 1) a yellow marigold flower. 2) a white wood anemone flower. 3) a blue-purple hepatica flower. 4) a red poppy flower. 5) a mysterious black lotus flower with purple glow. 6) a bundle of golden wheat. 7) a white sugar beet root. 8) an orange pumpkin. 9) two brown potatoes. 10) red chili peppers. 11) an orange carrot with greens. 12) a golden onion. 13) a green cucumber. 14) a green cabbage head. 15) golden chanterelle mushrooms. 16) a shiny red apple."
+ },
+ {
+  "ids": [
+   "water_bottle",
+   "oil",
+   "milk",
+   "butter",
+   "salt",
+   "pepper",
+   "coffee_beans",
+   "tea_bag",
+   "flour",
+   "sugar",
+   "hazel_feather",
+   "hazel_feather_p",
+   "ptarmigan_feather",
+   "ptarmigan_feather_p",
+   "peacock_feather",
+   "peacock_feather_p"
+  ],
+  "prompt": "A 4x4 grid sprite sheet of 16 separate video game inventory item icons, in a cute polished stylized 3D anime-RPG item icon style: soft cel shading, clean bold shapes, gentle highlights, vibrant colors, thin dark outline. Each object is centered alone in its own equal square cell of the 4x4 grid, filling about 75% of the cell, viewed at a slight three-quarter angle, with empty space between cells. Transparent background, no grid lines, no frames, no text, no letters, no numbers, no shadows on the background. Cells in reading order (left to right, top to bottom): 1) a glass bottle of clear water with cork. 2) a bottle of golden cooking oil. 3) a white milk carton. 4) a block of yellow butter on paper. 5) a small salt shaker. 6) a black pepper grinder. 7) a small sack of roasted coffee beans. 8) a tea bag with string tag. 9) a paper sack of flour. 10) a jar of white sugar cubes. 11) a brown speckled hazel grouse feather. 12) a glowing golden speckled grouse feather with sparkles. 13) a pure white ptarmigan feather. 14) a glowing white feather with icy blue sparkles. 15) a peacock feather with blue-green eye. 16) a radiant glowing peacock feather with sparkles."
+ },
+ {
+  "ids": [
+   "caper_feather",
+   "caper_feather_p",
+   "antler",
+   "antler_p",
+   "wolf_tooth",
+   "wolf_pelt",
+   "bear_pelt",
+   "fox_pelt",
+   "wolverine_pelt",
+   "goat_horn",
+   "moose_antler",
+   "boar_tusk",
+   "lynx_pelt",
+   "hare_pelt",
+   "seal_pelt",
+   "wood"
+  ],
+  "prompt": "A 4x4 grid sprite sheet of 16 separate video game inventory item icons, in a cute polished stylized 3D anime-RPG item icon style: soft cel shading, clean bold shapes, gentle highlights, vibrant colors, thin dark outline. Each object is centered alone in its own equal square cell of the 4x4 grid, filling about 75% of the cell, viewed at a slight three-quarter angle, with empty space between cells. Transparent background, no grid lines, no frames, no text, no letters, no numbers, no shadows on the background. Cells in reading order (left to right, top to bottom): 1) a dark glossy capercaillie tail feather. 2) a glowing dark feather with purple sparkles. 3) a reindeer antler. 4) a glowing golden reindeer antler with sparkles. 5) a curved white wolf fang. 6) a folded grey wolf pelt. 7) a folded thick brown bear pelt. 8) an orange fox pelt with white-tipped tail. 9) a dark brown wolverine pelt with tan stripe. 10) a curved mountain goat horn. 11) a broad palmate moose antler. 12) a curved ivory boar tusk. 13) a spotted beige lynx pelt. 14) a soft white hare pelt. 15) a grey spotted seal pelt. 16) a stack of three chopped wooden logs."
+ },
+ {
+  "ids": [
+   "juniper",
+   "plank",
+   "juniper_plank",
+   "stone",
+   "metal_scrap",
+   "titanium_ore",
+   "titanium_ingot",
+   "tarp",
+   "metal_sheet",
+   "metal_block",
+   "gear",
+   "metal_parts",
+   "circuit",
+   "antenna",
+   "battery",
+   "bulb"
+  ],
+  "prompt": "A 4x4 grid sprite sheet of 16 separate video game inventory item icons, in a cute polished stylized 3D anime-RPG item icon style: soft cel shading, clean bold shapes, gentle highlights, vibrant colors, thin dark outline. Each object is centered alone in its own equal square cell of the 4x4 grid, filling about 75% of the cell, viewed at a slight three-quarter angle, with empty space between cells. Transparent background, no grid lines, no frames, no text, no letters, no numbers, no shadows on the background. Cells in reading order (left to right, top to bottom): 1) a twisted reddish juniper log with green sprig. 2) a neat stack of plain wooden planks. 3) a stack of reddish juniper wood planks. 4) a pile of grey rocks. 5) a heap of rusty metal scrap pieces. 6) a chunk of rock with shiny silver-blue titanium crystals. 7) a gleaming silver-blue titanium ingot bar. 8) a folded blue waterproof tarp with rope. 9) a flat riveted steel sheet. 10) a heavy cube of steel. 11) a big golden-brass cog gear. 12) assorted nuts bolts and springs. 13) a green circuit board with chips. 14) a small box with radio antenna. 15) a large chunky battery cell. 16) a glowing light bulb."
+ },
+ {
+  "ids": [
+   "solar_kit",
+   "fuel",
+   "kit_shotgun",
+   "kit_assault",
+   "kit_smg",
+   "kit_semi",
+   "kit_autoshotgun",
+   "kit_modern",
+   "kit_mg",
+   "kit_sniper",
+   "kit_autopistol",
+   "kit_turret",
+   "barrel_short",
+   "barrel_long",
+   "stock_wood",
+   "stock_steel"
+  ],
+  "prompt": "A 4x4 grid sprite sheet of 16 separate video game inventory item icons, in a cute polished stylized 3D anime-RPG item icon style: soft cel shading, clean bold shapes, gentle highlights, vibrant colors, thin dark outline. Each object is centered alone in its own equal square cell of the 4x4 grid, filling about 75% of the cell, viewed at a slight three-quarter angle, with empty space between cells. Transparent background, no grid lines, no frames, no text, no letters, no numbers, no shadows on the background. Cells in reading order (left to right, top to bottom): 1) a small folded solar panel kit. 2) a red jerry can of fuel. 3) a wooden crafting crate with brass latches and an orange stripe. 4) a military green crafting crate with a white star. 5) a red metal toolbox. 6) a wooden crafting crate with a green stripe. 7) a blue crafting crate with brass latches. 8) a purple high-tech crafting case with glowing lines. 9) a golden crafting crate with ornate trim. 10) a long golden carrying case. 11) a small purple carrying case. 12) a steel crafting crate with a gear emblem. 13) a short thick metal tube part. 14) a long thin metal tube part. 15) a curved wooden handle part. 16) a steel skeleton frame part."
+ },
+ {
+  "ids": [
+   "gold_ingot",
+   "cash",
+   "mystery_bag",
+   "adv_receiver",
+   "hatchet",
+   "machete",
+   "chainsaw",
+   "pickaxe",
+   "e_pickaxe",
+   "rod",
+   "rod_tele",
+   "rod_bait",
+   "rod_fortune",
+   "saddle",
+   "boat",
+   "map_item"
+  ],
+  "prompt": "A 4x4 grid sprite sheet of 16 separate video game inventory item icons, in a cute polished stylized 3D anime-RPG item icon style: soft cel shading, clean bold shapes, gentle highlights, vibrant colors, thin dark outline. Each object is centered alone in its own equal square cell of the 4x4 grid, filling about 75% of the cell, viewed at a slight three-quarter angle, with empty space between cells. Transparent background, no grid lines, no frames, no text, no letters, no numbers, no shadows on the background. Cells in reading order (left to right, top to bottom): 1) a shiny gold bar ingot. 2) a thick bundle of green banknotes with paper band. 3) a purple drawstring sack with a question mark. 4) a sleek black gun receiver attachment with gold trim. 5) a small wood axe hatchet. 6) a machete blade with black handle. 7) an orange chainsaw. 8) an iron pickaxe. 9) a blue electric pickaxe with glowing tip. 10) a simple wooden fishing rod with line. 11) a blue telescopic fishing rod with reel. 12) a purple fishing rod with big reel and lure. 13) a golden fishing rod with clover charm. 14) a brown leather riding saddle. 15) a small wooden rowing boat with oars. 16) a folded island map."
+ },
+ {
+  "ids": [
+   "crossbow",
+   "pistol",
+   "auto_pistol",
+   "shotgun",
+   "auto_shotgun",
+   "assault",
+   "smg",
+   "semi_rifle",
+   "modern_rifle",
+   "burst_rifle",
+   "machinegun",
+   "sniper"
+  ],
+  "render": true
+ },
+ {
+  "ids": [
+   "ammo_box",
+   "arrow_box",
+   "hat_hunting",
+   "hat_combat",
+   "hat_fishing",
+   "hat_farming",
+   "hat_strawberry",
+   "hat_heavy",
+   "hat_speed",
+   "hat_merchant",
+   "hat_navigator",
+   "hat_lumberjack",
+   "hat_lucky",
+   "hat_chef",
+   "hat_mining",
+   "backpack_hike"
+  ],
+  "prompt": "A 4x4 grid sprite sheet of 16 separate video game inventory item icons, in a cute polished stylized 3D anime-RPG item icon style: soft cel shading, clean bold shapes, gentle highlights, vibrant colors, thin dark outline. Each object is centered alone in its own equal square cell of the 4x4 grid, filling about 75% of the cell, viewed at a slight three-quarter angle, with empty space between cells. Transparent background, no grid lines, no frames, no text, no letters, no numbers, no shadows on the background. Cells in reading order (left to right, top to bottom): 1) a pile of brass bullets. 2) a quiver of arrows. 3) an orange hunting cap. 4) a green combat cap. 5) a yellow fisherman bucket hat. 6) a straw gardening hat. 7) a cute strawberry shaped hat. 8) a heavy steel combat helmet. 9) a sporty cap with wing emblem. 10) a fancy merchant top hat. 11) a navy sea captain hat. 12) a red plaid lumberjack trapper hat. 13) a pirate bandana hat with clover. 14) a white chef toque. 15) a yellow mining helmet with headlamp. 16) a large hiking backpack."
+ },
+ {
+  "ids": [
+   "ghost_bag",
+   "satcom",
+   "ammo_pouch",
+   "access_std",
+   "access_high",
+   "access_casino",
+   "seed_cloudberry",
+   "seed_mezereon",
+   "seed_raspberry",
+   "seed_blackberry",
+   "seed_blueberry",
+   "seed_lingonberry",
+   "seed_kingcup",
+   "seed_windflower",
+   "seed_hepatica",
+   "seed_poppy"
+  ],
+  "prompt": "A 4x4 grid sprite sheet of 16 separate video game inventory item icons, in a cute polished stylized 3D anime-RPG item icon style: soft cel shading, clean bold shapes, gentle highlights, vibrant colors, thin dark outline. Each object is centered alone in its own equal square cell of the 4x4 grid, filling about 75% of the cell, viewed at a slight three-quarter angle, with empty space between cells. Transparent background, no grid lines, no frames, no text, no letters, no numbers, no shadows on the background. Cells in reading order (left to right, top to bottom): 1) a translucent ghostly blue bag. 2) a satellite communication device with dish. 3) a leather ammo pouch belt. 4) a white access key card. 5) a red high security key card. 6) a gold casino access card. 7) a small paper seed packet with a cloudberry picture. 8) a small paper seed packet with a mezereon berry picture. 9) a small paper seed packet with a raspberry picture. 10) a small paper seed packet with a blackberry picture. 11) a small paper seed packet with a blueberry picture. 12) a small paper seed packet with a lingonberry picture. 13) a small paper seed packet with a yellow marigold picture. 14) a small paper seed packet with a white anemone picture. 15) a small paper seed packet with a blue hepatica picture. 16) a small paper seed packet with a red poppy picture."
+ },
+ {
+  "ids": [
+   "seed_black_lotus",
+   "seed_wheat",
+   "seed_sugar_beet",
+   "seed_pumpkin",
+   "seed_potato",
+   "seed_chili",
+   "seed_carrot",
+   "seed_onion",
+   "seed_cucumber",
+   "seed_cabbage",
+   "research_bp",
+   "bp_solar_kit",
+   "bp_village_lamp",
+   "bp_energy_shock",
+   "bp_portable_gen",
+   "bp_sofa"
+  ],
+  "prompt": "A 4x4 grid sprite sheet of 16 separate video game inventory item icons, in a cute polished stylized 3D anime-RPG item icon style: soft cel shading, clean bold shapes, gentle highlights, vibrant colors, thin dark outline. Each object is centered alone in its own equal square cell of the 4x4 grid, filling about 75% of the cell, viewed at a slight three-quarter angle, with empty space between cells. Transparent background, no grid lines, no frames, no text, no letters, no numbers, no shadows on the background. Cells in reading order (left to right, top to bottom): 1) a small paper seed packet with a black lotus picture. 2) a small paper seed packet with a wheat picture. 3) a small paper seed packet with a sugar beet picture. 4) a small paper seed packet with a pumpkin picture. 5) a small paper seed packet with a potato picture. 6) a small paper seed packet with a chili picture. 7) a small paper seed packet with a carrot picture. 8) a small paper seed packet with a onion picture. 9) a small paper seed packet with a cucumber picture. 10) a small paper seed packet with a cabbage picture. 11) a rolled blue blueprint with a question mark. 12) a blue blueprint scroll showing a solar panel. 13) a blue blueprint scroll showing a street lamp. 14) a blue blueprint scroll showing a lightning energy drink. 15) a blue blueprint scroll showing a generator. 16) a blue blueprint scroll showing a sofa."
+ },
+ {
+  "ids": [
+   "bp_sprinkler",
+   "bp_auto_pistol",
+   "bp_modern_rifle",
+   "bp_burst_rifle",
+   "bp_bait_buster",
+   "bp_reel_fortune",
+   "bp_disassembler",
+   "bp_machinegun",
+   "bp_adv_workbench",
+   "empty_bottle",
+   "research_doc",
+   "treasure_map",
+   "empty_pallet",
+   "hot_pack",
+   "crafting_book",
+   "cooking_book"
+  ],
+  "prompt": "A 4x4 grid sprite sheet of 16 separate video game inventory item icons, in a cute polished stylized 3D anime-RPG item icon style: soft cel shading, clean bold shapes, gentle highlights, vibrant colors, thin dark outline. Each object is centered alone in its own equal square cell of the 4x4 grid, filling about 75% of the cell, viewed at a slight three-quarter angle, with empty space between cells. Transparent background, no grid lines, no frames, no text, no letters, no numbers, no shadows on the background. Cells in reading order (left to right, top to bottom): 1) a blue blueprint scroll showing a water sprinkler. 2) a blue blueprint scroll showing a pistol. 3) a blue blueprint scroll showing a rifle. 4) a blue blueprint scroll showing a rifle with three bullets. 5) a blue blueprint scroll showing a fishing reel. 6) a blue blueprint scroll showing a golden fishing reel. 7) a blue blueprint scroll showing a machine with gears. 8) a blue blueprint scroll showing a machine gun. 9) a blue blueprint scroll showing a workbench. 10) an empty clear glass bottle. 11) a stapled research document with charts. 12) a rolled old parchment treasure map with red X. 13) a small empty wooden shipping pallet. 14) an orange heat pack pouch with warm glow. 15) a thick brown book with hammer and wrench emblem. 16) a red cookbook with a frying pan emblem."
+ },
+ {
+  "ids": [
+   "paint_charcoal",
+   "paint_blush",
+   "paint_mint",
+   "tent",
+   "workbench",
+   "adv_workbench",
+   "container",
+   "cabinet",
+   "fence",
+   "fence_mint",
+   "fence_blush",
+   "gate",
+   "lock_door",
+   "stone_wall",
+   "planter",
+   "slab_planter"
+  ],
+  "prompt": "A 4x4 grid sprite sheet of 16 separate video game inventory item icons, in a cute polished stylized 3D anime-RPG item icon style: soft cel shading, clean bold shapes, gentle highlights, vibrant colors, thin dark outline. Each object is centered alone in its own equal square cell of the 4x4 grid, filling about 75% of the cell, viewed at a slight three-quarter angle, with empty space between cells. Transparent background, no grid lines, no frames, no text, no letters, no numbers, no shadows on the background. Cells in reading order (left to right, top to bottom): 1) a paint can with dark charcoal paint. 2) a paint can with pink paint. 3) a paint can with mint green paint. 4) a small orange research tent. 5) a wooden workbench with tools. 6) an advanced steel workbench with vise. 7) a wooden storage chest. 8) a modular steel cabinet. 9) a wooden fence section. 10) a mint green garden fence. 11) a pink garden fence. 12) a wooden fence gate. 13) a wooden door with padlock. 14) a stone wall section. 15) a square wooden planter box with soil. 16) a long wooden planter box."
+ },
+ {
+  "ids": [
+   "matches",
+   "bonfire",
+   "fireplace",
+   "garden_firepit",
+   "grill",
+   "gas_stove",
+   "lamp_post",
+   "village_lamp",
+   "sign",
+   "stool",
+   "sofa",
+   "bench",
+   "table",
+   "vase",
+   "rug_grey",
+   "rug_blue"
+  ],
+  "prompt": "A 4x4 grid sprite sheet of 16 separate video game inventory item icons, in a cute polished stylized 3D anime-RPG item icon style: soft cel shading, clean bold shapes, gentle highlights, vibrant colors, thin dark outline. Each object is centered alone in its own equal square cell of the 4x4 grid, filling about 75% of the cell, viewed at a slight three-quarter angle, with empty space between cells. Transparent background, no grid lines, no frames, no text, no letters, no numbers, no shadows on the background. Cells in reading order (left to right, top to bottom): 1) firewood with a matchbox. 2) a big bonfire. 3) a stone fireplace with fire. 4) a round stone garden fire pit. 5) a barbecue grill. 6) a camping gas stove. 7) a street lamp post. 8) a decorative village lantern lamp. 9) a wooden signpost. 10) a wooden stool. 11) a cozy green sofa. 12) a rough wooden bench. 13) a white round table. 14) a green flower vase with flowers. 15) a rolled grey persian rug. 16) a rolled blue patterned rug."
+ },
+ {
+  "ids": [
+   "trimmed_bush",
+   "garden_tile",
+   "garden_tile2",
+   "scarecrow",
+   "fountain",
+   "elec_well",
+   "sprinkler",
+   "vending",
+   "mini_turret",
+   "auto_defender",
+   "marksman",
+   "portable_gen",
+   "solar_panel",
+   "disassembler",
+   "greenhouse",
+   "sauna"
+  ],
+  "prompt": "A 4x4 grid sprite sheet of 16 separate video game inventory item icons, in a cute polished stylized 3D anime-RPG item icon style: soft cel shading, clean bold shapes, gentle highlights, vibrant colors, thin dark outline. Each object is centered alone in its own equal square cell of the 4x4 grid, filling about 75% of the cell, viewed at a slight three-quarter angle, with empty space between cells. Transparent background, no grid lines, no frames, no text, no letters, no numbers, no shadows on the background. Cells in reading order (left to right, top to bottom): 1) a round trimmed bush. 2) a single stone garden tile. 3) four stone garden tiles 2x2. 4) a straw scarecrow. 5) a stone water fountain. 6) an electric water well pump. 7) a lawn water sprinkler. 8) a vending machine. 9) a small defense turret. 10) an automatic gun turret. 11) a tall sniper defense turret. 12) a portable yellow generator. 13) a small solar panel. 14) a disassembler machine with gears. 15) a small glass greenhouse. 16) a wooden sauna cabin."
+ },
+ {
+  "ids": [
+   "shooting_plate",
+   "grenade",
+   "dynamite",
+   "big_grenade",
+   "c4"
+  ],
+  "grid": [
+   3,
+   2
+  ],
+  "prompt": "A 3 columns by 2 rows grid sprite sheet of 6 separate video game inventory item icons, in a cute polished stylized 3D anime-RPG item icon style: soft cel shading, clean bold shapes, gentle highlights, vibrant colors, thin dark outline. Each object is centered alone in its own equal square cell of the 3x2 grid, filling about 75% of the cell, viewed at a slight three-quarter angle, with empty space between cells. Transparent background, no grid lines, no frames, no text, no letters, no numbers, no shadows on the background. Cells in reading order (left to right, top to bottom): 1) a steel shooting target plate on a stand with a red bullseye. 2) a cute round green pineapple-shaped cartoon toy. 3) a bundle of red festival firecracker sticks with a fuse. 4) a big round black cartoon bomb with a sparkling fuse. 5) a grey modeling clay brick with a tiny digital clock and colored wires. 6) a small wooden supply crate."
+ }
+]

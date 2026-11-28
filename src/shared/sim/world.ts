@@ -53,6 +53,8 @@ export interface Creature {
   seenX: number;       // where the target was last seen (or heard)
   seenY: number;
   seenAt: number;
+  chaseStart?: number; // when the current chase began
+  calmUntil?: number;  // ignores players until then after giving up
 }
 
 export interface Proj {

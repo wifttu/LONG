@@ -14,7 +14,7 @@ const { chromium } = require('playwright');
   await page.evaluate(() => {
     const n = window.__nordvik; const w = n.ctx.conn.world; const p = w.players.get(n.ctx.conn.playerId);
     for (const [id, k] of [['rod', 1], ['salmon', 3], ['pistol', 1], ['wood', 40], ['apple', 6], ['ammo_box', 2], ['gold_ingot', 1], ['hat_heavy', 1], ['blueberry', 12], ['kit_smg', 1], ['trout', 2], ['rainbow_trout', 1], ['misty_grouper', 1]]) w.give(p, id, k);
-    p.dirty = true;
+    p.comp.fish.push('perch','trout','rainbow_trout','misty_grouper'); p.equip.hat = { id: 'hat_fishing', n: 1 }; p.dirty = true;
   });
   await page.waitForTimeout(600);
   await page.locator('button[title="가방"]').click();
@@ -23,6 +23,11 @@ const { chromium } = require('playwright');
   await page.locator('.sheet .slot.full').nth(2).click();
   await page.waitForTimeout(400);
   await page.screenshot({ path: out + '-bag-sel.png' });
+  for (const [tab, name] of [['장비', 'gear'], ['도감', 'comp'], ['퀘스트', 'quest'], ['업적', 'ach'], ['설정', 'settings']]) {
+    await page.locator('.sheet .tab', { hasText: tab }).click();
+    await page.waitForTimeout(700);
+    await page.screenshot({ path: out + '-' + name + '.png' });
+  }
   await page.locator('.sheet .x').click();
   // nearest crate
   await page.evaluate(() => {

@@ -132,7 +132,9 @@ export function fireGun(w: World, p: Player, wpn: WeaponDef, itemId: string) {
         c.t = 3;
       } else if ((beh === 'soldier' || beh === 'boss' || beh === 'aggressive') && c.state !== 'chase' && c.state !== 'return') {
         // hostiles come to look where the shot came from
+        if ((c.calmUntil ?? 0) > w.time) continue;
         c.state = 'search';
+        c.chaseStart = w.time;
         c.target = p.id;
         c.seenX = p.x;
         c.seenY = p.y;
