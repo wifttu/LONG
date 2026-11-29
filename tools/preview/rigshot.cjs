@@ -6,7 +6,7 @@ const { chromium } = require('playwright');
   const page = await browser.newPage({ viewport: { width: Number(width), height: 420 } });
   page.on('console', (m) => { if (!m.text().includes('GPU stall')) console.log('console:', m.text()); });
   page.on('pageerror', (e) => console.log('pageerror:', e.message));
-  await page.goto(`http://127.0.0.1:5173/tools/preview/rig.html?k=${encodeURIComponent(list)}&speed=${speed}&yaw=${yaw}`);
+  await page.goto(`http://127.0.0.1:5173/tools/preview/rig.html?k=${encodeURIComponent(list)}&speed=${speed}&yaw=${yaw}${process.env.EXTRA ? "&" + process.env.EXTRA : ""}`);
   await page.waitForFunction(() => document.title === 'done', null, { timeout: 60000 });
   await page.screenshot({ path: out });
   await browser.close();

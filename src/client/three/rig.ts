@@ -378,7 +378,45 @@ export interface AnimInput {
   /** rowing a boat: stroke phase (radians) */
   row?: number;
   rowing?: boolean;
+  /** one swing of an axe or pickaxe: 0..1 through wind-up, blow and recovery */
+  strike?: number;
+  /** the blow lands low (pickaxe on a rock) rather than at trunk height (axe) */
+  strikeLow?: boolean;
   t: number;
+}
+
+/** Wind-up, blow and recovery of an overhead strike, as [arm angle, body lean, dip] for progress s (0..1). */
+export const STRIKE_HIT = 0.5; // the blow lands at this point of the swing
+
+/** How a tool sits in the fist (relative to the arm bone, which hangs along -y): carried upright in front. */
+export const TOOL_GRIP = new THREE.Quaternion().setFromEuler(new THREE.Euler(Math.PI / 2 - 0.95, 0, 0));
+/** During a swing the handle runs on from the arms (wrist cocked a little), so the head goes over the shoulder and comes down in front. */
+const STRIKE_COCK = Number((globalThis as { STRIKE_COCK?: number }).STRIKE_COCK ?? 0.55);
+const STRIKE_GRIP = new THREE.Quaternion().setFromEuler(new THREE.Euler(Math.PI - STRIKE_COCK, 0, 0));
+/** Grip for a held tool at swing progress s (undefined: not swinging). */
+export function toolGrip(s: number | undefined, out: THREE.Quaternion): THREE.Quaternion {
+  if (s === undefined || s < 0 || s > 1) return out.copy(TOOL_GRIP);
+  // turn into the swing grip quickly, back to carrying at the end
+  const k = s < 0.18 ? s / 0.18 : s > 0.8 ? (1 - s) / 0.2 : 1;
+  const e = k * k * (3 - 2 * k);
+  return out.copy(TOOL_GRIP).slerp(STRIKE_GRIP, e);
+}
+function strikePose(s: number, low: boolean): [number, number, number] {
+  const ease = (k: number) => k * k * (3 - 2 * k);
+  const lerp = (a: number, b: number, k: number) => a + (b - a) * k;
+  const READY = -0.55;
+  const UP = -2.85; // raised high over the head, tool behind
+  const DOWN = low ? -0.5 : -1.0; // brought down in front: into a rock, or level into a trunk
+  if (s < 0.38) {
+    const k = ease(s / 0.38);
+    return [lerp(READY, UP, k), lerp(0.04, -0.2, k), 0];
+  }
+  if (s < STRIKE_HIT) {
+    const k = (s - 0.38) / (STRIKE_HIT - 0.38);
+    return [lerp(UP, DOWN, k * k), lerp(-0.2, low ? 0.38 : 0.26, k * k), 0.05 * k];
+  }
+  const k = ease(Math.min(1, (s - STRIKE_HIT) / (1 - STRIKE_HIT)));
+  return [lerp(DOWN, READY, k), lerp(low ? 0.38 : 0.26, 0.04, k), 0.05 * (1 - k)];
 }
 
 export function animateRig(r: Rig, a: AnimInput, dt: number) {
@@ -434,10 +472,22 @@ function animateBiped(r: Rig, a: AnimInput, dt: number) {
       armL.rotation.z = damp(armL.rotation.z, aim ? (two ? -0.55 : -0.7) : -0.75, 18, dt);
     }
   }
+  let strikeLean = 0;
+  let strikeDip = 0;
+  if (a.strike !== undefined && a.strike >= 0 && a.strike <= 1 && !a.dead && !a.swim && !a.sit) {
+    // both hands on the handle: raise it high, bring it down hard, recover
+    const [arm, lean, dip] = strikePose(a.strike, !!a.strikeLow);
+    armR.rotation.x = arm;
+    armR.rotation.z = 0.16;
+    armL.rotation.x = arm * 0.88;
+    armL.rotation.z = -0.42;
+    strikeLean = lean;
+    strikeDip = dip;
+  }
   const bob = Math.abs(Math.sin(ph)) * (0.016 + 0.03 * runK) * moveK * (1 - air);
-  hips.position.y = r.restY + bob + Math.sin(t * 2.1) * 0.004 * idle - sit * 0.08 + (float ? 0.05 + Math.sin(t * 2.4) * 0.04 : 0);
+  hips.position.y = r.restY + bob + Math.sin(t * 2.1) * 0.004 * idle - sit * 0.08 + (float ? 0.05 + Math.sin(t * 2.4) * 0.04 : 0) - strikeDip * r.height * 0.4;
   r.lean = damp(r.lean, 0.08 * moveK + 0.16 * runK + 0.2 * sprintK - air * 0.1 + r.swing * 0.12, 8, dt);
-  spine.rotation.x = r.lean;
+  spine.rotation.x = r.lean + strikeLean;
   hips.rotation.y = Math.sin(ph) * 0.12 * moveK * (1 - air);
   spine.rotation.y = -Math.sin(ph) * 0.1 * moveK * (1 - air) + r.swing * chop * 0.25;
   head.rotation.x = -r.lean * 0.6 + Math.sin(t * 2.1 + 0.6) * 0.03 * idle;

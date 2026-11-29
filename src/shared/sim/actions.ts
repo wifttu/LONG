@@ -126,7 +126,7 @@ const ACTIONS: Record<string, Handler> = {
     if (p.dead || p.swimming || p.inBoat || p.riding || p.fishing || w.time - p.jumpAt < 0.6) return;
     p.jumpAt = w.time;
   },
-  cheat: (w, p, m) => cheat(w, p, str(m.op), num(m.x), num(m.y)),
+  cheat: (w, p, m) => cheat(w, p, str(m.op), num(m.x), num(m.y), str(m.id), num(m.n, 1)),
   emote: (w, p, m) => {
     p.emote = str(m.e).slice(0, 12);
     p.emoteUntil = w.time + 3;
@@ -1733,10 +1733,19 @@ function command(w: World, p: Player, text: string) {
 }
 
 /** Test-version cheats: solo players (admins) or servers with Cheats on. */
-function cheat(w: World, p: Player, op: string, tx = 0, ty = 0) {
+function cheat(w: World, p: Player, op: string, tx = 0, ty = 0, id = '', n = 1) {
   if (!p.admin && !w.cfg.Cheats) return w.notice(p, '이 서버에서는 치트를 쓸 수 없습니다.', 'bad');
   const say = (t: string) => w.notice(p, '🛠 ' + t, 'good');
   switch (op) {
+    case 'give': {
+      // any item from the cheat item browser
+      const def = ITEMS[id];
+      if (!def) return;
+      const k = Math.max(1, Math.min(Math.floor(n) || 1, Math.max(1, def.stack) * 4));
+      const left = w.give(p, id, k);
+      if (left < k) say(`${def.name} ×${k - left}`);
+      break;
+    }
     case 'mk':
       p.mk += 10000;
       say('+10,000mk');

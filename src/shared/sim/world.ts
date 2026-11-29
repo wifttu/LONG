@@ -875,22 +875,44 @@ export class World {
     if (!p.dead) return;
     let x = 0;
     let y = 0;
+    p.inside = 0;
+    p.inBoat = false;
     if (choice.startsWith('house:')) {
       const s = this.structs.get(Number(choice.slice(6)));
       if (s?.house && (s.owner === p.pid || p.pins.includes(s.id))) {
-        x = s.x;
-        y = s.y + (s.house.stage === 'house' ? 20 : 40);
+        // wake up inside the room, in a free spot near the middle
+        const R = roomRect(s);
+        p.inside = s.id;
+        x = R.x + R.w / 2;
+        y = R.y + R.h / 2;
+        search: for (let rr = 0; rr <= 6; rr++) {
+          for (let a = 0; a < Math.max(1, rr * 8); a++) {
+            const tx = R.x + R.w / 2 + Math.cos((a / Math.max(1, rr * 8)) * Math.PI * 2) * rr * 16;
+            const ty = R.y + R.h / 2 + Math.sin((a / Math.max(1, rr * 8)) * Math.PI * 2) * rr * 16;
+            if (!this.blocked(tx, ty, p.radius, p)) {
+              x = tx;
+              y = ty;
+              break search;
+            }
+          }
+        }
+        p.x = x;
+        p.y = y;
       }
     }
-    if (!x) {
+    if (p.inside) {
+      // placed exactly, no scatter
+    } else if (!x) {
       const id = choice.startsWith('dock:') ? choice.slice(5) : '';
       const d = this.map.docks.find((dd) => dd.id === id) ?? this.map.docks.find((dd) => dd.id === 'hq')!;
       const town = this.map.towns.find((t) => t.id === d.id);
       x = town ? town.x : d.x;
       y = town ? town.y + 40 : d.y;
     }
-    p.x = x + this.rng.range(-20, 20);
-    p.y = y + this.rng.range(-10, 10);
+    if (!p.inside) {
+      p.x = x + this.rng.range(-20, 20);
+      p.y = y + this.rng.range(-10, 10);
+    }
     p.dead = false;
     p.energy = 60;
     p.aggroUntil = 0;

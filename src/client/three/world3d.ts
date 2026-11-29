@@ -21,7 +21,7 @@ import { LabelLayer, type Label } from './labels';
 import { Terrain } from './terrain';
 import { GrassField } from './grass';
 import { getModel, hasAsset, loadModelManifest, type Model } from './models';
-import { animateRig, makeRig, type Rig, type RigKind } from './rig';
+import { STRIKE_HIT, animateRig, makeRig, toolGrip, type Rig, type RigKind } from './rig';
 import { fadeUniforms, toon } from './toon';
 import { hasGunModel, hasHeldModel, makeHeld } from './guns';
 import ATLAS from '../icon-atlas.json';
@@ -196,7 +196,7 @@ const SKIN_HUE: Record<string, number> = {
 };
 
 /** From the arm bone (hanging along -y) to a tool held in the fist: handle forward, tipped up a little. */
-const TOOL_GRIP = new THREE.Quaternion().setFromEuler(new THREE.Euler(Math.PI / 2 - 0.95, 0, 0));
+const gripQ = new THREE.Quaternion();
 
 /** Furniture with a 3D model made from its painted icon (Higgsfield image-to-3D). */
 const FURNITURE_3D = new Set(['sofa', 'stool', 'vase', 'grill', 'gas_stove', 'trimmed_bush', 'scarecrow', 'fountain', 'elec_well', 'sprinkler', 'portable_gen', 'solar_panel', 'disassembler', 'greenhouse', 'sauna']);
@@ -248,6 +248,11 @@ interface EntView {
   heldId: string;
   gun?: THREE.Group | null;
   aimUntil?: number;
+  /** an overhead strike in progress (axe, pickaxe): start time and length (ms) */
+  strikeT0?: number;
+  strikeDur?: number;
+  /** progress of that strike this frame (undefined when not swinging) */
+  strikeK?: number;
   gunT?: number;
   label: Label | null;
   bubble: Label | null;
@@ -983,6 +988,22 @@ export class World3D implements SceneApi {
     return { dx, dz };
   }
 
+  /** ms until the blow of the axe or pickaxe swinging nearest (x,y) (sim px) lands; 0 when none. */
+  private strikeDelay(x: number, y: number): number {
+    let best = 0;
+    let bd = 90;
+    for (const [id, e] of state.ents) {
+      if (e.snap.k !== 'p' || !STRIKE_TOOLS.has(e.snap.e ?? '')) continue;
+      const d = Math.hypot(e.rx - x, e.ry - y);
+      if (d >= bd) continue;
+      bd = d;
+      const rate = ITEMS[e.snap.e!]?.weapon?.rate ?? 1.5;
+      best = Math.min(800, 920 / rate) * STRIKE_HIT;
+      void id;
+    }
+    return best;
+  }
+
   private lastGather: { x: number; y: number; z: number; t: number } | null = null;
   gatherScreenPos(): { x: number; y: number } | null {
     const v = this.tmpV2;
@@ -1702,12 +1723,17 @@ export class World3D implements SceneApi {
         const hid = e.k === 'p' ? e.e ?? '' : '';
         const gunKind = hasGunModel(hid) ? (hid === 'pistol' || hid === 'auto_pistol' ? 1 : 2) : 0;
         if (gunKind && st & EntFlags.ATTACK) v.aimUntil = now + 1400;
+        const strikeK = v.strikeT0 !== undefined && STRIKE_TOOLS.has(hid) ? (now - v.strikeT0) / (v.strikeDur ?? 700) : -1;
+        const striking = strikeK >= 0 && strikeK <= 1;
+        v.strikeK = striking ? strikeK : undefined;
         animateRig(v.rig, {
           speed: boat || mount ? 0 : v.speed,
           walk: (e.k === 'c' ? (CREATURES[e.s!]?.speed ?? 120) * 0.45 : WALK_SPEED) / TILE,
           run: (e.k === 'c' ? (CREATURES[e.s!]?.speed ?? 120) : RUN_SPEED) / TILE,
           sprint: (e.k === 'c' ? (CREATURES[e.s!]?.speed ?? 120) * 1.4 : MOUNT_SPEED) / TILE,
-          air: hop > 0.03 || falling, attack: !!(st & EntFlags.ATTACK) && !gunKind, swim: swim && !boat, sit: boat || mount, dead, t: now / 1000,
+          air: hop > 0.03 || falling, attack: !!(st & EntFlags.ATTACK) && !gunKind && !striking, swim: swim && !boat, sit: boat || mount, dead, t: now / 1000,
+          strike: striking ? strikeK : undefined,
+          strikeLow: hid === 'pickaxe' || hid === 'e_pickaxe',
           gun: boat ? 0 : gunKind, aim: gunKind > 0 && now < (v.aimUntil ?? 0),
           row: boat ? v.rowT ?? 0 : undefined, rowing: boat && v.speed > 0.3,
         }, dt);
@@ -1816,7 +1842,7 @@ export class World3D implements SceneApi {
           // tools ride the forearm: the handle runs on from the fist, so swings chop
           const bq = v.rig.b[7].getWorldQuaternion(this.tmpQ);
           const pq = v.body.getWorldQuaternion(this.tmpQ2).invert();
-          v.gun.quaternion.copy(pq.multiply(bq)).multiply(TOOL_GRIP);
+          v.gun.quaternion.copy(pq.multiply(bq)).multiply(toolGrip(v.strikeK, gripQ));
         } else {
         const aim = now < (v.aimUntil ?? 0);
         const long = !!v.gun.userData.long;
@@ -2148,15 +2174,32 @@ export class World3D implements SceneApi {
         if (ev.id === state.myId) this.shake = 0.25;
         break;
       case 'chop':
-      case 'mine':
-        this.burst(x, y + 0.8, z, ev.fx === 'chop' ? 0xa1887f : 0x9e9e9e, 6);
-        if (ev.id) this.hitNode(ev.id);
-        sfx(ev.fx, vol);
+      case 'mine': {
+        // the blow lands part-way through the swing: wait for the tool to come down
+        const delay = this.strikeDelay(ev.x, ev.y);
+        const nodeId = ev.id;
+        const fx = ev.fx;
+        const go = () => {
+          this.burst(x, y + 0.8, z, fx === 'chop' ? 0xa1887f : 0x9e9e9e, 8);
+          if (nodeId) this.hitNode(nodeId);
+          sfx(fx, vol);
+        };
+        if (delay > 0) setTimeout(go, delay);
+        else go();
         break;
+      }
       case 'swing':
-      case 'saw':
-        sfx(ev.fx, vol);
+      case 'saw': {
+        const v = ev.id ? this.ents.get(ev.id) : undefined;
+        const held = v ? state.ents.get(ev.id!)?.snap.e ?? '' : '';
+        if (v && ev.fx === 'swing' && STRIKE_TOOLS.has(held)) {
+          const rate = ITEMS[held]?.weapon?.rate ?? 1.5;
+          v.strikeT0 = performance.now();
+          v.strikeDur = Math.min(800, 920 / rate);
+          setTimeout(() => sfx('swing', vol), v.strikeDur * STRIKE_HIT * 0.8);
+        } else sfx(ev.fx, vol);
         break;
+      }
       case 'boom': {
         const r = (ev.v ?? 50) / TILE;
         const s = new THREE.Mesh(new THREE.SphereGeometry(1, 16, 12), new THREE.MeshBasicMaterial({ color: 0xffa726, transparent: true, opacity: 0.8 }));
@@ -2974,6 +3017,9 @@ function describeObj(o: THREE.Object3D): string {
   for (let p: THREE.Object3D | null = o; p && path.length < 4; p = p.parent) path.push(p.name || p.type);
   return path.join('<');
 }
+
+/** Held tools swung overhead in a clear strike (chopping, mining, slashing). */
+const STRIKE_TOOLS = new Set(['hatchet', 'pickaxe', 'e_pickaxe', 'machete']);
 
 /** A bright tracer streak along +x (the bullet's head at the front). */
 let streakParts: { core: THREE.BufferGeometry; glow: THREE.BufferGeometry; head: THREE.BufferGeometry; mCore: THREE.Material; mGlow: THREE.Material } | null = null;

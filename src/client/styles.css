@@ -601,3 +601,15 @@ summary { cursor: pointer; padding: 6px 0; }
   animation: gain-rise-small 0.9s ease-out forwards;
 }
 @keyframes gain-rise-small { 0% { opacity: 0; translate: 0 6px; } 20% { opacity: 1; translate: 0 0; } 100% { opacity: 0; translate: 0 -12px; } }
+
+/* ---- cheat item browser ---- */
+.cheat-browser { display: flex; flex-direction: column; gap: 8px; height: 100%; min-height: 0; }
+.cheat-top { gap: 8px; align-items: center; flex-wrap: wrap; }
+.cheat-top .input { flex: 1; min-width: 140px; }
+.cheat-qty { gap: 4px; }
+.cheat-cats { display: flex; gap: 4px; overflow-x: auto; padding-bottom: 2px; flex-shrink: 0; scrollbar-width: none; }
+.cheat-cats .chip, .cheat-qty .chip { flex-shrink: 0; padding: 5px 11px; border-radius: 999px; border: 1px solid rgba(255, 255, 255, 0.14); background: rgba(255, 255, 255, 0.06); color: #e6dfd1; font: inherit; font-size: 13px; }
+.cheat-cats .chip.on, .cheat-qty .chip.on { background: #f39c3d; border-color: #f39c3d; color: #fff; }
+.cheat-items { display: flex; flex-wrap: wrap; gap: 8px 6px; overflow-y: auto; min-height: 0; flex: 1; align-content: flex-start; padding-bottom: 8px; }
+.cheat-item { background: none; border: 0; padding: 0; font: inherit; cursor: pointer; }
+.cheat-item:active .slot { transform: scale(0.92); }

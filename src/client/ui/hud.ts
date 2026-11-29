@@ -13,7 +13,7 @@ import { controls } from '../controls';
 import { ctx } from '../ctx';
 import { sfx } from '../sound';
 import { state } from '../state';
-import { closePopup, closeSheet, currentSheet, h, icon, initPopups, initSheets, initToasts, itemName, mk, popup, rarityLabel, sheetOpen, toast } from './core';
+import { closePopup, closeSheet, currentSheet, h, icon, initPopups, initSheets, initToasts, itemName, mk, openSheet, popup, rarityLabel, sheetOpen, toast } from './core';
 import { houseSetupDialog, mapImage, openCook, openInventory, openMap, pinDialog, recipeBook, refreshOpenPanels, showContainer, showShop, showStruct, showVend } from './panels';
 
 const act = (a: string, extra: Record<string, unknown> = {}) => ctx.act(a, extra);
@@ -293,14 +293,58 @@ function cheatMenu() {
     ['town', '📍 다음 마을로 이동'], ['airdrop', '📦 공중 보급 부르기'],
   ];
   const tpBtn = h('button', { class: 'btn', onclick: () => cheatTeleportMap() }, '🗺️ 지도에서 골라 순간이동');
+  const itemsBtn = h('button', { class: 'btn gold', onclick: () => { closePopup(); cheatItems(); } }, '📦 모든 아이템 꺼내기');
   popup(
     h('div', null,
       h('div', { class: 'pop-title' }, '🛠 테스트 치트'),
       h('div', { class: 'muted' }, '테스트 버전 전용입니다. 혼자 하기에서는 항상, 서버에서는 Cheats=true일 때만 동작합니다.'),
+      itemsBtn,
       h('div', { class: 'cheat-grid' }, ...ops.map(([op, label]) => h('button', { class: 'btn ghost', onclick: () => act('cheat', { op }) }, label))),
       tpBtn,
     ),
   );
+}
+
+// cheat item browser: every item in the game by category, with search
+const CHEAT_CATS: [string, string][] = [
+  ['all', '전체'], ['tool', '도구'], ['weapon', '무기'], ['ammo', '탄약'], ['explosive', '폭발물'], ['furniture', '가구'], ['resource', '자원'], ['part', '부품'],
+  ['fish', '물고기'], ['cooked', '요리'], ['meat', '고기'], ['ingredient', '식재료'], ['berry', '열매'], ['fruit', '과일'], ['crop', '작물'], ['mushroom', '버섯'],
+  ['flower', '꽃'], ['seed', '씨앗'], ['hat', '모자'], ['back', '등 장비'], ['gadget', '장치'], ['belt', '벨트'], ['trophy', '전리품'], ['valuable', '귀중품'],
+  ['blueprint', '청사진'], ['key', '열쇠'], ['misc', '잡화'],
+];
+let cheatCat = 'all';
+let cheatQty: 1 | 10 | 0 = 1; // 0 = one full stack
+let cheatSearch = '';
+function cheatItems() {
+  const all = Object.values(ITEMS);
+  const cats = CHEAT_CATS.filter(([c]) => c === 'all' || all.some((d) => d.cat === c));
+  const grid = h('div', { class: 'cheat-items' });
+  const draw = () => {
+    grid.innerHTML = '';
+    const q = cheatSearch.trim();
+    const list = all.filter((d) => (cheatCat === 'all' || d.cat === cheatCat) && (!q || d.name.includes(q) || d.id.includes(q)));
+    for (const d of list) {
+      const n = cheatQty === 0 ? Math.max(1, d.stack) : cheatQty;
+      grid.append(h('button', { class: 'named cheat-item', onclick: () => act('cheat', { op: 'give', id: d.id, n }) }, h('div', { class: 'slot full' }, icon(d.id)), h('div', { class: 'tile-name' }, d.name)));
+    }
+    if (!list.length) grid.append(h('div', { class: 'muted' }, '찾는 아이템이 없습니다.'));
+  };
+  const chips = h('div', { class: 'cheat-cats' });
+  const drawChips = () => {
+    chips.innerHTML = '';
+    for (const [c, label] of cats) chips.append(h('button', { class: 'chip' + (cheatCat === c ? ' on' : ''), onclick: () => { cheatCat = c; drawChips(); draw(); } }, label));
+  };
+  const qty = h('div', { class: 'row cheat-qty' });
+  const drawQty = () => {
+    qty.innerHTML = '';
+    for (const [v, label] of [[1, '1개'], [10, '10개'], [0, '한 묶음']] as [1 | 10 | 0, string][]) qty.append(h('button', { class: 'chip' + (cheatQty === v ? ' on' : ''), onclick: () => { cheatQty = v; drawQty(); draw(); } }, label));
+  };
+  const search = h('input', { class: 'input', placeholder: '아이템 이름 검색', value: cheatSearch, oninput: (e: Event) => { cheatSearch = (e.target as HTMLInputElement).value; draw(); } }) as HTMLInputElement;
+  drawChips();
+  drawQty();
+  draw();
+  const body = h('div', { class: 'cheat-browser' }, h('div', { class: 'row cheat-top' }, search, qty), chips, grid);
+  openSheet('cheat-items', '📦 모든 아이템 (테스트)', body, { full: true });
 }
 
 function emoteMenu() {
@@ -669,7 +713,11 @@ function noteGains() {
     const d = n - (prev.get(id) ?? 0);
     if (d > 0) gains.push([id, d]);
   }
-  gains.slice(0, 3).forEach(([id, n], i) => setTimeout(() => flyGain(id, n), i * 120));
+  // chopping or mining: show it when the blow lands, not when the swing starts
+  const hand = me.equip?.hand?.id ?? '';
+  const swingRate = ['hatchet', 'pickaxe', 'e_pickaxe', 'machete'].includes(hand) ? ITEMS[hand]?.weapon?.rate ?? 0 : 0;
+  const wait = swingRate ? Math.min(800, 920 / swingRate) * 0.5 + 40 : 0;
+  gains.slice(0, 3).forEach(([id, n], i) => setTimeout(() => flyGain(id, n), wait + i * 120));
 }
 
 function flyGain(id: string, n: number) {

@@ -652,4 +652,24 @@ describe('placing things', () => {
     h.house!.floors = 1;
     expect(w.blocked(x, h.y, 10, p)).toBe(true);
   });
+
+  it('respawning at home wakes you up inside the house', () => {
+    const { w, p } = setup();
+    const h = { id: w.newId(), kind: 'tent', x: p.x + 700, y: p.y + 700, rot: 0, owner: p.pid, ownerName: p.name, team: '', hp: 1500, maxHp: 1500,
+      house: { stage: 'house', floors: 1, color: '#2f6fb5' } as Struct['house'] } as Struct;
+    w.addStruct(h);
+    p.dead = true;
+    const opt = w.respawnOptions(p).find((o) => o.id === 'house:' + h.id)!;
+    expect(opt).toBeTruthy();
+    w.handle(p.id, { t: 'act', a: 'respawn', choice: opt.id });
+    expect(p.dead).toBe(false);
+    expect(p.inside).toBe(h.id);
+    const R = roomRect(h);
+    expect(p.x > R.x && p.x < R.x + R.w && p.y > R.y && p.y < R.y + R.h).toBe(true);
+    expect(w.blocked(p.x, p.y, p.radius, p)).toBe(false);
+    // and a dock respawn is outside
+    p.dead = true;
+    w.handle(p.id, { t: 'act', a: 'respawn', choice: 'dock:hq' });
+    expect(p.inside).toBe(0);
+  });
 });

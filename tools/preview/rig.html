@@ -3,13 +3,17 @@
 <body>
 <script type="module">
 // Rig preview: ?k=wolf:quad,bear:quad&speed=0&yaw=0 — shows each model rigged,
+// (&strike=0.1,0.4,...&held=hatchet: each biped frozen at that point of a tool swing, holding the tool)
 // animated at the given ground speed, facing +z rotated by yaw (degrees).
 import * as THREE from 'three';
 import { getModel, loadModelManifest } from '/src/client/three/models.ts';
-import { animateRig, makeRig } from '/src/client/three/rig.ts';
+import { animateRig, makeRig, toolGrip } from '/src/client/three/rig.ts';
+import { makeHeld } from '/src/client/three/guns.ts';
 const q = new URLSearchParams(location.search);
 const list = (q.get('k') || '').split(',').filter(Boolean).map((s) => s.split(':'));
 const speed = Number(q.get('speed') || 0);
+const strikes = (q.get('strike') || '').split(',').filter(Boolean).map(Number);
+const held = q.get('held') || '';
 const yaw = (Number(q.get('yaw') || 0) * Math.PI) / 180;
 const W = innerWidth, H = innerHeight;
 const r = new THREE.WebGLRenderer({ antialias: true });
@@ -58,8 +62,20 @@ list.forEach(([key, kind, h], i) => {
 let t = Number(q.get('t') || 0.6);
 for (let f = 0; f < 60; f++) {
   t += 1 / 60;
-  for (const rg of rigs) animateRig(rg, { speed, walk: 1.5, run: 4, sprint: 6, t }, 1 / 60);
+  rigs.forEach((rg, i) => animateRig(rg, { speed, walk: 1.5, run: 4, sprint: 6, t, strike: strikes.length ? strikes[i] : undefined, strikeLow: held.includes('pickaxe') }, 1 / 60));
 }
+if (held) rigs.forEach((rg, i) => {
+  const tool = makeHeld(held);
+  if (!tool) return;
+  rg.root.updateMatrixWorld(true);
+  const pos = rg.b[7].localToWorld(rg.hand.clone());
+  rg.root.worldToLocal(pos);
+  tool.position.copy(pos);
+  const bq = rg.b[7].getWorldQuaternion(new THREE.Quaternion());
+  const pq = rg.root.getWorldQuaternion(new THREE.Quaternion()).invert();
+  tool.quaternion.copy(pq.multiply(bq)).multiply(toolGrip(strikes.length ? strikes[i] : undefined, new THREE.Quaternion()));
+  rg.root.add(tool);
+});
 r.render(scene, cam);
 document.title = 'done';
 </script>
