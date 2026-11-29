@@ -22,6 +22,9 @@ export const MODEL_HEIGHT: Record<string, number> = {
   pine: 3.6, cypress: 3.9, oak: 3.3, snowpine: 3.5, autumntree: 3.2, appletree: 3.0, deadtree: 2.8, rock: 1.05, stump: 0.45,
   bush: 0.9, player: 1.25, npc: 1.3, tent: 1.6, workbench: 0.9, chest: 0.7, barrel: 0.95, crate: 0.85, vending: 1.9, lamp: 2.4,
   bench: 0.6, turret: 1.3, town_turret: 2.3, boat: 0.7, ferry: 2.3, sign: 1.3,
+  // furniture made 3D from its painted icon
+  sofa: 0.85, fireplace: 1.6, stool: 0.55, vase: 0.6, grill: 1.0, gas_stove: 0.45, trimmed_bush: 0.9, scarecrow: 1.7, fountain: 1.3,
+  elec_well: 1.1, sprinkler: 0.45, portable_gen: 0.7, solar_panel: 0.9, disassembler: 1.2, greenhouse: 2.4, sauna: 2.4,
   bush_berry: 0.9, pallet: 0.3, picnic: 0.8, cabinet: 1.3, adv_workbench: 1.0, research_table: 1.0, planter: 0.5, campfire: 0.45, lootcrate: 0.8, treasure: 0.7,
 };
 

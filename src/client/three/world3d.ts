@@ -193,6 +193,9 @@ const SKIN_HUE: Record<string, number> = {
 /** From the arm bone (hanging along -y) to a tool held in the fist: handle forward, tipped up a little. */
 const TOOL_GRIP = new THREE.Quaternion().setFromEuler(new THREE.Euler(Math.PI / 2 - 0.95, 0, 0));
 
+/** Furniture with a 3D model made from its painted icon (Higgsfield image-to-3D). */
+const FURNITURE_3D = new Set(['sofa', 'stool', 'vase', 'grill', 'gas_stove', 'trimmed_bush', 'scarecrow', 'fountain', 'elec_well', 'sprinkler', 'portable_gen', 'solar_panel', 'disassembler', 'greenhouse', 'sauna']);
+
 const CRATE_TINT: Record<string, string> = {
   common: '#d9a066', military: '#7f9a5a', orange: '#f3a14a', vault: '#aab4b8', casino: '#e8c34a', airdrop: '#6f9fdc', heli: '#7c8790', treasure: '#c8955a',
 };
@@ -1052,9 +1055,12 @@ export class World3D implements SceneApi {
     } else if (k === 'table') {
       add('picnic');
     } else if (k === 'fireplace') {
-      // the brick fireplace of its picture, with its glow
-      g.add(makeStandee(k, 1.4));
+      // the brick fireplace (3D from its picture when made), with its glow
+      if (hasAsset('fireplace')) add('fireplace');
+      else g.add(makeStandee(k, 1.4));
       view.light = { x, y: gy + 0.6, z, r: 7, when: 'always' };
+    } else if (hasAsset(k) && FURNITURE_3D.has(k)) {
+      add(k);
     } else if (k === 'planter' || k === 'slab_planter') {
       const pm = add('planter');
       if (pm && k === 'slab_planter') pm.scale.set(0.55, 1, 1.6); // the group's quarter turn lays it either way
@@ -1644,7 +1650,7 @@ export class World3D implements SceneApi {
         // grip in the right hand, barrel along the facing; tilted down when carried
         v.gun.visible = !dead && !swim && !boat; // both hands on the oars in a boat
         v.root.updateMatrixWorld(true);
-        const hand = v.rig.b[7].localToWorld(this.tmpV.set(0, -v.rig.armLen, 0.02));
+        const hand = v.rig.b[7].localToWorld(this.tmpV.copy(v.rig.hand));
         v.body.worldToLocal(hand);
         v.gun.position.copy(hand);
         if (v.gun.userData.tool) {

@@ -332,5 +332,13 @@
   },
   "planter": {
     "file": "planter.glb"
+  },
+  "sofa": {
+    "file": "sofa.glb",
+    "yaw": -1.5707963267948966
+  },
+  "fireplace": {
+    "file": "fireplace.glb",
+    "yaw": -1.5707963267948966
   }
 }

@@ -29,6 +29,8 @@ export interface Rig {
   swing: number;
   /** shoulder to hand, unit height (bipeds) */
   armLen: number;
+  /** the right hand's grip point relative to the right arm bone (unit height) */
+  hand: THREE.Vector3;
 }
 
 const smooth = (a: number, b: number, x: number) => {
@@ -326,7 +328,36 @@ export function makeRig(key: string, height: number, hue = 0, withOutline = true
   }
   group.scale.setScalar(height);
   const armLen = kind === 'biped' || kind === 'float' ? (bones[2].position.y + bones[7].position.y) * 0.9 : 0;
-  return { kind, root: group, body, mats: [bodyMat], b: bones, restY: bones[1].position.y, height, phase: Math.random() * 6, lean: 0, swing: 0, armLen };
+  // where the mesh's right hand really is: the lowest point of the vertices the right arm carries,
+  // as an offset from the shoulder joint (unit height, rest pose)
+  const hand = new THREE.Vector3(0, -armLen, 0);
+  if (kind === 'biped' || kind === 'float') {
+    const pos = geo.attributes.position;
+    const si = geo.attributes.skinIndex;
+    const sw = geo.attributes.skinWeight;
+    const j = layout.joints[7];
+    let lowY = Infinity;
+    const acc = new THREE.Vector3();
+    let n = 0;
+    for (let i = 0; i < pos.count; i++) {
+      let w = 0;
+      for (let c = 0; c < 4; c++) if (si.getComponent(i, c) === 7) w += sw.getComponent(i, c);
+      if (w < 0.6) continue;
+      const y = pos.getY(i);
+      if (y < lowY - 0.004) {
+        lowY = y;
+        acc.set(0, 0, 0);
+        n = 0;
+      }
+      if (y <= lowY + 0.02) {
+        acc.x += pos.getX(i);
+        acc.z += pos.getZ(i);
+        n++;
+      }
+    }
+    if (n) hand.set(acc.x / n - j.x, lowY + 0.025 - j.y, acc.z / n - j.z);
+  }
+  return { kind, root: group, body, mats: [bodyMat], b: bones, restY: bones[1].position.y, height, phase: Math.random() * 6, lean: 0, swing: 0, armLen, hand };
 }
 
 export interface AnimInput {
