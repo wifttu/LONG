@@ -8,6 +8,8 @@ export interface Label {
   pos: THREE.Vector3;
   visible: boolean;
   kind: string;
+  /** part of the outside world: hidden while the viewer is in a room */
+  outdoor?: boolean;
 }
 
 export class LabelLayer {
@@ -16,6 +18,8 @@ export class LabelLayer {
   private v = new THREE.Vector3();
   /** labels further than this from the camera are hidden (squared units) */
   maxDist2 = 22 * 22;
+  /** the viewer is inside a tent or house: outdoor labels stay hidden */
+  indoor = false;
 
   constructor(host: HTMLElement) {
     this.root = document.createElement('div');
@@ -49,7 +53,7 @@ export class LabelLayer {
 
   update(camera: THREE.Camera, w: number, h: number) {
     for (const l of this.labels) {
-      if (!l.visible) {
+      if (!l.visible || (this.indoor && l.outdoor)) {
         if (l.el.style.display !== 'none') l.el.style.display = 'none';
         continue;
       }

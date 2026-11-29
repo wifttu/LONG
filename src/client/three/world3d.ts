@@ -513,6 +513,10 @@ export class World3D implements SceneApi {
     i = new Instancer(model, key.startsWith('plant_') || key === 'sprout' ? 600 : 1600);
     this.inst.set(key, i);
     this.scene.add(i.mesh);
+    if (this.interior) {
+      i.mesh.visible = false;
+      this.interior.hidden.push(i.mesh);
+    }
     return i;
   }
 
@@ -536,9 +540,11 @@ export class World3D implements SceneApi {
         if (view.rig) this.idleRigs.push(view);
       }
       const name = this.labels.add('name npc', def.name);
+      name.outdoor = true;
       name.pos.set(x, gy + (n.kind === 'vending' ? 2.3 : 1.75), z);
       name.visible = false;
       const marker = this.labels.add('qmark');
+      marker.outdoor = true;
       marker.pos.set(x, gy + (n.kind === 'vending' ? 2.85 : 2.3), z);
       this.npcLabels.push({ shop: n.shop, name, marker, x, y: gy, z });
     }
@@ -552,6 +558,7 @@ export class World3D implements SceneApi {
       const z = px2w(s.y);
       this.placeModel('sign', x, y(x, z), z, 0);
       const l = this.labels.add('sign-text', escapeHtml(String(state.cfg.ServerMOTD ?? '')));
+      l.outdoor = true;
       l.pos.set(x, y(x, z) + 1.55, z);
     }
     for (const t of m.towns) {
@@ -561,6 +568,7 @@ export class World3D implements SceneApi {
         this.placeModel('town_turret', x, y(x, z), z, Math.PI);
       }
       const l = this.labels.add('town', t.name);
+      l.outdoor = true;
       l.pos.set(px2w(t.x), y(px2w(t.x), px2w(t.y)) + 0.5, px2w(t.y) - (t.r / TILE) * 0.6);
     }
     for (const g of m.gates) {
@@ -569,6 +577,7 @@ export class World3D implements SceneApi {
       const obj = this.placeModel('gatebar', x, y(x, z), z, g.h > g.w ? Math.PI / 2 : 0);
       if (obj) obj.scale.setScalar(Math.max(g.w, g.h) / TILE / 2);
       const l = this.labels.add('gate-text', '🔒 ' + g.label);
+      l.outdoor = true;
       l.pos.set(x, y(x, z) + 1.6, z);
     }
     for (const r of m.researchTables) {
@@ -696,7 +705,7 @@ export class World3D implements SceneApi {
 
   private refreshFishSpot(id: number) {
     const g = this.fishSpots.get(id);
-    if (g) g.visible = (state.fishLeft.get(id) ?? 6) > 0;
+    if (g && !this.interior) g.visible = (state.fishLeft.get(id) ?? 6) > 0;
   }
 
   // ---------------------------------------------------------------- resource nodes (streamed)
@@ -967,6 +976,7 @@ export class World3D implements SceneApi {
     if (c.dynamic && !label) {
       const names: Record<string, string> = { airdrop: '📦 공중 보급', heli: '🚁 헬기 보급', treasure: '💎 보물' };
       label = this.labels.add('crate-label', names[c.type] ?? '');
+      label.outdoor = true;
       label.pos.set(x, obj.position.y + 1.2, z);
     }
     this.crates.set(id, { obj, key, label });
@@ -1208,6 +1218,7 @@ export class World3D implements SceneApi {
     fog.near = it.fog[0];
     fog.far = it.fog[1];
     this.interior = null;
+    this.labels.indoor = false;
     for (const v of this.ents.values()) v.ry = undefined; // re-seat on the outside ground
   }
 
@@ -1227,6 +1238,7 @@ export class World3D implements SceneApi {
     this.scene.add(group);
     const fog = this.scene.fog as THREE.Fog;
     this.interior = { id: h.id, key, group, hidden, floor, bg: (this.scene.background as THREE.Color | null) ?? null, fog: [fog.near, fog.far] };
+    this.labels.indoor = true;
     this.scene.background = new THREE.Color('#1a140f');
     fog.near = 200;
     fog.far = 400;
@@ -1763,6 +1775,7 @@ export class World3D implements SceneApi {
     if (!this.travelerView) {
       this.travelerView = this.makeCharacter('traveler', 1.3);
       this.travelerView.label = this.labels.add('name npc', '떠돌이 상인');
+      this.travelerView.label.outdoor = true;
       this.scene.add(this.travelerView.root);
       if (this.travelerView.rig) this.idleRigs.push(this.travelerView);
     }
@@ -1771,6 +1784,7 @@ export class World3D implements SceneApi {
     const y = groundAt(state.map, t.x, t.y);
     this.travelerView.root.position.set(x, y, z);
     this.travelerView.label!.pos.set(x, y + 1.75, z);
+    this.travelerView.root.visible = !this.interior;
   }
 
   // ---------------------------------------------------------------- effects
@@ -2173,13 +2187,13 @@ export class World3D implements SceneApi {
       this.terrain.update(this.camTarget.x, this.camTarget.z, 34);
       this.grass.update(this.myX, this.myZ, now / 1000);
     }
-    this.updateNodes();
+    if (!this.interior) this.updateNodes();
     this.updateTraveler();
     this.animateIdleRigs(dt, now);
     // roofs fade when the local player is inside
     for (const r of this.roofs) {
       const inside = this.myX > r.x0 && this.myX < r.x1 && this.myZ > r.y0 && this.myZ < r.y1;
-      r.obj.visible = !inside;
+      r.obj.visible = !inside && !this.interior;
     }
     // picture boards turn toward the camera, but stay within 60 degrees of their placed heading
     for (const v of this.structs.values()) {
@@ -2273,7 +2287,7 @@ export class World3D implements SceneApi {
     }
     // snow
     const cold = state.me?.climate === Biome.COLD;
-    this.snow.visible = cold;
+    this.snow.visible = cold && !this.interior;
     if (cold) {
       const p = this.snow.geometry.attributes.position as THREE.BufferAttribute;
       for (let i = 0; i < p.count; i++) {

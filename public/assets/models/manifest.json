@@ -340,5 +340,61 @@
   "fireplace": {
     "file": "fireplace.glb",
     "yaw": -1.5707963267948966
+  },
+  "stool": {
+    "file": "stool.glb",
+    "yaw": -1.5707963267948966
+  },
+  "vase": {
+    "file": "vase.glb",
+    "yaw": -1.5707963267948966
+  },
+  "grill": {
+    "file": "grill.glb",
+    "yaw": -1.5707963267948966
+  },
+  "gas_stove": {
+    "file": "gas_stove.glb",
+    "yaw": -1.5707963267948966
+  },
+  "trimmed_bush": {
+    "file": "trimmed_bush.glb",
+    "yaw": -1.5707963267948966
+  },
+  "scarecrow": {
+    "file": "scarecrow.glb",
+    "yaw": -1.5707963267948966
+  },
+  "fountain": {
+    "file": "fountain.glb",
+    "yaw": -1.5707963267948966
+  },
+  "elec_well": {
+    "file": "elec_well.glb",
+    "yaw": -1.5707963267948966
+  },
+  "sprinkler": {
+    "file": "sprinkler.glb",
+    "yaw": -1.5707963267948966
+  },
+  "portable_gen": {
+    "file": "portable_gen.glb",
+    "yaw": -1.5707963267948966
+  },
+  "solar_panel": {
+    "file": "solar_panel.glb",
+    "yaw": -1.5707963267948966
+  },
+  "disassembler": {
+    "file": "disassembler.glb",
+    "yaw": -1.5707963267948966
+  },
+  "greenhouse": {
+    "file": "greenhouse.glb",
+    "yaw": -1.5707963267948966
+  },
+  "sauna": {
+    "file": "sauna.glb",
+    "yaw": -1.5707963267948966
   }
 }
