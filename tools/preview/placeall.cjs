@@ -71,7 +71,8 @@ const { chromium } = require('playwright');
         n.ctx.act('pickup', { id: placed.id });
         await new Promise((res) => setTimeout(res, 200));
       }
-      const back = placed ? !w.structs.has(placed.id) && p.inv.some((s) => s?.id === kind) : null;
+      // matches burn down: picking them up only puts the fire out
+      const back = placed ? !w.structs.has(placed.id) && (kind === 'matches' || p.inv.some((s) => s?.id === kind)) : null;
       // clean the bag for the next one
       for (let i = 0; i < p.inv.length; i++) if (p.inv[i]?.id === kind) p.inv[i] = null;
       return { kind, problem, placed: !!placed, back, errors: sc.errors.slice(errs0) };
