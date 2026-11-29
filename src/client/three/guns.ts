@@ -276,7 +276,13 @@ function buildTool(id: string): THREE.Group {
       b.g.add(line);
       const bob = b.add(new THREE.SphereGeometry(0.035, 10, 8), toon({ color: 0xe53935 }, 0.4), 0, 1.06, 0.38);
       bob.scale.y = 1.2;
-      b.add(new THREE.SphereGeometry(0.03, 10, 6, 0, Math.PI * 2, 0, Math.PI / 2), toon({ color: 0xffffff }, 0.3), 0, 1.075, 0.38);
+      const cap = b.add(new THREE.SphereGeometry(0.03, 10, 6, 0, Math.PI * 2, 0, Math.PI / 2), toon({ color: 0xffffff }, 0.3), 0, 1.075, 0.38);
+      // while fishing the cast line runs from the tip instead of this short dangling one
+      b.g.userData.dangle = [line, bob, cap];
+      const tip = new THREE.Object3D();
+      tip.position.set(0, 1.235, 0);
+      b.g.add(tip);
+      b.g.userData.tip = tip;
       if (id === 'rod_fortune') b.add(new THREE.SphereGeometry(0.03, 8, 6), toon({ color: 0x4caf50 }, 0.4), 0.04, 0.2, 0.03);
       break;
     }

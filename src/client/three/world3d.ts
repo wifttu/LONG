@@ -2264,8 +2264,18 @@ export class World3D implements SceneApi {
       const bx = px2w(spot.x) + wob;
       const bz = px2w(spot.y);
       const pos = this.fishLine.geometry.attributes.position as THREE.BufferAttribute;
-      const face = Math.atan2(spot.y - me.ry, spot.x - me.rx);
-      pos.setXYZ(0, this.myX + Math.cos(face) * 0.6, gy + 1.5, this.myZ + Math.sin(face) * 0.6);
+      // from the tip of the rod in the hand (fallback: in front of the angler)
+      const rod = myView?.gun;
+      const tip = rod?.userData.tip as THREE.Object3D | undefined;
+      for (const d of (rod?.userData.dangle ?? []) as THREE.Object3D[]) d.visible = false;
+      if (tip && rod!.visible) {
+        rod!.updateMatrixWorld(true);
+        const w = tip.getWorldPosition(this.tmpV);
+        pos.setXYZ(0, w.x, w.y, w.z);
+      } else {
+        const face = Math.atan2(spot.y - me.ry, spot.x - me.rx);
+        pos.setXYZ(0, this.myX + Math.cos(face) * 0.6, gy + 1.5, this.myZ + Math.sin(face) * 0.6);
+      }
       pos.setXYZ(1, bx, WATER_Y + 0.05, bz);
       pos.needsUpdate = true;
       this.fishLine.visible = true;
@@ -2280,6 +2290,7 @@ export class World3D implements SceneApi {
       this.reelGauge.pos.set(bx, WATER_Y + 1.3, bz);
       (this.reelGauge.el.firstChild as HTMLElement).style.width = Math.min(100, f.progress) + '%';
     } else {
+      for (const d of (myView?.gun?.userData.dangle ?? []) as THREE.Object3D[]) d.visible = true;
       this.fishLine.visible = false;
       this.bobber.visible = false;
       if (this.biteMark) this.biteMark.visible = false;
@@ -2432,7 +2443,12 @@ export class World3D implements SceneApi {
           m.material = sm;
           return;
         }
-        m.material = new THREE.MeshLambertMaterial({ map: src.map ?? null, color: src.color ? src.color.clone() : new THREE.Color('#ffffff'), transparent: true, opacity: 0.7 });
+        // multi-material meshes (rugs, tiles: one material per box face) keep one copy per face
+        const see = (x: THREE.MeshLambertMaterial) => {
+          const map = x.map instanceof THREE.Texture ? x.map : null;
+          return new THREE.MeshLambertMaterial({ map, color: x.color ? x.color.clone() : new THREE.Color('#ffffff'), transparent: true, opacity: 0.7 });
+        };
+        m.material = Array.isArray(m.material) ? (m.material as THREE.MeshLambertMaterial[]).map(see) : see(src);
         m.renderOrder = 20; // after the (blended) terrain and water
       });
       // footprint ring on the ground: green where it fits, red where it can't go
