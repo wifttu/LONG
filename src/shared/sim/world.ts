@@ -500,7 +500,7 @@ export class World {
         if (x - r < R.x + wall || x + r > R.x + R.w - wall || y - r < R.y + wall || y + r > R.y + R.h - wall) return true;
         for (const id of this.gridQuery(this.structGrid, x, y, r + 90)) {
           const s = this.structs.get(id);
-          if (s && s.room === who.inside && this.structBlocks(s, x, y, r, who)) return true;
+          if (s && s.room === who.inside && this.structBlocks(s, x, y, r, who) && !this.stepsOut(s, x, y, r, who, from)) return true;
         }
         return false;
       }
@@ -542,7 +542,7 @@ export class World {
     // structures
     for (const id of this.gridQuery(this.structGrid, x, y, r + 90)) {
       const s = this.structs.get(id);
-      if (s && !s.room && this.structBlocks(s, x, y, r, who)) return true;
+      if (s && !s.room && this.structBlocks(s, x, y, r, who) && !this.stepsOut(s, x, y, r, who, from)) return true;
     }
     // map gates
     for (const g of this.map.gates) {
@@ -589,6 +589,12 @@ export class World {
     return null;
   }
 
+  /** A walker already caught inside a thing (placed on top of it, old saves) may always move away from its centre. */
+  private stepsOut(s: Struct, x: number, y: number, r: number, who: Player | null, from?: { x: number; y: number }): boolean {
+    if (!from || !this.structBlocks(s, from.x, from.y, r, who)) return false;
+    return Math.hypot(x - s.x, y - s.y) > Math.hypot(from.x - s.x, from.y - s.y);
+  }
+
   structBlocks(s: Struct, x: number, y: number, r: number, who: Player | null): boolean {
     const shape = structShape(s);
     if (!shape) return false;
@@ -610,7 +616,7 @@ export class World {
     if (circleRect(x, y, r, L, Tp, th, h)) return true;
     if (circleRect(x, y, r, L + w - th, Tp, th, h)) return true;
     const doorW = 40;
-    const doorOpen = s.house!.broken || (who !== null && this.canAccess(who, s));
+    const doorOpen = who !== null && this.canAccess(who, s);
     if (circleRect(x, y, r, L, Tp + h - th, (w - doorW) / 2, th)) return true;
     if (circleRect(x, y, r, L + (w + doorW) / 2, Tp + h - th, (w - doorW) / 2, th)) return true;
     if (!doorOpen && circleRect(x, y, r, L + (w - doorW) / 2, Tp + h - th, doorW, th)) return true;
@@ -1365,6 +1371,25 @@ export class World {
       this.structs.set(st.id, st);
       this.structGrid[this.cellOf(st.x, st.y)].push(st.id);
     }
+    // older saves: houses had a built-in storage and a breakable door. The
+    // storage is gone (chests are placed inside), so its things move into
+    // chests standing where the built-in one was.
+    for (const st of [...this.structs.values()]) {
+      if (!st.house) continue;
+      st.house.broken = false;
+      const items = (st.inv ?? []).filter((x): x is NonNullable<typeof x> => !!x);
+      delete st.inv;
+      const R = roomRect(st);
+      for (let k = 0; items.length; k++) {
+        const chest: Struct = {
+          id: this.newId(), kind: 'container', x: R.x + 44 + (k % 6) * 40, y: R.y + 40 + Math.floor(k / 6) * 40, rot: 0,
+          owner: st.owner, ownerName: st.ownerName, team: st.team, hp: 100, maxHp: 100, room: st.id, inv: items.splice(0, 12),
+        };
+        while (chest.inv!.length < 12) chest.inv!.push(null);
+        this.structs.set(chest.id, chest);
+        this.structGrid[this.cellOf(chest.x, chest.y)].push(chest.id);
+      }
+    }
     this.demand = new Map(s.economy?.demand ?? []);
     this.general = s.economy?.general ?? [];
     this.airdropNext = this.time + this.cfg.AirdropIntervalMinutes * 60 * 0.5;
@@ -1447,6 +1472,28 @@ export function structShape(s: Struct): Shape | null {
     case 'village_lamp':
     case 'scarecrow':
       return { type: 'circle', r: 9 };
+    // furniture and garden things are solid too: walkers go around them
+    case 'sofa':
+    case 'bench':
+    case 'table':
+      return { type: 'rect', w: 32, h: 32 };
+    case 'fireplace':
+    case 'trimmed_bush':
+    case 'solar_panel':
+    case 'garden_firepit':
+      return { type: 'circle', r: 12 };
+    case 'grill':
+    case 'bonfire':
+      return { type: 'circle', r: 10 };
+    case 'stool':
+    case 'gas_stove':
+      return { type: 'circle', r: 8 };
+    case 'vase':
+    case 'sprinkler':
+    case 'matches':
+      return { type: 'circle', r: 7 };
+    case 'sign':
+      return { type: 'circle', r: 6 };
     case 'greenhouse':
     case 'sauna':
       return { type: 'rect', w: 64, h: 48 };

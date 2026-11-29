@@ -54,7 +54,8 @@ export interface HouseData {
   fuelUntil: number;
   darkFloor: boolean;
   floors: 1 | 2;
-  broken: boolean;    // door destroyed by explosives
+  broken: boolean;    // (old saves) door destroyed by explosives; houses can no longer be broken
+  colorSet?: boolean; // the house colour is chosen once and then fixed
 }
 
 export interface Plot {

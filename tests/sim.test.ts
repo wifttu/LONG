@@ -7,6 +7,10 @@ import { matchCooking } from '../src/shared/data/recipes';
 import { canSee, shotClear } from '../src/shared/sim/los';
 import { findPath, tilePassable } from '../src/shared/sim/path';
 import { standHeight } from '../src/shared/world/height';
+import * as combat from '../src/shared/sim/combat';
+import { STRUCT_HP } from '../src/shared/sim/combat';
+import type { Struct } from '../src/shared/sim/types';
+import { HOUSE_COLORS } from '../src/shared/sim/actions';
 
 function setup(bots = 0) {
   const w = createWorld({ ...DEFAULT_CONFIG, Bots: bots }, undefined, { bots });
@@ -543,5 +547,64 @@ describe('placing things', () => {
     expect(boat).toBeTruthy();
     w.handle(p.id, { t: 'act', a: 'pickup', id: boat.id });
     expect(p.inv.some((s) => s?.id === 'boat')).toBe(true);
+  });
+
+  it('houses and vending machines are unbreakable, turrets get stunned, chests break at 100', () => {
+    const { w, p } = setup();
+    const { damageStruct } = combat;
+    const mk = (kind: string, extra: Partial<Struct> = {}): Struct => {
+      const s = { id: w.newId(), kind, x: p.x + 300, y: p.y, rot: 0, owner: 'other', ownerName: '남', team: '', hp: STRUCT_HP[kind] ?? 100, maxHp: STRUCT_HP[kind] ?? 100, ...extra } as Struct;
+      w.addStruct(s);
+      return s;
+    };
+    w.cfg.PVP = true;
+    const house = mk('tent', { house: { stage: 'house' } as Struct['house'] });
+    const vend = mk('vending');
+    const tur = mk('mini_turret', { turret: { disabledUntil: 0, dmgTaken: 0, lastShot: 0 } });
+    const chest = mk('container', { inv: [] });
+    for (let i = 0; i < 50; i++) for (const s of [house, vend]) damageStruct(w, s, 500, p);
+    expect(w.structs.has(house.id) && w.structs.has(vend.id)).toBe(true);
+    damageStruct(w, tur, 60, p);
+    expect(tur.turret!.disabledUntil).toBe(0);
+    damageStruct(w, tur, 40, p);
+    expect(tur.turret!.disabledUntil).toBeCloseTo(w.time + 180);
+    damageStruct(w, tur, 1000, p);
+    expect(w.structs.has(tur.id)).toBe(true);
+    expect(chest.hp).toBe(100);
+    damageStruct(w, chest, 99, p);
+    expect(w.structs.has(chest.id)).toBe(true);
+    damageStruct(w, chest, 1, p);
+    expect(w.structs.has(chest.id)).toBe(false);
+  });
+
+  it('furniture is solid and the house colour is chosen once', () => {
+    const { w, p } = setup();
+    const sofa = { id: w.newId(), kind: 'sofa', x: p.x + 200, y: p.y, rot: 0, owner: p.pid, ownerName: p.name, team: '', hp: 100, maxHp: 100 } as Struct;
+    w.addStruct(sofa);
+    expect(w.blocked(sofa.x, sofa.y + 20, 10, p)).toBe(true);
+    // someone standing in it can still walk out
+    expect(w.blocked(sofa.x, sofa.y + 6, 10, p, false, { x: sofa.x, y: sofa.y + 2 })).toBe(false);
+    const house = { id: w.newId(), kind: 'tent', x: p.x, y: p.y + 100, rot: 0, owner: p.pid, ownerName: p.name, team: '', hp: 1500, maxHp: 1500,
+      house: { stage: 'house', color: '#e9c46a' } as Struct['house'] } as Struct;
+    w.addStruct(house);
+    w.handle(p.id, { t: 'act', a: 'house', id: house.id, op: 'color', color: HOUSE_COLORS[1] });
+    expect(house.house!.color).toBe(HOUSE_COLORS[1]);
+    w.handle(p.id, { t: 'act', a: 'house', id: house.id, op: 'color', color: HOUSE_COLORS[2] });
+    expect(house.house!.color).toBe(HOUSE_COLORS[1]);
+  });
+
+  it('an old save with house storage gets its things back in a chest in the room', () => {
+    const { w } = setup();
+    const save = w.serialize();
+    save.structs.push({ id: 999999, kind: 'tent', x: 3000, y: 3000, rot: 0, owner: 'test-1', ownerName: '테스터', team: '', hp: 1500, maxHp: 1500,
+      house: { stage: 'house', broken: true } as Struct['house'], inv: [{ id: 'wood', n: 30 }, null, { id: 'apple', n: 2 }] } as Struct);
+    const w2 = createWorld({ ...DEFAULT_CONFIG, Bots: 0 }, undefined, { bots: 0 });
+    w2.load(save);
+    const h = w2.structs.get(999999)!;
+    expect(h.inv).toBeUndefined();
+    expect(h.house!.broken).toBe(false);
+    const chests = [...w2.structs.values()].filter((s) => s.kind === 'container' && s.room === 999999);
+    expect(chests.length).toBe(1);
+    expect(chests[0].inv!.filter(Boolean).map((x) => x!.id)).toEqual(['wood', 'apple']);
   });
 });

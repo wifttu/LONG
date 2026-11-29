@@ -1,4 +1,5 @@
 import '@fontsource/jua/korean-400.css';
+import { ITEMS } from '../shared/data/items';
 import '@fontsource/jua/latin-400.css';
 import './styles.css';
 import { DEFAULT_CONFIG, type ServerConfig } from '../shared/config';
@@ -227,5 +228,6 @@ document.addEventListener('pointerdown', () => unlockAudio(), { once: true });
   if (matchMedia('(pointer:coarse)').matches) document.addEventListener('pointerdown', () => void tryLock(), { once: true });
 }
 // debug/testing handle
-(window as unknown as { __nordvik: unknown }).__nordvik = { state, ctx, world: () => world };
+// debug handle for the preview/test scripts in tools/preview
+(window as unknown as { __nordvik: unknown }).__nordvik = { state, ctx, world: () => world, ITEMS };
 showMenu();

@@ -422,8 +422,6 @@ function findInteractables(x: number, y: number): Interactable[] {
       const R = roomRect(h);
       const dd = dist(R.doorX, R.doorY + 10);
       if (dd < 56) out.push({ label: '밖으로 나가기', icon: '🚪', d: dd, pri: 0, run: () => act('exit') });
-      const cd = dist(R.x + 44, R.y + 40);
-      if (cd < 60) out.push({ label: h.house?.stage === 'house' ? '집 보관함' : '텐트 보관함', icon: '📦', d: cd, pri: 1, run: () => act('open', { kind: 'struct', id: h.id }) });
     }
     for (const s of state.structs.values()) {
       if (s.room !== me.inside) continue;

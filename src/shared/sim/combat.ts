@@ -1,6 +1,6 @@
 // Attacks, projectiles, explosions, turrets and power.
 
-import { AGGRO_TIME, CLAIM_RADIUS, ENERGY_CHOP, ENERGY_SHOT, TICK_DT, TILE, TOWN_TURRET_RANGE, TURRET_DISABLE_TIME } from '../constants';
+import { AGGRO_TIME, CLAIM_RADIUS, ENERGY_CHOP, ENERGY_SHOT, TICK_DT, TILE, TOWN_TURRET_RANGE, TURRET_DISABLE_TIME, TURRET_STUN_DMG } from '../constants';
 import { CREATURES } from '../data/creatures';
 import { ITEMS, type WeaponDef } from '../data/items';
 import { NODE_KINDS, T } from '../world/mapgen';
@@ -239,7 +239,7 @@ function meleeHit(w: World, p: Player, wpn: WeaponDef) {
   // your own furniture breaks after three hits and drops back as its item
   for (const id of w.gridQuery(w.structGrid, p.x, p.y, range + 40)) {
     const s = w.structs.get(id);
-    if (!s || s.house || s.kind === 'crop' || s.owner !== p.pid || (s.room ?? 0) !== p.inside) continue;
+    if (!s || s.house || s.kind === 'crop' || s.kind === 'vending' || s.turret || s.owner !== p.pid || (s.room ?? 0) !== p.inside) continue;
     const fp = Math.max(12, Math.min(40, Math.hypot(s.x - p.x, s.y - p.y)));
     if (!inCone(p, s.x, s.y, range + 18) && fp > 30) continue;
     // knocking down your own things: the weapon's own damage
@@ -364,29 +364,26 @@ export function damageStruct(w: World, s: Struct, dmg: number, attacker: Player 
     if (!w.cfg.PVP) return;
     if (w.townAt(s.x, s.y)) setAggro(w, attacker);
   }
+  // houses, tents and vending machines can't be broken
+  if (s.house || s.kind === 'vending') return;
   if (s.turret) {
+    // turrets are never destroyed: every 100 damage stuns them for 3 minutes
+    if (s.turret.disabledUntil > w.time) return;
     s.turret.dmgTaken += dmg;
-    if (s.turret.dmgTaken > 60) {
+    const left = Math.max(0, TURRET_STUN_DMG - s.turret.dmgTaken);
+    w.emitNear(s.x, s.y, { k: 'fx', fx: 'shit', x: s.x, y: s.y, id: s.id, v: Math.round(dmg), on: 'struct', h: Math.round(left), mx: TURRET_STUN_DMG });
+    if (left <= 0) {
       s.turret.disabledUntil = w.time + TURRET_DISABLE_TIME;
       s.turret.dmgTaken = 0;
       w.updateStruct(s);
       w.emitNear(s.x, s.y, { k: 'fx', fx: 'spark', x: s.x, y: s.y });
+      if (attacker) w.notice(attacker, '포탑이 3분간 기절했습니다.', 'good');
     }
+    return;
   }
   s.hp -= dmg;
   w.emitNear(s.x, s.y, { k: 'fx', fx: 'shit', x: s.x, y: s.y, id: s.id, v: Math.round(dmg), on: 'struct', h: Math.max(0, Math.round(s.hp)), mx: s.maxHp });
   if (s.hp <= 0) {
-    if (s.house) {
-      if (s.house.stage === 'house') {
-        s.hp = 0;
-        if (!s.house.broken) {
-          s.house.broken = true;
-          w.updateStruct(s);
-          w.emitNear(s.x, s.y, { k: 'chat', from: '', text: `${s.ownerName}의 집 문이 부서졌습니다!`, ch: 'system' }, 1500);
-        }
-        return;
-      }
-    }
     // spill contents
     if (s.inv) for (const it of s.inv) if (it) w.dropItem(s.x, s.y, it);
     if (s.vend) {

@@ -905,7 +905,7 @@ function place(w: World, p: Player, i: number, x: number, y: number, rot: number
       stage: 'tent', placedAt: w.time, woodIn: 0, wood: 0, color: '#e9c46a', pin: '', shareTeam: true, power: 'none', transmitter: false,
       solar: false, windmill: false, generator: false, fuelUntil: 0, darkFloor: false, floors: 1, broken: false,
     };
-    st.inv = emptySlots(12);
+    // no built-in storage: chests are placed inside like any other furniture
   }
   if (kind === 'container') st.inv = emptySlots(12);
   if (kind === 'cabinet') st.inv = emptySlots(20);
@@ -992,9 +992,6 @@ function houseOp(w: World, p: Player, id: number, op: string, m: ActionMsg) {
           hd.stage = 'house';
           hd.wood = 60;
           h.hp = h.maxHp = STRUCT_HP.house;
-          const inv = h.inv ?? [];
-          h.inv = emptySlots(24);
-          for (const s of inv) if (s) addItem(h.inv, s.id, s.n);
           w.notice(p, '🏠 텐트가 집으로 업그레이드되었습니다! 색상과 PIN을 정하세요.', 'good');
           w.emitTo(p, { k: 'ui', ui: 'houseSetup', data: { id: h.id } });
           for (const q of p.quests) QUESTS[q.id]?.objectives.forEach((o, i) => o.type === 'house' && (q.counters[i] = 1));
@@ -1005,7 +1002,10 @@ function houseOp(w: World, p: Player, id: number, op: string, m: ActionMsg) {
     case 'color': {
       const c = str(m.color);
       if (!HOUSE_COLORS.includes(c)) return;
+      if (hd.stage !== 'house' || h.owner !== p.pid) return;
+      if (hd.colorSet) return w.notice(p, '집 색깔은 한 번 정하면 바꿀 수 없습니다.', 'bad');
       hd.color = c;
+      hd.colorSet = true;
       break;
     }
     case 'pin': {
@@ -1044,7 +1044,6 @@ function houseOp(w: World, p: Player, id: number, op: string, m: ActionMsg) {
       if (what === 'dark') hd.darkFloor = true;
       if (what === 'floor2') {
         hd.floors = 2;
-        while (h.inv!.length < 48) h.inv!.push(null);
       }
       if (what === 'repair') {
         hd.broken = false;
@@ -1085,7 +1084,7 @@ function enterRoom(w: World, p: Player, id: number) {
   const sh = structShape(h);
   const reach = sh?.type === 'house' ? Math.max(sh.w, sh.h) / 2 + 60 : 90;
   if (!near(p, h.x, h.y, reach)) return;
-  if (!w.canAccess(p, h) && !h.house.broken) {
+  if (!w.canAccess(p, h)) {
     if (h.house.stage === 'house') return w.emitTo(p, { k: 'ui', ui: 'pin', data: { id: h.id, owner: h.ownerName } });
     return w.notice(p, `${h.ownerName}의 텐트입니다.`, 'bad');
   }

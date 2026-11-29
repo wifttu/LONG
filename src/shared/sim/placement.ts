@@ -78,7 +78,6 @@ export function placeProblem(c: PlaceCtx, kind: string, x: number, y: number, ro
     const R = roomRect(h);
     if (fp.x0 < R.x + 10 || fp.x1 > R.x + R.w - 10 || fp.y0 < R.y + 10 || fp.y1 > R.y + R.h - 10) return '방 안에 놓으세요.';
     if (Math.hypot(x - R.doorX, y - R.doorY) < 40) return '문 앞은 비워 두세요.';
-    if (Math.hypot(x - (R.x + 44), y - (R.y + 40)) < 36) return '보관함 자리입니다.';
   } else {
     const t = c.map.tiles[Math.floor(y / TILE) * c.map.w + Math.floor(x / TILE)];
     if (kind === 'boat') {
@@ -106,6 +105,12 @@ export function placeProblem(c: PlaceCtx, kind: string, x: number, y: number, ro
         if (Math.hypot(n.x - cx, n.y - cy) < k.radius) return '나무나 바위와 겹칩니다.';
       }
     }
+  }
+  // never on top of the one placing it (solid things would trap them)
+  if (!fp.floor && structShape(probe) && kind !== 'boat' && kind !== 'tent') {
+    const cx = Math.max(fp.x0, Math.min(c.px, fp.x1));
+    const cy = Math.max(fp.y0, Math.min(c.py, fp.y1));
+    if (Math.hypot(c.px - cx, c.py - cy) < 10) return '캐릭터와 겹칩니다.';
   }
   // other placed things (in the same room, or outside)
   for (const o of c.structs) {

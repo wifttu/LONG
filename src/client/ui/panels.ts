@@ -562,7 +562,7 @@ function renderStruct() {
   const body = h('div');
   const tabs: [string, string][] = [];
   if (s.kind === 'workbench' || s.kind === 'adv_workbench') tabs.push(['craft', '🔨 제작'], ['house', '🏠 집 관리']);
-  if (s.house) tabs.push(['storage', '📦 보관함'], ['house', '🏠 집 관리']);
+  if (s.house) tabs.push(['house', '🏠 집 관리']);
   if (tabs.length && !tabs.some((t) => t[0] === structTab)) structTab = tabs[0][0];
   const tabBar = tabs.length ? h('div', { class: 'tabs' }, ...tabs.map(([id, label]) => h('button', { class: 'tab' + (structTab === id ? ' on' : ''), onclick: () => { structTab = id; renderStruct(); } }, label))) : undefined;
 
@@ -666,11 +666,12 @@ function houseView(house: Record<string, unknown> | null): HTMLElement {
   wrap.append(
     h('div', { class: 'card' }, h('div', { class: 'card-title' }, `🪵 부패 방지 나무: ${wood}`), h('div', { class: 'muted' }, `약 ${fmtTime(wood * perWood)} 유지 · 0이 되면 집과 안의 물건이 사라집니다.`), h('button', { class: 'btn' + (woodHave ? '' : ' disabled'), onclick: () => act('house', { id, op: 'deposit', n: woodHave }) }, `나무 넣기 (보유 ${woodHave})`)),
   );
-  if (house.broken) wrap.append(h('div', { class: 'card warn' }, '문이 부서져 누구나 들어올 수 있습니다!', h('button', { class: 'btn', onclick: () => act('house', { id, op: 'upgrade', what: 'repair' }) }, '수리 (나무 20)')));
   // colour & PIN
   const pin = h('input', { class: 'input', inputmode: 'numeric', maxlength: '5', placeholder: '숫자 5자리', value: String(house.pin ?? '') }) as HTMLInputElement;
   wrap.append(
-    h('div', { class: 'card' }, h('div', { class: 'card-title' }, '색상'), h('div', { class: 'row' }, ...HOUSE_COLORS.map((c) => h('button', { class: 'swatch' + (house.color === c ? ' on' : ''), style: `background:${c}`, onclick: () => act('house', { id, op: 'color', color: c }) })))),
+    house.colorSet
+      ? h('div', { class: 'card' }, h('div', { class: 'card-title' }, '색상'), h('div', { class: 'row' }, h('span', { class: 'swatch on', style: `background:${house.color}` }), h('span', { class: 'muted' }, ' 집 색깔은 한 번 정하면 바꿀 수 없습니다.')))
+      : h('div', { class: 'card' }, h('div', { class: 'card-title' }, '색상 (한 번 정하면 바꿀 수 없습니다)'), h('div', { class: 'row' }, ...HOUSE_COLORS.map((c) => h('button', { class: 'swatch' + (house.color === c ? ' on' : ''), style: `background:${c}`, onclick: () => confirmBox('이 색으로 정할까요? 한 번 정하면 바꿀 수 없습니다.', () => act('house', { id, op: 'color', color: c }), '정하기') })))),
     h('div', { class: 'card' }, h('div', { class: 'card-title' }, '🔑 PIN'), h('div', { class: 'row' }, pin, h('button', { class: 'btn small', onclick: () => act('house', { id, op: 'pin', pin: pin.value }) }, '설정')), h('label', { class: 'row' }, h('input', { type: 'checkbox', checked: !!house.shareTeam, onchange: (e: Event) => act('house', { id, op: 'share', on: (e.target as HTMLInputElement).checked }) }), ' 팀원은 PIN 없이 출입')),
   );
   // power
@@ -886,7 +887,7 @@ export function houseSetupDialog(id: number) {
     for (const c of HOUSE_COLORS) sw.append(h('button', { class: 'swatch' + (c === color ? ' on' : ''), style: `background:${c}`, onclick: () => { color = c; draw(); } }));
   };
   draw();
-  popup(h('div', null, h('div', { class: 'pop-title' }, '🏠 집이 완성되었습니다!'), h('div', { class: 'muted' }, '색상을 고르고 PIN을 정하세요. PIN을 아는 사람은 집에 들어올 수 있습니다.'), sw, pin, h('div', { class: 'row end' }, h('button', { class: 'btn', onclick: () => { act('house', { id, op: 'color', color }); if (/^\d{5}$/.test(pin.value)) act('house', { id, op: 'pin', pin: pin.value }); closePopup(); } }, '완료'))));
+  popup(h('div', null, h('div', { class: 'pop-title' }, '🏠 집이 완성되었습니다!'), h('div', { class: 'muted' }, '색상을 고르고 PIN을 정하세요. 색상은 한 번 정하면 바꿀 수 없습니다. PIN을 아는 사람은 집에 들어올 수 있습니다.'), sw, pin, h('div', { class: 'row end' }, h('button', { class: 'btn', onclick: () => { act('house', { id, op: 'color', color }); if (/^\d{5}$/.test(pin.value)) act('house', { id, op: 'pin', pin: pin.value }); closePopup(); } }, '완료'))));
 }
 
 // ================================================================ full map

@@ -2,14 +2,14 @@
 // terraced islands like the original game; reads ClientState and sends input.
 
 import * as THREE from 'three';
-import { TILE } from '../../shared/constants';
+import { CLAIM_RADIUS, TILE } from '../../shared/constants';
 import { CREATURES } from '../../shared/data/creatures';
 import { ITEMS } from '../../shared/data/items';
 import { QUESTS } from '../../shared/data/progress';
 import { SHOPS } from '../../shared/data/shops';
 import { EntFlags, type EntSnap, type GameEvent, type Struct } from '../../shared/sim/types';
 import { doorDir, roomRect, structShape } from '../../shared/sim/world';
-import { footprint, placeProblem } from '../../shared/sim/placement';
+import { ANYWHERE, footprint, placeProblem } from '../../shared/sim/placement';
 import { Biome, NODE_KINDS, T, isWaterTile } from '../../shared/world/mapgen';
 import { MAX_STEP, WATER_Y, groundAt, standHeight } from '../../shared/world/height';
 import { hash2 } from '../../shared/rng';
@@ -1245,7 +1245,7 @@ export class World3D implements SceneApi {
     for (const v of this.ents.values()) v.ry = undefined;
   }
 
-  /** Floor, walls, door, storage chest and a warm lamp for a tent or house room. */
+  /** Floor, walls, door and a warm lamp for a tent or house room. */
   private buildRoom(h: Struct, floorY: number): THREE.Group {
     const R = roomRect(h);
     const house = h.house?.stage === 'house';
@@ -1321,14 +1321,6 @@ export class World3D implements SceneApi {
     gap.rotation.x = -Math.PI / 2;
     gap.position.set(cx, floorY + 0.015, cz + D / 2 - T / 2);
     g.add(gap);
-    // storage chest in the back-left corner
-    const chest = getModel('chest');
-    if (chest) {
-      const m = new THREE.Mesh(chest.geometry, chest.material);
-      m.position.set(px2w(R.x + 44), floorY, px2w(R.y + 40));
-      m.castShadow = true;
-      g.add(m);
-    }
     // warm lamp
     const lamp = new THREE.PointLight(0xffc98a, 2.2, Math.max(W, D) * 1.2, 1.2);
     lamp.position.set(cx, floorY + H - 0.3, cz);
@@ -2162,10 +2154,12 @@ export class World3D implements SceneApi {
     const now = performance.now();
     const dt = Math.min(0.1, (now - this.lastFrame) / 1000);
     this.lastFrame = now;
-    this.syncInterior();
-    this.updateHpBars(now);
-    this.updateTracers(dt);
-    this.updateEnts(dt, now);
+    // every part runs on its own: one failing thing never stops the rest of the
+    // game (controls, camera, picture)
+    this.guard('interior', () => this.syncInterior());
+    this.guard('hpbars', () => this.updateHpBars(now));
+    this.guard('tracers', () => this.updateTracers(dt));
+    this.guard('ents', () => this.updateEnts(dt, now));
     const me = state.myEnt();
     if (me) {
       this.myX = px2w(me.rx);
@@ -2173,7 +2167,8 @@ export class World3D implements SceneApi {
     }
     const myView = this.ents.get(state.myId);
     const gy = myView?.ry ?? groundAt(state.map, this.myX * TILE, this.myZ * TILE);
-    this.updateCamera(dt, Math.max(WATER_Y - 0.3, gy));
+    this.guard('camera', () => this.updateCamera(dt, Math.max(WATER_Y - 0.3, gy)));
+    this.guard('world', () => {
     if (this.interior) {
       const cam = this.camera.position;
       for (const wl of this.interior.group.userData.walls as { g: THREE.Group; axis: 'x' | 'z'; at: number; out: number }[]) {
@@ -2189,6 +2184,7 @@ export class World3D implements SceneApi {
     }
     if (!this.interior) this.updateNodes();
     this.updateTraveler();
+    this.updateOthersFishing(now);
     this.animateIdleRigs(dt, now);
     // roofs fade when the local player is inside
     for (const r of this.roofs) {
@@ -2315,11 +2311,97 @@ export class World3D implements SceneApi {
       this.lastSlow = now;
       for (const l of this.npcLabels) l.name.visible = Math.abs(l.x - this.myX) < 3.2 && Math.abs(l.z - this.myZ) < 4;
     }
-    this.updateLighting(now);
-    this.updateGhost();
-    this.sendInput();
-    this.renderer.render(this.scene, this.camera);
-    this.labels.update(this.camera, this.viewW, this.viewH);
+    });
+    this.guard('lighting', () => this.updateLighting(now));
+    this.guard('ghost', () => this.updateGhost());
+    this.guard('input', () => this.sendInput());
+    this.renderSafe();
+    this.guard('labels', () => this.labels.update(this.camera, this.viewW, this.viewH));
+  }
+
+  // ---------------------------------------------------------------- other players fishing
+  /** Line and bobber for every other player who is fishing (their snapshot says so; the spot is the nearest one). */
+  private otherFishing = new Map<number, { line: THREE.Line; bob: THREE.Mesh }>();
+  private updateOthersFishing(now: number) {
+    const seen = new Set<number>();
+    for (const [id, v] of this.ents) {
+      const e = state.ents.get(id)?.snap;
+      if (!e || e.k !== 'p' || id === state.myId || !((e.st ?? 0) & EntFlags.FISHING) || !v.root.visible) continue;
+      const ent = state.ents.get(id)!;
+      let spot: { x: number; y: number } | null = null;
+      let best = 400;
+      for (const s of state.map.fishSpots) {
+        const d = Math.hypot(s.x - ent.rx, s.y - ent.ry);
+        if (d < best) { best = d; spot = s; }
+      }
+      if (!spot) continue;
+      seen.add(id);
+      let f = this.otherFishing.get(id);
+      if (!f) {
+        const geo = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3()]);
+        f = { line: new THREE.Line(geo, (this.fishLine.material as THREE.Material)), bob: new THREE.Mesh(this.bobber.geometry, this.bobber.material) };
+        this.scene.add(f.line, f.bob);
+        this.otherFishing.set(id, f);
+      }
+      const bite = !!((e.st ?? 0) & EntFlags.BITE);
+      const bx = px2w(spot.x) + (bite ? Math.sin(now / 30) * 0.06 : Math.sin(now / 500 + id) * 0.03);
+      const bz = px2w(spot.y);
+      const pos = f.line.geometry.attributes.position as THREE.BufferAttribute;
+      const tip = v.gun?.userData.tip as THREE.Object3D | undefined;
+      if (tip && v.gun!.visible) {
+        v.gun!.updateMatrixWorld(true);
+        const w = tip.getWorldPosition(this.tmpV);
+        pos.setXYZ(0, w.x, w.y, w.z);
+      } else {
+        const face = Math.atan2(spot.y - ent.ry, spot.x - ent.rx);
+        pos.setXYZ(0, v.root.position.x + Math.cos(face) * 0.6, v.root.position.y + 1.5, v.root.position.z + Math.sin(face) * 0.6);
+      }
+      pos.setXYZ(1, bx, WATER_Y + 0.05, bz);
+      pos.needsUpdate = true;
+      f.line.geometry.computeBoundingSphere();
+      f.bob.position.set(bx, WATER_Y + (bite ? -0.08 + Math.abs(Math.sin(now / 90)) * -0.06 : 0.04), bz);
+      for (const d of (v.gun?.userData.dangle ?? []) as THREE.Object3D[]) d.visible = false;
+    }
+    for (const [id, f] of this.otherFishing) {
+      if (seen.has(id)) continue;
+      this.scene.remove(f.line, f.bob);
+      f.line.geometry.dispose();
+      this.otherFishing.delete(id);
+      for (const d of (this.ents.get(id)?.gun?.userData.dangle ?? []) as THREE.Object3D[]) d.visible = true;
+    }
+  }
+
+  // ---------------------------------------------------------------- error isolation
+  /** Errors seen so far (name: message), for debugging on a phone: window.__nordvik.world().errors */
+  errors: string[] = [];
+  private errSeen = new Set<string>();
+  private noteError(where: string, e: unknown) {
+    const msg = `${where}: ${(e as Error)?.message ?? e}`;
+    if (this.errSeen.has(msg)) return;
+    this.errSeen.add(msg);
+    if (this.errors.length < 50) this.errors.push(msg);
+    console.error('[nordvik] ' + msg, e);
+  }
+  private guard(where: string, f: () => void) {
+    try {
+      f();
+    } catch (e) {
+      this.noteError(where, e);
+    }
+  }
+  /**
+   * Draw the scene. If one object can't be drawn (bad material or geometry),
+   * that object is hidden and reported; the game keeps running.
+   */
+  private renderSafe() {
+    lastDrawn = null;
+    try {
+      this.renderer.render(this.scene, this.camera);
+    } catch (e) {
+      const bad = lastDrawn as THREE.Object3D | null;
+      this.noteError('render ' + (bad ? describeObj(bad) : '?'), e);
+      if (bad) bad.visible = false;
+    }
   }
 
   private sendInput() {
@@ -2397,9 +2479,11 @@ export class World3D implements SceneApi {
   placeProblem: string | null = null;
   startPlacing(slot: number, kind: string) {
     this.placing = { slot, kind, rot: 0 };
+    this.showClaimRings(kind);
   }
   stopPlacing() {
     this.placing = null;
+    this.showClaimRings('');
     if (this.ghost) this.scene.remove(this.ghost);
     this.ghost = null;
     this.ghostKind = '';
@@ -2422,6 +2506,61 @@ export class World3D implements SceneApi {
   ghostTarget() {
     return this.ghostPos();
   }
+  /**
+   * Ground rings while placing: green around my own tents and houses for
+   * things that must stand in my claim, red around other homes for a new tent
+   * (it has to keep this far away).
+   */
+  private claimRings: THREE.Object3D[] = [];
+  private showClaimRings(kind: string) {
+    for (const r of this.claimRings) {
+      this.scene.remove(r);
+      ((r as THREE.Mesh).geometry as THREE.BufferGeometry).dispose();
+    }
+    this.claimRings = [];
+    const me = state.me;
+    const my = state.myEnt();
+    if (!kind || !me || !my || me.inside || kind === 'boat') return;
+    const tent = kind === 'tent';
+    if (!tent && ANYWHERE.has(kind)) return;
+    for (const s of state.structs.values()) {
+      if (!s.house || s.room) continue;
+      if (Math.hypot(s.x - my.rx, s.y - my.ry) > 1600) continue;
+      const mine = s.owner === me.pid || (!!s.team && s.team === me.team && s.house.shareTeam);
+      if (tent || !mine) continue;
+      this.claimRings.push(this.groundRing(s.x, s.y, CLAIM_RADIUS, 0x5be37a));
+    }
+    if (tent) for (const s of state.structs.values()) {
+      // a tent can't go near anyone's home, mine included
+      if (!s.house || s.room || Math.hypot(s.x - my.rx, s.y - my.ry) > 1600) continue;
+      this.claimRings.push(this.groundRing(s.x, s.y, CLAIM_RADIUS * 2, 0xff5a4a));
+    }
+    for (const r of this.claimRings) this.scene.add(r);
+  }
+  /** A band lying on the terrain around (x,y) (sim px) with radius r (px). */
+  private groundRing(x: number, y: number, r: number, color: number): THREE.Mesh {
+    const N = 120;
+    const w = 0.16;
+    const pos: number[] = [];
+    const idx: number[] = [];
+    const R = r / TILE;
+    for (let i = 0; i <= N; i++) {
+      const a = (i / N) * Math.PI * 2;
+      for (const k of [R - w / 2, R + w / 2]) {
+        const wx = px2w(x) + Math.cos(a) * k;
+        const wz = px2w(y) + Math.sin(a) * k;
+        pos.push(wx, Math.max(WATER_Y, groundAt(state.map, wx * TILE, wz * TILE)) + 0.08, wz);
+      }
+      if (i < N) idx.push(i * 2, i * 2 + 1, i * 2 + 2, i * 2 + 1, i * 2 + 3, i * 2 + 2);
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    g.setIndex(idx);
+    const m = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.75, depthWrite: false, side: THREE.DoubleSide }));
+    m.renderOrder = 19;
+    return m;
+  }
+
   private updateGhost() {
     if (!this.placing) return;
     const key = this.placing.kind + ':' + this.placing.rot;
@@ -2665,6 +2804,18 @@ function floorTexture(kind: string): THREE.Texture {
   t.colorSpace = THREE.SRGBColorSpace;
   floorTex.set(kind, t);
   return t;
+}
+
+// Remember the object being drawn, so a draw that throws can be pinned on it.
+// (Objects with their own onBeforeRender keep theirs and aren't tracked.)
+let lastDrawn: THREE.Object3D | null = null;
+THREE.Object3D.prototype.onBeforeRender = function (this: THREE.Object3D) {
+  lastDrawn = this;
+};
+function describeObj(o: THREE.Object3D): string {
+  const path: string[] = [];
+  for (let p: THREE.Object3D | null = o; p && path.length < 4; p = p.parent) path.push(p.name || p.type);
+  return path.join('<');
 }
 
 /** A bright tracer streak along +x (the bullet's head at the front). */

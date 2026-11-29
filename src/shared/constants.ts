@@ -47,4 +47,5 @@ export const CAMPFIRE_LIFETIME = 600; // s
 export const FISH_SPOT_MAX = 6;       // catches before depletion
 export const FISH_SPOT_REGEN = 60;    // s per catch regenerated
 export const AGGRO_TIME = 60;         // s a town aggressor stays hunted
-export const TURRET_DISABLE_TIME = 60;
+export const TURRET_DISABLE_TIME = 180; // a turret knocked out by 100 damage stays stunned this long
+export const TURRET_STUN_DMG = 100;
