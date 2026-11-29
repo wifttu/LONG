@@ -203,21 +203,21 @@ function meleeHit(w: World, p: Player, wpn: WeaponDef) {
   if (best > 0) {
     const n = w.map.nodes[best - 1];
     const kind = NODE_KINDS[n.kind];
-    const isAxe = hand?.tool === 'axe';
-    const isPick = hand?.tool === 'pickaxe';
-    if (kind.tool === 'axe' && !isAxe) {
+    // trees only with an axe (hatchet, chainsaw); rocks and ores only with a pickaxe
+    if (kind.tool === 'axe' && hand?.tool !== 'axe') {
       if (!p.bot) w.notice(p, '나무를 베려면 손도끼나 전기톱이 필요합니다.', 'bad');
       return;
     }
-    if (kind.tool === 'pickaxe' && !isPick && !(hand?.weapon?.mine)) {
-      if (!p.bot) w.notice(p, '채굴하려면 곡괭이가 필요합니다.', 'bad');
+    if (kind.tool === 'pickaxe' && hand?.tool !== 'pickaxe') {
+      if (!p.bot) w.notice(p, '돌과 광석은 곡괭이로만 캘 수 있습니다.', 'bad');
       return;
     }
     w.changeEnergy(p, -ENERGY_CHOP, 'drain');
-    const hp = (w.nodeHp.get(best) ?? kind.hp ?? 3) - 1;
-    let amount = 1;
-    if (kind.tool === 'axe') amount *= p.hatFx('wood', 1);
-    if (kind.tool === 'pickaxe') amount = (hand?.weapon?.mine ?? 1) >= 1 ? 1 : w.rng.chance(hand?.weapon?.mine ?? 0.3) ? 1 : 0;
+    const full = kind.hp ?? 3;
+    const hp = (w.nodeHp.get(best) ?? full) - 1;
+    // a piece comes loose every second hit; the rest when it falls
+    let amount = (full - hp) % 2 === 0 && hp > 0 ? 1 : 0;
+    if (kind.tool === 'axe') amount = Math.round(amount * p.hatFx('wood', 1));
     if (kind.tool === 'pickaxe') amount = Math.round(amount * p.hatFx('mine', 1));
     if (amount > 0 && kind.item) w.give(p, kind.item, amount);
     w.emitNear(n.x, n.y, { k: 'fx', fx: kind.tool === 'axe' ? 'chop' : 'mine', x: n.x, y: n.y, id: best, on: 'node', h: Math.max(0, hp) * NODE_HP_UNIT, mx: (kind.hp ?? 3) * NODE_HP_UNIT });

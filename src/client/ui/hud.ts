@@ -106,7 +106,7 @@ export function initHud(root: HTMLElement) {
   const side = h(
     'div',
     { class: 'side-btns' },
-    h('button', { class: 'round', onclick: () => (sheetOpen('inv') ? closeSheet() : openInventory('bag')), title: '가방' }, '🎒'),
+    h('button', { class: 'round', id: 'bag-btn', onclick: () => (sheetOpen('inv') ? closeSheet() : openInventory('bag')), title: '가방' }, '🎒'),
     h('button', { class: 'round', onclick: () => openMap(), title: '지도' }, '🗺️'),
     h('button', { class: 'round', onclick: () => toggleChat(true), title: '채팅' }, '💬'),
     h('button', { class: 'round', id: 'btn-emote', onclick: () => emoteMenu(), title: '감정 표현' }, '😀'),
@@ -203,6 +203,7 @@ export function initHud(root: HTMLElement) {
   };
 
   state.on('me', () => {
+    noteGains();
     updateStats();
     refreshOpenPanels();
     updateQuickbar();
@@ -644,6 +645,63 @@ function confirmPlace() {
   const s = me?.inv[sc.placing.slot];
   // keep placing fences while we still have them
   if (!(s && s.n > 1 && ['fence', 'fence_mint', 'fence_blush', 'stone_wall', 'garden_tile', 'garden_tile2'].includes(s.id))) stopPlacing();
+}
+
+// ---------------------------------------------------------------- feeling of getting things
+// Whenever the bag gains something (chopping, mining, picking, buying...), its
+// icon pops out where it came from and flies into the bag button with "+N".
+let lastTotals: Map<string, number> | null = null;
+let lastMeId = '';
+function noteGains() {
+  const me = state.me;
+  if (!me) return;
+  const totals = new Map<string, number>();
+  const add = (s: { id: string; n: number } | null | undefined) => s && totals.set(s.id, (totals.get(s.id) ?? 0) + s.n);
+  me.inv.forEach(add);
+  Object.values(me.equip ?? {}).forEach(add);
+  const prev = lastMeId === me.pid ? lastTotals : null;
+  lastTotals = totals;
+  lastMeId = me.pid;
+  // nothing to compare with yet (just joined)
+  if (!prev) return;
+  const gains: [string, number][] = [];
+  for (const [id, n] of totals) {
+    const d = n - (prev.get(id) ?? 0);
+    if (d > 0) gains.push([id, d]);
+  }
+  gains.slice(0, 3).forEach(([id, n], i) => setTimeout(() => flyGain(id, n), i * 120));
+}
+
+function flyGain(id: string, n: number) {
+  const bag = document.getElementById('bag-btn');
+  const from = ctx.scene?.gatherScreenPos() ?? { x: innerWidth / 2, y: innerHeight / 2 };
+  // "+2 나무" rising where it came from
+  const label = h('div', { class: 'gain-text' }, icon(id, undefined, { small: true }), `+${n} ${itemName(id)}`);
+  label.style.left = from.x + 'px';
+  label.style.top = from.y + 'px';
+  document.body.append(label);
+  setTimeout(() => label.remove(), 1300);
+  sfx('pick', 0.7);
+  if (!bag) return;
+  // the icon flies into the bag
+  const to = bag.getBoundingClientRect();
+  const fly = h('div', { class: 'gain-fly' }, icon(id));
+  fly.style.left = from.x + 'px';
+  fly.style.top = from.y + 'px';
+  document.body.append(fly);
+  requestAnimationFrame(() => requestAnimationFrame(() => {
+    fly.style.transform = `translate(${to.left + to.width / 2 - from.x}px, ${to.top + to.height / 2 - from.y}px) scale(0.45)`;
+    fly.style.opacity = '0.2';
+  }));
+  setTimeout(() => {
+    fly.remove();
+    bag.classList.remove('bump');
+    void bag.offsetWidth; // restart the animation
+    bag.classList.add('bump');
+    const badge = h('span', { class: 'bag-plus' }, `+${n}`);
+    bag.append(badge);
+    setTimeout(() => badge.remove(), 900);
+  }, 620);
 }
 
 // ---------------------------------------------------------------- server UI events

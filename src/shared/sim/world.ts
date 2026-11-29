@@ -1439,8 +1439,10 @@ export function doorOutside(h: Struct, gap = 22): { x: number; y: number } {
 
 export function roomRect(h: Struct): { x: number; y: number; w: number; h: number; doorX: number; doorY: number } {
   const big = h.house?.stage === 'house';
-  const w = big ? 352 : 224;
-  const hh = big ? 256 : 176;
+  // the second floor opens the house up: a bigger room for more furniture
+  const two = big && h.house?.floors === 2;
+  const w = two ? 480 : big ? 352 : 224;
+  const hh = two ? 352 : big ? 256 : 176;
   return { x: h.x - w / 2, y: h.y - hh / 2, w, h: hh, doorX: h.x, doorY: h.y + hh / 2 - 26 };
 }
 

@@ -962,7 +962,7 @@ const UPGRADES: Record<string, { name: string; cost: { id: string; n: number }[]
   windmill: { name: '풍차', cost: [{ id: 'titanium_ingot', n: 3 }, { id: 'metal_parts', n: 12 }, { id: 'wood', n: 50 }], needs: 'sustainable' },
   generator: { name: '대형 발전기', cost: [{ id: 'metal_parts', n: 20 }, { id: 'titanium_ingot', n: 5 }, { id: 'fuel', n: 2 }], needs: 'fuel' },
   dark: { name: '어두운 바닥 인테리어', cost: [{ id: 'wood', n: 90 }, { id: 'metal_sheet', n: 30 }] },
-  floor2: { name: '2층', cost: [{ id: 'plank', n: 70 }, { id: 'bulb', n: 10 }] },
+  floor2: { name: '2층 (방이 넓어져 가구를 더 놓을 수 있음)', cost: [{ id: 'plank', n: 70 }, { id: 'bulb', n: 10 }] },
   repair: { name: '문 수리', cost: [{ id: 'wood', n: 20 }] },
 };
 export const HOUSE_UPGRADES = UPGRADES;
@@ -1049,7 +1049,7 @@ function houseOp(w: World, p: Player, id: number, op: string, m: ActionMsg) {
         hd.broken = false;
         h.hp = h.maxHp;
       }
-      w.notice(p, `${u.name} 완료!`, 'good');
+      w.notice(p, what === 'floor2' ? '2층 완료! 집 안이 넓어졌습니다.' : `${u.name} 완료!`, 'good');
       break;
     }
     case 'fuel': {

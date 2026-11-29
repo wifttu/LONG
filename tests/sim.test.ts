@@ -11,6 +11,7 @@ import * as combat from '../src/shared/sim/combat';
 import { STRUCT_HP } from '../src/shared/sim/combat';
 import type { Struct } from '../src/shared/sim/types';
 import { HOUSE_COLORS } from '../src/shared/sim/actions';
+import { roomRect } from '../src/shared/sim/world';
 
 function setup(bots = 0) {
   const w = createWorld({ ...DEFAULT_CONFIG, Bots: bots }, undefined, { bots });
@@ -155,9 +156,36 @@ describe('world', () => {
     w.give(p, 'hatchet', 1);
     w.handle(p.id, { t: 'act', a: 'equip', slot: p.inv.findIndex((s) => s?.id === 'hatchet') });
     p.input.ax = 1; p.input.ay = 0; p.input.fire = true;
+    // ten hits at a steady pace: still standing after six seconds, down by ten
     for (let k = 0; k < 20 * 6; k++) w.step(TICK_DT);
-    expect(p.inv.find((s) => s?.id === 'wood')?.n ?? 0).toBeGreaterThan(3);
+    expect(w.nodeAlive(tree.id)).toBe(true);
+    expect(p.inv.find((s) => s?.id === 'wood')?.n ?? 0).toBeGreaterThan(1);
+    for (let k = 0; k < 20 * 4; k++) w.step(TICK_DT);
     expect(w.nodeAlive(tree.id)).toBe(false);
+    expect(p.inv.find((s) => s?.id === 'wood')?.n ?? 0).toBeGreaterThan(5);
+  });
+
+  it('rocks only give way to a pickaxe; a machete cannot chop', () => {
+    const { w, p } = setup();
+    const rock = w.map.nodes.find((n) => n.kind === 'rock')!;
+    p.x = rock.x - 34; p.y = rock.y;
+    for (const tool of ['hatchet', 'machete']) {
+      w.give(p, tool, 1);
+      w.handle(p.id, { t: 'act', a: 'equip', slot: p.inv.findIndex((s) => s?.id === tool) });
+      p.input.ax = 1; p.input.ay = 0; p.input.fire = true;
+      for (let k = 0; k < 20 * 3; k++) w.step(TICK_DT);
+      expect(w.nodeHp.has(rock.id)).toBe(false);
+    }
+    w.give(p, 'pickaxe', 1);
+    w.handle(p.id, { t: 'act', a: 'equip', slot: p.inv.findIndex((s) => s?.id === 'pickaxe') });
+    for (let k = 0; k < 20 * 3; k++) w.step(TICK_DT);
+    expect(w.nodeHp.get(rock.id)).toBeLessThan(10);
+    const tree = w.map.nodes.find((n) => n.kind === 'oak')!;
+    p.x = tree.x - 30; p.y = tree.y;
+    w.give(p, 'machete', 1);
+    w.handle(p.id, { t: 'act', a: 'equip', slot: p.inv.findIndex((s) => s?.id === 'machete') });
+    for (let k = 0; k < 20 * 3; k++) w.step(TICK_DT);
+    expect(w.nodeHp.has(tree.id)).toBe(false);
   });
 
   it('town turrets punish attackers in town on PvP servers', () => {
@@ -606,5 +634,22 @@ describe('placing things', () => {
     const chests = [...w2.structs.values()].filter((s) => s.kind === 'container' && s.room === 999999);
     expect(chests.length).toBe(1);
     expect(chests[0].inv!.filter(Boolean).map((x) => x!.id)).toEqual(['wood', 'apple']);
+  });
+
+  it('a second floor makes the room bigger, so more furniture fits', () => {
+    const { w, p } = setup();
+    const h = { id: w.newId(), kind: 'tent', x: p.x + 600, y: p.y + 600, rot: 0, owner: p.pid, ownerName: p.name, team: '', hp: 1500, maxHp: 1500,
+      house: { stage: 'house', floors: 1, color: '#2f6fb5' } as Struct['house'] } as Struct;
+    w.addStruct(h);
+    const r1 = roomRect(h);
+    h.house!.floors = 2;
+    const r2 = roomRect(h);
+    expect(r2.w * r2.h).toBeGreaterThan(r1.w * r1.h * 1.5);
+    // a spot past the old wall is inside the new room
+    p.inside = h.id;
+    const x = h.x + r1.w / 2 + 30;
+    expect(w.blocked(x, h.y, 10, p)).toBe(false);
+    h.house!.floors = 1;
+    expect(w.blocked(x, h.y, 10, p)).toBe(true);
   });
 });

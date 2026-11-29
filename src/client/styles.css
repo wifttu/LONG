@@ -548,3 +548,56 @@ summary { cursor: pointer; padding: 6px 0; }
 .l3d.hpbar.obj i { border-radius: 4px; background: linear-gradient(90deg, #f6c453, #ffe08a); transition: width .15s; }
 .l3d.hpbar.obj.low i { background: linear-gradient(90deg, #ff5a5a, #ff9a8a); }
 .l3d.hpbar.obj b { position: absolute; left: 100%; top: 50%; transform: translate(5px, -50%); font-weight: normal; font-size: 11px; color: #fff; text-shadow: 0 1px 2px #000, 0 0 2px #000; white-space: nowrap; }
+
+/* ---- getting things: the icon flies into the bag ---- */
+.gain-fly {
+  position: fixed;
+  z-index: 60;
+  pointer-events: none;
+  margin: -26px 0 0 -26px;
+  transition: transform 0.6s cubic-bezier(0.55, -0.35, 0.75, 0.9), opacity 0.6s ease-in;
+  filter: drop-shadow(0 4px 6px rgba(0, 0, 0, 0.35));
+  animation: gain-pop 0.18s ease-out;
+}
+.gain-fly .icon { width: 52px; height: 52px; }
+@keyframes gain-pop { from { scale: 0.3; } to { scale: 1; } }
+.gain-text {
+  position: fixed;
+  z-index: 60;
+  pointer-events: none;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  transform: translate(-50%, -120%);
+  padding: 3px 10px 3px 4px;
+  border-radius: 999px;
+  background: rgba(30, 38, 52, 0.82);
+  color: #ffe9a8;
+  font-size: 15px;
+  white-space: nowrap;
+  animation: gain-rise 1.3s ease-out forwards;
+}
+.gain-text .icon { width: 24px; height: 24px; }
+@keyframes gain-rise {
+  0% { opacity: 0; transform: translate(-50%, -80%) scale(0.7); }
+  15% { opacity: 1; transform: translate(-50%, -120%) scale(1.08); }
+  30% { transform: translate(-50%, -125%) scale(1); }
+  100% { opacity: 0; transform: translate(-50%, -260%); }
+}
+#bag-btn { position: relative; }
+#bag-btn.bump { animation: bag-bump 0.35s ease-out; }
+@keyframes bag-bump { 0% { scale: 1; } 40% { scale: 1.25; } 100% { scale: 1; } }
+.bag-plus {
+  position: absolute;
+  right: -6px;
+  top: -6px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: #f39c3d;
+  color: #fff;
+  font-size: 12px;
+  line-height: 18px;
+  pointer-events: none;
+  animation: gain-rise-small 0.9s ease-out forwards;
+}
+@keyframes gain-rise-small { 0% { opacity: 0; translate: 0 6px; } 20% { opacity: 1; translate: 0 0; } 100% { opacity: 0; translate: 0 -12px; } }

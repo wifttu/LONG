@@ -157,16 +157,16 @@ export const NODE_KINDS: Record<string, NodeKind> = {};
 const nk = (k: NodeKind) => {
   NODE_KINDS[k.kind] = k;
 };
-nk({ kind: 'oak', name: '참나무', item: 'wood', min: 2, max: 3, tool: 'axe', hp: 4, regrow: 480, radius: 9 });
-nk({ kind: 'pine', name: '소나무', item: 'wood', min: 2, max: 3, tool: 'axe', hp: 4, regrow: 480, radius: 8 });
-nk({ kind: 'snowpine', name: '눈 덮인 전나무', item: 'wood', min: 2, max: 3, tool: 'axe', hp: 5, regrow: 600, radius: 8 });
-nk({ kind: 'juniper', name: '향나무', item: 'juniper', min: 2, max: 3, tool: 'axe', hp: 5, regrow: 600, radius: 8 });
-nk({ kind: 'appletree', name: '사과나무', item: 'wood', min: 1, max: 2, tool: 'axe', hp: 4, regrow: 480, radius: 9, extra: { item: 'apple', p: 1, min: 1, max: 3 } });
-nk({ kind: 'autumntree', name: '단풍나무', item: 'wood', min: 2, max: 3, tool: 'axe', hp: 4, regrow: 480, radius: 9 });
-nk({ kind: 'deadtree', name: '죽은 나무', item: 'wood', min: 1, max: 2, tool: 'axe', hp: 3, regrow: 600, radius: 7 });
-nk({ kind: 'rock', name: '바위', item: 'stone', min: 2, max: 4, tool: 'pickaxe', hp: 4, regrow: 600, radius: 12, extra: { item: 'metal_scrap', p: 0.25, min: 1, max: 1 } });
-nk({ kind: 'ore', name: '금속 광맥', item: 'metal_scrap', min: 1, max: 3, tool: 'pickaxe', hp: 5, regrow: 900, radius: 12 });
-nk({ kind: 'titanium', name: '티타늄 광맥', item: 'titanium_ore', min: 1, max: 2, tool: 'pickaxe', hp: 7, regrow: 1200, radius: 12 });
+nk({ kind: 'oak', name: '참나무', item: 'wood', min: 2, max: 3, tool: 'axe', hp: 10, regrow: 480, radius: 9 });
+nk({ kind: 'pine', name: '소나무', item: 'wood', min: 2, max: 3, tool: 'axe', hp: 10, regrow: 480, radius: 8 });
+nk({ kind: 'snowpine', name: '눈 덮인 전나무', item: 'wood', min: 2, max: 3, tool: 'axe', hp: 12, regrow: 600, radius: 8 });
+nk({ kind: 'juniper', name: '향나무', item: 'juniper', min: 2, max: 3, tool: 'axe', hp: 12, regrow: 600, radius: 8 });
+nk({ kind: 'appletree', name: '사과나무', item: 'wood', min: 1, max: 2, tool: 'axe', hp: 10, regrow: 480, radius: 9, extra: { item: 'apple', p: 1, min: 1, max: 3 } });
+nk({ kind: 'autumntree', name: '단풍나무', item: 'wood', min: 2, max: 3, tool: 'axe', hp: 10, regrow: 480, radius: 9 });
+nk({ kind: 'deadtree', name: '죽은 나무', item: 'wood', min: 1, max: 2, tool: 'axe', hp: 6, regrow: 600, radius: 7 });
+nk({ kind: 'rock', name: '바위', item: 'stone', min: 2, max: 4, tool: 'pickaxe', hp: 10, regrow: 600, radius: 12, extra: { item: 'metal_scrap', p: 0.25, min: 1, max: 1 } });
+nk({ kind: 'ore', name: '금속 광맥', item: 'metal_scrap', min: 1, max: 3, tool: 'pickaxe', hp: 12, regrow: 900, radius: 12 });
+nk({ kind: 'titanium', name: '티타늄 광맥', item: 'titanium_ore', min: 1, max: 2, tool: 'pickaxe', hp: 16, regrow: 1200, radius: 12 });
 for (const p of ['cloudberry', 'mezereon', 'raspberry', 'blackberry', 'blueberry', 'lingonberry']) {
   nk({ kind: 'bush_' + p, name: p, item: p, min: 2, max: 4, tool: 'hand', regrow: 300, radius: 0, plant: true });
 }

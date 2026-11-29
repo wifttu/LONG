@@ -59,6 +59,11 @@ class Instancer {
     this.mesh.instanceColor!.needsUpdate = true;
     return i;
   }
+  setMatrix(i: number, m: THREE.Matrix4) {
+    if (i < 0) return;
+    this.mesh.setMatrixAt(i, m);
+    this.mesh.instanceMatrix.needsUpdate = true;
+  }
   remove(i: number) {
     if (i < 0) return;
     this.mesh.setMatrixAt(i, Instancer.zero);
@@ -285,6 +290,8 @@ export interface SceneApi {
   startPlacing(slot: number, kind: string): void;
   stopPlacing(): void;
   ghostTarget(): { x: number; y: number };
+  /** Screen point (CSS px) where something just gathered comes from: the node just hit, else my character. */
+  gatherScreenPos(): { x: number; y: number } | null;
   /** why the current placement spot is not allowed (null = fine) */
   placeProblem: string | null;
 }
@@ -298,6 +305,7 @@ export class World3D implements SceneApi {
   private frustum = new THREE.Frustum();
   private tmpV = new THREE.Vector3();
   private tmpQ = new THREE.Quaternion();
+  private tmpV2 = new THREE.Vector3();
   private tmpQ2 = new THREE.Quaternion();
   private projView = new THREE.Matrix4();
   terrain!: Terrain;
@@ -311,7 +319,11 @@ export class World3D implements SceneApi {
   private ghost: THREE.Object3D | null = null;
   private ghostKind = '';
   private inst = new Map<string, Instancer>();
-  private nodeSlots = new Map<number, { key: string; idx: number }>();
+  private nodeSlots = new Map<number, { key: string; idx: number; m: THREE.Matrix4 }>();
+  /** nodes wobbling from a hit: start time and the way the blow pushed them (world x,z) */
+  private nodeShakes = new Map<number, { t0: number; dx: number; dz: number }>();
+  /** trees falling over and rocks breaking apart after the last hit */
+  private fallers: { obj: THREE.Object3D; t0: number; axis: THREE.Vector3; base: THREE.Quaternion; rock: boolean; s: THREE.Vector3 }[] = [];
   private nodeChunks = new Map<string, number[]>();
   private nodeLights = new Map<number, LightSrc>();
   private ents = new Map<number, EntView>();
@@ -933,7 +945,7 @@ export class World3D implements SceneApi {
     const yaw = n.kind.startsWith('deco_') ? (Math.round(hash2(id, 7, 1) * 4) * Math.PI) / 2 : hash2(id, 5, 2) * Math.PI * 2;
     const m = new THREE.Matrix4().compose(new THREE.Vector3(x, y, z), new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), yaw), new THREE.Vector3(vis.scale, vis.scale * (0.92 + hash2(id, 1, 3) * 0.16), vis.scale));
     const idx = inst.add(m, vis.color);
-    this.nodeSlots.set(id, { key: vis.key, idx });
+    this.nodeSlots.set(id, { key: vis.key, idx, m });
     if (n.kind === 'deco_lamp') this.nodeLights.set(id, { x, y: y + 2.1, z, r: 6, when: 'night', color: 0xfff0c0 });
   }
 
@@ -946,9 +958,152 @@ export class World3D implements SceneApi {
   }
 
   private refreshNode(id: number) {
-    if (!this.nodeSlots.has(id)) return;
+    const slot = this.nodeSlots.get(id);
+    if (!slot) return;
+    // the last blow: a tree topples, a rock breaks apart (the stump appears at once)
+    if (state.nodesDown.has(id)) this.startFall(id, slot);
+    this.nodeShakes.delete(id);
     this.hideNode(id);
     this.showNode(id);
+  }
+
+  /** Which way a blow on node `id` pushes it: away from my character when I'm the one near it. */
+  private pushDir(id: number): { dx: number; dz: number } {
+    const n = state.map.nodes[id - 1];
+    const me = state.myEnt();
+    let dx = me ? n.x - me.rx : 0;
+    let dz = me ? n.y - me.ry : 0;
+    const d = Math.hypot(dx, dz);
+    if (!me || d > 160 || d < 1) {
+      const a = hash2(id, 9, 4) * Math.PI * 2;
+      return { dx: Math.cos(a), dz: Math.sin(a) };
+    }
+    dx /= d;
+    dz /= d;
+    return { dx, dz };
+  }
+
+  private lastGather: { x: number; y: number; z: number; t: number } | null = null;
+  gatherScreenPos(): { x: number; y: number } | null {
+    const v = this.tmpV2;
+    const g = this.lastGather;
+    if (g && performance.now() - g.t < 900) v.set(g.x, g.y, g.z);
+    else {
+      const me = this.ents.get(state.myId);
+      if (!me) return null;
+      v.copy(me.root.position);
+      v.y += 1.2;
+    }
+    v.project(this.camera);
+    if (v.z > 1) return null;
+    const r = this.renderer.domElement.getBoundingClientRect();
+    return { x: r.left + (v.x * 0.5 + 0.5) * r.width, y: r.top + (-v.y * 0.5 + 0.5) * r.height };
+  }
+
+  private hitNode(id: number) {
+    const n = state.map.nodes[id - 1];
+    if (n) this.lastGather = { x: px2w(n.x), y: groundAt(state.map, n.x, n.y) + 1.1, z: px2w(n.y), t: performance.now() };
+    if (!this.nodeSlots.has(id)) return;
+    const p = this.pushDir(id);
+    this.nodeShakes.set(id, { t0: performance.now(), ...p });
+  }
+
+  private startFall(id: number, slot: { key: string; m: THREE.Matrix4 }) {
+    const model = getModel(slot.key);
+    const n = state.map.nodes[id - 1];
+    const kind = NODE_KINDS[n.kind];
+    if (!model || !kind || (kind.tool !== 'axe' && kind.tool !== 'pickaxe')) return;
+    const obj = new THREE.Mesh(model.geometry, model.material);
+    const pos = new THREE.Vector3();
+    const q = new THREE.Quaternion();
+    const sc = new THREE.Vector3();
+    slot.m.decompose(pos, q, sc);
+    obj.position.copy(pos);
+    obj.quaternion.copy(q);
+    obj.scale.copy(sc);
+    obj.castShadow = true;
+    this.scene.add(obj);
+    const p = this.pushDir(id);
+    // topple away from the chopper: rotate about the horizontal axis across the push
+    const axis = new THREE.Vector3(p.dz, 0, -p.dx).normalize();
+    const rock = kind.tool === 'pickaxe';
+    this.fallers.push({ obj, t0: performance.now(), axis, base: q.clone(), rock, s: sc.clone() });
+    if (rock) {
+      // chunks and dust
+      this.burst(pos.x, pos.y + 0.5, pos.z, 0x8d8d8d, 14);
+      this.burst(pos.x, pos.y + 0.4, pos.z, 0xbdb5a6, 8);
+      sfx('mine', 0.8);
+    }
+  }
+
+  /** Per frame: wobble hit nodes, animate falling trees and breaking rocks. */
+  private updateNodeFx(now: number) {
+    const q = this.tmpQ;
+    const pos = this.tmpV;
+    const sc = new THREE.Vector3();
+    const base = new THREE.Quaternion();
+    const tilt = new THREE.Quaternion();
+    const axis = new THREE.Vector3();
+    const m = new THREE.Matrix4();
+    for (const [id, sh] of this.nodeShakes) {
+      const slot = this.nodeSlots.get(id);
+      const t = (now - sh.t0) / 1000;
+      if (!slot || t > 0.45) {
+        if (slot) this.inst.get(slot.key)?.setMatrix(slot.idx, slot.m);
+        this.nodeShakes.delete(id);
+        continue;
+      }
+      slot.m.decompose(pos, base, sc);
+      const kind = NODE_KINDS[state.map.nodes[id - 1].kind];
+      const fade = 1 - t / 0.45;
+      if (kind?.tool === 'pickaxe') {
+        // a rock jolts and squashes a little
+        const k = Math.sin(t * 60) * 0.05 * fade;
+        sc.multiply(this.tmpV2.set(1 + k, 1 - k, 1 + k));
+        pos.x += sh.dx * 0.04 * fade;
+        pos.z += sh.dz * 0.04 * fade;
+        m.compose(pos, base, sc);
+      } else {
+        // a tree sways away from the blow and springs back
+        axis.set(sh.dz, 0, -sh.dx).normalize();
+        tilt.setFromAxisAngle(axis, Math.sin(t * 22) * 0.09 * fade);
+        m.compose(pos, q.copy(tilt).multiply(base), sc);
+      }
+      this.inst.get(slot.key)?.setMatrix(slot.idx, m);
+    }
+    for (let i = this.fallers.length - 1; i >= 0; i--) {
+      const f = this.fallers[i];
+      const t = (now - f.t0) / 1000;
+      if (f.rock) {
+        // breaks apart: shrinks and sinks fast
+        const k = Math.max(0, 1 - t / 0.35);
+        f.obj.scale.copy(f.s).multiplyScalar(0.2 + 0.8 * k);
+        f.obj.position.y -= 0.01;
+        if (t > 0.35) {
+          this.scene.remove(f.obj);
+          this.fallers.splice(i, 1);
+        }
+        continue;
+      }
+      // a tree topples: slow start, faster fall, a small bounce, then sinks away
+      const fall = Math.min(1, t / 1.1);
+      let ang = (Math.PI / 2) * fall * fall;
+      if (t > 1.1 && t < 1.35) ang -= Math.sin(((t - 1.1) / 0.25) * Math.PI) * 0.08;
+      tilt.setFromAxisAngle(f.axis, ang);
+      f.obj.quaternion.copy(tilt).multiply(f.base);
+      if (t >= 1.1 && !f.obj.userData.thud) {
+        f.obj.userData.thud = true;
+        const tip = this.tmpV2.set(0, 2.2 * f.s.y, 0).applyQuaternion(f.obj.quaternion).add(f.obj.position);
+        this.burst(tip.x, tip.y + 0.2, tip.z, 0x6d8b3a, 10);
+        this.burst(f.obj.position.x, f.obj.position.y + 0.3, f.obj.position.z, 0xa1887f, 6);
+        sfx('chop', 0.9);
+      }
+      if (t > 1.6) f.obj.position.y -= 0.02;
+      if (t > 2.4) {
+        this.scene.remove(f.obj);
+        this.fallers.splice(i, 1);
+      }
+    }
   }
 
   // ---------------------------------------------------------------- crates
@@ -1202,7 +1357,7 @@ export class World3D implements SceneApi {
   private syncInterior() {
     const id = state.me?.inside ?? 0;
     const h = id ? state.structs.get(id) : undefined;
-    const key = h ? `${id}:${h.house?.stage}:${h.house?.color}` : '';
+    const key = h ? `${id}:${h.house?.stage}:${h.house?.color}:${h.house?.floors}` : '';
     if ((this.interior?.key ?? '') === key) return;
     this.leaveInterior();
     if (h) this.enterInterior(h, key);
@@ -1995,6 +2150,7 @@ export class World3D implements SceneApi {
       case 'chop':
       case 'mine':
         this.burst(x, y + 0.8, z, ev.fx === 'chop' ? 0xa1887f : 0x9e9e9e, 6);
+        if (ev.id) this.hitNode(ev.id);
         sfx(ev.fx, vol);
         break;
       case 'swing':
@@ -2185,6 +2341,7 @@ export class World3D implements SceneApi {
     if (!this.interior) this.updateNodes();
     this.updateTraveler();
     this.updateOthersFishing(now);
+    this.updateNodeFx(now);
     this.animateIdleRigs(dt, now);
     // roofs fade when the local player is inside
     for (const r of this.roofs) {
