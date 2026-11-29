@@ -44,8 +44,9 @@ const { chromium } = require('playwright');
       const h = window.__house; const spot = window.__spot;
       const indoor = ['fireplace', 'workbench', 'adv_workbench'].includes(kind);
       if (p.inside) w.handle(p.id, { t: 'act', a: 'exit' });
-      p.x = spot.x + 230; p.y = spot.y + 40;
-      if (indoor) { p.x = spot.x; p.y = spot.y + 130; w.handle(p.id, { t: 'act', a: 'enter', id: h.id }); }
+      p.x = spot.x + 110; p.y = spot.y + 20;
+      sc.camYaw = -Math.PI / 2; // looking along +x, away from the house
+      if (indoor) { sc.camYaw = 0; p.x = spot.x; p.y = spot.y + 130; w.handle(p.id, { t: 'act', a: 'enter', id: h.id }); }
       w.give(p, kind, 1);
       const slot = p.inv.findIndex((s) => s?.id === kind);
       const errs0 = sc.errors.length;
