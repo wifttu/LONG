@@ -36,7 +36,11 @@ export function footprint(s: { kind: string; x: number; y: number; rot?: number;
     hw = sh.w / 2;
     hh = sh.h / 2;
   } else if (s.kind === 'garden_tile2') hw = hh = 32;
-  else if (s.kind === 'garden_tile' || s.kind.startsWith('rug')) hw = hh = 16;
+  else if (s.kind.startsWith('rug')) {
+    // an unrolled rug: 2 x 1.5 tiles, turned with the quarter turn
+    hw = (s.rot ?? 0) % 2 ? 24 : 34;
+    hh = (s.rot ?? 0) % 2 ? 34 : 24;
+  } else if (s.kind === 'garden_tile') hw = hh = 16;
   else if (s.kind === 'sofa' || s.kind === 'bench' || s.kind === 'table') hw = hh = 16;
   else if (s.kind === 'boat') hw = hh = 18;
   return { x0: s.x - hw, y0: s.y - hh, x1: s.x + hw, y1: s.y + hh, floor: FLOOR.has(s.kind) };

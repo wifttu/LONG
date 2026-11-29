@@ -43,7 +43,8 @@ for k, sh in enumerate(sheets):
 # placeables: rendered from the same models they use in the world
 for iid in ['tent', 'workbench', 'adv_workbench', 'container', 'cabinet', 'lamp_post', 'village_lamp', 'sign', 'mini_turret', 'auto_defender',
             'marksman', 'planter', 'slab_planter', 'bench', 'table', 'boat', 'fence', 'fence_mint', 'fence_blush', 'gate', 'lock_door',
-            'stone_wall', 'shooting_plate']:
+            'stone_wall', 'shooting_plate', 'vending', 'hatchet', 'machete', 'chainsaw', 'pickaxe', 'e_pickaxe', 'rod', 'rod_tele',
+            'rod_bait', 'rod_fortune', 'grenade', 'dynamite', 'big_grenade', 'c4', 'rug_grey', 'rug_blue', 'garden_tile', 'garden_tile2']:
     f = os.path.join(RAW, f'render_{iid}.png')
     if os.path.exists(f):
         put(iid, Image.open(f).convert('RGBA'))

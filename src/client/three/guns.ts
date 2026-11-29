@@ -204,6 +204,133 @@ function build(kind: Kind, acc: number | undefined): THREE.Group {
   return b.g;
 }
 
+// ---------------------------------------------------------------- tools and throwables
+// Tool space: grip at the origin, handle running up +y to the working end.
+// In the hand +y follows the forearm forward, so swings carry the tool along.
+
+const TOOL_IDS = new Set(['hatchet', 'machete', 'chainsaw', 'pickaxe', 'e_pickaxe', 'rod', 'rod_tele', 'rod_bait', 'rod_fortune', 'grenade', 'dynamite', 'big_grenade', 'c4']);
+
+export function hasToolModel(id: string): boolean {
+  return TOOL_IDS.has(id);
+}
+
+function buildTool(id: string): THREE.Group {
+  const m = M();
+  const b = new Builder();
+  const wood = toon({ color: 0xa8743f }, 0.3);
+  const woodDark = toon({ color: 0x7a4f2a }, 0.3);
+  const cyl = (r: number, len: number, mat: THREE.Material, x: number, y: number, z: number, rx = 0, rz = 0, r2 = r) => {
+    const g = new THREE.CylinderGeometry(r2, r, len, 10);
+    return b.add(g, mat, x, y, z, rx, 0, rz);
+  };
+  switch (id) {
+    case 'hatchet': {
+      cyl(0.024, 0.46, wood, 0, 0.13, 0);
+      b.box(0.034, 0.05, 0.05, toon({ color: 0x6b3d22 }, 0.3), 0, -0.07, 0); // wrapped grip
+      b.box(0.04, 0.1, 0.1, m.steel, 0, 0.32, -0.04); // head
+      b.box(0.012, 0.15, 0.08, m.metal, 0, 0.32, -0.12); // bit
+      break;
+    }
+    case 'machete': {
+      b.box(0.034, 0.16, 0.04, m.dark, 0, 0.0, 0); // handle
+      b.box(0.08, 0.025, 0.06, m.steel, 0, 0.09, 0); // guard
+      b.box(0.012, 0.5, 0.075, m.metal, 0, 0.35, -0.01);
+      b.box(0.012, 0.09, 0.05, m.metal, 0, 0.62, -0.02, 0.35);
+      break;
+    }
+    case 'chainsaw': {
+      b.box(0.12, 0.2, 0.18, toon({ color: 0xf28c28 }, 0.4), 0, 0.02, 0.02); // body
+      b.box(0.1, 0.06, 0.12, m.dark, 0, 0.14, 0.02); // top handle
+      b.box(0.03, 0.5, 0.08, m.metal, 0, 0.36, 0.06); // bar
+      b.box(0.036, 0.52, 0.02, m.dark, 0, 0.36, 0.105); // chain
+      break;
+    }
+    case 'pickaxe':
+    case 'e_pickaxe': {
+      const e = id === 'e_pickaxe';
+      cyl(0.024, 0.5, e ? toon({ color: 0x3b6fb0 }, 0.4) : wood, 0, 0.15, 0);
+      b.box(0.04, 0.05, 0.42, e ? toon({ color: 0x9fb4c8 }, 0.6) : m.steel, 0, 0.38, 0); // head
+      b.add(new THREE.ConeGeometry(0.03, 0.12, 6), e ? toon({ color: 0x67c7ff, emissive: 0x2a8fd0 }, 0.8) : m.metal, 0, 0.38, -0.26, -Math.PI / 2);
+      b.add(new THREE.ConeGeometry(0.025, 0.08, 6), e ? toon({ color: 0x67c7ff, emissive: 0x2a8fd0 }, 0.8) : m.metal, 0, 0.38, 0.24, Math.PI / 2);
+      break;
+    }
+    case 'rod':
+    case 'rod_tele':
+    case 'rod_bait':
+    case 'rod_fortune': {
+      const col = id === 'rod_tele' ? 0x3f7fd1 : id === 'rod_bait' ? 0x8e5bd6 : id === 'rod_fortune' ? 0xe2a400 : 0xb07a45;
+      const rodMat = toon({ color: col }, 0.4);
+      b.box(0.04, 0.2, 0.04, toon({ color: 0x8a5a3c }, 0.2), 0, 0.0, 0); // cork grip
+      cyl(0.014, 1.15, rodMat, 0, 0.66, 0, 0, 0, 0.006);
+      if (id !== 'rod') for (const y of [0.35, 0.6, 0.85]) b.box(0.03, 0.02, 0.03, m.dark, 0, y, 0); // ferrules
+      // reel
+      const reel = id === 'rod_fortune' ? toon({ color: 0xffd65c }, 0.6) : m.steel;
+      b.add(new THREE.CylinderGeometry(0.05, 0.05, 0.04, 14), reel, 0.05, 0.14, 0, 0, 0);
+      (b.g.children[b.g.children.length - 2] as THREE.Mesh).rotation.z = Math.PI / 2;
+      (b.g.children[b.g.children.length - 1] as THREE.Mesh).rotation.z = Math.PI / 2;
+      // line hanging from the tip with a red-white bobber
+      const line = new THREE.Mesh(new THREE.CylinderGeometry(0.003, 0.003, 0.36, 4), new THREE.MeshBasicMaterial({ color: 0xeeeeee }));
+      line.position.set(0, 1.06, -0.0);
+      line.rotation.x = Math.PI / 2;
+      line.position.z = 0.18;
+      b.g.add(line);
+      const bob = b.add(new THREE.SphereGeometry(0.035, 10, 8), toon({ color: 0xe53935 }, 0.4), 0, 1.06, 0.38);
+      bob.scale.y = 1.2;
+      b.add(new THREE.SphereGeometry(0.03, 10, 6, 0, Math.PI * 2, 0, Math.PI / 2), toon({ color: 0xffffff }, 0.3), 0, 1.075, 0.38);
+      if (id === 'rod_fortune') b.add(new THREE.SphereGeometry(0.03, 8, 6), toon({ color: 0x4caf50 }, 0.4), 0.04, 0.2, 0.03);
+      break;
+    }
+    case 'grenade':
+    case 'big_grenade': {
+      const big = id === 'big_grenade';
+      const r = big ? 0.085 : 0.065;
+      const body = b.add(new THREE.SphereGeometry(r, 14, 10), toon({ color: big ? 0xc0392b : 0x4e6b3a }, 0.4), 0, 0.05, 0);
+      body.scale.y = 1.15;
+      // raised rings around the body
+      for (const y of [-0.025, 0.05, 0.125]) {
+        const yy = 0.05 + (y - 0.05) * (big ? 1.2 : 1);
+        const rr = Math.sqrt(Math.max(0.0001, r * r - ((yy - 0.05) / 1.15) ** 2)) * 1.01;
+        const ring = new THREE.Mesh(new THREE.TorusGeometry(rr, 0.007, 6, 20), toon({ color: big ? 0x8e2a20 : 0x3a5229 }, 0.3));
+        ring.rotation.x = Math.PI / 2;
+        ring.position.y = yy;
+        b.g.add(ring);
+      }
+      b.box(0.03, 0.04, 0.03, m.steel, 0, 0.05 + r * 1.15, 0);
+      b.box(0.012, 0.09, 0.025, m.metal, 0.02, 0.02 + r, 0.0, 0, 0, -0.3); // lever
+      break;
+    }
+    case 'dynamite': {
+      const red = toon({ color: 0xd93b2b }, 0.35);
+      for (const [x, z] of [[-0.035, 0], [0.035, 0], [0, 0.055]]) cyl(0.035, 0.26, red, x, 0.08, z);
+      b.box(0.15, 0.03, 0.13, toon({ color: 0x3b2b1f }, 0.2), 0, 0.08, 0.02); // tape
+      const fuse = new THREE.Mesh(new THREE.CylinderGeometry(0.006, 0.006, 0.12, 4), new THREE.MeshBasicMaterial({ color: 0x444444 }));
+      fuse.position.set(0, 0.26, 0.02);
+      fuse.rotation.z = 0.4;
+      b.g.add(fuse);
+      b.add(new THREE.SphereGeometry(0.022, 8, 6), toon({ color: 0xffc107, emissive: 0xff9800 }, 0.5), -0.025, 0.31, 0.02, 0, 0, 0, false);
+      break;
+    }
+    case 'c4': {
+      b.box(0.17, 0.08, 0.11, toon({ color: 0xb9b49c }, 0.25), 0, 0.03, 0);
+      b.box(0.07, 0.035, 0.05, m.dark, 0.02, 0.085, 0);
+      b.box(0.05, 0.02, 0.003, toon({ color: 0x55ff77, emissive: 0x22aa44 }, 0.5), 0.02, 0.09, 0.026);
+      for (const [c, x] of [[0xe53935, -0.05], [0x1e88e5, -0.03], [0xfdd835, -0.01]] as [number, number][]) b.box(0.008, 0.008, 0.13, toon({ color: c }, 0.3), x, 0.075, 0);
+      break;
+    }
+  }
+  b.g.userData.tool = true;
+  return b.g;
+}
+
+/** Held model for any item that has one (guns, bows, tools, throwables). */
+export function hasHeldModel(id: string): boolean {
+  return hasGunModel(id) || hasToolModel(id);
+}
+export function makeHeld(id: string): THREE.Group | null {
+  if (hasToolModel(id)) return buildTool(id);
+  return makeGun(id);
+}
+
 /** New model for a held weapon item, or null if it has none. */
 export function makeGun(id: string): THREE.Group | null {
   const kind = KIND[id];

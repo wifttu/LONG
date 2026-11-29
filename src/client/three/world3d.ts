@@ -23,7 +23,7 @@ import { GrassField } from './grass';
 import { getModel, hasAsset, loadModelManifest, type Model } from './models';
 import { animateRig, makeRig, type Rig, type RigKind } from './rig';
 import { fadeUniforms, toon } from './toon';
-import { hasGunModel, makeGun } from './guns';
+import { hasGunModel, hasHeldModel, makeHeld } from './guns';
 import ATLAS from '../icon-atlas.json';
 import { MOUNT_SPEED, RUN_SPEED, WALK_SPEED } from '../../shared/constants';
 
@@ -190,6 +190,9 @@ const SKIN_HUE: Record<string, number> = {
   player_orange: 0, player_green: 1.75, player_blue: 3.3, player_purple: 4.3, player_red: -0.42, player_yellow: 0.48, player_grey: 3.0, player_pink: -0.95,
 };
 
+/** From the arm bone (hanging along -y) to a tool held in the fist: handle forward, tipped up a little. */
+const TOOL_GRIP = new THREE.Quaternion().setFromEuler(new THREE.Euler(Math.PI / 2 - 0.95, 0, 0));
+
 const CRATE_TINT: Record<string, string> = {
   common: '#d9a066', military: '#7f9a5a', orange: '#f3a14a', vault: '#aab4b8', casino: '#e8c34a', airdrop: '#6f9fdc', heli: '#7c8790', treasure: '#c8955a',
 };
@@ -257,6 +260,8 @@ interface StructView {
   roof?: THREE.Object3D;
   label?: Label;
   light?: { x: number; y: number; z: number; r: number; when: 'night' | 'always' };
+  /** picture boards that lean toward the camera around their placed heading */
+  boards?: THREE.Object3D[];
 }
 
 interface LightSrc {
@@ -289,6 +294,8 @@ export class World3D implements SceneApi {
   private clouds = new THREE.Group();
   private frustum = new THREE.Frustum();
   private tmpV = new THREE.Vector3();
+  private tmpQ = new THREE.Quaternion();
+  private tmpQ2 = new THREE.Quaternion();
   private projView = new THREE.Matrix4();
   terrain!: Terrain;
   private grass!: GrassField;
@@ -1043,7 +1050,11 @@ export class World3D implements SceneApi {
     } else if (k === 'bench') {
       add('bench', yaw);
     } else if (k === 'table') {
-      add('picnic', yaw);
+      add('picnic');
+    } else if (k === 'fireplace') {
+      // the brick fireplace of its picture, with its glow
+      g.add(makeStandee(k, 1.4));
+      view.light = { x, y: gy + 0.6, z, r: 7, when: 'always' };
     } else if (k === 'planter' || k === 'slab_planter') {
       const pm = add('planter');
       if (pm && k === 'slab_planter') pm.scale.set(0.55, 1, 1.6); // the group's quarter turn lays it either way
@@ -1059,7 +1070,7 @@ export class World3D implements SceneApi {
     } else if (k === 'crop') {
       const pl = s.plots?.[0];
       if (pl) add(ripe(pl) ? plantKey(pl.seed) : 'sprout');
-    } else if (['matches', 'bonfire', 'fireplace', 'garden_firepit'].includes(k)) {
+    } else if (['matches', 'bonfire', 'garden_firepit'].includes(k)) {
       this.addFire(0, 0, 0, k === 'bonfire' || k === 'garden_firepit' ? 1.3 : 1, g);
       view.light = { x, y: gy + 0.6, z, r: 7, when: 'always' };
     } else if (k === 'mini_turret' || k === 'auto_defender' || k === 'marksman') {
@@ -1086,27 +1097,32 @@ export class World3D implements SceneApi {
       add('lamp', 0, undefined, 0, 0, k === 'village_lamp' ? 1.2 : 1);
       if (s.powered) view.light = { x, y: gy + 2.1, z, r: k === 'village_lamp' ? 8 : 6, when: 'night' };
     } else if (['rug_grey', 'rug_blue', 'garden_tile', 'garden_tile2'].includes(k)) {
-      const col = k === 'rug_grey' ? '#9e9e9e' : k === 'rug_blue' ? '#3f6fb5' : '#d7ccc8';
-      const sz = k === 'garden_tile2' ? 2 : k.startsWith('rug') ? 2.2 : 1;
-      const p = new THREE.Mesh(new THREE.BoxGeometry(sz, 0.04, k.startsWith('rug') ? 1.5 : sz), new THREE.MeshLambertMaterial({ color: col }));
-      p.position.y = 0.03;
+      // rugs lie unrolled with their pattern; tiles are stone pavers
+      const rug = k.startsWith('rug');
+      const sx = k === 'garden_tile2' ? 2 : rug ? 2.1 : 1;
+      const sz = k === 'garden_tile2' ? 2 : rug ? 1.5 : 1;
+      const p = new THREE.Mesh(new THREE.BoxGeometry(sx, rug ? 0.03 : 0.06, sz), [
+        new THREE.MeshLambertMaterial({ color: rug ? (k === 'rug_grey' ? '#6e6a66' : '#2c4f86') : '#8d8a84' }),
+        new THREE.MeshLambertMaterial({ color: rug ? (k === 'rug_grey' ? '#6e6a66' : '#2c4f86') : '#8d8a84' }),
+        new THREE.MeshLambertMaterial({ map: floorTexture(k) }),
+        new THREE.MeshLambertMaterial({ color: '#555555' }),
+        new THREE.MeshLambertMaterial({ color: rug ? (k === 'rug_grey' ? '#6e6a66' : '#2c4f86') : '#8d8a84' }),
+        new THREE.MeshLambertMaterial({ color: rug ? (k === 'rug_grey' ? '#6e6a66' : '#2c4f86') : '#8d8a84' }),
+      ]);
+      p.position.y = rug ? 0.02 : 0.035;
       p.receiveShadow = true;
       g.add(p);
     } else {
-      // everything else stands in the world as its own painted picture
+      // everything else stands in the world as its own painted picture, facing the way it was turned
       const big = k === 'greenhouse' || k === 'sauna' ? 2.1 : k === 'sofa' || k === 'fountain' || k === 'scarecrow' ? 1.35 : 1.05;
-      const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: itemTexture(k), transparent: true, alphaTest: 0.05 }));
-      sp.scale.set(big, big, 1);
-      sp.center.set(0.5, 0.06);
-      g.add(sp);
-      const sh = new THREE.Mesh(new THREE.CircleGeometry(big * 0.36, 20), new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.22, depthWrite: false }));
-      sh.rotation.x = -Math.PI / 2;
-      sh.position.y = 0.02;
-      g.add(sh);
+      g.add(makeStandee(k, big));
       if ((k === 'sprinkler' || k === 'elec_well' || k === 'fountain') && s.powered) view.light = { x, y: gy + 0.8, z, r: 3, when: 'night' };
     }
     // turn by the chosen quarter (fences and walls already face their way)
-    if (!FENCES.includes(k) && k !== 'boat' && k !== 'bench' && k !== 'table') g.rotation.y = -rot * (Math.PI / 2); // tents and houses: the entrance turns
+    if (!FENCES.includes(k) && k !== 'boat' && k !== 'bench') g.rotation.y = -rot * (Math.PI / 2); // tents and houses: the entrance turns
+    g.traverse((o) => {
+      if (o.userData.board) (view.boards ??= []).push(o);
+    });
     if (!ghost) this.scene.add(g);
     return view;
   }
@@ -1612,8 +1628,8 @@ export class World3D implements SceneApi {
         v.body.remove(v.gun);
         v.gun = null;
       }
-      if (v.rig && hasGunModel(heldId)) {
-        v.gun = makeGun(heldId);
+      if (v.rig && hasHeldModel(heldId)) {
+        v.gun = makeHeld(heldId);
         if (v.gun) v.body.add(v.gun);
       }
       if (heldId && ITEMS[heldId]) {
@@ -1631,6 +1647,12 @@ export class World3D implements SceneApi {
         const hand = v.rig.b[7].localToWorld(this.tmpV.set(0, -v.rig.armLen, 0.02));
         v.body.worldToLocal(hand);
         v.gun.position.copy(hand);
+        if (v.gun.userData.tool) {
+          // tools ride the forearm: the handle runs on from the fist, so swings chop
+          const bq = v.rig.b[7].getWorldQuaternion(this.tmpQ);
+          const pq = v.body.getWorldQuaternion(this.tmpQ2).invert();
+          v.gun.quaternion.copy(pq.multiply(bq)).multiply(TOOL_GRIP);
+        } else {
         const aim = now < (v.aimUntil ?? 0);
         const long = !!v.gun.userData.long;
         const tx = aim ? 0 : long ? 0.22 : 0.3;
@@ -1638,6 +1660,7 @@ export class World3D implements SceneApi {
         v.gun.rotation.x += (tx - v.gun.rotation.x) * Math.min(1, (now - (v.gunT ?? now)) / 60);
         v.gun.rotation.y += (ty - v.gun.rotation.y) * Math.min(1, (now - (v.gunT ?? now)) / 60);
         v.gunT = now;
+        }
       }
       v.held.position.set(Math.cos(face) * 0.42, 0.62 + (mount ? 0.55 : 0), Math.sin(face) * 0.3 + 0.1);
       (v.held.material as THREE.SpriteMaterial).rotation = st & EntFlags.ATTACK ? -0.7 : 0;
@@ -2152,6 +2175,19 @@ export class World3D implements SceneApi {
       const inside = this.myX > r.x0 && this.myX < r.x1 && this.myZ > r.y0 && this.myZ < r.y1;
       r.obj.visible = !inside;
     }
+    // picture boards turn toward the camera, but stay within 60 degrees of their placed heading
+    for (const v of this.structs.values()) {
+      if (!v.boards || !v.obj.visible) continue;
+      const base = v.obj.rotation.y;
+      const want = Math.atan2(this.camera.position.x - v.obj.position.x, this.camera.position.z - v.obj.position.z);
+      let d = want - base;
+      while (d > Math.PI) d -= Math.PI * 2;
+      while (d < -Math.PI) d += Math.PI * 2;
+      // from behind, lean toward the nearer side of the back
+      if (Math.abs(d) > Math.PI / 2) d = d > 0 ? d - Math.PI : d + Math.PI;
+      const lim = 1.05;
+      for (const b of v.boards) b.rotation.y = Math.max(-lim, Math.min(lim, d));
+    }
     // things inside a room exist only for those in it; outside things vanish inside
     const inRoom = state.me?.inside ?? 0;
     for (const [id, v] of this.structs) {
@@ -2463,7 +2499,7 @@ export class World3D implements SceneApi {
 }
 
 // ---------------------------------------------------------------- builders
-function makeVending(color: string): THREE.Group {
+export function makeVending(color: string): THREE.Group {
   const g = new THREE.Group();
   const model = hasAsset('vending') ? getModel('vending') : null;
   if (model) {
@@ -2516,6 +2552,83 @@ function makeFishSpot(): THREE.Group {
   // onBeforeRender only fires for renderable objects; drive it from the ring
   ring.onBeforeRender = g.onBeforeRender;
   return g;
+}
+
+/** A placed thing shown as its painted picture: a cut-out board on a small base, front facing +z. */
+function makeStandee(id: string, size: number): THREE.Group {
+  const g = new THREE.Group();
+  const board = new THREE.Mesh(new THREE.PlaneGeometry(size, size), new THREE.MeshLambertMaterial({ map: itemTexture(id), transparent: true, alphaTest: 0.35, side: THREE.DoubleSide }));
+  board.position.y = size * 0.47;
+  board.castShadow = true;
+  board.userData.board = true;
+  g.add(board);
+  const back = new THREE.Mesh(new THREE.BoxGeometry(size * 0.5, 0.05, 0.22), new THREE.MeshLambertMaterial({ color: '#8a7a66' }));
+  back.position.set(0, 0.025, -0.05);
+  back.receiveShadow = true;
+  g.add(back);
+  const sh = new THREE.Mesh(new THREE.CircleGeometry(size * 0.34, 20), new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.2, depthWrite: false }));
+  sh.rotation.x = -Math.PI / 2;
+  sh.position.y = 0.02;
+  sh.scale.y = 0.55;
+  g.add(sh);
+  return g;
+}
+
+/** Patterns for rugs (unrolled) and garden pavers. */
+const floorTex = new Map<string, THREE.Texture>();
+function floorTexture(kind: string): THREE.Texture {
+  let t = floorTex.get(kind);
+  if (t) return t;
+  const c = document.createElement('canvas');
+  const W = kind.startsWith('rug') ? 256 : 128;
+  const H = kind.startsWith('rug') ? 184 : 128;
+  c.width = W;
+  c.height = H;
+  const g = c.getContext('2d')!;
+  if (kind === 'rug_grey') {
+    // grey Persian: border bands, a red-blue medallion and corner ornaments
+    g.fillStyle = '#8f8b86'; g.fillRect(0, 0, W, H);
+    g.strokeStyle = '#5c2b2b'; g.lineWidth = 10; g.strokeRect(10, 10, W - 20, H - 20);
+    g.strokeStyle = '#2f3e63'; g.lineWidth = 4; g.strokeRect(22, 22, W - 44, H - 44);
+    g.fillStyle = '#b6aea4';
+    for (let x = 30; x < W - 30; x += 16) { g.beginPath(); g.arc(x, 16, 3, 0, 7); g.arc(x, H - 16, 3, 0, 7); g.fill(); }
+    g.save(); g.translate(W / 2, H / 2);
+    for (const [r, col] of [[54, '#7a2e2e'], [40, '#2f3e63'], [26, '#c7a97a'], [12, '#7a2e2e']] as [number, string][]) {
+      g.fillStyle = col; g.beginPath(); g.moveTo(0, -r); g.lineTo(r * 1.5, 0); g.lineTo(0, r); g.lineTo(-r * 1.5, 0); g.closePath(); g.fill();
+    }
+    g.restore();
+    g.fillStyle = '#7a2e2e';
+    for (const [x, y] of [[40, 40], [W - 40, 40], [40, H - 40], [W - 40, H - 40]]) { g.beginPath(); g.arc(x, y, 9, 0, 7); g.fill(); }
+    g.fillStyle = '#e8e2d6';
+    for (let y = 4; y < H; y += 8) { g.fillRect(0, y, 4, 3); g.fillRect(W - 4, y, 4, 3); } // fringe
+  } else if (kind === 'rug_blue') {
+    // blue cabin rug: deep blue with white and pale stripes and a diamond band
+    g.fillStyle = '#2f5f9e'; g.fillRect(0, 0, W, H);
+    for (const y of [20, H - 28]) { g.fillStyle = '#e9eef5'; g.fillRect(0, y, W, 8); }
+    for (const y of [36, H - 44]) { g.fillStyle = '#8fb3df'; g.fillRect(0, y, W, 5); }
+    g.fillStyle = '#e9eef5';
+    for (let x = 16; x < W; x += 30) { g.beginPath(); g.moveTo(x, H / 2 - 14); g.lineTo(x + 12, H / 2); g.lineTo(x, H / 2 + 14); g.lineTo(x - 12, H / 2); g.closePath(); g.fill(); }
+    g.fillStyle = '#1f416f'; g.fillRect(0, 0, W, 5); g.fillRect(0, H - 5, W, 5);
+  } else {
+    // stone pavers
+    g.fillStyle = '#6f6c66'; g.fillRect(0, 0, W, H);
+    const cells = kind === 'garden_tile2' ? 4 : 2;
+    const s = W / cells;
+    for (let i = 0; i < cells; i++) for (let j = 0; j < cells; j++) {
+      const shade = 150 + ((i * 7 + j * 13) % 5) * 9;
+      g.fillStyle = `rgb(${shade},${shade - 4},${shade - 12})`;
+      g.beginPath();
+      g.roundRect?.(i * s + 3, j * s + 3, s - 6, s - 6, 8);
+      if (!g.roundRect) g.rect(i * s + 3, j * s + 3, s - 6, s - 6);
+      g.fill();
+      g.fillStyle = 'rgba(255,255,255,0.12)';
+      g.fillRect(i * s + 8, j * s + 7, s - 22, 4);
+    }
+  }
+  t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  floorTex.set(kind, t);
+  return t;
 }
 
 /** A bright tracer streak along +x (the bullet's head at the front). */
@@ -2579,6 +2692,7 @@ function makeArrow(): THREE.Object3D {
 }
 
 /** Fences, gates, doors, stone walls and target plates: one tile wide, facing x (yaw turns them). */
+export { makeStandee, floorTexture };
 export function makeBarrier(kind: string, yaw: number, color?: string): THREE.Group {
   const g = new THREE.Group();
   const box = (w: number, h: number, d: number, x: number, y: number, mat: THREE.Material, rz = 0) => {

@@ -5,7 +5,8 @@
 // inventory icons match what you see after placing them (window.__icons).
 import * as THREE from 'three';
 import { getModel, loadModelManifest } from '/src/client/three/models.ts';
-import { makeBarrier } from '/src/client/three/world3d.ts';
+import { floorTexture, makeBarrier, makeVending } from '/src/client/three/world3d.ts';
+import { makeHeld } from '/src/client/three/guns.ts';
 await loadModelManifest('/assets/models/');
 const MODEL = {
   tent: ['tent'], workbench: ['workbench'], adv_workbench: ['adv_workbench'], container: ['chest'], cabinet: ['cabinet'],
@@ -31,7 +32,7 @@ const shot = (id, obj) => {
   const c = box.getCenter(new THREE.Vector3());
   const sz = box.getSize(new THREE.Vector3()).length();
   const cam = new THREE.PerspectiveCamera(26, 1, 0.01, 100);
-  const dir = new THREE.Vector3(0.75, 0.62, 1).normalize();
+  const dir = obj.userData.side ? new THREE.Vector3(0.12, 0.22, 1).normalize() : id.startsWith('rug') || id.startsWith('garden_tile') ? new THREE.Vector3(0.3, 1.4, 1).normalize() : new THREE.Vector3(0.75, 0.62, 1).normalize();
   cam.position.copy(c).addScaledVector(dir, sz * 2.05);
   cam.lookAt(c);
   r.render(scene, cam);
@@ -47,6 +48,26 @@ for (const [id, [key, tint]] of Object.entries(MODEL)) {
   shot(id, mesh);
 }
 for (const id of BARRIER) shot(id, makeBarrier(id, 0));
+shot('vending', makeVending('#16a085'));
+// held tools and throwables, laid at a diagonal like a painted icon
+for (const id of ['hatchet', 'machete', 'chainsaw', 'pickaxe', 'e_pickaxe', 'rod', 'rod_tele', 'rod_bait', 'rod_fortune', 'grenade', 'dynamite', 'big_grenade', 'c4']) {
+  const g = makeHeld(id);
+  const holder = new THREE.Group();
+  holder.add(g);
+  if (!['grenade', 'big_grenade', 'dynamite', 'c4'].includes(id)) { g.rotation.set(0, Math.PI / 2, 0); holder.rotation.z = -0.7; }
+  else g.rotation.set(0.25, -0.6, 0);
+  holder.userData.side = !['grenade', 'big_grenade', 'dynamite', 'c4'].includes(id);
+  shot(id, holder);
+}
+// rugs unrolled and garden pavers, as they lie when placed
+for (const id of ['rug_grey', 'rug_blue', 'garden_tile', 'garden_tile2']) {
+  const rug = id.startsWith('rug');
+  const sx = id === 'garden_tile2' ? 2 : rug ? 2.1 : 1;
+  const sz = id === 'garden_tile2' ? 2 : rug ? 1.5 : 1;
+  const side = new THREE.MeshLambertMaterial({ color: rug ? (id === 'rug_grey' ? '#6e6a66' : '#2c4f86') : '#8d8a84' });
+  const m = new THREE.Mesh(new THREE.BoxGeometry(sx, rug ? 0.05 : 0.1, sz), [side, side, new THREE.MeshLambertMaterial({ map: floorTexture(id) }), side, side, side]);
+  shot(id, m);
+}
 window.__icons = out;
 document.title = 'done';
 </script></body></html>
