@@ -1,7 +1,7 @@
 // Deterministic archipelago generator. The client and the server both run it
 // with the same seed, so only dynamic state has to travel over the network.
 
-import { MAP_H, MAP_W, TILE } from '../constants';
+import { CAVE_TOP, MAP_H, MAP_W, TILE } from '../constants';
 import { Rng, fbm, hash2 } from '../rng';
 
 export enum T {
@@ -99,6 +99,19 @@ export interface Gate {
   req: { comp?: string; pct?: number; anyOf?: { comp: string; pct: number }[]; item?: string };
   label: string;
 }
+/** A way between the island world and the underground: a cave mouth up top, its exit below. */
+export interface CaveLink {
+  id: string;
+  name: string;
+  /** the mouth in the cliff (px), and where you stand when you come out of it */
+  out: { x: number; y: number };
+  outStand: { x: number; y: number };
+  /** which way the mouth faces (radians, sim x/y) */
+  face: number;
+  /** the way out, inside the cave (px), and where you arrive when you come in */
+  in: { x: number; y: number };
+  inStand: { x: number; y: number };
+}
 export interface Region {
   id: string;
   name: string;
@@ -133,6 +146,8 @@ export interface WorldMap {
   ramp: Uint8Array;
   /** Walled buildings (tiles, outer rect) for roofs. */
   buildings: { x: number; y: number; w: number; h: number }[];
+  /** cave mouths and their ways out underground */
+  caves: CaveLink[];
 }
 
 // Resource node kinds and what they give.
@@ -167,6 +182,12 @@ nk({ kind: 'deadtree', name: '죽은 나무', item: 'wood', min: 1, max: 2, tool
 nk({ kind: 'rock', name: '바위', item: 'stone', min: 2, max: 4, tool: 'pickaxe', hp: 10, regrow: 600, radius: 12, extra: { item: 'metal_scrap', p: 0.25, min: 1, max: 1 } });
 nk({ kind: 'ore', name: '금속 광맥', item: 'metal_scrap', min: 1, max: 3, tool: 'pickaxe', hp: 12, regrow: 900, radius: 12 });
 nk({ kind: 'titanium', name: '티타늄 광맥', item: 'titanium_ore', min: 1, max: 2, tool: 'pickaxe', hp: 16, regrow: 1200, radius: 12 });
+// the mining cave
+nk({ kind: 'cave_rock', name: '동굴 바위', item: 'stone', min: 2, max: 4, tool: 'pickaxe', hp: 10, regrow: 600, radius: 12, extra: { item: 'fossil', p: 0.06, min: 1, max: 1 } });
+nk({ kind: 'coal', name: '석탄 광맥', item: 'coal', min: 1, max: 3, tool: 'pickaxe', hp: 12, regrow: 900, radius: 12 });
+nk({ kind: 'quartz', name: '석영 결정', item: 'quartz', min: 1, max: 2, tool: 'pickaxe', hp: 14, regrow: 1200, radius: 12 });
+nk({ kind: 'gold', name: '금 광맥', item: 'gold_ore', min: 1, max: 2, tool: 'pickaxe', hp: 18, regrow: 1500, radius: 12 });
+nk({ kind: 'amethyst', name: '자수정 결정', item: 'amethyst', min: 1, max: 1, tool: 'pickaxe', hp: 20, regrow: 1800, radius: 12 });
 for (const p of ['cloudberry', 'mezereon', 'raspberry', 'blackberry', 'blueberry', 'lingonberry']) {
   nk({ kind: 'bush_' + p, name: p, item: p, min: 2, max: 4, tool: 'hand', regrow: 300, radius: 0, plant: true });
 }
@@ -688,18 +709,116 @@ function buildWorld(seed: number): WorldMap {
     region('arena', '아레나', G.cx, G.cy, 11);
   }
 
-  // ---------------------------------------------------------------- 채굴섬: rocky, ore everywhere, the miner and the hermit's peak
-  town('mine', '채굴섬 항구', 885, 128, 8, { dockDir: [0, 1], fare: 899, vending: ['general', 'outpost'], npcs: ['doyun'], turrets: 2 });
+  // ---------------------------------------------------------------- 채굴섬: rocky, ore everywhere, the hermit's peak, and the cave
+  town('mine', '채굴섬 항구', 885, 128, 8, { dockDir: [0, 1], fare: 899, vending: ['minerals', 'general', 'outpost'], turrets: 2 });
   {
-    const hx = 922;
-    const hy = 78;
+    const hx = 872;
+    const hy = 92;
     flattenCircle(hx, hy, 11, 0);
     fillCircle(hx, hy, 9, T.CLIFF, true);
     fillCircle(hx, hy, 4, T.ROCK, true);
-    road(hx, hy, hx - 14, hy + 14, 1);
+    road(hx, hy, hx + 13, hy + 14, 1);
     npc(hx, hy, 'hermit');
     region('hermit', '은둔자의 산', hx, hy, 8);
     region('mine_island', '채굴섬', 905, 95, 45);
+  }
+  const caves: CaveLink[] = [];
+  let caveGateX = Infinity;
+  const caveLamps: [number, number][] = [];
+  {
+    // the cave mouth: a rock mass on the island's far corner, a notch cut into its face
+    const mc = { x: 931, y: 63 };
+    const dx = 905 - mc.x;
+    const dy = 95 - mc.y;
+    const dl = Math.hypot(dx, dy);
+    const ux = dx / dl;
+    const uy = dy / dl;
+    flattenCircle(mc.x, mc.y, 12, 0);
+    fillCircle(mc.x, mc.y, 8, T.CLIFF, true);
+    for (let k = 3; k <= 11; k += 0.5) for (const o of [-1, 0, 1]) set(Math.round(mc.x + ux * k - uy * o), Math.round(mc.y + uy * k + ux * o), T.ROAD);
+    const mouth = { x: mc.x + ux * 3.5, y: mc.y + uy * 3.5 };
+    const stand = { x: mc.x + ux * 5.6, y: mc.y + uy * 5.6 }; // just outside, in the notch
+
+    // the underground: solid rock with halls and tunnels dug out of it
+    const X0 = 380;
+    const Y0 = CAVE_TOP + 6;
+    const CW = 240;
+    const CH = 140;
+    for (let y = CAVE_TOP; y < Math.min(h, Y0 + CH + 8); y++) for (let x = X0 - 8; x < X0 + CW + 8; x++) {
+      const i = idx(x, y);
+      tiles[i] = T.CLIFF;
+      biome[i] = Biome.CAVE;
+      elev[i] = 2;
+    }
+    const dig = (x: number, y: number) => {
+      if (x < X0 || y < Y0 || x >= X0 + CW || y >= Y0 + CH) return;
+      const i = idx(x, y);
+      tiles[i] = T.CAVE;
+      elev[i] = 0;
+    };
+    const hall = (cx: number, cy: number, r: number) => {
+      for (let y = Math.floor(cy - r * 1.2); y <= cy + r * 1.2; y++) for (let x = Math.floor(cx - r * 1.2); x <= cx + r * 1.2; x++) {
+        const a = Math.atan2(y - cy, x - cx);
+        const rr = r * (0.85 + 0.15 * Math.sin(a * 3 + cx) + 0.1 * Math.sin(a * 5 + cy));
+        if ((x - cx) ** 2 + (y - cy) ** 2 <= rr * rr) dig(x, y);
+      }
+    };
+    const tunnel = (ax: number, ay: number, bx: number, by: number, rad = 1.6) => {
+      const L = Math.hypot(bx - ax, by - ay);
+      const nx = -(by - ay) / L;
+      const ny = (bx - ax) / L;
+      for (let s = 0; s <= L; s += 0.5) {
+        const k = s / L;
+        const wob = Math.sin(k * Math.PI * 3 + ax * 0.7) * Math.min(4, L * 0.08) * Math.sin(k * Math.PI);
+        const cx = ax + (bx - ax) * k + nx * wob;
+        const cy = ay + (by - ay) * k + ny * wob;
+        for (let y = Math.floor(cy - rad); y <= cy + rad; y++) for (let x = Math.floor(cx - rad); x <= cx + rad; x++) if ((x - cx) ** 2 + (y - cy) ** 2 <= rad * rad) dig(x, y);
+      }
+    };
+    const H = {
+      E: [X0 + 30, Y0 + 30, 7], A: [X0 + 80, Y0 + 25, 11], B: [X0 + 70, Y0 + 86, 13], C: [X0 + 135, Y0 + 60, 10],
+      P1: [X0 + 26, Y0 + 104, 5], P2: [X0 + 124, Y0 + 120, 5], D1: [X0 + 196, Y0 + 55, 12], D2: [X0 + 206, Y0 + 110, 9],
+    } as const;
+    for (const [x, y, r] of Object.values(H)) hall(x, y, r);
+    const link = (a: keyof typeof H, b: keyof typeof H) => tunnel(H[a][0], H[a][1], H[b][0], H[b][1]);
+    link('E', 'A');
+    link('E', 'P1');
+    link('A', 'B');
+    link('A', 'C');
+    link('B', 'P1');
+    link('B', 'P2');
+    link('B', 'C');
+    link('D1', 'D2');
+    // the way to the deep: a straight passage two tiles wide, the gate across it
+    const gy = H.C[1];
+    for (let x = H.C[0] + 6; x <= H.D1[0] - 8; x++) {
+      dig(x, gy - 1);
+      dig(x, gy);
+    }
+    const gx = H.C[0] + 20;
+    caveGateX = gx;
+    gates.push({ id: gateId++, x: px(gx), y: px(gy) - TILE / 2, w: TILE, h: TILE * 2, req: { comp: 'mineral', pct: 50 }, label: '광물 도감 50% 이상 출입' });
+    // an underground lake in the big hall
+    for (let y = H.B[1] - 7; y <= H.B[1] + 7; y++) for (let x = H.B[0] - 7; x <= H.B[0] + 7; x++) {
+      if ((x - H.B[0]) ** 2 + ((y - H.B[1]) * 1.2) ** 2 <= 36 && tiles[idx(x, y)] === T.CAVE) tiles[idx(x, y)] = T.WATER;
+    }
+    // what the miners left behind
+    crate(H.P1[0], H.P1[1], 'common');
+    crate(H.P1[0] + 2, H.P1[1] + 1, 'common');
+    crate(H.P2[0], H.P2[1], 'common');
+    crate(H.P2[0] - 2, H.P2[1] + 1, 'military');
+    crate(H.D1[0] + 6, H.D1[1] - 5, 'orange');
+    // the miner's camp, deep down: the trader for a full mineral compendium
+    npc(H.D2[0], H.D2[1] - 2, 'doyun');
+    campfires.push({ x: px(H.D2[0] + 3), y: px(H.D2[1] + 1) });
+    for (const [x, y] of [[H.E[0] - 4, H.E[1] - 4], [H.A[0], H.A[1] - 8], [H.B[0] + 10, H.B[1] - 6], [H.C[0] - 6, H.C[1] + 5], [H.C[0] + 8, gy - 3], [H.D1[0] - 6, H.D1[1] + 6], [H.D2[0] - 5, H.D2[1] - 4]] as const) caveLamps.push([x, y]);
+    region('mine_cave', '채굴섬 동굴', X0 + CW / 2, Y0 + CH / 2, 150);
+    region('mine_deep', '동굴 깊은 곳', H.D1[0] + 5, (H.D1[1] + H.D2[1]) / 2, 45);
+    caves.push({
+      id: 'mine_cave', name: '채굴섬 동굴',
+      out: { x: px(mouth.x), y: px(mouth.y) }, outStand: { x: px(stand.x), y: px(stand.y) }, face: Math.atan2(uy, ux),
+      in: { x: px(H.E[0] - 5), y: px(H.E[1]) }, inStand: { x: px(H.E[0]), y: px(H.E[1] + 1) },
+    });
   }
 
   // ---------------------------------------------------------------- 카지노섬 (lighthouse)
@@ -1019,6 +1138,7 @@ function buildWorld(seed: number): WorldMap {
       deco(x, y, hash2(x, y, seed + 513) < 0.6 ? 'deco_barrel' : 'deco_crate');
     }
   }
+  for (const [x, y] of caveLamps) deco(x, y, 'deco_lamp');
   for (const n of decoNodes) {
     n.id = nodeId++;
     nodes.push(n);
@@ -1083,7 +1203,14 @@ function buildWorld(seed: number): WorldMap {
           if (r < 0.055) place(r2 < 0.45 ? 'rock' : r2 < 0.82 ? 'ore' : 'titanium', x, y);
         } else if (r < 0.08) place(r2 < 0.75 ? 'rock' : 'ore', x, y);
       } else if (t === T.CAVE) {
-        if (r < 0.09) place(r2 < 0.35 ? 'ore' : r2 < 0.55 ? 'titanium' : 'rock', x, y);
+        // veins stand in the halls, not in the tunnels (all eight neighbours open floor)
+        let open = true;
+        for (let oy = -1; oy <= 1 && open; oy++) for (let ox = -1; ox <= 1 && open; ox++) if (tiles[idx(x + ox, y + oy)] !== T.CAVE) open = false;
+        if (open && r < 0.075) {
+          const deep = x >= caveGateX;
+          const pool = deep ? ['gold', 'gold', 'amethyst', 'titanium', 'ore', 'quartz', 'cave_rock'] : ['cave_rock', 'cave_rock', 'ore', 'ore', 'coal', 'coal', 'titanium', 'quartz'];
+          place(pool[Math.floor(r2 * pool.length)], x, y);
+        }
       } else if (t === T.SAND) {
         if (r < 0.006) place('rock', x, y);
       }
@@ -1175,7 +1302,7 @@ function buildWorld(seed: number): WorldMap {
 
   return {
     seed, w, h, tiles, biome, nodes, fishSpots, crates, spawns, npcs, docks, towns, gates, regions,
-    campfires, signs, researchTables, airstrips, startOutposts, elev, ramp, buildings,
+    campfires, signs, researchTables, airstrips, startOutposts, elev, ramp, buildings, caves,
   };
 }
 

@@ -2,7 +2,11 @@
 
 export const TILE = 32;              // pixels per tile
 export const MAP_W = 1000;           // tiles
-export const MAP_H = 1000;           // tiles
+/** rows of the island world; below them (out of reach and off the maps) lies the underground */
+export const SURFACE_H = 1000;       // tiles
+/** first row of the underground caves */
+export const CAVE_TOP = 1040;        // tiles
+export const MAP_H = 1200;           // tiles
 export const WORLD_W = MAP_W * TILE;
 export const WORLD_H = MAP_H * TILE;
 

@@ -114,6 +114,14 @@ s({
   quests: ['farm_basics', 'farm_fund_b'],
 });
 s({
+  id: 'minerals', name: '채굴섬 광석 매입소', kind: 'vending', color: '#7f8c8d', greet: '캐 온 광석, 여기서 사 드립니다.',
+  buys: [
+    { id: 'stone', price: 2 }, { id: 'metal_scrap', price: 30 }, { id: 'coal', price: 12 }, { id: 'titanium_ore', price: 70 }, { id: 'quartz', price: 60 },
+  ],
+  sells: [{ id: 'pickaxe', price: 300 }, { id: 'hot_pack', price: 120 }],
+  quests: ['dig'],
+});
+s({
   id: 'mystery', name: '미라의 수상한 상점', kind: 'vending', color: '#8e44ad', greet: '오늘은 뭐가 들어왔을까?', special: 'mystery',
 });
 s({
@@ -152,7 +160,7 @@ s({
     { id: 'black_grouper', price: 400 }, { id: 'stingray', price: 1000 }, { id: 'misty_grouper', price: 4000 }, { id: 'swordfish', price: 2000 },
     { id: 'salmon_shark', price: 3000 },
   ],
-  sells: [{ id: 'hat_fishing', price: 600 }, { id: 'rod_fortune', price: 4000 }, { id: 'bp_reel_fortune', price: 3000 }],
+  sells: [{ id: 'hat_fishing', price: 600 }, { id: 'blueberry_pack', price: 400 }, { id: 'rod_fortune', price: 4000 }, { id: 'bp_reel_fortune', price: 3000 }],
   quests: ['master_fish', 'start'],
 });
 s({
@@ -170,10 +178,13 @@ s({
   quests: ['master_farm'],
 });
 s({
-  id: 'doyun', name: '광부 도윤', kind: 'npc', color: '#7f8c8d', sprite: 'npc_miner', greet: '동굴 깊은 곳에 아홀로틀이 산다더군.',
-  buys: [{ id: 'axolotl', price: 4000 }, { id: 'titanium_ore', price: 70 }, { id: 'metal_scrap', price: 30 }, { id: 'cave_crab', price: 70 }, { id: 'stone', price: 2 }],
-  sells: [{ id: 'pickaxe', price: 300 }, { id: 'titanium_ingot', price: 260 }],
-  quests: ['dig'],
+  id: 'doyun', name: '광부 도윤', kind: 'npc', color: '#7f8c8d', sprite: 'npc_miner', greet: '여기까지 내려왔군. 광물 도감을 다 채웠다면 거래하지.',
+  require: { comp: 'mineral', pct: 100 },
+  buys: [
+    { id: 'gold_ore', price: 200 }, { id: 'amethyst', price: 500 }, { id: 'fossil', price: 900 }, { id: 'quartz', price: 90 },
+    { id: 'axolotl', price: 4000 }, { id: 'cave_crab', price: 70 },
+  ],
+  sells: [{ id: 'hat_mining', price: 600 }, { id: 'e_pickaxe', price: 9000 }, { id: 'titanium_ingot', price: 260 }],
 });
 s({
   id: 'hermit', name: '산의 은둔자', kind: 'npc', color: '#6d4c41', sprite: 'hermit', greet: '...수수께끼 가방을 가져왔나?',

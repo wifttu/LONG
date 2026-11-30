@@ -5,7 +5,7 @@ import {
   AMMO_MAX, ARROW_MAX, BASE_SLOTS, BOAT_SPEED, CLAIM_RADIUS, DROP_DESPAWN, ENERGY_DRAIN_COLD, ENERGY_DRAIN_IDLE,
   ENERGY_DRAIN_RUN, ENERGY_DRAIN_SWIM, ENERGY_FLOOR_NORMAL, ENERGY_HEAT_REGEN, FISH_SPOT_MAX, FISH_SPOT_REGEN,
   HEAT_RANGE, MAX_ENERGY, MOUNT_SPEED, PICKUP_RANGE, PLAYER_RADIUS, RUN_SPEED, START_MK, SWIM_SPEED, TICK_DT,
-  TILE, VIEW_RADIUS, WALK_SPEED, WORLD_H, WORLD_W, CAMPFIRE_LIFETIME,
+  TILE, VIEW_RADIUS, WALK_SPEED, WORLD_H, WORLD_W, CAMPFIRE_LIFETIME, SURFACE_H, CAVE_TOP,
 } from '../constants';
 import type { ServerConfig } from '../config';
 import { CREATURES } from '../data/creatures';
@@ -163,7 +163,7 @@ export class Player {
   aggroUntil = 0;
   turretHits = 0;
   team = '';
-  comp: Record<CompendiumCat, string[]> = { fish: [], trophy: [], plant: [], cooking: [], blueprint: [] };
+  comp: Record<CompendiumCat, string[]> = { fish: [], trophy: [], plant: [], cooking: [], blueprint: [], mineral: [] };
   quests: QuestProgress[] = [];
   questsDone: string[] = [];
   ach: string[] = [];
@@ -233,6 +233,10 @@ export class Player {
     return this.equip.belt?.id === 'ammo_pouch' ? AMMO_MAX * 2 : AMMO_MAX;
   }
 }
+
+/** the island world ends here (px); the underground caves start here */
+const SURFACE_PX = SURFACE_H * TILE;
+const CAVE_TOP_PX = CAVE_TOP * TILE;
 
 export class World {
   cfg: ServerConfig;
@@ -439,7 +443,7 @@ export class World {
     p.ammo = s.ammo;
     p.arrows = s.arrows;
     p.fuel = s.fuel ?? 0;
-    p.comp = Object.assign({ fish: [], trophy: [], plant: [], cooking: [], blueprint: [] }, s.comp);
+    p.comp = Object.assign({ fish: [], trophy: [], plant: [], cooking: [], blueprint: [], mineral: [] }, s.comp);
     p.quests = s.quests;
     p.questsDone = s.questsDone;
     p.ach = s.ach;
@@ -519,6 +523,8 @@ export class World {
       }
     }
     if (x < r || y < r || x > WORLD_W - r || y > WORLD_H - r) return true;
+    // the edge of the island world: the sea beyond it (and the caves under it) can't be reached
+    if (y + r > SURFACE_PX && y - r < CAVE_TOP_PX) return true;
     // boats stay on the water
     if (boat && !isWaterTile(this.map.tiles[Math.floor(y / TILE) * this.map.w + Math.floor(x / TILE)])) return true;
     // tiles
@@ -785,6 +791,7 @@ export class World {
       for (const r of this.map.regions) if (Math.hypot(r.x - p.x, r.y - p.y) < r.r) reg = r.id;
       if (reg !== p.region) {
         p.region = reg;
+        p.dirty = true; // the HUD shows where you are
         if (reg) this.hooks.onEnterRegion(this, p, reg);
       }
       if (climate === Biome.COLD && !p.ach.includes('long_winter')) this.unlockAch(p, 'long_winter');
@@ -1205,7 +1212,7 @@ export class World {
   randomLandPoint(): { x: number; y: number } {
     for (let i = 0; i < 400; i++) {
       const x = this.rng.range(TILE * 10, WORLD_W - TILE * 10);
-      const y = this.rng.range(TILE * 10, WORLD_H - TILE * 10);
+      const y = this.rng.range(TILE * 10, SURFACE_PX - TILE * 10);
       const t = this.tileAt(x, y);
       if ([T.GRASS, T.FOREST, T.SNOW, T.AUTUMN, T.SAND].includes(t) && !this.townAt(x, y) && this.biomeAt(x, y) !== Biome.SWAMP) {
         if (!this.blocked(x, y, 20, null)) return { x, y };

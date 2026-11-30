@@ -1,7 +1,7 @@
 // Bottom-sheet panels: inventory & progress, shops, containers, structures,
 // crafting, cooking and small dialogs.
 
-import { BASE_SLOTS } from '../../shared/constants';
+import { BASE_SLOTS, SURFACE_H } from '../../shared/constants';
 import { CREATURES } from '../../shared/data/creatures';
 import { ITEMS, compendiumItems, type CompendiumCat, type EquipSlot } from '../../shared/data/items';
 import { ACHIEVEMENTS, FAME_COST, QUESTS } from '../../shared/data/progress';
@@ -139,7 +139,7 @@ function itemButtons(i: number, after: () => void = () => {}): HTMLElement[] {
   if (d.place) b('설치하기', () => { closeSheet(); act('use', { slot: i }); });
   if (d.blueprint) b('공부하기', () => act('use', { slot: i }));
   if (d.tool && !d.equip && d.tool !== 'paint') {
-    const labels: Record<string, string> = { ammo_box: '탄띠에 넣기', arrow_box: '화살통에 넣기', hot_pack: '흔들기', research_bp: '연구하기', treasure: '지도 펼치기', boat: '보트 타기/내리기', saddle: '근처 탈것 길들이기', map: '지도 보기', book_craft: '읽기', book_cook: '읽기' };
+    const labels: Record<string, string> = { ammo_box: '탄띠에 넣기', arrow_box: '화살통에 넣기', hot_pack: '흔들기', bait: '미끼 달기', research_bp: '연구하기', treasure: '지도 펼치기', boat: '보트 타기/내리기', saddle: '근처 탈것 길들이기', map: '지도 보기', book_craft: '읽기', book_cook: '읽기' };
     b(labels[d.tool] ?? '사용', () => {
       if (d.tool === 'map') openMap();
       else if (d.tool === 'book_craft') recipeBook('craft');
@@ -193,7 +193,7 @@ const EQUIP_LABEL: Record<EquipSlot, string> = { hand: '손', hat: '모자', bac
 const EQUIP_ICON: Record<EquipSlot, string> = { hand: '✋', hat: '🧢', back: '🎒', gadget: '📡', belt: '🎗️' };
 const BUFF_NAMES: Record<string, string> = {
   cold_resist_50: '추위 저항 50%', cold_resist_60: '추위 저항 60%', cold_resist_80: '추위 저항 80%', cold_resist_90: '추위 저항 90%', gun_resist_30: '총기 피해 -30%',
-  speed_5: '이동 +5%', speed_15: '이동 +15%', speed_25: '이동 +25%', speed_35: '이동 +35%', fish_luck: '낚시 행운', regen: '회복',
+  speed_5: '이동 +5%', speed_15: '이동 +15%', speed_25: '이동 +25%', speed_35: '이동 +35%', fish_luck: '낚시 행운', bait: '블루베리 미끼', regen: '회복',
 };
 
 /** Item tile with its name right underneath. */
@@ -248,6 +248,7 @@ const COMP_TABS: [CompendiumCat, string, string][] = [
   ['fish', '🐟 물고기', '50%: 낚시섬 비밀 석호 · 100%: 베르그 상사 거래'],
   ['trophy', '🪶 깃털·전리품', '50%: 사냥섬 비밀 사냥터 · 100%: 필로 거래'],
   ['plant', '🌿 식물', '50%: 농사섬 비밀 정원 · 100%: 아넬리 거래'],
+  ['mineral', '⛏️ 광물', '50%: 채굴섬 동굴 깊은 곳 · 100%: 광부 도윤 거래'],
   ['cooking', '🍲 요리', '100%: 요리사에게 요리 모자 구매'],
   ['blueprint', '📘 청사진', '배운 청사진마다 새 레시피 해금'],
 ];
@@ -943,7 +944,8 @@ function drawFullMap(cv: HTMLCanvasElement, names: boolean) {
   cv.style.height = size + 'px';
   const g = cv.getContext('2d')!;
   g.imageSmoothingEnabled = false;
-  g.drawImage(mapImage(), 0, 0, cv.width, cv.height);
+  // the island world only (the caves below it are not on the map)
+  g.drawImage(mapImage(), 0, 0, state.map.w, SURFACE_H, 0, 0, cv.width, cv.height);
   const sc = cv.width / (state.map.w * 32);
   g.font = `${Math.round(11 * dpr)}px Jua, sans-serif`;
   g.textAlign = 'center';

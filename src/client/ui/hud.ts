@@ -1,7 +1,7 @@
 // Always-on HUD: energy, money, clock, minimap, action buttons, chat,
 // fishing and placement overlays, death screen. Also routes server UI events.
 
-import { TILE } from '../../shared/constants';
+import { SURFACE_H, TILE } from '../../shared/constants';
 import { CREATURES } from '../../shared/data/creatures';
 import { ITEMS } from '../../shared/data/items';
 import { ACHIEVEMENTS } from '../../shared/data/progress';
@@ -347,7 +347,7 @@ function cheatTeleportMap() {
   const m = state.map;
   const cv = h('canvas', { class: 'tp-map' }) as HTMLCanvasElement;
   cv.width = m.w;
-  cv.height = m.h;
+  cv.height = SURFACE_H;
   const g = cv.getContext('2d')!;
   g.drawImage(mapImage(), 0, 0);
   const ent = state.myEnt();
@@ -362,7 +362,7 @@ function cheatTeleportMap() {
   cv.addEventListener('click', (e) => {
     const r = cv.getBoundingClientRect();
     const x = ((e.clientX - r.left) / r.width) * m.w * TILE;
-    const y = ((e.clientY - r.top) / r.height) * m.h * TILE;
+    const y = ((e.clientY - r.top) / r.height) * SURFACE_H * TILE;
     act('cheat', { op: 'tp', x, y });
     closePopup();
   });
@@ -491,7 +491,7 @@ function updateStats() {
 }
 
 const BUFF_ICON: Record<string, string> = {
-  cold_resist_50: '🧣', cold_resist_60: '🍵', cold_resist_80: '☕', cold_resist_90: '🔥', gun_resist_30: '🛡️', speed_5: '👟', speed_15: '⚡', speed_25: '⚡', speed_35: '⚡', fish_luck: '🍀', regen: '💗',
+  cold_resist_50: '🧣', cold_resist_60: '🍵', cold_resist_80: '☕', cold_resist_90: '🔥', gun_resist_30: '🛡️', speed_5: '👟', speed_15: '⚡', speed_25: '⚡', speed_35: '⚡', fish_luck: '🍀', bait: '🫐', regen: '💗',
 };
 
 // ---------------------------------------------------------------- quickbar: food & equippables
@@ -573,6 +573,13 @@ function findInteractables(x: number, y: number): Interactable[] {
       if (d < 70) out.push({ ...structInteract(s, d), x: s.x, y: s.y });
     }
     return out;
+  }
+  // cave mouths, and the ways back out of the caves
+  for (const c of state.map.caves) {
+    const din = dist(c.out.x, c.out.y);
+    if (din < 80) out.push({ label: '동굴로 들어가기', icon: '⛏️', d: din, pri: 0, x: c.out.x, y: c.out.y, run: () => act('cave', { id: c.id, dir: 'in' }) });
+    const dout = dist(c.in.x, c.in.y);
+    if (dout < 80) out.push({ label: '밖으로 나가기', icon: '☀️', d: dout, pri: 0, x: c.in.x, y: c.in.y, run: () => act('cave', { id: c.id, dir: 'out' }) });
   }
   // death bags
   for (const v of state.ents.values()) {

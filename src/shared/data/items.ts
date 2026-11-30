@@ -9,7 +9,7 @@ export type ItemCat =
 
 export type EquipSlot = 'hand' | 'hat' | 'back' | 'gadget' | 'belt';
 export type Rarity = 'common' | 'rare' | 'epic' | 'legendary';
-export type CompendiumCat = 'fish' | 'trophy' | 'plant' | 'cooking' | 'blueprint';
+export type CompendiumCat = 'fish' | 'trophy' | 'plant' | 'cooking' | 'blueprint' | 'mineral';
 
 export interface WeaponDef {
   kind: 'melee' | 'gun' | 'bow' | 'throw';
@@ -38,7 +38,7 @@ export interface FoodDef {
 
 export type BuffId =
   | 'cold_resist_50' | 'cold_resist_60' | 'cold_resist_80' | 'cold_resist_90'
-  | 'gun_resist_30' | 'speed_15' | 'speed_25' | 'speed_35' | 'speed_5' | 'fish_luck' | 'regen';
+  | 'gun_resist_30' | 'speed_15' | 'speed_25' | 'speed_35' | 'speed_5' | 'fish_luck' | 'bait' | 'regen';
 
 export interface ItemDef {
   id: string;
@@ -55,7 +55,7 @@ export interface ItemDef {
   cooksTo?: string;    // single-item cooking result
   equip?: EquipSlot;
   weapon?: WeaponDef;
-  tool?: 'axe' | 'pickaxe' | 'rod' | 'saddle' | 'boat' | 'map' | 'paint' | 'book_craft' | 'book_cook' | 'bag' | 'treasure' | 'research_bp' | 'hot_pack' | 'ammo_box' | 'arrow_box';
+  tool?: 'axe' | 'pickaxe' | 'rod' | 'saddle' | 'boat' | 'map' | 'paint' | 'book_craft' | 'book_cook' | 'bag' | 'treasure' | 'research_bp' | 'hot_pack' | 'bait' | 'ammo_box' | 'arrow_box';
   rod?: { speed: number; range: number; noDeplete?: boolean };
   hat?: Partial<Record<HatEffect, number>>;
   slots?: number;      // backpacks
@@ -86,9 +86,15 @@ add({ id: 'wood', name: '나무', icon: '🪵', cat: 'resource', value: 2, stack
 add({ id: 'juniper', name: '향나무', icon: '🪵', cat: 'resource', value: 4, stack: 100, tint: '#6b8f5a', desc: '향이 좋은 단단한 나무.' });
 add({ id: 'plank', name: '일반 나무 판자', icon: '🟫', cat: 'resource', value: 10, stack: 50 });
 add({ id: 'juniper_plank', name: '향나무 판자', icon: '🟫', cat: 'resource', value: 18, stack: 50, tint: '#6b8f5a' });
-add({ id: 'stone', name: '돌', icon: '🪨', cat: 'resource', value: 1, stack: 100 });
-add({ id: 'metal_scrap', name: '금속 조각', icon: '🔩', cat: 'resource', value: 25, stack: 50 });
-add({ id: 'titanium_ore', name: '티타늄 광석', icon: '🪨', cat: 'resource', value: 60, stack: 50, tint: '#8aa0b8' });
+add({ id: 'stone', name: '돌', icon: '🪨', cat: 'resource', value: 1, stack: 100, comp: 'mineral' });
+add({ id: 'metal_scrap', name: '금속 조각', icon: '🔩', cat: 'resource', value: 25, stack: 50, comp: 'mineral' });
+add({ id: 'titanium_ore', name: '티타늄 광석', icon: '🪨', cat: 'resource', value: 60, stack: 50, tint: '#8aa0b8', comp: 'mineral' });
+// found in the mining island's cave (the deep part for the last three)
+add({ id: 'coal', name: '석탄', icon: '⚫', cat: 'resource', value: 15, stack: 50, comp: 'mineral', desc: '채굴섬 동굴의 석탄 광맥에서 캔다.' });
+add({ id: 'quartz', name: '석영', icon: '💎', cat: 'resource', value: 80, stack: 30, tint: '#e8f4ff', comp: 'mineral', desc: '동굴 수정 홀의 맑은 결정.' });
+add({ id: 'gold_ore', name: '금광석', icon: '🪙', cat: 'resource', value: 120, stack: 30, tint: '#f2c94c', comp: 'mineral', desc: '동굴 깊은 곳의 금 광맥에서 캔다.' });
+add({ id: 'amethyst', name: '자수정', icon: '🔮', cat: 'valuable', value: 300, stack: 20, comp: 'mineral', desc: '동굴 깊은 곳에서만 나는 보랏빛 결정.' });
+add({ id: 'fossil', name: '화석', icon: '🦴', cat: 'valuable', value: 500, stack: 10, comp: 'mineral', desc: '동굴 바위를 깨다 보면 드물게 나온다.' });
 add({ id: 'titanium_ingot', name: '티타늄 주괴', icon: '🧱', cat: 'part', value: 180, stack: 20, tint: '#8aa0b8' });
 add({ id: 'gold_ingot', name: '금괴', icon: '🥇', cat: 'valuable', value: 800, stack: 10 });
 add({ id: 'tarp', name: '방수포', icon: '🟦', cat: 'part', value: 40 });
@@ -336,6 +342,7 @@ add({ id: 'backpack_hike', name: '하이킹 배낭', icon: '🎒', cat: 'back', 
 add({ id: 'ghost_bag', name: '유령 가방', icon: '👻', cat: 'back', value: 6000, stack: 1, equip: 'back', slots: 12, desc: '배낭 12칸 증가.' });
 add({ id: 'satcom', name: '위성 통신기', icon: '📡', cat: 'gadget', value: 1200, stack: 1, equip: 'gadget', desc: '좌표 표시, 전체·팀 채팅 사용 가능.' });
 add({ id: 'ammo_pouch', name: '탄약 파우치', icon: '👝', cat: 'belt', value: 1500, stack: 1, equip: 'belt', desc: '탄약 최대치 2배.' });
+add({ id: 'blueberry_pack', name: '블루베리 팩', icon: '🫐', cat: 'misc', value: 400, stack: 10, tool: 'bait', desc: '낚시 미끼. 쓰면 10분 동안 좋은 물고기가 걸릴 확률이 10%p 올라간다.' });
 add({ id: 'hot_pack', name: '핫팩', icon: '🔥', cat: 'misc', value: 120, stack: 10, tool: 'hot_pack', desc: '5분 동안 추위 피해 90% 감소.' });
 add({ id: 'saddle', name: '안장', icon: '🐎', cat: 'tool', value: 3000, stack: 1, tool: 'saddle', desc: '야생 탈것 순록에게 사용해 길들인다.' });
 add({ id: 'boat', name: '노 젓는 보트', icon: '🛶', cat: 'tool', value: 2500, stack: 1, place: 'boat', desc: '물 위에 띄워 놓고 타는 보트. 깊은 바다도 건널 수 있다. 내리면 그 자리에 묶어 두고, 회수하면 가방으로 돌아온다.' });

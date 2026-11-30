@@ -11,6 +11,8 @@ export const ANYWHERE = new Set(['tent', 'fence', 'fence_mint', 'fence_blush', '
 export const OUTSIDE_ONLY = new Set(['matches', 'bonfire', 'garden_firepit', 'tent', 'greenhouse', 'sauna', 'vending', 'boat']);
 export const INSIDE_HOUSE = new Set(['fireplace']);
 export const NEAR_TENT = new Set(['workbench', 'adv_workbench']);
+/** big buildings a house may only have one of */
+export const ONE_PER_HOUSE: Record<string, string> = { greenhouse: '온실', sauna: '사우나' };
 const FLOOR = new Set(['rug_grey', 'rug_blue', 'garden_tile', 'garden_tile2', 'crop']);
 
 export interface PlaceCtx {
@@ -94,7 +96,13 @@ export function placeProblem(c: PlaceCtx, kind: string, x: number, y: number, ro
       }
       const foreign = claimOf(c, x, y, false);
       if (foreign && kind !== 'matches') return `${foreign.ownerName}의 구역입니다.`;
-      if (!ANYWHERE.has(kind) && !claimOf(c, x, y, true)) return '내 텐트·집 구역 안에만 설치할 수 있습니다.';
+      const home = claimOf(c, x, y, true);
+      if (!ANYWHERE.has(kind) && !home) return '내 텐트·집 구역 안에만 설치할 수 있습니다.';
+      if (ONE_PER_HOUSE[kind] && home) {
+        for (const o of c.structs) {
+          if (o.kind === kind && !o.room && Math.hypot(o.x - home.x, o.y - home.y) <= CLAIM_RADIUS + 60) return `${ONE_PER_HOUSE[kind]}은(는) 집마다 하나만 설치할 수 있습니다.`;
+        }
+      }
       // trees, rocks and other solid things in the way
       for (const n of c.map.nodes) {
         if (Math.abs(n.x - x) > 60 || Math.abs(n.y - y) > 60) continue;

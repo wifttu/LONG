@@ -12,7 +12,7 @@ import { STRUCT_HP } from '../src/shared/sim/combat';
 import type { Struct } from '../src/shared/sim/types';
 import { HOUSE_COLORS } from '../src/shared/sim/actions';
 import { roomRect } from '../src/shared/sim/world';
-import { T as TT, generateWorld, isWaterTile } from '../src/shared/world/mapgen';
+import { Biome, T as TT, generateWorld, isWaterTile } from '../src/shared/world/mapgen';
 
 function setup(bots = 0) {
   const w = createWorld({ ...DEFAULT_CONFIG, Bots: bots }, undefined, { bots });
@@ -549,6 +549,43 @@ describe('placing things', () => {
     expect([...w.structs.values()].filter((s) => s.kind === 'rug_blue' || s.kind === 'sofa').length).toBe(2);
   });
 
+  it('a house can have only one greenhouse and one sauna', () => {
+    const { w, p } = setup();
+    // round a house (160 x 128): north, south, west and east of it
+    const offs = [[0, 0], [0, 125], [0, -125], [-135, 0], [135, 0]];
+    let spot = { x: 0, y: 0 };
+    for (const n of w.map.nodes) {
+      if (n.kind !== 'oak') continue;
+      const x = n.x + 260, y = n.y;
+      if (!w.townAt(x, y) && w.map.towns.every((t) => Math.hypot(t.x - x, t.y - y) > t.r + 300) &&
+        offs.every(([dx, dy]) => w.tileAt(x + dx, y + dy) === 3 && !w.blocked(x + dx, y + dy, 48, p) && Math.abs(standHeight(w.map, x + dx, y + dy) - standHeight(w.map, x, y)) < 0.2)) { spot = { x, y }; break; }
+    }
+    p.x = spot.x; p.y = spot.y + 60;
+    w.give(p, 'tent', 1); w.give(p, 'greenhouse', 2); w.give(p, 'sauna', 2);
+    const said: string[] = [];
+    const n0 = w.notice.bind(w);
+    w.notice = (pp, t, k) => { said.push(t); n0(pp, t, k); };
+    const slot = (id: string) => p.inv.findIndex((s) => s?.id === id);
+    w.handle(p.id, { t: 'act', a: 'place', slot: slot('tent'), x: spot.x, y: spot.y, rot: 0 });
+    const tent = [...w.structs.values()].find((s) => s.kind === 'tent')!;
+    tent.house!.stage = 'house';
+    const count = (k: string) => [...w.structs.values()].filter((s) => s.kind === k).length;
+    const put = (id: string, dx: number, dy: number) => {
+      p.x = spot.x + dx * 1.6;
+      p.y = spot.y + dy * 1.6;
+      w.handle(p.id, { t: 'act', a: 'place', slot: slot(id), x: spot.x + dx, y: spot.y + dy, rot: 0 });
+    };
+    put('greenhouse', 0, 125);
+    expect(count('greenhouse')).toBe(1);
+    put('greenhouse', 0, -125);
+    expect(count('greenhouse')).toBe(1); // a second one is refused
+    put('sauna', -135, 0);
+    expect(count('sauna')).toBe(1);
+    put('sauna', 135, 0);
+    expect(count('sauna')).toBe(1);
+    expect(said.filter((t) => t.includes('집마다 하나만')).length).toBe(2);
+  });
+
   it('a boat is set on the water, boarded, moored again and picked up', () => {
     const { w, p } = setup();
     // a beach tile next to water
@@ -930,5 +967,78 @@ describe('map', () => {
       expect(seen.size).toBeGreaterThan(100);
       expect(leak).toBe('');
     }
+  });
+});
+
+describe('mining cave', () => {
+  it('the mouth leads down into the cave and back out again; the sea can\'t reach it', () => {
+    const { w, p } = setup();
+    const c = w.map.caves[0];
+    expect(c).toBeTruthy();
+    p.x = c.outStand.x;
+    p.y = c.outStand.y;
+    expect(w.blocked(p.x, p.y, p.radius, p)).toBe(false);
+    w.handle(p.id, { t: 'act', a: 'cave', id: c.id, dir: 'in' });
+    expect(w.biomeAt(p.x, p.y)).toBe(Biome.CAVE);
+    expect(w.blocked(p.x, p.y, p.radius, p)).toBe(false);
+    // walk about a bit: the floor holds
+    p.input.mx = 1;
+    for (let k = 0; k < 10; k++) w.step(TICK_DT);
+    p.input.mx = 0;
+    expect(w.biomeAt(p.x, p.y)).toBe(Biome.CAVE);
+    p.x = c.in.x;
+    p.y = c.in.y;
+    w.handle(p.id, { t: 'act', a: 'cave', id: c.id, dir: 'out' });
+    expect(Math.hypot(p.x - c.outStand.x, p.y - c.outStand.y)).toBeLessThan(1);
+    // too far from the mouth: nothing happens
+    p.x += 400;
+    w.handle(p.id, { t: 'act', a: 'cave', id: c.id, dir: 'in' });
+    expect(w.biomeAt(p.x, p.y)).not.toBe(Biome.CAVE);
+    // swimming south off the edge of the island world is blocked
+    expect(w.blocked(500 * 32, 999.8 * 32, 10, p)).toBe(true);
+    expect(w.blocked(500 * 32, 1020 * 32, 10, p)).toBe(true);
+  });
+
+  it('the deep part is sealed but for its gate, and has gold; minerals go in the compendium', () => {
+    const { w, p } = setup();
+    const m = w.map;
+    const c = m.caves[0];
+    const g = m.gates.find((gg) => gg.req.comp === 'mineral')!;
+    expect(g).toBeTruthy();
+    const gx0 = Math.floor((g.x - g.w / 2) / 32), gx1 = Math.floor((g.x + g.w / 2 - 1) / 32);
+    const gy0 = Math.floor((g.y - g.h / 2) / 32), gy1 = Math.floor((g.y + g.h / 2 - 1) / 32);
+    const walk = (throughGate: boolean) => {
+      const start = Math.floor(c.inStand.y / 32) * m.w + Math.floor(c.inStand.x / 32);
+      const seen = new Set([start]);
+      const q = [start];
+      let maxX = 0;
+      while (q.length) {
+        const i = q.pop()!;
+        const x = i % m.w, y = Math.floor(i / m.w);
+        maxX = Math.max(maxX, x);
+        for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+          const nx = x + dx, ny = y + dy, j = ny * m.w + nx;
+          if (seen.has(j) || m.tiles[j] !== TT.CAVE) continue;
+          if (!throughGate && nx >= gx0 && nx <= gx1 && ny >= gy0 && ny <= gy1) continue;
+          seen.add(j);
+          q.push(j);
+        }
+      }
+      return maxX;
+    };
+    expect(walk(false)).toBeLessThan(gx0);
+    expect(walk(true)).toBeGreaterThan(gx1 + 40);
+    // veins: gold only past the gate; metal and coal on this side; a lake to fish
+    const veins = m.nodes.filter((n) => w.biomeAt(n.x, n.y) === Biome.CAVE);
+    expect(veins.some((n) => n.kind === 'gold' && n.x > g.x)).toBe(true);
+    expect(veins.some((n) => n.kind === 'gold' && n.x < g.x)).toBe(false);
+    expect(veins.some((n) => n.kind === 'coal')).toBe(true);
+    expect(m.fishSpots.some((f) => f.table === 'cave')).toBe(true);
+    // the miner waits down there
+    expect(m.npcs.some((n) => n.shop === 'doyun' && n.x > g.x)).toBe(true);
+    // a lump of coal counts towards the mineral compendium
+    w.give(p, 'coal', 1);
+    expect(p.comp.mineral).toContain('coal');
+    expect(w.compPct(p, 'mineral')).toBeGreaterThan(0);
   });
 });

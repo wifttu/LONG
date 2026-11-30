@@ -53,9 +53,9 @@ q({ id: 'farm_fund_a', name: '농업 지원금 (A)', giver: 'farmer', desc: '클
   objectives: [{ type: 'have', id: 'cloudberry', n: 10, consume: true }], reward: { mk: 499 } });
 q({ id: 'farm_fund_b', name: '농업 지원금 (B)', giver: 'farmer', desc: '밀 20개를 납품하세요.',
   objectives: [{ type: 'have', id: 'wheat', n: 20, consume: true }], reward: { mk: 399 } });
-q({ id: 'dig', name: '채굴 준비', giver: 'doyun', desc: '티타늄 광석 5개와 금속 조각 10개를 가져오세요.',
+q({ id: 'dig', name: '채굴 준비', giver: 'minerals', desc: '티타늄 광석 5개와 금속 조각 10개를 가져오세요.',
   objectives: [{ type: 'have', id: 'titanium_ore', n: 5, consume: true }, { type: 'have', id: 'metal_scrap', n: 10, consume: true }],
-  reward: { items: [{ id: 'hat_mining', n: 1 }] } });
+  reward: { items: [{ id: 'mystery_bag', n: 1 }, { id: 'hot_pack', n: 2 }] } });
 q({ id: 'master_farm', name: '농업 마스터', giver: 'farmer', desc: '식물 도감을 100% 채우세요.',
   objectives: [{ type: 'comp', cat: 'plant', pct: 100 }], reward: { mk: 9999 } });
 q({ id: 'master_fish', name: '낚시 마스터', giver: 'sergeant', desc: '물고기 도감을 100% 채우세요.',

@@ -11,7 +11,7 @@ import { EntFlags, type EntSnap, type GameEvent, type Struct } from '../../share
 import { doorDir, roomRect, structShape } from '../../shared/sim/world';
 import { ANYWHERE, footprint, placeProblem } from '../../shared/sim/placement';
 import { throwDistance, throwMinDistance } from '../../shared/sim/combat';
-import { Biome, NODE_KINDS, T, isWaterTile } from '../../shared/world/mapgen';
+import { Biome, NODE_KINDS, T, isWaterTile, type WorldMap } from '../../shared/world/mapgen';
 import { MAX_STEP, WATER_Y, groundAt, standHeight } from '../../shared/world/height';
 import { hash2 } from '../../shared/rng';
 import type { Connection } from '../net';
@@ -206,6 +206,11 @@ const CRATE_TINT: Record<string, string> = {
   common: '#d9a066', military: '#7f9a5a', orange: '#f3a14a', vault: '#aab4b8', casino: '#e8c34a', airdrop: '#6f9fdc', heli: '#7c8790', treasure: '#c8955a',
 };
 
+/** rock model tints for the veins (plain rock: none) */
+const VEIN_TINT: Record<string, string> = {
+  ore: '#d9a066', titanium: '#9fd0f2', coal: '#45403a', gold: '#f2c94c', quartz: '#eaf6ff', amethyst: '#a970e6', cave_rock: '#8f877c',
+};
+
 const BARREL_COLORS = ['#f2c14e', '#5b9bd5', '#e05a47', '#6cc26a', '#f2c14e', '#5b9bd5'];
 const TREE_MODEL: Record<string, string> = { oak: 'oak', pine: 'pine', snowpine: 'snowpine', juniper: 'cypress', appletree: 'appletree', autumntree: 'autumntree', deadtree: 'deadtree' };
 
@@ -222,7 +227,8 @@ function nodeVisual(kind: string, down: boolean, id: number): { key: string; col
   if (k.tool === 'axe') return down ? { key: 'stump', scale: s } : { key: TREE_MODEL[kind] ?? 'oak', scale: s };
   if (k.tool === 'pickaxe') {
     if (down) return null;
-    const color = kind === 'ore' ? new THREE.Color('#d9a066') : kind === 'titanium' ? new THREE.Color('#9fd0f2') : undefined;
+    const tint = VEIN_TINT[kind];
+    const color = tint ? new THREE.Color(tint) : undefined;
     return { key: 'rock', color, scale: s };
   }
   if (kind.startsWith('bush_')) return { key: down ? (hasAsset('bush') ? 'bush' : 'bush_empty') : hasAsset('bush_berry') ? 'bush_berry' : kind, scale: s * 0.95 };
@@ -566,8 +572,57 @@ export class World3D implements SceneApi {
     return i;
   }
 
+  /** A cave mouth in the cliff up top, and a shaft of daylight over the way out down below. */
+  private buildCave(c: WorldMap['caves'][number]) {
+    const m = state.map;
+    const rock = toon({ color: 0x6f6a62 }, 0.35);
+    // the mouth: a black opening under a rough stone arch, set into the rock face
+    const mouth = new THREE.Group();
+    const ox = px2w(c.out.x);
+    const oz = px2w(c.out.y);
+    mouth.position.set(ox, groundAt(m, c.out.x, c.out.y) - 0.02, oz);
+    mouth.rotation.y = Math.atan2(Math.cos(c.face), Math.sin(c.face));
+    const hole = new THREE.Mesh(new THREE.CircleGeometry(1, 24, 0, Math.PI), new THREE.MeshBasicMaterial({ color: 0x050505 }));
+    hole.scale.set(1.15, 1.35, 1);
+    hole.position.z = -0.25;
+    mouth.add(hole);
+    const arch = new THREE.Mesh(new THREE.TorusGeometry(1.25, 0.32, 6, 14, Math.PI), rock);
+    arch.scale.set(1, 1.15, 1);
+    arch.position.z = -0.2;
+    arch.castShadow = true;
+    mouth.add(arch);
+    for (const [x, s] of [[-1.5, 0.55], [1.55, 0.45], [-1.1, 0.35]] as const) {
+      const b = new THREE.Mesh(new THREE.DodecahedronGeometry(s, 0), rock);
+      b.position.set(x, s * 0.6, 0.1);
+      b.castShadow = true;
+      mouth.add(b);
+    }
+    this.scene.add(mouth);
+    const sign = this.labels.add('name npc', c.name);
+    sign.outdoor = true;
+    sign.pos.set(ox, groundAt(m, c.out.x, c.out.y) + 3, oz);
+    // the way out: daylight falling in through a crack above
+    const ix = px2w(c.in.x);
+    const iz = px2w(c.in.y);
+    const gy = groundAt(m, c.in.x, c.in.y);
+    const shaft = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.8, 1.5, 7, 18, 1, true),
+      new THREE.MeshBasicMaterial({ color: 0xfff3c4, transparent: true, opacity: 0.22, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending }),
+    );
+    shaft.position.set(ix, gy + 3.5, iz);
+    this.scene.add(shaft);
+    const spot = new THREE.Mesh(new THREE.CircleGeometry(1.5, 24), new THREE.MeshBasicMaterial({ color: 0xfff3c4, transparent: true, opacity: 0.35, depthWrite: false }));
+    spot.rotation.x = -Math.PI / 2;
+    spot.position.set(ix, gy + 0.03, iz);
+    this.scene.add(spot);
+    this.staticLights.push({ x: ix, y: gy + 3, z: iz, r: 8, when: 'always', color: 0xfff3c4 });
+    const exit = this.labels.add('name npc', '출구');
+    exit.pos.set(ix, gy + 2.2, iz);
+  }
+
   private buildStatic() {
     const m = state.map;
+    for (const c of m.caves) this.guard('cave ' + c.id, () => this.buildCave(c));
     const y = (x: number, z: number) => groundAt(m, x * TILE, z * TILE);
     for (const n of m.npcs) {
       const def = SHOPS[n.shop];
@@ -2605,8 +2660,8 @@ export class World3D implements SceneApi {
     const tz = this.camTarget.z;
     this.sun.position.set(tx - 14, 30, tz + 12);
     this.sun.target.position.set(tx, 0, tz);
-    // point lights: nearest fires / lamps
-    const night = 1 - day;
+    // point lights: nearest fires / lamps (always lit in a cave)
+    const night = cave ? 1 : 1 - day;
     const cands: { s: LightSrc; d: number }[] = [];
     const push = (s: LightSrc) => {
       if (s.when === 'night' && night < 0.2) return;

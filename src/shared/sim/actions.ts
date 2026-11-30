@@ -137,6 +137,7 @@ const ACTIONS: Record<string, Handler> = {
     p.jumpAt = w.time;
   },
   cheat: (w, p, m) => cheat(w, p, str(m.op), num(m.x), num(m.y), str(m.id), num(m.n, 1)),
+  cave: (w, p, m) => caveWalk(w, p, str(m.id), str(m.dir)),
   emote: (w, p, m) => {
     p.emote = str(m.e).slice(0, 12);
     p.emoteUntil = w.time + 3;
@@ -244,6 +245,13 @@ function useItem(w: World, p: Player, i: number) {
       p.dirty = true;
       return;
     }
+    case 'bait':
+      removeItem(p.inv, s.id, 1);
+      p.buffs = p.buffs.filter((b) => b.id !== 'bait');
+      p.buffs.push({ id: 'bait', until: now + 600 });
+      w.notice(p, '블루베리 미끼를 달았습니다. 10분 동안 좋은 물고기가 더 잘 걸립니다.', 'good');
+      p.dirty = true;
+      return;
     case 'hot_pack':
       removeItem(p.inv, s.id, 1);
       p.buffs = p.buffs.filter((b) => b.id !== 'cold_resist_90');
@@ -1322,7 +1330,8 @@ function fishCast(w: World, p: Player, spotId: number) {
   const left = w.fishLeft.get(spot.id) ?? FISH_SPOT_MAX;
   if (left <= 0 && !rod.rod.noDeplete) return w.notice(p, '이 낚시터에는 물고기가 없습니다. 잠시 후 다시 오세요.', 'bad');
   const table = FISH_TABLES[spot.table];
-  const luck = p.hasBuff('fish_luck', w.time) ? 1.6 : 1;
+  // blueberry jam: x1.6 on the better fish; blueberry bait: x1.5 (about +10 percentage points)
+  const luck = (p.hasBuff('fish_luck', w.time) ? 1.6 : 1) * (p.hasBuff('bait', w.time) ? 1.5 : 1);
   const fish = w.rng.weighted(
     table.map((id) => {
       const r = FISH.find((f) => f.id === id)!.rarity;
@@ -1490,7 +1499,7 @@ function fameUp(w: World, p: Player) {
   p.equip = { hand: null, hat: null, back: null, gadget: null, belt: null };
   p.ammo = 0;
   p.arrows = 0;
-  p.comp = { fish: [], trophy: [], plant: [], cooking: [], blueprint: [] };
+  p.comp = { fish: [], trophy: [], plant: [], cooking: [], blueprint: [], mineral: [] };
   p.quests = [{ id: 'start', counters: {} }];
   p.questsDone = [];
   p.blueprints = [];
@@ -1768,6 +1777,23 @@ function command(w: World, p: Player, text: string) {
     }
   }
   say('알 수 없는 명령어입니다.');
+}
+
+/** Through a cave mouth into the underground (dir 'in'), or back out of it ('out'). */
+function caveWalk(w: World, p: Player, id: string, dir: string) {
+  const c = w.map.caves.find((cc) => cc.id === id);
+  if (!c || p.dead || p.inside || p.inBoat) return;
+  const from = dir === 'in' ? c.out : c.in;
+  if (Math.hypot(from.x - p.x, from.y - p.y) > 90) return;
+  const to = dir === 'in' ? c.inStand : c.outStand;
+  p.fishing = null;
+  p.riding = false;
+  p.x = to.x;
+  p.y = to.y;
+  p.vx = 0;
+  p.vy = 0;
+  p.dirty = true;
+  w.notice(p, dir === 'in' ? `⛏️ ${c.name}에 들어왔습니다. 어두우니 조심하세요.` : `☀️ ${c.name}에서 나왔습니다.`, 'info');
 }
 
 /** Test-version cheats: solo players (admins) or servers with Cheats on. */
