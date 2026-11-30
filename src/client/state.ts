@@ -88,7 +88,7 @@ export class ClientState {
     this.emit('ready');
   }
 
-  snapshot(msg: { tick: number; time: number; ents: EntSnap[]; me?: MeState; en: number; tr?: TravelerState | null }) {
+  snapshot(msg: { tick: number; time: number; ents: EntSnap[]; me?: MeState; en: number; am?: number; ar?: number; tr?: TravelerState | null }) {
     const now = performance.now();
     if (this.lastSnapAt) this.snapInterval = this.snapInterval * 0.9 + (now - this.lastSnapAt) * 0.1;
     this.lastSnapAt = now;
@@ -114,6 +114,8 @@ export class ClientState {
       this.emit('me');
     } else if (this.me) {
       this.me.energy = msg.en;
+      if (msg.am !== undefined) this.me.ammo = msg.am;
+      if (msg.ar !== undefined) this.me.arrows = msg.ar;
     }
     this.emit('snap');
   }

@@ -7,7 +7,7 @@
 // animated at the given ground speed, facing +z rotated by yaw (degrees).
 import * as THREE from 'three';
 import { getModel, loadModelManifest } from '/src/client/three/models.ts';
-import { animateRig, makeRig, toolGrip } from '/src/client/three/rig.ts';
+import { animateRig, makeRig, reachFor, toolGrip } from '/src/client/three/rig.ts';
 import { makeHeld } from '/src/client/three/guns.ts';
 const q = new URLSearchParams(location.search);
 const list = (q.get('k') || '').split(',').filter(Boolean).map((s) => s.split(':'));
@@ -77,18 +77,31 @@ if (held) rigs.forEach((rg, i) => {
     const k = Number(q.get('recoil').split(',')[i]);
     const sh = rg.b[7].getWorldPosition(new THREE.Vector3());
     rg.root.worldToLocal(sh);
-    if (tool.userData.long) sh.set(sh.x * 0.55, sh.y + 0.03, sh.z + 0.24); else sh.set(sh.x * 0.2, sh.y + 0.07, sh.z + 0.38);
+    const long = tool.userData.long;
+    if (long) sh.set(sh.x * 0.45, sh.y - 0.1, sh.z + 0.22); else sh.set(sh.x * 0.15, sh.y - 0.05, sh.z + 0.36);
     tool.position.copy(sh);
     tool.rotation.set(-k * 0.22, 0, 0);
     tool.position.z -= k * 0.07;
+    rg.root.add(tool);
+    tool.updateMatrixWorld(true);
+    reachFor(rg, 7, tool.localToWorld(new THREE.Vector3(0, 0, 0)));
+    reachFor(rg, 6, tool.localToWorld(new THREE.Vector3(long ? 0 : 0.012, long ? 0.04 : -0.01, long ? 0.34 : 0.03)));
+    return;
   }
   else if (q.get('throwk')) tool.quaternion.copy(pq.multiply(bq));
   else if (q.get('slash')) tool.quaternion.copy(pq.multiply(bq)).multiply(toolGrip(Number(q.get('slash').split(',')[i]), new THREE.Quaternion(), true));
   else if (q.get('front')) {
-    const left = rg.b[6].localToWorld(rg.hand.clone().setX(-rg.hand.x));
-    rg.root.worldToLocal(left);
-    tool.position.lerp(left, 0.5);
-    tool.rotation.set(Math.PI / 2 + 0.12, 0, 0);
+    const hp = rg.b[1].getWorldPosition(new THREE.Vector3());
+    rg.root.worldToLocal(hp);
+    const using = q.get('front') === 'use';
+    tool.position.set(hp.x - 0.05, hp.y + 0.12 - (using ? 0.03 : 0), hp.z + (using ? 0.16 : 0.1));
+    tool.rotation.set(Math.PI / 2 + (using ? 0.1 : 0.14), held === 'chainsaw' ? Math.PI : 0, 0);
+    rg.root.add(tool);
+    tool.updateMatrixWorld(true);
+    const G = { e_pickaxe: [[0, -0.015, 0], [0.15, 0.45, 0]], chainsaw: [[0, -0.015, 0], [0, 0.23, 0.11]] }[held];
+    reachFor(rg, 7, tool.localToWorld(new THREE.Vector3(...G[0])));
+    reachFor(rg, 6, tool.localToWorld(new THREE.Vector3(...G[1])));
+    return;
   }
   else tool.quaternion.copy(pq.multiply(bq)).multiply(toolGrip(strikes.length ? strikes[i] : undefined, new THREE.Quaternion()));
   rg.root.add(tool);

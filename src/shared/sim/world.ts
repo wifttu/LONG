@@ -77,6 +77,8 @@ export interface Proj {
   fromCreature: boolean;
   item: string;
   landAt?: number;     // throwables: time they explode
+  plan?: number;       // throwables: planned flight distance (px)
+  endZ?: number;       // throwables: ground height at the planned landing spot (tiles)
   z: number;           // shooter's feet height (tiles); bullets fly SHOT_Z above it
   room?: number;       // fired inside a tent/house room
 }
@@ -1266,7 +1268,7 @@ export class World {
   }
 
   // ---------------------------------------------------------------- snapshots
-  snapshotFor(p: Player): { t: 'snap'; tick: number; time: number; ents: EntSnap[]; me?: MeState; en: number; tr?: TravelerState | null } {
+  snapshotFor(p: Player): { t: 'snap'; tick: number; time: number; ents: EntSnap[]; me?: MeState; en: number; am?: number; ar?: number; tr?: TravelerState | null } {
     const ents: EntSnap[] = [];
     const R = VIEW_RADIUS;
     const now = this.time;
@@ -1318,8 +1320,9 @@ export class World {
         n: b.kind === 'throw' ? Math.round(b.range) : Math.round((b.z + 0.75) * 100),
       });
     }
-    const snap: { t: 'snap'; tick: number; time: number; ents: EntSnap[]; me?: MeState; en: number; tr?: TravelerState | null } = {
-      t: 'snap', tick: this.tick, time: this.time, ents, en: Math.round(p.energy * 10) / 10,
+    const snap: { t: 'snap'; tick: number; time: number; ents: EntSnap[]; me?: MeState; en: number; am?: number; ar?: number; tr?: TravelerState | null } = {
+      // energy and ammo ride on every snapshot, so shooting doesn't resend the whole player state
+      t: 'snap', tick: this.tick, time: this.time, ents, en: Math.round(p.energy * 10) / 10, am: p.ammo, ar: p.arrows,
     };
     if (this.traveler && Math.abs(this.traveler.x - p.x) < R && Math.abs(this.traveler.y - p.y) < R) snap.tr = this.traveler;
     if (p.dirty) {

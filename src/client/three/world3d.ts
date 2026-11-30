@@ -22,7 +22,7 @@ import { LabelLayer, type Label } from './labels';
 import { Terrain } from './terrain';
 import { GrassField } from './grass';
 import { getModel, hasAsset, loadModelManifest, type Model } from './models';
-import { STRIKE_HIT, animateRig, makeRig, toolGrip, type Rig, type RigKind } from './rig';
+import { STRIKE_HIT, animateRig, makeRig, reachFor, toolGrip, type Rig, type RigKind } from './rig';
 import { fadeUniforms, outlineMat, toon } from './toon';
 import { hasGunModel, hasHeldModel, makeHeld } from './guns';
 import ATLAS from '../icon-atlas.json';
@@ -2001,21 +2001,29 @@ export class World3D implements SceneApi {
         v.body.worldToLocal(hand);
         v.gun.position.copy(hand);
         if (v.gun.userData.front) {
-          // power tools: held between both hands in front, pointing ahead; buzzing while in use
-          const left = v.rig.b[6].localToWorld(this.tmpV2.copy(v.rig.hand).setX(-v.rig.hand.x));
-          v.body.worldToLocal(left);
-          v.gun.position.lerp(left, 0.5);
+          // power tools: rear grip by the right hip, pointing ahead; both hands on the handles
+          const hp = v.rig.b[1].getWorldPosition(this.tmpV2);
+          v.body.worldToLocal(hp);
           const using = !!(st & EntFlags.ATTACK);
+          v.gun.position.set(hp.x - 0.05, hp.y + 0.12 - (using ? 0.03 : 0), hp.z + (using ? 0.16 : 0.1));
           const k = Math.min(1, (now - (v.gunT ?? now)) / 80);
           v.gunT = now;
-          const tx = Math.PI / 2 + (using ? -0.04 : 0.12);
-          v.gun.rotation.set(v.gun.rotation.x + (tx - v.gun.rotation.x) * k, 0, 0);
+          const tx = Math.PI / 2 + (using ? 0.1 : 0.14);
+          // the chainsaw is turned over so its top handle is on top
+          v.gun.rotation.set(v.gun.rotation.x + (tx - v.gun.rotation.x) * k, heldId === 'chainsaw' ? Math.PI : 0, 0);
           if (using) {
             const buzz = heldId === 'chainsaw' ? 0.012 : 0;
-            const thrust = heldId === 'e_pickaxe' ? Math.abs(Math.sin(now / 38)) * 0.07 : 0;
+            const thrust = heldId === 'e_pickaxe' ? Math.abs(Math.sin(now / 38)) * 0.06 : 0;
             v.gun.position.x += (Math.random() - 0.5) * buzz * 2;
-            v.gun.position.y += (Math.random() - 0.5) * buzz * 2;
+            v.gun.position.y += (Math.random() - 0.5) * buzz * 2 - thrust * 0.5;
             v.gun.position.z += thrust;
+          }
+          // hands go where the handles are (and so follow the tool as it shakes)
+          const grips = POWER_GRIPS[heldId];
+          if (grips) {
+            v.gun.updateMatrixWorld(true);
+            reachFor(v.rig, 7, v.gun.localToWorld(this.tmpV.copy(grips.r)));
+            reachFor(v.rig, 6, v.gun.localToWorld(this.tmpV.copy(grips.l)));
           }
         } else if (v.gun.userData.tool) {
           // tools ride the forearm: the handle runs on from the fist, so swings chop
@@ -2030,10 +2038,11 @@ export class World3D implements SceneApi {
         v.aimBlend = (v.aimBlend ?? 0) + ((aim ? 1 : 0) - (v.aimBlend ?? 0)) * Math.min(1, (now - (v.aimT ?? now)) / 70);
         v.aimT = now;
         if (v.aimBlend > 0.01) {
+          // into the shoulder pocket below the chin (not at the face); pistols out in front at chest height
           const sh = v.rig.b[7].getWorldPosition(this.tmpV2);
           v.body.worldToLocal(sh);
-          if (long) sh.set(sh.x * 0.55, sh.y + 0.03, sh.z + 0.24);
-          else sh.set(sh.x * 0.2, sh.y + 0.07, sh.z + 0.38);
+          if (long) sh.set(sh.x * 0.45, sh.y - 0.1, sh.z + 0.22);
+          else sh.set(sh.x * 0.15, sh.y - 0.05, sh.z + 0.36);
           v.gun.position.lerp(sh, v.aimBlend);
         }
         const tx = aim ? 0 : long ? 0.22 : 0.3;
@@ -2046,6 +2055,12 @@ export class World3D implements SceneApi {
         if (kick > 0) {
           v.gun.position.z -= kick * 0.07;
           v.gun.rotation.x -= kick * 0.22;
+        }
+        if (v.aimBlend > 0.6) {
+          // both hands on the gun: grip and fore-end (pistols: both on the grip)
+          v.gun.updateMatrixWorld(true);
+          reachFor(v.rig, 7, v.gun.localToWorld(this.tmpV.set(0, 0, 0)));
+          reachFor(v.rig, 6, v.gun.localToWorld(this.tmpV.set(long ? 0 : 0.012, long ? 0.04 : -0.01, long ? 0.34 : 0.03)));
         }
         }
       }
@@ -2157,9 +2172,19 @@ export class World3D implements SceneApi {
   }
 
   // ---------------------------------------------------------------- effects
+  /** Shared flat materials for chips and shells (one per colour), so busy fights don't churn materials. */
+  private partMats = new Map<number, THREE.MeshBasicMaterial>();
+  private partMat(color: number): THREE.MeshBasicMaterial {
+    let m = this.partMats.get(color);
+    if (!m) {
+      this.partMats.set(color, (m = new THREE.MeshBasicMaterial({ color })));
+      m.userData.shared = true;
+    }
+    return m;
+  }
   private burst(x: number, y: number, z: number, color: number, n: number) {
     for (let i = 0; i < n; i++) {
-      const m = new THREE.Mesh(this.partGeo, new THREE.MeshBasicMaterial({ color }));
+      const m = new THREE.Mesh(this.partGeo, this.partMat(color));
       m.position.set(x, y, z);
       const a = Math.random() * Math.PI * 2;
       const sp = 1.5 + Math.random() * 2.5;
@@ -2312,7 +2337,7 @@ export class World3D implements SceneApi {
   private flashTex: THREE.Texture | null = null;
   /** A spent case flipping out to the shooter's right. */
   private ejectShell(x: number, y: number, z: number, ang: number, color: number) {
-    const m = new THREE.Mesh(this.partGeo, new THREE.MeshBasicMaterial({ color }));
+    const m = new THREE.Mesh(this.partGeo, this.partMat(color));
     m.position.set(x, y, z);
     m.scale.set(0.5, 0.9, 0.5);
     this.scene.add(m);
@@ -2677,7 +2702,8 @@ export class World3D implements SceneApi {
       }
       if (p.life >= p.max) {
         this.scene.remove(p.m);
-        (p.m.material as THREE.Material).dispose();
+        const pm = p.m.material as THREE.Material;
+        if (!pm.userData.shared) pm.dispose();
         this.particles.splice(i, 1);
       }
     }
@@ -3326,6 +3352,11 @@ function describeObj(o: THREE.Object3D): string {
 const STRIKE_TOOLS = new Set(['hatchet', 'pickaxe', 'machete']);
 /** Of those, the ones swung sideways (a slash) rather than brought down overhead. */
 const SLASH_TOOLS = new Set(['hatchet', 'machete']);
+/** Where the hands hold each power tool (tool space): right = rear grip, left = front/side handle. */
+const POWER_GRIPS: Record<string, { r: THREE.Vector3; l: THREE.Vector3 }> = {
+  e_pickaxe: { r: new THREE.Vector3(0, -0.015, 0), l: new THREE.Vector3(0.15, 0.45, 0) },
+  chainsaw: { r: new THREE.Vector3(0, -0.015, 0), l: new THREE.Vector3(0, 0.23, 0.11) },
+};
 /** Power tools held out in front with both hands (no overhead swing). */
 const FRONT_TOOLS = new Set(['chainsaw', 'e_pickaxe']);
 

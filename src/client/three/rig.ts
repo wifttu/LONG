@@ -451,6 +451,27 @@ function strikePose(s: number, low: boolean): [number, number, number] {
   return [lerp(DOWN, READY, k), lerp(low ? 0.38 : 0.26, 0.04, k), 0.05 * (1 - k)];
 }
 
+const _reach = new THREE.Vector3();
+const _rest = new THREE.Vector3();
+/**
+ * Point an arm (6 = left, 7 = right) so its hand lands on `target` (world
+ * space): the hand stays on a held tool or gun however it moves. Call after
+ * animateRig, with the rig's world matrices up to date.
+ */
+export function reachFor(r: Rig, bone: 6 | 7, target: THREE.Vector3) {
+  const arm = r.b[bone];
+  const parent = arm.parent;
+  if (!parent) return;
+  parent.updateWorldMatrix(true, false);
+  _reach.copy(target);
+  parent.worldToLocal(_reach).sub(arm.position);
+  if (_reach.lengthSq() < 1e-8) return;
+  _rest.copy(r.hand);
+  if (bone === 6) _rest.x = -_rest.x;
+  arm.quaternion.setFromUnitVectors(_rest.normalize(), _reach.normalize());
+  arm.updateMatrixWorld(true);
+}
+
 export function animateRig(r: Rig, a: AnimInput, dt: number) {
   if (r.kind === 'biped' || r.kind === 'float') animateBiped(r, a, dt);
   else if (r.kind === 'bird') animateBird(r, a, dt);
@@ -474,6 +495,9 @@ function animateBiped(r: Rig, a: AnimInput, dt: number) {
   const t = a.t;
   let aimLook = 0;
   let aimKick = 0;
+  // a twist left by reachFor last frame is cleared; the poses below only use x and z
+  armL.rotation.y = 0;
+  armR.rotation.y = 0;
   legL.rotation.x = damp(legL.rotation.x, Math.sin(ph) * legAmp - air * 0.75 - sit * 1.3, 18, dt);
   legR.rotation.x = damp(legR.rotation.x, -Math.sin(ph) * legAmp + air * 0.35 - sit * 1.3, 18, dt);
   r.swing = a.attack ? Math.min(1, r.swing + dt * 6) : Math.max(0, r.swing - dt * 4);
@@ -583,7 +607,12 @@ function animateBiped(r: Rig, a: AnimInput, dt: number) {
   spine.rotation.y = -Math.sin(ph) * 0.1 * moveK * (1 - air) + r.swing * chop * 0.25 + twist;
   head.rotation.x = -r.lean * 0.6 + Math.sin(t * 2.1 + 0.6) * 0.03 * idle * (1 - aimLook) + aimLook * 0.1;
   // cheek down to the sights
-  head.rotation.z = Math.sin(t * 0.9) * 0.04 * idle * (1 - aimLook) + aimLook * 0.16;
+  head.rotation.z = Math.sin(t * 0.9) * 0.04 * idle * (1 - aimLook) + aimLook * 0.08;
+  if (a.power?.use && !a.dead) {
+    // running a power tool: head held a little down on the work, steady
+    head.rotation.x = 0.32 - (r.lean + strikeLean) * 0.6;
+    head.rotation.z = 0;
+  }
 }
 
 function animateQuad(r: Rig, a: AnimInput, dt: number) {

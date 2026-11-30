@@ -23,6 +23,7 @@ export interface WeaponDef {
   spread?: number;     // radians
   speed?: number;      // projectile px/s
   radius?: number;     // explosion radius
+  fuse?: number;       // throwables: seconds from landing to the blast
   ammo?: 'ammo' | 'arrow' | 'fuel';
   chop?: number;       // wood per swing on trees
   mine?: number;       // ore per swing on rocks
@@ -308,10 +309,10 @@ gun('modern_rifle', '모던 라이플', 4200, { dmg: 10, rate: 4, range: 620, fa
 gun('burst_rifle', '모던 버스트 라이플', 4400, { dmg: 7, rate: 1.6, range: 460, falloff: 0.4, spread: 0.05, burst: 3 }, { tint: '#9b51e0' });
 gun('machinegun', '기관총', 6000, { dmg: 7, rate: 12, range: 520, falloff: 0.4, spread: 0.12, auto: true }, { tint: '#e2a400' });
 gun('sniper', '저격소총', 5000, { dmg: 20, rate: 0.7, range: 900, falloff: 0, spread: 0.01, speed: 1400 }, { tint: '#e2a400' });
-add({ id: 'grenade', name: '수류탄', icon: '💣', cat: 'explosive', value: 300, stack: 10, equip: 'hand', weapon: { kind: 'throw', dmg: 25, rate: 1, range: 360, radius: 44, speed: 420, structDmg: 2 } });
-add({ id: 'dynamite', name: '다이너마이트', icon: '🧨', cat: 'explosive', value: 600, stack: 10, equip: 'hand', weapon: { kind: 'throw', dmg: 75, rate: 0.7, range: 260, radius: 70, speed: 360, structDmg: 6 }, desc: '집이나 구조물을 부술 때 쓴다.' });
-add({ id: 'big_grenade', name: '간이 수류탄 장전', icon: '💣', cat: 'explosive', value: 1300, stack: 5, equip: 'hand', tint: '#c0392b', weapon: { kind: 'throw', dmg: 100, rate: 0.6, range: 320, radius: 52, speed: 400, structDmg: 3 } });
-add({ id: 'c4', name: 'C-4 폭발물', icon: '🧱', cat: 'explosive', value: 4000, stack: 5, equip: 'hand', tint: '#c0392b', weapon: { kind: 'throw', dmg: 150, rate: 0.5, range: 340, radius: 140, speed: 300, structDmg: 10 } });
+add({ id: 'grenade', name: '수류탄', icon: '💣', cat: 'explosive', value: 300, stack: 10, equip: 'hand', weapon: { kind: 'throw', dmg: 25, rate: 1, range: 360, radius: 44, speed: 420, structDmg: 2, fuse: 0.8 } });
+add({ id: 'dynamite', name: '다이너마이트', icon: '🧨', cat: 'explosive', value: 600, stack: 10, equip: 'hand', weapon: { kind: 'throw', dmg: 75, rate: 0.7, range: 260, radius: 70, speed: 360, structDmg: 6, fuse: 2.2 }, desc: '집이나 구조물을 부술 때 쓴다.' });
+add({ id: 'big_grenade', name: '간이 수류탄 장전', icon: '💣', cat: 'explosive', value: 1300, stack: 5, equip: 'hand', tint: '#c0392b', weapon: { kind: 'throw', dmg: 100, rate: 0.6, range: 320, radius: 52, speed: 400, structDmg: 3, fuse: 1.0 } });
+add({ id: 'c4', name: 'C-4 폭발물', icon: '🧱', cat: 'explosive', value: 4000, stack: 5, equip: 'hand', tint: '#c0392b', weapon: { kind: 'throw', dmg: 150, rate: 0.5, range: 340, radius: 140, speed: 300, structDmg: 10, fuse: 3.5 } });
 add({ id: 'ammo_box', name: '탄약', icon: '🟡', cat: 'ammo', value: 6, stack: 100, tool: 'ammo_box', desc: '모든 총기가 같은 탄약을 쓴다. 사용하면 탄띠에 넣는다.' });
 add({ id: 'arrow_box', name: '화살', icon: '➶', cat: 'ammo', value: 60, stack: 25, tool: 'arrow_box', desc: '석궁용. 사용하면 화살통에 넣는다.' });
 

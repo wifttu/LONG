@@ -9,7 +9,7 @@ import { QUESTS } from '../data/progress';
 import { addItem, removeItem } from './inventory';
 import { SHOT_Z, bodyCovers, feetZ, rayBlock, shotClear } from './los';
 import type { Struct } from './types';
-import { structShape, type Creature, type Player, type Proj, type World } from './world';
+import { roomRect, structShape, type Creature, type Player, type Proj, type World } from './world';
 
 /** Trees and rocks show 25 HP per hit they can take (a 4-hit oak: 100). */
 export const NODE_HP_UNIT = 25;
@@ -95,7 +95,8 @@ function launchThrow(w: World, p: Player, wpn: WeaponDef, item: string, ax: numb
   const b: Proj = {
     id: w.newId(), kind: 'throw', x: p.x, y: p.y, sx: p.x, sy: p.y, vx: ax * spd, vy: ay * spd, owner: p.id, ownerPid: p.pid,
     dmg: wpn.dmg * p.hatFx('dmgDealt', 1), range: dist, falloff: 0, radius: wpn.radius ?? 40, structDmg: wpn.structDmg ?? 1, pierce: true,
-    fromCreature: false, item, landAt: w.time + dist / spd + 0.6, z: feetZ(w, p.x, p.y), room: p.inside || undefined,
+    fromCreature: false, item, landAt: w.time + dist / spd + (wpn.fuse ?? 0.8), z: feetZ(w, p.x, p.y), room: p.inside || undefined,
+    plan: dist, endZ: groundAt(w.map, p.x + ax * dist, p.y + ay * dist),
   };
   w.projs.set(b.id, b);
   w.emitNear(p.x, p.y, { k: 'fx', fx: 'toss', x: p.x, y: p.y, id: p.id });
@@ -125,7 +126,8 @@ export function fireGun(w: World, p: Player, wpn: WeaponDef, itemId: string) {
     if (p.ammo <= 0) return;
     p.ammo--;
   }
-  p.dirty = true; // the ammo counter follows every shot
+  // the ammo counter follows every shot through the snapshot (am); the full state only when it runs out
+  if (p.ammo === 0) p.dirty = true;
   w.changeEnergy(p, -ENERGY_SHOT, 'drain');
   const pellets = wpn.pellets ?? 1;
   const spreadMul = p.hatFx('spread', 1);
@@ -477,6 +479,55 @@ function segCircle(x1: number, y1: number, x2: number, y2: number, cx: number, c
   return (px - cx) ** 2 + (py - cy) ** 2 <= r * r;
 }
 
+/** Height (tiles above the ground under it) of things a thrown bomb can hit. */
+const THROW_TOP: Record<string, number> = {
+  fence: 1, fence_mint: 1, fence_blush: 1, gate: 1.1, lock_door: 1.95, stone_wall: 1.3, shooting_plate: 1.2, container: 0.6, cabinet: 1.2,
+  workbench: 0.9, adv_workbench: 1, vending: 2, mini_turret: 1.5, auto_defender: 1.5, marksman: 1.6, lamp_post: 2.4, village_lamp: 2.8,
+  scarecrow: 1.7, greenhouse: 2.4, sauna: 2.4, planter: 0.5, slab_planter: 0.5, fountain: 1.3, elec_well: 1.1, disassembler: 1.2,
+  portable_gen: 0.7, solar_panel: 0.9, sofa: 0.85, bench: 0.6, table: 0.8, fireplace: 1.6, grill: 1, trimmed_bush: 0.9, stool: 0.55,
+  vase: 0.6, sign: 1.3, bonfire: 0.5, matches: 0.3, garden_firepit: 0.5, boat: 0.6,
+};
+
+/** The arc a throwable flies (tiles): from the hand to the ground at the landing spot. Matches the client's drawing. */
+export function throwArcZ(startFeet: number, endGround: number, plan: number, traveled: number): number {
+  const t = Math.max(0, Math.min(1, traveled / Math.max(1, plan)));
+  const h0 = startFeet + 1.2;
+  const peak = 0.6 + plan / TILE / 6;
+  return h0 + (endGround + 0.1 - h0) * t + peak * 4 * t * (1 - t);
+}
+
+/** Would a bomb flying at (x,y) hit something there at its current height? */
+function throwHits(w: World, b: Proj, x: number, y: number, traveled: number): boolean {
+  const z = throwArcZ(b.z, b.endZ ?? b.z, b.plan ?? b.range, traveled);
+  if (b.room) {
+    // a room: only its walls
+    const h = w.structs.get(b.room);
+    if (!h) return false;
+    const R = roomRect(h);
+    return x < R.x + 12 || x > R.x + R.w - 12 || y < R.y + 12 || y > R.y + R.h - 12;
+  }
+  const t = w.tileAt(x, y);
+  const g = groundAt(w.map, x, y);
+  if (g > z) return true; // higher ground
+  if ((t === T.WALL || t === T.CLIFF) && g + 3 > z) return true;
+  for (const id of w.gridQuery(w.nodeGrid, x, y, 40)) {
+    const n = w.map.nodes[id - 1];
+    const k = NODE_KINDS[n.kind];
+    if (!k.radius || !w.nodeAlive(id)) continue;
+    if (Math.hypot(n.x - x, n.y - y) > k.radius + 4) continue;
+    // trees hit with their crowns, rocks only as high as they are
+    const top = groundAt(w.map, n.x, n.y) + (k.tool === 'axe' ? Math.max(k.height ?? 3, 3.6) : k.height ?? 1);
+    if (z < top) return true;
+  }
+  for (const id of w.gridQuery(w.structGrid, x, y, 120)) {
+    const s = w.structs.get(id);
+    if (!s || s.room || !w.structBlocks(s, x, y, 4, null)) continue;
+    const top = s.house ? (s.house.stage === 'house' ? 3.6 : 2.2) : s.kind === 'gate' || s.kind === 'lock_door' ? (s.open ? 0 : THROW_TOP[s.kind]) : THROW_TOP[s.kind] ?? 1;
+    if (z < groundAt(w.map, s.x, s.y) + top) return true;
+  }
+  return false;
+}
+
 function stepProj(w: World, b: Proj, dt: number) {
   const now = w.time;
   if (b.kind === 'throw') {
@@ -491,12 +542,9 @@ function stepProj(w: World, b: Proj, dt: number) {
         nx = b.x + ((nx - b.x) * left) / step;
         ny = b.y + ((ny - b.y) * left) / step;
       }
-      // trees, rocks, walls, fences, houses and higher ground stop it: it drops there
-      const t = w.tileAt(nx, ny);
-      const thrower = w.players.get(b.owner) ?? null;
-      const hitsThing = traveled > 10 && w.blocked(nx, ny, 5, thrower && thrower.inside === (b.room ?? 0) ? thrower : null);
-      const wall = t === T.WALL || t === T.CLIFF || groundAt(w.map, nx, ny) > b.z + 1.3;
-      if (hitsThing || wall) {
+      // it flies an arc: only things taller than it is at that point stop it
+      // (trees, houses, tall walls, high ground); fences, rocks and low things are cleared
+      if (throwHits(w, b, nx, ny, Math.hypot(nx - b.sx, ny - b.sy))) {
         b.x -= b.vx * dt * 0.6; // bounce back a little off what it hit
         b.y -= b.vy * dt * 0.6;
         b.vx = 0;

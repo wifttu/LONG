@@ -775,4 +775,18 @@ describe('placing things', () => {
     const c = [...w.projs.values()].find((b) => b.item === 'c4')!;
     expect(c.range).toBeGreaterThan(ITEMS.c4.weapon!.radius! + p.radius);
   });
+
+  it('a thrown bomb flies over a fence and a rock but not through a tree', () => {
+    const { w, p } = setup();
+    const rock = w.map.nodes.find((n) => n.kind === 'rock' && !w.townAt(n.x, n.y) && !w.blocked(n.x - 70, n.y, 10, null) && !w.map.nodes.some((o) => o !== n && Math.abs(o.y - n.y) < 30 && o.x > n.x - 70 && o.x < n.x + 220))!;
+    p.x = rock.x - 70; p.y = rock.y;
+    w.addStruct({ id: w.newId(), kind: 'fence', x: p.x + 35, y: p.y, rot: 1, owner: p.pid, ownerName: p.name, team: '', hp: 300, maxHp: 300 } as Struct);
+    w.give(p, 'grenade', 1);
+    w.handle(p.id, { t: 'act', a: 'equip', slot: p.inv.findIndex((s) => s?.id === 'grenade') });
+    w.handle(p.id, { t: 'act', a: 'throw', ax: 1, ay: 0, f: 1 });
+    const g = [...w.projs.values()].find((b) => b.kind === 'throw')!;
+    for (let k = 0; k < 16; k++) w.step(TICK_DT);
+    expect(g.x).toBeGreaterThan(rock.x + 40);
+    expect(g.landAt! - w.time).toBeGreaterThan(0.3); // still on its fuse
+  });
 });
