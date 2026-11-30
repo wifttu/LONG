@@ -497,7 +497,7 @@ export function botThink(w: World, p: Player, dt: number) {
   const brain = p.bot!;
   if (p.dead) {
     if (w.time - p.deadAt > 5) {
-      const opts = w.respawnOptions(p).filter((o) => !o.id.includes('teija'));
+      const opts = w.respawnOptions(p).filter((o) => !o.id.includes('swamp'));
       w.respawn(p, w.rng.pick(opts).id);
       w.give(p, 'rod', 1);
       if (brain.bandit) {

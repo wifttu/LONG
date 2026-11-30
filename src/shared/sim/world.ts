@@ -1191,7 +1191,7 @@ export class World {
   }
 
   spawnTraveler() {
-    const hubs = this.map.towns.filter((t) => !t.id.startsWith('start_') && t.id !== 'pix');
+    const hubs = this.map.towns.filter((t) => t.id !== 'exchange');
     const town = this.rng.pick(hubs);
     this.traveler = {
       town: town.id, x: town.x - 60, y: town.y + 70, until: this.time + 1200,

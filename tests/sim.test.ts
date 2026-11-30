@@ -12,6 +12,7 @@ import { STRUCT_HP } from '../src/shared/sim/combat';
 import type { Struct } from '../src/shared/sim/types';
 import { HOUSE_COLORS } from '../src/shared/sim/actions';
 import { roomRect } from '../src/shared/sim/world';
+import { T as TT, generateWorld, isWaterTile } from '../src/shared/world/mapgen';
 
 function setup(bots = 0) {
   const w = createWorld({ ...DEFAULT_CONFIG, Bots: bots }, undefined, { bots });
@@ -393,8 +394,10 @@ describe('cliffs, line of sight and chasing', () => {
       const up = (y - dd[1] * 2) * m.w + x - dd[0] * 2;
       const foot = (y + dd[1] * 4) * m.w + x + dd[0] * 4;
       const side = (y + dd[1] * 4 + dd[0] * 2) * m.w + x + dd[0] * 4 + dd[1] * 2;
+      // (the wolf's and the player's spots must be clear of rocks and trees too)
       if (m.elev[up] === m.elev[i] && !m.ramp[up] && tilePassable(w, up, false) && tilePassable(w, foot, false) && tilePassable(w, side, false) &&
-        !w.townAt(x * T, y * T)) r = { x, y, dd };
+        !w.townAt(x * T, y * T) && !w.blocked((x + dd[0] * 4 + dd[1] * 2) * T + 16, (y + dd[1] * 4 + dd[0] * 2) * T + 16, 14, null) &&
+        !w.blocked((x - dd[0] * 2) * T + 16, (y - dd[1] * 2) * T + 16, 14, null)) r = { x, y, dd };
     }
     expect(r).not.toBeNull();
     const { x, y, dd } = r!;
@@ -891,5 +894,41 @@ describe('cheats', () => {
     w.handle(p.id, { t: 'act', a: 'cheat', op: 'ghost' });
     expect(p.ghost).toBe(false);
     expect(w.blocked(p.x, p.y, p.radius, p, false, p)).toBe(false);
+  });
+});
+
+describe('map', () => {
+  it('reserves are closed except for their gate', () => {
+    const m = generateWorld(20260214);
+    for (const id of ['farm_garden', 'fish_lagoon', 'hunt_valley']) {
+      const r = m.regions.find((x) => x.id === id)!;
+      const g = m.gates.find((gg) => Math.hypot(gg.x - r.x, gg.y - r.y) < r.r + 40)!;
+      const gx0 = Math.floor((g.x - g.w / 2) / 32), gx1 = Math.floor((g.x + g.w / 2 - 1) / 32);
+      const gy0 = Math.floor((g.y - g.h / 2) / 32), gy1 = Math.floor((g.y + g.h / 2 - 1) / 32);
+      const cx = Math.floor(r.x / 32), cy = Math.floor(r.y / 32), R = r.r / 32;
+      // walk (no swimming) from the centre; leaving the ring's radius means a leak
+      const seen = new Set<number>(); const q: number[] = [];
+      let start = -1;
+      for (let rr = 0; rr < R - 3 && start < 0; rr++) for (let a = 0; a < 16 && start < 0; a++) {
+        const x = Math.round(cx + Math.cos(a / 16 * 6.283) * rr), y = Math.round(cy + Math.sin(a / 16 * 6.283) * rr), i = y * m.w + x;
+        if (!isWaterTile(m.tiles[i]) && m.tiles[i] !== TT.CLIFF) start = i;
+      }
+      q.push(start); seen.add(start);
+      let leak = '';
+      while (q.length && !leak) {
+        const i = q.pop()!; const x = i % m.w, y = Math.floor(i / m.w);
+        if (Math.hypot(x - cx, y - cy) > R + 1) leak = `${x - cx},${y - cy}`;
+        for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+          const nx = x + dx, ny = y + dy, j = ny * m.w + nx;
+          if (seen.has(j)) continue;
+          const t = m.tiles[j];
+          if (t === TT.CLIFF || t === TT.WALL || isWaterTile(t)) continue;
+          if (nx >= gx0 && nx <= gx1 && ny >= gy0 && ny <= gy1) continue; // the gate
+          seen.add(j); q.push(j);
+        }
+      }
+      expect(seen.size).toBeGreaterThan(100);
+      expect(leak).toBe('');
+    }
   });
 });

@@ -104,8 +104,8 @@ add({ id: 'solar_kit', name: '태양광 키트', icon: '☀️', cat: 'part', va
 add({ id: 'fuel', name: '연료', icon: '⛽', cat: 'part', value: 130, desc: '전기톱과 발전기에 쓴다. 발전기는 1통에 3시간.' });
 add({ id: 'empty_bottle', name: '빈 병', icon: '🍾', cat: 'misc', value: 5, desc: '물가나 우물에서 물을 채울 수 있다.' });
 add({ id: 'water_bottle', name: '물병', icon: '💧', cat: 'ingredient', value: 15, cookTags: ['water'] });
-add({ id: 'cash', name: '현금 다발', icon: '💵', cat: 'valuable', value: 500, desc: '등대섬 벤도-O에서 약 500mk에 팔린다.' });
-add({ id: 'mystery_bag', name: '수수께끼 가방', icon: '🎁', cat: 'valuable', value: 300, desc: '픽스섬이나 은둔자에게 교환할 수 있다.' });
+add({ id: 'cash', name: '현금 다발', icon: '💵', cat: 'valuable', value: 500, desc: '카지노섬 벤도-O에서 약 500mk에 팔린다.' });
+add({ id: 'mystery_bag', name: '수수께끼 가방', icon: '🎁', cat: 'valuable', value: 300, desc: '교환섬이나 은둔자에게 교환할 수 있다.' });
 add({ id: 'research_doc', name: '연구 문서', icon: '📄', cat: 'misc', value: 0, stack: 10, desc: '벙커 연구 탁자에서 얻는다. 연구 퀘스트에 제출.' });
 add({ id: 'research_bp', name: '연구 청사진', icon: '📘', cat: 'blueprint', value: 250, tool: 'research_bp', desc: '사용하면 아직 모르는 청사진 하나를 무작위로 배운다.' });
 add({ id: 'treasure_map', name: '보물 지도', icon: '🗺️', cat: 'misc', value: 150, tool: 'treasure', desc: '사용하면 지도에 보물 위치가 표시된다.' });

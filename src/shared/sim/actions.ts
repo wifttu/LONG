@@ -640,13 +640,13 @@ function dockList(w: World, p: Player) {
   const here = w.map.docks.reduce((best, d) => (Math.hypot(d.x - p.x, d.y - p.y) < Math.hypot(best.x - p.x, best.y - p.y) ? d : best), w.map.docks[0]);
   const disc = p.hatFx('fareDiscount', 1);
   return w.map.docks
-    .filter((d) => d.id !== here.id && (!here.starting || d.id === 'hq'))
+    .filter((d) => d.id !== here.id)
     .map((d) => ({ id: d.id, name: d.name, fare: Math.round(d.fare * disc) }));
 }
 
 function flightList(w: World, p: Player) {
   const atSwamp = Math.hypot(w.map.airstrips[1].x - p.x, w.map.airstrips[1].y - p.y) < 400;
-  return atSwamp ? [{ id: 'hq', name: '베르그 전초기지', fare: 499 }] : [{ id: 'teija', name: '테이야 늪', fare: 1499 }];
+  return atSwamp ? [{ id: 'hq', name: '본섬 전초기지', fare: 499 }] : [{ id: 'swamp', name: '늪섬', fare: 1499 }];
 }
 
 function buy(w: World, p: Player, m: ActionMsg) {

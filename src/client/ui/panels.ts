@@ -245,9 +245,9 @@ function gearTab(me: MeState): HTMLElement {
 }
 
 const COMP_TABS: [CompendiumCat, string, string][] = [
-  ['fish', '🐟 물고기', '50%: 쿨드 출입 구역 · 100%: 베르그 상사 거래'],
-  ['trophy', '🪶 깃털·전리품', '50%: 헤를라 출입 구역 · 100%: 필로 거래'],
-  ['plant', '🌿 식물', '50%: 헤를라 출입 구역 · 100%: 아넬리 거래'],
+  ['fish', '🐟 물고기', '50%: 낚시섬 비밀 석호 · 100%: 베르그 상사 거래'],
+  ['trophy', '🪶 깃털·전리품', '50%: 사냥섬 비밀 사냥터 · 100%: 필로 거래'],
+  ['plant', '🌿 식물', '50%: 농사섬 비밀 정원 · 100%: 아넬리 거래'],
   ['cooking', '🍲 요리', '100%: 요리사에게 요리 모자 구매'],
   ['blueprint', '📘 청사진', '배운 청사진마다 새 레시피 해금'],
 ];
@@ -482,7 +482,7 @@ function renderShop() {
     for (const f of d.flights as { id: string; name: string; fare: number }[]) {
       body.append(h('div', { class: 'line' }, h('div', { class: 'line-icon big' }, '🛩️'), h('div', { class: 'line-main' }, h('div', null, f.name), h('div', { class: 'muted' }, mk(f.fare))), h('button', { class: 'btn small' + (me.mk >= f.fare ? '' : ' disabled'), onclick: () => { act('fly', { to: f.id }); closeSheet(); } }, '탑승')));
     }
-    body.append(h('div', { class: 'muted' }, '테이야 늪은 비행기로만 갈 수 있습니다. 유령을 조심하세요!'));
+    body.append(h('div', { class: 'muted' }, '늪섬은 비행기로만 갈 수 있습니다. 유령을 조심하세요!'));
   } else if (shopTab === 'lri') {
     const l = d.lri as { slots: number; nextPrice: number | null; vault: boolean; vaultPrice: number; fame: number; fameNext: number | null };
     body.append(
@@ -956,7 +956,7 @@ function drawFullMap(cv: HTMLCanvasElement, names: boolean) {
       g.strokeText(t.name, t.x * sc, t.y * sc - 6 * dpr);
       g.fillText(t.name, t.x * sc, t.y * sc - 6 * dpr);
     }
-    for (const r of state.map.regions.filter((r) => ['teija', 'arena', 'krok', 'raid', 'cave', 'hermit', 'casino', 'kuld_bunker', 'hangar', 'lake'].includes(r.id))) {
+    for (const r of state.map.regions.filter((r) => ['swamp', 'arena', 'bunker', 'boss', 'mine_island', 'hermit', 'casino_hall', 'military_base', 'military_bunker', 'main_lake', 'farm_garden', 'fish_lagoon', 'hunt_valley'].includes(r.id))) {
       g.strokeText(r.name, r.x * sc, r.y * sc);
       g.fillText(r.name, r.x * sc, r.y * sc);
     }

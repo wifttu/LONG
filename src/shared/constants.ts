@@ -1,8 +1,8 @@
 // Global tunables shared by client, local simulation and server.
 
 export const TILE = 32;              // pixels per tile
-export const MAP_W = 400;            // tiles
-export const MAP_H = 400;            // tiles
+export const MAP_W = 1000;           // tiles
+export const MAP_H = 1000;           // tiles
 export const WORLD_W = MAP_W * TILE;
 export const WORLD_H = MAP_H * TILE;
 

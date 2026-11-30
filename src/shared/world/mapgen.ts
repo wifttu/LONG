@@ -195,32 +195,55 @@ export const FISH_TABLES: Record<string, string[]> = {
 interface IslandDef {
   id: string;
   name: string;
-  cx: number; // tiles
+  /** a spot well inside the island (tiles), for scattering wildlife */
+  cx: number;
   cy: number;
+  /** rough size (tiles) */
   r: number;
+  /** the land: overlapping ellipses [cx, cy, rx, ry, rotation] in tiles */
+  parts: [number, number, number, number, number][];
   biome: Biome;
   base: T;
 }
 
+// Big islands packed close with narrow straits between them, small islands out
+// at sea. Names are working titles (what each island is for) until the final ones.
 export const ISLANDS: IslandDef[] = [
-  { id: 'main', name: '노르빅 본섬', cx: 210, cy: 222, r: 78, biome: Biome.NORMAL, base: T.GRASS },
-  { id: 'solbit', name: '솔빛섬', cx: 80, cy: 322, r: 52, biome: Biome.NORMAL, base: T.GRASS },
-  { id: 'kuld', name: '쿨드섬', cx: 215, cy: 55, r: 48, biome: Biome.COLD, base: T.SNOW },
-  { id: 'harst', name: '하르스트섬', cx: 62, cy: 150, r: 44, biome: Biome.WARM, base: T.AUTUMN },
-  { id: 'herla', name: '헤를라섬', cx: 352, cy: 182, r: 40, biome: Biome.NORMAL, base: T.GRASS },
-  { id: 'teija', name: '테이야 늪', cx: 330, cy: 335, r: 44, biome: Biome.SWAMP, base: T.SWAMP },
-  { id: 'lighthouse', name: '등대섬', cx: 352, cy: 50, r: 16, biome: Biome.NORMAL, base: T.GRASS },
-  { id: 'krok', name: '크로크섬', cx: 108, cy: 52, r: 20, biome: Biome.COLD, base: T.SNOW },
-  { id: 'grune', name: '그루네섬', cx: 300, cy: 92, r: 22, biome: Biome.NORMAL, base: T.GRASS },
-  { id: 'raid', name: '레이드섬', cx: 200, cy: 368, r: 18, biome: Biome.NORMAL, base: T.GRASS },
-  { id: 'pix', name: '픽스섬', cx: 25, cy: 238, r: 12, biome: Biome.NORMAL, base: T.GRASS },
+  { id: 'main', name: '본섬', cx: 480, cy: 430, r: 170, biome: Biome.NORMAL, base: T.GRASS,
+    parts: [[480, 420, 190, 140, 0.1], [425, 520, 120, 85, -0.3], [565, 330, 105, 72, 0.4], [390, 330, 85, 65, 0.2]] },
+  { id: 'farm', name: '농사섬', cx: 160, cy: 420, r: 110, biome: Biome.NORMAL, base: T.GRASS, parts: [[160, 420, 95, 165, -0.1]] },
+  { id: 'fish', name: '낚시섬', cx: 140, cy: 705, r: 80, biome: Biome.NORMAL, base: T.GRASS, parts: [[140, 705, 88, 74, 0.3]] },
+  { id: 'hunt', name: '사냥섬', cx: 470, cy: 715, r: 110, biome: Biome.WARM, base: T.AUTUMN, parts: [[470, 715, 210, 85, -0.05], [355, 700, 58, 52, 0.2]] },
+  { id: 'military', name: '군사섬', cx: 825, cy: 420, r: 120, biome: Biome.COLD, base: T.SNOW, parts: [[825, 410, 98, 185, 0.08], [870, 255, 58, 68, 0.3]] },
+  { id: 'swamp', name: '늪섬', cx: 230, cy: 160, r: 100, biome: Biome.SWAMP, base: T.SWAMP, parts: [[230, 160, 150, 75, 0.15]] },
+  { id: 'arena', name: '아레나섬', cx: 520, cy: 115, r: 55, biome: Biome.NORMAL, base: T.GRASS, parts: [[520, 115, 70, 48, 0]] },
+  { id: 'mine', name: '채굴섬', cx: 905, cy: 95, r: 55, biome: Biome.NORMAL, base: T.ROCK, parts: [[905, 95, 62, 50, 0.6]] },
+  { id: 'casino', name: '카지노섬', cx: 880, cy: 900, r: 28, biome: Biome.NORMAL, base: T.GRASS, parts: [[880, 900, 32, 26, 0]] },
+  { id: 'boss', name: '보스섬', cx: 95, cy: 915, r: 32, biome: Biome.NORMAL, base: T.GRASS, parts: [[95, 915, 38, 30, 0.3]] },
+  { id: 'exchange', name: '교환섬', cx: 40, cy: 450, r: 16, biome: Biome.NORMAL, base: T.GRASS, parts: [[40, 450, 18, 15, 0]] },
+  { id: 'bunker', name: '벙커섬', cx: 935, cy: 640, r: 28, biome: Biome.COLD, base: T.SNOW, parts: [[935, 640, 28, 32, 0]] },
 ];
+/** open sea, for tiles that belong to no island */
+const SEA: IslandDef = { id: 'sea', name: '바다', cx: 0, cy: 0, r: 99, biome: Biome.OCEAN, base: T.DEEP, parts: [] };
 
 export function tileCenter(tx: number, ty: number): { x: number; y: number } {
   return { x: tx * TILE + TILE / 2, y: ty * TILE + TILE / 2 };
 }
 
+/**
+ * The map for a seed. Nothing changes a map once it is made, so the last one is
+ * kept: the local game's simulation and its renderer share it instead of
+ * building it twice.
+ */
+let lastMap: { seed: number; map: WorldMap } | null = null;
 export function generateWorld(seed: number): WorldMap {
+  if (lastMap?.seed === seed) return lastMap.map;
+  const map = buildWorld(seed);
+  lastMap = { seed, map };
+  return map;
+}
+
+function buildWorld(seed: number): WorldMap {
   const w = MAP_W;
   const h = MAP_H;
   const tiles = new Uint8Array(w * h).fill(T.DEEP);
@@ -235,44 +258,62 @@ export function generateWorld(seed: number): WorldMap {
   const get = (x: number, y: number) => (inb(x, y) ? tiles[idx(x, y)] : T.DEEP);
 
   // ---------------------------------------------------------------- land
+  // Each island is a few overlapping ellipses with a wavy outline; a tile belongs
+  // to the island whose shape it is deepest inside. landValue: 1 at a centre, 0 on
+  // the shore, negative out at sea; landR: tiles per unit of landValue there.
   const landValue = new Float32Array(w * h).fill(-9);
-  for (let y = 0; y < h; y++) {
-    for (let x = 0; x < w; x++) {
-      let best = -9;
-      let bestI = -1;
-      for (let i = 0; i < ISLANDS.length; i++) {
-        const isl = ISLANDS[i];
-        const dx = x - isl.cx;
-        const dy = y - isl.cy;
-        const d = Math.sqrt(dx * dx + dy * dy);
-        const ang = Math.atan2(dy, dx);
-        const n = fbm(Math.cos(ang) * 2.2 + i * 7, Math.sin(ang) * 2.2 + i * 3, seed + 11, 3);
-        const rr = isl.r * (0.88 + 0.24 * n);
-        const v = 1 - d / rr;
-        if (v > best) {
-          best = v;
-          bestI = i;
+  const landR = new Float32Array(w * h).fill(30);
+  ISLANDS.forEach((isl, ii) => isl.parts.forEach(([pcx, pcy, rx, ry, rot], k) => {
+    const reach = Math.max(rx, ry) * 1.4 + 10;
+    const c = Math.cos(rot);
+    const sn = Math.sin(rot);
+    // the outline's wobble depends only on the angle: worked out once round the circle
+    const AN = 720;
+    const tab = new Float32Array(AN + 1);
+    for (let q = 0; q <= AN; q++) {
+      const ang = (q / AN) * Math.PI * 2 - Math.PI;
+      tab[q] = fbm(Math.cos(ang) * 2.2 + ii * 7 + k * 13, Math.sin(ang) * 2.2 + ii * 3 + k * 5, seed + 11, 3);
+    }
+    for (let y = Math.max(0, Math.floor(pcy - reach)); y < Math.min(h, pcy + reach); y++) {
+      for (let x = Math.max(0, Math.floor(pcx - reach)); x < Math.min(w, pcx + reach); x++) {
+        const dx = x - pcx;
+        const dy = y - pcy;
+        const lx = dx * c + dy * sn;
+        const ly = -dx * sn + dy * c;
+        const e = Math.hypot(lx / rx, ly / ry);
+        if (e > 1.6) continue;
+        const f = ((Math.atan2(ly / ry, lx / rx) + Math.PI) / (Math.PI * 2)) * AN;
+        const q = Math.min(AN - 1, Math.floor(f));
+        const n = tab[q] + (tab[q + 1] - tab[q]) * (f - q);
+        const scale = 0.88 + 0.24 * n;
+        const v = 1 - e / scale;
+        const i = idx(x, y);
+        if (v > landValue[i]) {
+          landValue[i] = v;
+          island[i] = ii;
+          landR[i] = e > 1e-3 ? (Math.hypot(lx, ly) / e) * scale : Math.min(rx, ry) * scale;
         }
       }
-      landValue[idx(x, y)] = best;
-      island[idx(x, y)] = bestI;
     }
-  }
+  }));
+  const islOf = (i: number) => (island[i] >= 0 ? ISLANDS[island[i]] : SEA);
   for (let y = 0; y < h; y++) {
     for (let x = 0; x < w; x++) {
       const i = idx(x, y);
-      const v = landValue[i];
+      if (island[i] < 0) continue;
       const isl = ISLANDS[island[i]];
-      const rTiles = isl.r;
-      const coastBand = 3 / rTiles; // ~3 tiles of beach
-      const shallowBand = 5 / rTiles;
-      if (v > coastBand) {
+      // a few tiles of wobble along every coast, the same size on big and small islands
+      const R = Math.max(8, landR[i]);
+      const v0 = landValue[i];
+      const v = Math.abs(v0) * R < 6 ? v0 + ((fbm(x / 26, y / 26, seed + 13, 2) - 0.5) * 9) / R : v0;
+      landValue[i] = v;
+      if (v > 3 / R) {
         tiles[i] = isl.base;
         biome[i] = isl.biome;
       } else if (v > 0) {
         tiles[i] = isl.biome === Biome.COLD ? T.SNOW : isl.biome === Biome.SWAMP ? T.SWAMP : T.SAND;
         biome[i] = isl.biome;
-      } else if (v > -shallowBand) {
+      } else if (v > -5 / R) {
         tiles[i] = T.WATER;
         biome[i] = Biome.OCEAN;
       }
@@ -310,7 +351,7 @@ export function generateWorld(seed: number): WorldMap {
     for (let x = 0; x < w; x++) {
       const i = idx(x, y);
       if (isWaterTile(tiles[i])) continue;
-      const isl = ISLANDS[island[i]];
+      const isl = islOf(i);
       if (isl.biome === Biome.SWAMP || isl.r < 20) continue;
       const lv = landValue[i];
       const e = fbm(x / 19, y / 19, seed + 301, 3);
@@ -320,11 +361,28 @@ export function generateWorld(seed: number): WorldMap {
       elev[i] = L;
     }
   }
+  /** boxes (tiles, inclusive) round the islands that have terraces: the only places they need tidying */
+  const terraceBoxes: [number, number, number, number][] = ISLANDS.filter((isl) => isl.biome !== Biome.SWAMP && isl.r >= 20).map((isl) => {
+    let x0 = w;
+    let y0 = h;
+    let x1 = 0;
+    let y1 = 0;
+    for (const [cx, cy, rx, ry, rot] of isl.parts) {
+      // the rotated ellipse's extent, with room for the wavy outline
+      const hx = Math.hypot(rx * Math.cos(rot), ry * Math.sin(rot)) * 1.15 + 8;
+      const hy = Math.hypot(rx * Math.sin(rot), ry * Math.cos(rot)) * 1.15 + 8;
+      x0 = Math.min(x0, cx - hx);
+      y0 = Math.min(y0, cy - hy);
+      x1 = Math.max(x1, cx + hx);
+      y1 = Math.max(y1, cy + hy);
+    }
+    return [Math.max(1, Math.floor(x0)), Math.max(1, Math.floor(y0)), Math.min(w - 2, Math.ceil(x1)), Math.min(h - 2, Math.ceil(y1))];
+  });
   // remove specks so terraces have clean outlines
   for (let pass = 0; pass < 3; pass++) {
     const prev = elev.slice();
-    for (let y = 1; y < h - 1; y++) {
-      for (let x = 1; x < w - 1; x++) {
+    for (const [bx0, by0, bx1, by1] of terraceBoxes) for (let y = by0; y <= by1; y++) {
+      for (let x = bx0; x <= bx1; x++) {
         const i = idx(x, y);
         if (isWaterTile(tiles[i])) continue;
         const counts = [0, 0, 0, 0];
@@ -480,199 +538,142 @@ export function generateWorld(seed: number): WorldMap {
     return tw;
   };
 
-  // ---------------------------------------------------------------- main island: HQ, lake, forest, hangar, cave
-  const M = ISLANDS[0];
-  fillCircle(M.cx - 4, M.cy - 34, 10, T.WATER); // lake north of HQ
-  fillCircle(M.cx + 8, M.cy - 40, 5, T.WATER);
-  region('lake', '베르그 호수', M.cx - 2, M.cy - 36, 12);
-  town('hq', '베르그 전초기지', M.cx, M.cy, 14, {
-    dockDir: [1, 0], fare: 199,
-    vending: ['equipment', 'farm_a', 'farm_b', 'kitchen', 'lri', 'general', 'outpost'],
-    npcs: ['director', 'builder', 'clerk', 'pilot', 'chef'], turrets: 4,
-  });
-  airstrips.push({ id: 'hq', x: px(M.cx - 8), y: px(M.cy + 8) });
-  fillRect(M.cx - 12, M.cy + 7, 8, 3, T.CONCRETE);
-  // hangar with military loot and mercenaries
-  {
-    const hx = M.cx - 52;
-    const hy = M.cy + 18;
-    const inner = building(hx, hy, 16, 10, T.CONCRETE, 'e', 3);
-    for (let k = 0; k < 5; k++) crate(inner.x + 1 + k * 3, inner.y + 1, 'military');
-    crate(inner.x + 2, inner.y + inner.h - 1, 'common');
-    region('hangar', '버려진 격납고', hx + 8, hy + 5, 14);
-    spawns.push({ creature: 'soldier', x: px(hx + 8), y: px(hy + 14), r: 5 * TILE, n: 3 });
-    road(hx + 16, hy + 5, M.cx - 6, M.cy);
-  }
-  // mountain with mining cave
-  {
-    const mx = M.cx + 40;
-    const my = M.cy + 36;
-    flattenCircle(mx, my, 18, 0);
-    fillCircle(mx, my, 15, T.CLIFF, true);
-    fillCircle(mx, my, 11, T.CAVE, true);
-    for (let y = my - 11; y <= my + 11; y++) for (let x = mx - 11; x <= mx + 11; x++) if (inb(x, y) && tiles[idx(x, y)] === T.CAVE) biome[idx(x, y)] = Biome.CAVE;
-    fillRect(mx - 1, my - 15, 3, 5, T.CAVE); // entrance from the north
-    for (let y = my - 15; y < my - 10; y++) for (let x = mx - 1; x <= mx + 1; x++) biome[idx(x, y)] = Biome.CAVE;
-    fillCircle(mx + 4, my + 4, 3.5, T.WATER);
-    npc(mx - 5, my - 3, 'doyun');
-    region('cave', '레포 광산 동굴', mx, my, 12);
-    road(mx, my - 16, M.cx, M.cy + 6);
-  }
-  // warehouses with common crates around main island
+  /** lakes (tiles), for their fishing spots */
+  const lakes: { x: number; y: number; r: number }[] = [];
+  const lake = (x: number, y: number, r: number) => {
+    fillCircle(x, y, r, T.WATER, true);
+    lakes.push({ x, y, r });
+  };
+  /**
+   * A compendium reserve: open ground ringed by cliffs, one way in through a
+   * gate that opens at 50% of a compendium. Inside: rare things of the island's
+   * kind and the trader who deals with those who have filled it all in.
+   */
+  const reserves: { kind: string; x: number; y: number; r: number }[] = [];
+  const reserve = (kind: string, cx: number, cy: number, r: number, inner: T, dir: [number, number], req: Gate['req'], label: string, regionId: string, name: string) => {
+    flattenCircle(cx, cy, r + 3, 0);
+    fillCircle(cx, cy, r, T.CLIFF, true);
+    fillCircle(cx, cy, r - 3, inner, true);
+    const [dx, dy] = dir;
+    // the way in: two tiles wide through the ring, the gate in the middle of it
+    for (let k = r - 4; k <= r + 2; k++) for (const o of [-1, 0]) set(cx + dx * k + (dy ? o : 0), cy + dy * k + (dx ? o : 0), T.ROAD);
+    const gx = cx + dx * (r - 1);
+    const gy = cy + dy * (r - 1);
+    gates.push(dx ? { id: gateId++, x: px(gx), y: px(gy) - TILE / 2, w: TILE, h: TILE * 2, req, label } : { id: gateId++, x: px(gx) - TILE / 2, y: px(gy), w: TILE * 2, h: TILE, req, label });
+    reserves.push({ kind, x: cx, y: cy, r: r - 3 });
+    region(regionId, name, cx, cy, r);
+  };
   const warehouse = (tx: number, ty: number, n = 2, door: 'n' | 's' | 'e' | 'w' = 's') => {
     const inner = building(tx, ty, 7, 6, T.FLOOR, door);
     for (let k = 0; k < n; k++) crate(inner.x + 1 + k * 2, inner.y + 1, 'common');
   };
-  warehouse(M.cx + 30, M.cy - 22, 2);
-  warehouse(M.cx - 30, M.cy - 40, 2);
-  warehouse(M.cx + 12, M.cy + 46, 2, 'n');
-  warehouse(M.cx - 40, M.cy - 8, 3, 'e');
-  warehouse(M.cx + 50, M.cy - 6, 2, 'w');
 
-  // ---------------------------------------------------------------- start island: 4 starting outposts
-  const S = ISLANDS[1];
-  const startDefs: [string, string, number, number, [number, number]][] = [
-    ['start_n', '눈꽃 전초기지', S.cx, S.cy - 30, [0, -1]],
-    ['start_e', '하이모와 로제 전초기지', S.cx + 32, S.cy, [1, 0]],
-    ['start_s', '팀의 전초기지', S.cx, S.cy + 32, [0, 1]],
-    ['start_w', '아르투르 전초기지', S.cx - 32, S.cy, [-1, 0]],
-  ];
-  for (const [id, name, tx, ty, dir] of startDefs) {
-    town(id, name, tx, ty, 8, { dockDir: dir, fare: 299, starting: true, vending: ['outpost', 'equipment', 'general'], turrets: 2 });
-    startOutposts.push(id);
-  }
-  npc(S.cx - 32 + 3, S.cy - 3, 'director');
-  warehouse(S.cx - 8, S.cy - 8, 2);
-  warehouse(S.cx + 10, S.cy + 12, 1, 'n');
-  region('solbit_forest', '솔빛 숲', S.cx, S.cy, 20);
-
-  // ---------------------------------------------------------------- snow island (Kuld) with gated harbour and bunker
-  const K = ISLANDS[2];
-  town('kuld', '쿨드 항구', K.cx, K.cy + 30, 12, {
-    dockDir: [0, 1], fare: 899, vending: ['equipment', 'kitchen', 'lri', 'outpost'], turrets: 3,
+  // ---------------------------------------------------------------- 본섬 (start): outpost by the south harbour, fishing lake in the middle
+  const M = ISLANDS[0];
+  lake(470, 425, 24);
+  lake(448, 445, 13);
+  region('main_lake', '본섬 호수', 465, 430, 28);
+  const hq = { x: 520, y: 535 };
+  town('hq', '본섬 전초기지', hq.x, hq.y, 14, {
+    dockDir: [0, 1], fare: 199, starting: true,
+    vending: ['outpost', 'equipment', 'general', 'kitchen', 'lri', 'farm_a'],
+    npcs: ['director', 'builder', 'clerk', 'pilot', 'chef', 'hatter'], turrets: 4,
   });
+  startOutposts.push('hq');
+  fillRect(hq.x - 14, hq.y + 6, 9, 3, T.CONCRETE);
+  airstrips.push({ id: 'hq', x: px(hq.x - 10), y: px(hq.y + 7) });
+  warehouse(390, 330, 2);
+  warehouse(600, 300, 2);
+  warehouse(575, 455, 2, 'w');
+  warehouse(360, 480, 3, 'e');
+  warehouse(640, 395, 2, 'w');
+  road(hq.x, hq.y, 480, 452);
+  road(hq.x, hq.y, 575, 462);
+
+  // ---------------------------------------------------------------- 농사섬: plains, garden reserve (plant 50%), Anneli (plant 100%)
+  town('farm', '농사섬 항구', 222, 470, 10, { dockDir: [1, 0], fare: 399, vending: ['farm_a', 'farm_b', 'general'], npcs: ['farmer'], turrets: 2 });
+  reserve('plant', 135, 345, 15, T.GRASS, [0, 1], { comp: 'plant', pct: 50 }, '식물 도감 50% 이상 출입', 'farm_garden', '농사섬 비밀 정원');
+  npc(135, 337, 'anneli');
+  warehouse(150, 525, 2, 'n');
+
+  // ---------------------------------------------------------------- 낚시섬: coves all round, rare-fish lagoon (fish 50%), sergeant (fish 100%)
+  town('fish', '낚시섬 항구', 165, 745, 9, { dockDir: [0, 1], fare: 399, vending: ['kitchen', 'outpost', 'equipment'], turrets: 2 });
+  reserve('fish', 112, 675, 16, T.SAND, [1, 0], { comp: 'fish', pct: 50 }, '물고기 도감 50% 이상 출입', 'fish_lagoon', '낚시섬 비밀 석호');
+  fillCircle(112, 675, 8, T.WATER);
+  npc(112 + 10, 675 + 2, 'sergeant');
+  warehouse(100, 735, 1, 'e');
+
+  // ---------------------------------------------------------------- 사냥섬: autumn forest, hunting valley (trophy 50%), Filo (trophy 100%)
+  town('hunt', '사냥섬 항구', 520, 655, 10, { dockDir: [0, -1], fare: 499, vending: ['feathers', 'mystery', 'general'], turrets: 2 });
+  reserve('trophy', 600, 738, 18, T.AUTUMN, [-1, 0], { comp: 'trophy', pct: 50 }, '깃털·전리품 도감 50% 이상 출입', 'hunt_valley', '사냥섬 비밀 사냥터');
+  npc(600 - 12, 738 + 2, 'filo');
+  for (const [c, n] of [['peacock', 3], ['capercaillie', 3], ['lynx', 1], ['bear', 1]] as const) spawns.push({ creature: c, x: px(600 + (c.length % 3) * 3 - 3), y: px(738 - 4 + (c.length % 2) * 6), r: 6 * TILE, n });
+  warehouse(380, 705, 2);
+
+  // ---------------------------------------------------------------- 군사섬: cold, a military base with barracks, hangar and bunker
+  town('military', '군사섬 항구', 752, 420, 10, { dockDir: [-1, 0], fare: 899, vending: ['outpost', 'equipment', 'lri', 'secret'], npcs: ['gunsmith'], turrets: 3 });
   {
-    // fenced area: fish compendium 50%
-    const gx = K.cx - 6;
-    const gy = K.cy + 12;
-    const inner = building(gx, gy, 12, 9, T.FLOOR, 's', 2);
-    npc(inner.x + 4, inner.y + 3, 'sergeant');
-    vend(inner.x + 7, inner.y + 1, 'kitchen');
-    gates.push({ id: gateId++, x: px(gx + 6) - TILE / 2, y: px(gy + 8), w: TILE * 2, h: TILE, req: { comp: 'fish', pct: 50 }, label: '물고기 도감 50% 이상 출입' });
-    region('kuld_gate', '쿨드 출입 제한 구역', gx + 6, gy + 4, 6);
-  }
-  {
-    // Kuld bunker (requires standard access card)
-    const bx = K.cx + 18;
-    const by = K.cy - 18;
-    const inner = building(bx, by, 14, 11, T.CONCRETE, 'w', 2);
-    gates.push({ id: gateId++, x: px(bx), y: px(by + 5) , w: TILE, h: TILE * 2, req: { item: 'access_std' }, label: '출입 카드: 일반 필요' });
-    for (let k = 0; k < 3; k++) crate(inner.x + 1 + k * 3, inner.y + 1, 'military');
-    // inner vault
-    const vx = inner.x + inner.w - 5;
-    const vy = inner.y + inner.h - 5;
+    const barracks = (bx: number, by: number, n: number) => {
+      const inner = building(bx, by, 12, 8, T.CONCRETE, 'w', 2);
+      for (let k = 0; k < n; k++) crate(inner.x + 1 + k * 3, inner.y + 1, 'military');
+      spawns.push({ creature: 'soldier', x: px(bx - 3), y: px(by + 4), r: 5 * TILE, n: 2 });
+      return inner;
+    };
+    barracks(800, 335, 3);
+    barracks(830, 470, 3);
+    // hangar
+    const hx = 795;
+    const hy = 555;
+    const inner = building(hx, hy, 16, 10, T.CONCRETE, 'w', 3);
+    for (let k = 0; k < 5; k++) crate(inner.x + 1 + k * 3, inner.y + 1, 'military');
+    crate(inner.x + 2, inner.y + inner.h - 1, 'common');
+    spawns.push({ creature: 'soldier', x: px(hx - 4), y: px(hy + 5), r: 5 * TILE, n: 3 });
+    region('military_hangar', '군사섬 격납고', hx + 8, hy + 5, 12);
+    // bunker (standard card), with its vault (high card) and a research table
+    const bx = 858;
+    const by = 238;
+    const bin = building(bx, by, 14, 11, T.CONCRETE, 'w', 2);
+    gates.push({ id: gateId++, x: px(bx), y: px(by + 5), w: TILE, h: TILE * 2, req: { item: 'access_std' }, label: '출입 카드: 일반 필요' });
+    for (let k = 0; k < 3; k++) crate(bin.x + 1 + k * 3, bin.y + 1, 'military');
+    const vx = bin.x + bin.w - 5;
+    const vy = bin.y + bin.h - 5;
     building(vx, vy, 5, 5, T.CONCRETE, 'w', 1);
     gates.push({ id: gateId++, x: px(vx), y: px(vy + 2), w: TILE, h: TILE, req: { item: 'access_high' }, label: '출입 카드: 고급 필요' });
     crate(vx + 2, vy + 1, 'vault');
     crate(vx + 2, vy + 3, 'vault');
     researchTables.push({ x: px(vx + 3), y: px(vy + 2) });
-    spawns.push({ creature: 'bunker_guard', x: px(inner.x + 5), y: px(inner.y + 6), r: 4 * TILE, n: 3 });
-    region('kuld_bunker', '쿨드 벙커', bx + 7, by + 5, 10);
+    spawns.push({ creature: 'bunker_guard', x: px(bin.x + 5), y: px(bin.y + 6), r: 4 * TILE, n: 3 });
+    region('military_bunker', '군사섬 벙커', bx + 7, by + 5, 10);
+    road(752, 420, 800, 339);
+    road(752, 420, 830, 474);
+    road(752, 420, 795, 560);
+    road(800, 339, 858, 243);
+    region('military_base', '군사 기지', 815, 430, 70);
   }
-  region('kuld_snow', '쿨드 설원', K.cx, K.cy - 10, 30);
 
-  // ---------------------------------------------------------------- warm island (Harst): Espen's docks, hermit
-  const H = ISLANDS[3];
-  town('harst', '에스펜 부두', H.cx + 26, H.cy + 6, 11, {
-    dockDir: [1, 0], fare: 899, vending: ['mystery', 'feathers', 'equipment', 'general'], turrets: 2,
-  });
+  // ---------------------------------------------------------------- 늪섬 (plane only): ghosts, orange crates, research table
   {
-    // hermit on the mountain top, reached through a narrow path
-    const hx = H.cx - 14;
-    const hy = H.cy - 14;
-    flattenCircle(hx, hy, 11, 0);
-    fillCircle(hx, hy, 9, T.CLIFF, true);
-    fillCircle(hx, hy, 4, T.ROCK, true);
-    road(hx, hy, hx + 14, hy + 14, 1);
-    npc(hx, hy, 'hermit');
-    region('hermit', '은둔자의 산', hx, hy, 8);
-  }
-  warehouse(H.cx - 4, H.cy + 12, 2);
-
-  // ---------------------------------------------------------------- Herla: gated special vendors
-  const E = ISLANDS[4];
-  town('herla', '헤를라 항구', E.cx - 26, E.cy, 11, {
-    dockDir: [-1, 0], fare: 899, vending: ['general', 'secret', 'lri', 'mystery'], npcs: ['gunsmith', 'farmer'], turrets: 3,
-  });
-  {
-    const gx = E.cx - 4;
-    const gy = E.cy - 8;
-    const inner = building(gx, gy, 14, 10, T.FLOOR, 'w', 2);
-    npc(inner.x + 3, inner.y + 3, 'filo');
-    npc(inner.x + 7, inner.y + 3, 'anneli');
-    npc(inner.x + 10, inner.y + 6, 'hatter');
-    vend(inner.x + 10, inner.y + 1, 'feathers');
-    gates.push({ id: gateId++, x: px(gx), y: px(gy + 4) + TILE / 2, w: TILE, h: TILE * 2, req: { anyOf: [{ comp: 'trophy', pct: 50 }, { comp: 'plant', pct: 50 }] }, label: '깃털·전리품 또는 식물 도감 50% 이상 출입' });
-    region('herla_gate', '헤를라 출입 제한 구역', gx + 7, gy + 5, 7);
-  }
-  warehouse(E.cx + 14, E.cy + 14, 2, 'n');
-
-  // ---------------------------------------------------------------- swamp (plane only)
-  const W = ISLANDS[5];
-  fillRect(W.cx - 6, W.cy - 2, 12, 4, T.CONCRETE);
-  airstrips.push({ id: 'teija', x: px(W.cx), y: px(W.cy) });
-  npc(W.cx + 7, W.cy, 'pilot');
-  campfires.push({ x: px(W.cx - 8), y: px(W.cy) });
-  spawns.push({ creature: 'ghost', x: px(W.cx - 22), y: px(W.cy - 16), r: 8 * TILE, n: 3 });
-  spawns.push({ creature: 'ghost', x: px(W.cx + 20), y: px(W.cy + 14), r: 8 * TILE, n: 3 });
-  spawns.push({ creature: 'ghost', x: px(W.cx + 18), y: px(W.cy - 20), r: 8 * TILE, n: 2 });
-  spawns.push({ creature: 'ghost_big', x: px(W.cx - 18), y: px(W.cy + 22), r: 4 * TILE, n: 1 });
-  {
-    const inner = building(W.cx - 26, W.cy + 4, 7, 6, T.FLOOR, 'e');
+    const W = ISLANDS[5];
+    fillRect(W.cx - 6, W.cy - 2, 12, 4, T.CONCRETE);
+    airstrips.push({ id: 'swamp', x: px(W.cx), y: px(W.cy) });
+    npc(W.cx + 7, W.cy, 'pilot');
+    campfires.push({ x: px(W.cx - 8), y: px(W.cy) });
+    spawns.push({ creature: 'ghost', x: px(W.cx - 60), y: px(W.cy - 16), r: 10 * TILE, n: 3 });
+    spawns.push({ creature: 'ghost', x: px(W.cx + 55), y: px(W.cy + 20), r: 10 * TILE, n: 3 });
+    spawns.push({ creature: 'ghost', x: px(W.cx + 20), y: px(W.cy - 30), r: 8 * TILE, n: 2 });
+    spawns.push({ creature: 'ghost_big', x: px(W.cx - 40), y: px(W.cy + 25), r: 4 * TILE, n: 1 });
+    const inner = building(W.cx - 30, W.cy + 4, 7, 6, T.FLOOR, 'e');
     crate(inner.x + 1, inner.y + 1, 'orange');
     crate(inner.x + 3, inner.y + 1, 'common');
     researchTables.push({ x: px(inner.x + 2), y: px(inner.y + 3) });
-  }
-  region('teija', '테이야 늪', W.cx, W.cy, 40);
-
-  // ---------------------------------------------------------------- lighthouse + casino
-  const L = ISLANDS[6];
-  town('lighthouse', '등대섬', L.cx - 6, L.cy + 6, 6, { dockDir: [0, 1], fare: 999, vending: ['equipment', 'lri', 'mystery', 'vendo'], turrets: 2 });
-  npc(L.cx - 9, L.cy + 9, 'keeper');
-  npc(L.cx - 3, L.cy + 9, 'vendo_npc');
-  {
-    const inner = building(L.cx, L.cy - 6, 9, 9, T.CONCRETE, 's', 1);
-    gates.push({ id: gateId++, x: px(L.cx + 4), y: px(L.cy + 2), w: TILE, h: TILE, req: { item: 'access_casino' }, label: '출입 카드: 카지노 필요' });
-    crate(inner.x + 1, inner.y + 1, 'casino');
-    crate(inner.x + 5, inner.y + 1, 'casino');
-    crate(inner.x + 3, inner.y + 3, 'casino');
-    spawns.push({ creature: 'casino_guard', x: px(inner.x + 3), y: px(inner.y + 4), r: 2 * TILE, n: 2 });
-    // basement crates, no card needed
-    crate(L.cx - 2, L.cy - 2, 'common');
-    crate(L.cx - 2, L.cy, 'common');
-    region('casino', '등대 카지노', L.cx + 4, L.cy - 2, 6);
+    const inner2 = building(W.cx + 40, W.cy - 10, 7, 6, T.FLOOR, 'w');
+    crate(inner2.x + 1, inner2.y + 1, 'orange');
+    region('swamp', '늪섬', W.cx, W.cy, 90);
   }
 
-  // ---------------------------------------------------------------- Krok bunker island
-  const KR = ISLANDS[7];
+  // ---------------------------------------------------------------- 아레나섬
   {
-    const bx = KR.cx - 6;
-    const by = KR.cy - 5;
-    const inner = building(bx, by, 12, 10, T.CONCRETE, 's', 2);
-    for (let k = 0; k < 3; k++) crate(inner.x + 1 + k * 3, inner.y + 1, 'military');
-    crate(inner.x + 8, inner.y + 5, 'vault');
-    researchTables.push({ x: px(inner.x + 5), y: px(inner.y + 5) });
-    spawns.push({ creature: 'bunker_guard', x: px(KR.cx), y: px(KR.cy), r: 4 * TILE, n: 3 });
-    spawns.push({ creature: 'soldier', x: px(KR.cx), y: px(KR.cy + 9), r: 4 * TILE, n: 2 });
-    const tip = pier(KR.cx, KR.cy + 8, 0, 1);
-    docks.push({ id: 'krok', name: '크로크섬', x: px(tip.x), y: px(tip.y - 2), fare: 799, starting: false });
-    npc(tip.x + 2, tip.y - 2, 'captain');
-    region('krok', '크로크 벙커', KR.cx, KR.cy, 14);
-  }
-
-  // ---------------------------------------------------------------- Grune arena
-  const G = ISLANDS[8];
-  {
+    const G = { cx: 520, cy: 105 };
     flattenCircle(G.cx, G.cy, 16, 0);
     fillCircle(G.cx, G.cy, 13, T.CLIFF, true);
     fillCircle(G.cx, G.cy, 10, T.ARENA, true);
@@ -682,80 +683,160 @@ export function generateWorld(seed: number): WorldMap {
       crate(Math.round(G.cx + Math.cos(a) * 6), Math.round(G.cy + Math.sin(a) * 6), 'orange');
     }
     const tip = pier(G.cx, G.cy + 13, 0, 1);
-    docks.push({ id: 'grune', name: '그루네 아레나', x: px(tip.x), y: px(tip.y - 2), fare: 699, starting: false });
+    docks.push({ id: 'arena', name: '아레나섬', x: px(tip.x), y: px(tip.y - 2), fare: 699, starting: false });
     npc(tip.x + 2, tip.y - 2, 'captain');
-    region('arena', '그루네 아레나', G.cx, G.cy, 11);
+    region('arena', '아레나', G.cx, G.cy, 11);
   }
 
-  // ---------------------------------------------------------------- raid island
-  const R = ISLANDS[9];
+  // ---------------------------------------------------------------- 채굴섬: rocky, ore everywhere, the miner and the hermit's peak
+  town('mine', '채굴섬 항구', 885, 128, 8, { dockDir: [0, 1], fare: 899, vending: ['general', 'outpost'], npcs: ['doyun'], turrets: 2 });
   {
+    const hx = 922;
+    const hy = 78;
+    flattenCircle(hx, hy, 11, 0);
+    fillCircle(hx, hy, 9, T.CLIFF, true);
+    fillCircle(hx, hy, 4, T.ROCK, true);
+    road(hx, hy, hx - 14, hy + 14, 1);
+    npc(hx, hy, 'hermit');
+    region('hermit', '은둔자의 산', hx, hy, 8);
+    region('mine_island', '채굴섬', 905, 95, 45);
+  }
+
+  // ---------------------------------------------------------------- 카지노섬 (lighthouse)
+  {
+    const L = ISLANDS[8];
+    town('casino', '카지노섬', L.cx - 6, L.cy + 6, 6, { dockDir: [0, 1], fare: 999, vending: ['equipment', 'lri', 'mystery', 'vendo'], turrets: 2 });
+    npc(L.cx - 9, L.cy + 9, 'keeper');
+    npc(L.cx - 3, L.cy + 9, 'vendo_npc');
+    const inner = building(L.cx, L.cy - 6, 9, 9, T.CONCRETE, 's', 1);
+    gates.push({ id: gateId++, x: px(L.cx + 4), y: px(L.cy + 2), w: TILE, h: TILE, req: { item: 'access_casino' }, label: '출입 카드: 카지노 필요' });
+    crate(inner.x + 1, inner.y + 1, 'casino');
+    crate(inner.x + 5, inner.y + 1, 'casino');
+    crate(inner.x + 3, inner.y + 3, 'casino');
+    spawns.push({ creature: 'casino_guard', x: px(inner.x + 3), y: px(inner.y + 4), r: 2 * TILE, n: 2 });
+    crate(L.cx - 2, L.cy - 2, 'common');
+    crate(L.cx - 2, L.cy, 'common');
+    region('casino_hall', '등대 카지노', L.cx + 4, L.cy - 2, 6);
+  }
+
+  // ---------------------------------------------------------------- 보스섬
+  {
+    const R = ISLANDS[9];
     const inner = building(R.cx - 5, R.cy - 6, 10, 8, T.CONCRETE, 's', 2);
     crate(inner.x + 1, inner.y + 1, 'vault');
     crate(inner.x + 6, inner.y + 1, 'military');
     spawns.push({ creature: 'soldier_boss', x: px(R.cx), y: px(R.cy - 2), r: TILE * 2, n: 1 });
     spawns.push({ creature: 'soldier', x: px(R.cx), y: px(R.cy + 6), r: 4 * TILE, n: 3 });
     const tip = pier(R.cx, R.cy + 4, 0, 1);
-    docks.push({ id: 'raid', name: '레이드섬', x: px(tip.x), y: px(tip.y - 2), fare: 1499, starting: false });
+    docks.push({ id: 'boss', name: '보스섬', x: px(tip.x), y: px(tip.y - 2), fare: 1499, starting: false });
     npc(tip.x + 2, tip.y - 2, 'captain');
-    region('raid', '레이드섬', R.cx, R.cy, 14);
+    region('boss', '보스섬', R.cx, R.cy, 14);
   }
 
-  // ---------------------------------------------------------------- Pix island
-  const P = ISLANDS[10];
-  town('pix', '픽스섬', P.cx, P.cy, 5, { dockDir: [1, 0], fare: 99, vending: ['pix'], npcs: ['pix_npc'], turrets: 1 });
+  // ---------------------------------------------------------------- 교환섬
+  town('exchange', '교환섬', 40, 450, 5, { dockDir: [1, 0], fare: 99, vending: ['pix'], npcs: ['pix_npc'], turrets: 1 });
 
-  // roads from HQ to other main-island places
-  road(M.cx, M.cy, M.cx - 4, M.cy - 24);
-  road(M.cx, M.cy, M.cx + 30, M.cy - 18);
+  // ---------------------------------------------------------------- 벙커섬: research bunker
+  {
+    const KR = ISLANDS[11];
+    const bx = KR.cx - 6;
+    const by = KR.cy - 5;
+    const inner = building(bx, by, 12, 10, T.CONCRETE, 's', 2);
+    for (let k = 0; k < 3; k++) crate(inner.x + 1 + k * 3, inner.y + 1, 'military');
+    crate(inner.x + 8, inner.y + 5, 'vault');
+    researchTables.push({ x: px(inner.x + 5), y: px(inner.y + 5) });
+    spawns.push({ creature: 'bunker_guard', x: px(KR.cx), y: px(KR.cy), r: 4 * TILE, n: 3 });
+    spawns.push({ creature: 'soldier', x: px(KR.cx), y: px(KR.cy + 9), r: 4 * TILE, n: 2 });
+    const tip = pier(KR.cx, KR.cy + 8, 0, 1);
+    docks.push({ id: 'bunker', name: '벙커섬', x: px(tip.x), y: px(tip.y - 2), fare: 799, starting: false });
+    npc(tip.x + 2, tip.y - 2, 'captain');
+    region('bunker', '벙커섬 연구소', KR.cx, KR.cy, 14);
+  }
+  void M;
 
   // ---------------------------------------------------------------- tidy terraces
   // Levelling towns and buildings cut into plateaus and left slivers behind: cliff
   // "fins" one or two tiles wide, narrow cracks, and one-tile steps between two
   // cliffs. Anything narrower than 3 tiles goes; a one-tile step drops to the level below.
   {
-    const low = (i: number) => isWaterTile(tiles[i]);
-    const fixable = (i: number) => !low(i) && !levelled[i];
-    for (let pass = 0; pass < 4; pass++) {
-      for (let L = 3; L >= 1; L--) {
-        // high ground at >= L that isn't part of any 3x3 block at >= L: a fin or finger, lowered
-        const keep = new Uint8Array(w * h);
-        for (let y = 1; y < h - 1; y++) for (let x = 1; x < w - 1; x++) {
-          let ok = true;
-          for (let oy = -1; oy <= 1 && ok; oy++) for (let ox = -1; ox <= 1 && ok; ox++) {
-            const j = idx(x + ox, y + oy);
-            if (low(j) || elev[j] < L) ok = false;
+    // (3x3 checks as running sums; only over the boxes round the terraced islands)
+    const N = w * h;
+    const water = new Uint8Array(N);
+    for (let i = 0; i < N; i++) water[i] = isWaterTile(tiles[i]) ? 1 : 0;
+    const a = new Uint8Array(N); // the set being tested
+    const hs = new Uint8Array(N);
+    const blk = new Uint8Array(N); // centres of 3x3 blocks wholly in the set
+    const near = new Uint8Array(N); // tiles that are part of such a block
+    for (const [bx0, by0, bx1, by1] of terraceBoxes) {
+      const inBlocks = () => {
+        for (let y = by0; y <= by1; y++) for (let x = bx0 + 1; x < bx1; x++) {
+          const i = y * w + x;
+          hs[i] = a[i - 1] + a[i] + a[i + 1];
+        }
+        for (let y = by0 + 1; y < by1; y++) for (let x = bx0 + 1; x < bx1; x++) {
+          const i = y * w + x;
+          blk[i] = hs[i - w] + hs[i] + hs[i + w] === 9 ? 1 : 0;
+        }
+        for (let y = by0 + 1; y < by1; y++) for (let x = bx0 + 2; x < bx1 - 1; x++) {
+          const i = y * w + x;
+          hs[i] = blk[i - 1] | blk[i] | blk[i + 1];
+        }
+        for (let y = by0 + 2; y < by1 - 1; y++) for (let x = bx0 + 2; x < bx1 - 1; x++) {
+          const i = y * w + x;
+          near[i] = hs[i - w] | hs[i] | hs[i + w];
+        }
+      };
+      const each = (fn: (i: number) => void) => {
+        for (let y = by0 + 2; y < by1 - 1; y++) for (let x = bx0 + 2; x < bx1 - 1; x++) fn(y * w + x);
+      };
+      for (let pass = 0; pass < 4; pass++) {
+        let changed = 0;
+        let top = 0;
+        each((i) => {
+          if (!water[i] && elev[i] > top) top = elev[i];
+        });
+        for (let L = top; L >= 1; L--) {
+          // high ground at >= L that isn't part of any 3x3 block at >= L: a fin or finger, lowered
+          for (let y = by0; y <= by1; y++) for (let x = bx0; x <= bx1; x++) {
+            const i = y * w + x;
+            a[i] = !water[i] && elev[i] >= L ? 1 : 0;
           }
-          if (ok) for (let oy = -1; oy <= 1; oy++) for (let ox = -1; ox <= 1; ox++) keep[idx(x + ox, y + oy)] = 1;
-        }
-        for (let i = 0; i < w * h; i++) if (elev[i] >= L && !keep[i] && fixable(i)) elev[i] = L - 1;
-        // low ground below L that isn't part of any 3x3 block below L: a crack between plateaus, filled
-        const open = new Uint8Array(w * h);
-        for (let y = 1; y < h - 1; y++) for (let x = 1; x < w - 1; x++) {
-          let ok = true;
-          for (let oy = -1; oy <= 1 && ok; oy++) for (let ox = -1; ox <= 1 && ok; ox++) {
-            const j = idx(x + ox, y + oy);
-            if (!low(j) && elev[j] >= L) ok = false;
+          inBlocks();
+          each((i) => {
+            if (a[i] && !near[i] && !levelled[i]) {
+              elev[i] = L - 1;
+              changed++;
+            }
+          });
+          // low ground below L that isn't part of any 3x3 block below L: a crack between plateaus, filled
+          for (let y = by0; y <= by1; y++) for (let x = bx0; x <= bx1; x++) {
+            const i = y * w + x;
+            a[i] = water[i] || elev[i] < L ? 1 : 0;
           }
-          if (ok) for (let oy = -1; oy <= 1; oy++) for (let ox = -1; ox <= 1; ox++) open[idx(x + ox, y + oy)] = 1;
+          inBlocks();
+          each((i) => {
+            if (!water[i] && elev[i] < L && !near[i] && !levelled[i]) {
+              elev[i] = L;
+              changed++;
+            }
+          });
         }
-        for (let i = 0; i < w * h; i++) if (elev[i] < L && !open[i] && fixable(i)) elev[i] = L;
+        // a one-tile step with a cliff up on one side and a cliff down on the other
+        const step: number[] = [];
+        each((i) => {
+          if (water[i] || levelled[i] || !elev[i]) return;
+          let hi = false;
+          let lo = false;
+          for (let oy = -1; oy <= 1; oy++) for (let ox = -1; ox <= 1; ox++) {
+            const j = i + oy * w + ox;
+            if (elev[j] > elev[i]) hi = true;
+            else if (elev[j] < elev[i] && !water[j]) lo = true;
+          }
+          if (hi && lo) step.push(i);
+        });
+        for (const i of step) elev[i]--;
+        if (!changed && !step.length) break;
       }
-      // a one-tile step with a cliff up on one side and a cliff down on the other
-      const step: number[] = [];
-      for (let y = 1; y < h - 1; y++) for (let x = 1; x < w - 1; x++) {
-        const i = idx(x, y);
-        if (!fixable(i) || !elev[i]) continue;
-        let hi = false;
-        let lo = false;
-        for (let oy = -1; oy <= 1; oy++) for (let ox = -1; ox <= 1; ox++) {
-          const j = idx(x + ox, y + oy);
-          if (elev[j] > elev[i]) hi = true;
-          else if (elev[j] < elev[i] && !low(j)) lo = true;
-        }
-        if (hi && lo) step.push(i);
-      }
-      for (const i of step) elev[i]--;
     }
   }
 
@@ -944,7 +1025,8 @@ export function generateWorld(seed: number): WorldMap {
     occupied[idx(Math.floor(n.x / TILE), Math.floor(n.y / TILE))] = 1;
   }
 
-  const islandOf = (x: number, y: number) => ISLANDS[island[idx(x, y)]].id;
+  const islandOf = (x: number, y: number) => islOf(idx(x, y)).id;
+  const reserveAt = (x: number, y: number) => reserves.find((r) => (x - r.x) ** 2 + (y - r.y) ** 2 <= r.r * r.r)?.kind;
   const place = (kind: string, x: number, y: number) => {
     nodes.push({ id: nodeId++, kind, x: px(x) + (hash2(x, y, seed + 5) - 0.5) * 14, y: px(y) + (hash2(y, x, seed + 6) - 0.5) * 14 });
     occupied[idx(x, y)] = 1;
@@ -957,25 +1039,36 @@ export function generateWorld(seed: number): WorldMap {
       const r = hash2(x, y, seed + 17);
       const r2 = hash2(x, y, seed + 23);
       const isl = islandOf(x, y);
+      const res = reserveAt(x, y);
+      if (res === 'plant') {
+        // the secret garden: rare flowers and plants, thick on the ground
+        if (r < 0.1) {
+          const rare = ['plant_black_lotus', 'plant_hepatica', 'plant_poppy', 'plant_chanterelle', 'bush_lingonberry', 'bush_cloudberry', 'plant_chili'];
+          place(rare[Math.floor(r2 * rare.length)], x, y);
+        }
+        continue;
+      }
+      // the farming island grows two to three times the plants
+      const lush = isl === 'farm' ? 2.5 : 1;
       if (t === T.FOREST) {
-        if (r < 0.2) place(isl === 'herla' && r2 < 0.5 ? 'juniper' : r2 < 0.55 ? 'pine' : 'oak', x, y);
+        if (r < 0.2) place(isl === 'farm' && r2 < 0.4 ? 'juniper' : r2 < 0.55 ? 'pine' : 'oak', x, y);
         else if (r < 0.215) place('plant_chanterelle', x, y);
       } else if (t === T.GRASS) {
-        if (r < 0.03) place(isl === 'solbit' && r2 < 0.35 ? 'appletree' : isl === 'herla' && r2 < 0.4 ? 'juniper' : r2 < 0.5 ? 'oak' : 'pine', x, y);
-        else if (r < 0.042) {
-          const opts = isl === 'pix' ? ['bush_mezereon'] : isl === 'grune' ? ['bush_lingonberry', 'bush_raspberry'] : isl === 'herla' ? ['bush_lingonberry', 'bush_blackberry'] : ['bush_raspberry', 'bush_blackberry'];
+        if (r < 0.03) place(isl === 'main' && r2 < 0.3 ? 'appletree' : isl === 'farm' && r2 < 0.4 ? 'juniper' : r2 < 0.5 ? 'oak' : 'pine', x, y);
+        else if (r < 0.03 + 0.012 * lush) {
+          const opts = isl === 'exchange' ? ['bush_mezereon'] : isl === 'arena' ? ['bush_lingonberry', 'bush_raspberry'] : isl === 'farm' ? ['bush_lingonberry', 'bush_blackberry', 'bush_raspberry', 'bush_mezereon'] : ['bush_raspberry', 'bush_blackberry'];
           place(opts[Math.floor(r2 * opts.length)], x, y);
-        } else if (r < 0.052) {
+        } else if (r < 0.03 + 0.022 * lush) {
           const flowers = ['plant_kingcup', 'plant_windflower', 'plant_hepatica', 'plant_poppy'];
           place(flowers[Math.floor(r2 * flowers.length)], x, y);
-        } else if (r < 0.06) {
-          const crops = isl === 'main' ? ['plant_wheat', 'plant_sugar_beet', 'plant_carrot'] : isl === 'herla' ? ['plant_potato', 'plant_onion'] : isl === 'solbit' ? ['plant_cucumber', 'plant_wheat', 'plant_carrot'] : isl === 'raid' || isl === 'pix' ? ['plant_cabbage'] : ['plant_wheat', 'plant_potato'];
+        } else if (r < 0.03 + 0.03 * lush) {
+          const crops = isl === 'main' ? ['plant_wheat', 'plant_sugar_beet', 'plant_carrot'] : isl === 'farm' ? ['plant_wheat', 'plant_sugar_beet', 'plant_potato', 'plant_onion', 'plant_cucumber', 'plant_cabbage', 'plant_carrot'] : isl === 'fish' ? ['plant_cucumber', 'plant_wheat', 'plant_carrot'] : isl === 'boss' || isl === 'exchange' ? ['plant_cabbage'] : ['plant_wheat', 'plant_potato'];
           place(crops[Math.floor(r2 * crops.length)], x, y);
         }
       } else if (t === T.SNOW) {
         if (r < 0.04) place('snowpine', x, y);
         else if (r < 0.048 && landValue[i] < 0.35) place('bush_cloudberry', x, y);
-        else if (r < 0.051 && isl === 'krok') place('plant_chili', x, y);
+        else if (r < 0.051 && isl === 'bunker') place('plant_chili', x, y);
       } else if (t === T.AUTUMN) {
         if (r < 0.06) place(r2 < 0.3 ? 'juniper' : 'autumntree', x, y);
         else if (r < 0.075) place('bush_blueberry', x, y);
@@ -985,7 +1078,10 @@ export function generateWorld(seed: number): WorldMap {
         else if (r < 0.048) place('plant_black_lotus', x, y);
         else if (r < 0.056) place('plant_chanterelle', x, y);
       } else if (t === T.ROCK) {
-        if (r < 0.08) place(r2 < 0.75 ? 'rock' : 'ore', x, y);
+        // the mining island: thick with rock, metal and some titanium
+        if (isl === 'mine') {
+          if (r < 0.055) place(r2 < 0.45 ? 'rock' : r2 < 0.82 ? 'ore' : 'titanium', x, y);
+        } else if (r < 0.08) place(r2 < 0.75 ? 'rock' : 'ore', x, y);
       } else if (t === T.CAVE) {
         if (r < 0.09) place(r2 < 0.35 ? 'ore' : r2 < 0.55 ? 'titanium' : 'rock', x, y);
       } else if (t === T.SAND) {
@@ -1009,20 +1105,23 @@ export function generateWorld(seed: number): WorldMap {
       }
       if (landN < 3) continue;
       const r = hash2(x, y, seed + 41);
-      const isl = ISLANDS[island[idx(x, y)]];
-      const inCave = biome[idx(x, y)] === Biome.CAVE || (isl.id === 'main' && Math.hypot(x - (M.cx + 44), y - (M.cy + 40)) < 5);
-      const inLake = isl.id === 'main' && (Math.hypot(x - (M.cx - 4), y - (M.cy - 34)) < 11 || Math.hypot(x - (M.cx + 8), y - (M.cy - 40)) < 6);
-      const density = inCave ? 0.25 : inLake ? 0.08 : 0.012;
+      const isl = islOf(idx(x, y));
+      const inCave = biome[idx(x, y)] === Biome.CAVE;
+      const inLake = lakes.some((l) => (x - l.x) ** 2 + (y - l.y) ** 2 <= (l.r + 1) ** 2);
+      const rare = reserveAt(x, y) === 'fish';
+      // the fishing island has spots all round its coves; its lagoon is full of them
+      const density = rare ? 0.3 : inCave ? 0.25 : inLake ? 0.06 : isl.id === 'fish' ? 0.05 : 0.012;
       if (r > density) continue;
       // keep spots apart
       if (fishSpots.some((f) => Math.abs(f.x - px(x)) < TILE * 6 && Math.abs(f.y - px(y)) < TILE * 6)) continue;
       let table = 'coast';
-      if (inCave) table = 'cave';
+      if (rare) table = 'deep';
+      else if (inCave) table = 'cave';
       else if (inLake) table = 'lake';
       else if (t === T.SWAMP_WATER || isl.biome === Biome.SWAMP) table = 'swamp';
       else if (isl.biome === Biome.COLD) table = 'cold';
-      else if (isl.biome === Biome.WARM || isl.id === 'herla') table = 'warm';
-      else if (isl.id === 'raid' || isl.id === 'lighthouse' || isl.id === 'grune') table = 'deep';
+      else if (isl.biome === Biome.WARM || (isl.id === 'fish' && r < 0.02)) table = 'warm';
+      else if (isl.id === 'boss' || isl.id === 'casino' || isl.id === 'arena') table = 'deep';
       fishSpots.push({ id: fishId++, x: px(x), y: px(y), table });
     }
   }
@@ -1035,44 +1134,44 @@ export function generateWorld(seed: number): WorldMap {
     while (made < groups && tries++ < 400) {
       const x = Math.round(isl.cx + rng.range(-isl.r, isl.r) * 0.8);
       const y = Math.round(isl.cy + rng.range(-isl.r, isl.r) * 0.8);
-      if (!inb(x, y) || !onTiles.includes(get(x, y)) || occupied[idx(x, y)]) continue;
+      if (!inb(x, y) || !onTiles.includes(get(x, y)) || occupied[idx(x, y)] || islOf(idx(x, y)).id !== islandId || reserveAt(x, y)) continue;
       if (towns.some((t) => Math.hypot(t.x - px(x), t.y - px(y)) < t.r + TILE * 6)) continue;
       spawns.push({ creature, x: px(x), y: px(y), r: 5 * TILE, n });
       made++;
     }
   };
   const green = [T.GRASS, T.FOREST];
-  addSpawns('main', 'hazel_hen', 8, 3, green);
-  addSpawns('main', 'fox', 3, 1, green);
+  addSpawns('main', 'hazel_hen', 12, 3, green);
+  addSpawns('main', 'duck', 5, 3, [T.GRASS, T.SAND]);
+  addSpawns('main', 'hare', 4, 2, green);
+  addSpawns('main', 'fox', 4, 1, green);
   addSpawns('main', 'boar', 3, 2, green);
-  addSpawns('main', 'duck', 3, 3, [T.GRASS, T.SAND]);
   addSpawns('main', 'goat', 2, 2, [T.ROCK]);
-  addSpawns('main', 'moose', 2, 1, [T.FOREST]);
-  addSpawns('main', 'wolf', 2, 2, [T.FOREST]);
-  addSpawns('solbit', 'hazel_hen', 5, 3, green);
-  addSpawns('solbit', 'duck', 3, 3, [T.GRASS, T.SAND]);
-  addSpawns('solbit', 'fox', 2, 1, green);
-  addSpawns('kuld', 'ptarmigan', 7, 3, [T.SNOW]);
-  addSpawns('kuld', 'reindeer', 5, 3, [T.SNOW]);
-  addSpawns('kuld', 'wolf', 4, 3, [T.SNOW]);
-  addSpawns('kuld', 'wolverine', 3, 1, [T.SNOW, T.ROCK]);
-  addSpawns('kuld', 'mount_elk', 2, 2, [T.SNOW]);
-  addSpawns('kuld', 'hare', 4, 2, [T.SNOW]);
-  addSpawns('kuld', 'seal', 3, 2, [T.SNOW]);
-  addSpawns('kuld', 'lynx', 2, 1, [T.SNOW, T.ROCK]);
-  addSpawns('herla', 'lynx', 1, 1, [T.FOREST, T.GRASS]);
-  addSpawns('solbit', 'hare', 2, 2, green);
-  addSpawns('krok', 'ptarmigan', 2, 2, [T.SNOW]);
-  addSpawns('harst', 'peacock', 6, 3, [T.AUTUMN]);
-  addSpawns('harst', 'boar', 3, 2, [T.AUTUMN]);
-  addSpawns('harst', 'bear', 2, 1, [T.AUTUMN]);
-  addSpawns('harst', 'mount_elk', 1, 2, [T.AUTUMN]);
-  addSpawns('herla', 'capercaillie', 6, 3, green);
-  addSpawns('herla', 'moose', 2, 1, green);
-  addSpawns('herla', 'bear', 2, 1, [T.FOREST]);
-  addSpawns('herla', 'goat', 2, 2, [T.ROCK, T.GRASS]);
-  addSpawns('grune', 'capercaillie', 2, 2, green);
-  addSpawns('teija', 'duck', 3, 2, [T.SWAMP]);
+  addSpawns('farm', 'hazel_hen', 5, 3, green);
+  addSpawns('farm', 'duck', 4, 3, [T.GRASS, T.SAND]);
+  addSpawns('farm', 'hare', 3, 2, green);
+  addSpawns('fish', 'duck', 4, 3, [T.GRASS, T.SAND]);
+  addSpawns('fish', 'seal', 3, 2, [T.SAND]);
+  addSpawns('fish', 'hazel_hen', 3, 3, green);
+  // the hunting island: the most and the widest range of game
+  addSpawns('hunt', 'peacock', 8, 3, [T.AUTUMN]);
+  addSpawns('hunt', 'capercaillie', 6, 3, [T.AUTUMN]);
+  addSpawns('hunt', 'boar', 5, 2, [T.AUTUMN]);
+  addSpawns('hunt', 'moose', 4, 1, [T.AUTUMN]);
+  addSpawns('hunt', 'mount_elk', 2, 2, [T.AUTUMN]);
+  addSpawns('hunt', 'fox', 3, 1, [T.AUTUMN]);
+  addSpawns('hunt', 'lynx', 2, 1, [T.AUTUMN, T.ROCK]);
+  addSpawns('hunt', 'bear', 3, 1, [T.AUTUMN]);
+  addSpawns('hunt', 'wolf', 3, 2, [T.AUTUMN]);
+  addSpawns('military', 'ptarmigan', 6, 3, [T.SNOW]);
+  addSpawns('military', 'reindeer', 4, 3, [T.SNOW]);
+  addSpawns('military', 'wolf', 4, 3, [T.SNOW]);
+  addSpawns('military', 'wolverine', 2, 1, [T.SNOW, T.ROCK]);
+  addSpawns('military', 'hare', 3, 2, [T.SNOW]);
+  addSpawns('bunker', 'ptarmigan', 2, 2, [T.SNOW]);
+  addSpawns('arena', 'capercaillie', 2, 2, green);
+  addSpawns('swamp', 'duck', 4, 2, [T.SWAMP]);
+  addSpawns('mine', 'goat', 3, 2, [T.ROCK]);
 
   return {
     seed, w, h, tiles, biome, nodes, fishSpots, crates, spawns, npcs, docks, towns, gates, regions,
@@ -1080,17 +1179,23 @@ export function generateWorld(seed: number): WorldMap {
   };
 }
 
-/** Name of the island at a pixel position (nearest centre within its radius). */
+/** Name of the island at a pixel position (the one whose shape it is inside), or the sea. */
 export function islandAt(px: number, py: number): string {
   const tx = px / TILE;
   const ty = py / TILE;
   let best = '바다';
-  let bestD = Infinity;
+  let bestE = 1.15;
   for (const isl of ISLANDS) {
-    const d = Math.hypot(tx - isl.cx, ty - isl.cy) / isl.r;
-    if (d < 1.15 && d < bestD) {
-      bestD = d;
-      best = isl.name;
+    for (const [cx, cy, rx, ry, rot] of isl.parts) {
+      const dx = tx - cx;
+      const dy = ty - cy;
+      const c = Math.cos(rot);
+      const sn = Math.sin(rot);
+      const e = Math.hypot((dx * c + dy * sn) / rx, (-dx * sn + dy * c) / ry);
+      if (e < bestE) {
+        bestE = e;
+        best = isl.name;
+      }
     }
   }
   return best;

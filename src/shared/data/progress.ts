@@ -28,7 +28,7 @@ const q = (d: QuestDef) => {
   QUESTS[d.id] = d;
 };
 
-q({ id: 'start', name: '시작 퀘스트', giver: 'director', desc: '낚싯대를 구해 물고기를 잡고 베르그 전초기지에 가 보세요.',
+q({ id: 'start', name: '시작 퀘스트', giver: 'director', desc: '낚싯대를 구해 물고기를 잡고 본섬 전초기지에 가 보세요.',
   objectives: [{ type: 'have', id: 'rod', n: 1 }, { type: 'catch', n: 1 }, { type: 'visit', loc: 'hq' }],
   reward: { items: [{ id: 'map_item', n: 1 }, { id: 'cake', n: 1 }] } });
 q({ id: 'craft_basics', name: '제작 기초', giver: 'builder', desc: '텐트를 설치하고 작업대에서 판자를 만들어 보세요.',
@@ -68,13 +68,13 @@ q({ id: 'lighthouse_heist', name: '등대 습격', giver: 'keeper', desc: '카�
   objectives: [{ type: 'have', id: 'cash', n: 3, consume: true }], reward: { items: [{ id: 'empty_pallet', n: 1 }, { id: 'gold_ingot', n: 1 }] } });
 q({ id: 'raid_depot', name: '보급 기지 습격', giver: 'filo', desc: '용병 8명을 처치하세요.',
   objectives: [{ type: 'kill', creature: 'soldier', n: 8 }], reward: { mk: 3000 } });
-q({ id: 'papers_1', name: '크로크 연구 문서', giver: 'director', desc: '크로크 벙커 연구 탁자에서 연구 문서 1장을 가져오세요.',
+q({ id: 'papers_1', name: '벙커섬 연구 문서', giver: 'director', desc: '벙커섬 연구소의 연구 탁자에서 연구 문서 1장을 가져오세요.',
   objectives: [{ type: 'have', id: 'research_doc', n: 1, consume: true }], reward: { items: [{ id: 'research_bp', n: 1 }], mk: 1500 } });
-q({ id: 'papers_2', name: '쿨드 연구 문서', giver: 'director', desc: '연구 문서 2장을 가져오세요.',
+q({ id: 'papers_2', name: '군사섬 연구 문서', giver: 'director', desc: '연구 문서 2장을 가져오세요.',
   objectives: [{ type: 'have', id: 'research_doc', n: 2, consume: true }], reward: { items: [{ id: 'research_bp', n: 2 }], mk: 3000 } });
-q({ id: 'papers_3', name: '테이야 연구 문서', giver: 'director', desc: '연구 문서 3장을 가져오세요.',
+q({ id: 'papers_3', name: '늪섬 연구 문서', giver: 'director', desc: '연구 문서 3장을 가져오세요.',
   objectives: [{ type: 'have', id: 'research_doc', n: 3, consume: true }], reward: { items: [{ id: 'research_bp', n: 3 }], mk: 5000 } });
-q({ id: 'hermit', name: '산의 은둔자', giver: 'hermit', desc: '하르스트 산꼭대기의 은둔자를 찾아가 말을 거세요.',
+q({ id: 'hermit', name: '산의 은둔자', giver: 'hermit', desc: '채굴섬 산꼭대기의 은둔자를 찾아가 말을 거세요.',
   objectives: [{ type: 'talk', npc: 'hermit' }], reward: { items: [{ id: 'mystery_bag', n: 1 }], unlock: 'hermit' } });
 
 // ---------------------------------------------------------------- achievements
