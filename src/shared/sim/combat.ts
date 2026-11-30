@@ -122,14 +122,17 @@ function noAmmo(w: World, p: Player, msg: string) {
 }
 
 export function fireGun(w: World, p: Player, wpn: WeaponDef, itemId: string) {
+  // every pellet is a round: a 6-pellet shotgun shell uses 6 (fewer left = fewer pellets)
+  let rounds = wpn.pellets ?? 1;
   if (wpn.ammo !== 'arrow') {
     if (p.ammo <= 0) return;
-    p.ammo--;
+    rounds = Math.min(rounds, p.ammo);
+    p.ammo -= rounds;
   }
   // the ammo counter follows every shot through the snapshot (am); the full state only when it runs out
   if (p.ammo === 0) p.dirty = true;
   w.changeEnergy(p, -ENERGY_SHOT, 'drain');
-  const pellets = wpn.pellets ?? 1;
+  const pellets = rounds;
   const spreadMul = p.hatFx('spread', 1);
   const baseAng = Math.atan2(p.input.ay, p.input.ax);
   const angs: number[] = [];

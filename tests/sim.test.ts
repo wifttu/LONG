@@ -789,4 +789,15 @@ describe('placing things', () => {
     expect(g.x).toBeGreaterThan(rock.x + 40);
     expect(g.landAt! - w.time).toBeGreaterThan(0.3); // still on its fuse
   });
+
+  it('a shotgun shot uses one round per pellet', () => {
+    const { w, p } = setup();
+    w.give(p, 'shotgun', 1);
+    w.handle(p.id, { t: 'act', a: 'equip', slot: p.inv.findIndex((s) => s?.id === 'shotgun') });
+    p.ammo = 20;
+    p.input.ax = 1; p.input.ay = 0; p.input.fire = true;
+    w.step(TICK_DT);
+    p.input.fire = false;
+    expect(p.ammo).toBe(14);
+  });
 });
