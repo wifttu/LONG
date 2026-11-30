@@ -76,6 +76,9 @@ export interface Struct {
   hp: number;
   maxHp: number;
   color?: string;
+  /** stacked furniture: how high (tiles) its base sits, on top of which thing */
+  lift?: number;
+  stackOn?: number;
   inv?: Slot[];
   house?: HouseData;
   plots?: (Plot | null)[];

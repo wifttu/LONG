@@ -5,7 +5,7 @@ import { CLAIM_RADIUS, TILE } from '../constants';
 import { MAX_STEP, groundAt } from '../world/height';
 import { NODE_KINDS, T, isWaterTile, type WorldMap } from '../world/mapgen';
 import type { Struct } from './types';
-import { roomRect, structShape } from './world';
+import { STACKABLE, onStruct, roomRect, structShape } from './world';
 
 export const ANYWHERE = new Set(['tent', 'fence', 'fence_mint', 'fence_blush', 'gate', 'stone_wall', 'planter', 'slab_planter', 'matches', 'bonfire', 'lock_door', 'shooting_plate', 'scarecrow', 'sign', 'boat']);
 export const OUTSIDE_ONLY = new Set(['matches', 'bonfire', 'garden_firepit', 'tent', 'greenhouse', 'sauna', 'vending', 'boat']);
@@ -63,10 +63,37 @@ function claimOf(c: PlaceCtx, x: number, y: number, own: boolean): Struct | null
   return null;
 }
 
+/**
+ * Placing onto something already there: the thing to stack it on (it then sits
+ * centred on top of it), a reason it can't be stacked, or null when (x,y) is
+ * on nothing. Only a few low pieces of furniture stack, two high at most.
+ */
+export function stackOnto(c: PlaceCtx, kind: string, x: number, y: number): Struct | string | null {
+  let under: Struct | null = null;
+  for (const o of c.structs) {
+    if ((o.room ?? 0) !== c.inside || o.house || FLOOR.has(o.kind)) continue;
+    if (Math.abs(o.x - x) > 80 || Math.abs(o.y - y) > 80 || !onStruct(o, x, y)) continue;
+    if (!under || (o.lift ?? 0) > (under.lift ?? 0)) under = o;
+  }
+  if (!under) return null;
+  if (!STACKABLE.has(kind)) return '이 물건은 쌓을 수 없습니다.';
+  if (!STACKABLE.has(under.kind)) return '그 위에는 물건을 쌓을 수 없습니다.';
+  if (under.lift) return '2단까지만 쌓을 수 있습니다.';
+  for (const o of c.structs) if (o.stackOn === under.id) return '이미 위에 물건이 있습니다.';
+  return under;
+}
+
 /** Why this thing can't go here, or null when it can. */
 export function placeProblem(c: PlaceCtx, kind: string, x: number, y: number, rot: number): string | null {
   // the structs are walked several times: take a list, not a one-shot iterator
   c = { ...c, structs: [...c.structs] };
+  // stacking: onto the middle of the piece below
+  const base = stackOnto(c, kind, x, y);
+  if (typeof base === 'string') return base;
+  if (base) {
+    x = base.x;
+    y = base.y;
+  }
   if (Math.hypot(x - c.px, y - c.py) > 140) return '너무 멉니다.';
   const probe = { kind, x, y, rot } as Struct;
   if (kind === 'tent') probe.house = { stage: 'tent' } as Struct['house'];
@@ -123,6 +150,7 @@ export function placeProblem(c: PlaceCtx, kind: string, x: number, y: number, ro
   // other placed things (in the same room, or outside)
   for (const o of c.structs) {
     if ((o.room ?? 0) !== room || o.kind === 'crop' && kind !== 'crop') continue;
+    if (base && o.id === base.id) continue; // what it is stacked on
     if (Math.abs(o.x - x) > 200 || Math.abs(o.y - y) > 200) continue;
     const ofp = footprint(o);
     if (fp.floor !== ofp.floor) continue; // a rug may lie under a sofa

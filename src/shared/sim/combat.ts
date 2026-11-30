@@ -10,7 +10,7 @@ import { QUESTS } from '../data/progress';
 import { addItem, removeItem } from './inventory';
 import { SHOT_Z, bodyCovers, feetZ, rayBlock, shotClear } from './los';
 import type { Struct } from './types';
-import { roomRect, structShape, type Creature, type Player, type Proj, type World } from './world';
+import { STRUCT_TOP, roomRect, structShape, structTop, type Creature, type Player, type Proj, type World } from './world';
 
 /** Trees and rocks show 25 HP per hit they can take (a 4-hit oak: 100). */
 export const NODE_HP_UNIT = 25;
@@ -502,13 +502,7 @@ function segCircle(x1: number, y1: number, x2: number, y2: number, cx: number, c
 }
 
 /** Height (tiles above the ground under it) of things a thrown bomb can hit. */
-const THROW_TOP: Record<string, number> = {
-  fence: 1, fence_mint: 1, fence_blush: 1, gate: 1.1, lock_door: 1.95, stone_wall: 1.3, shooting_plate: 1.2, container: 0.6, cabinet: 1.2,
-  workbench: 0.9, adv_workbench: 1, vending: 2, mini_turret: 1.5, auto_defender: 1.5, marksman: 1.6, lamp_post: 2.4, village_lamp: 2.8,
-  scarecrow: 1.7, greenhouse: 2.4, sauna: 2.4, planter: 0.5, slab_planter: 0.5, fountain: 1.3, elec_well: 1.1, disassembler: 1.2,
-  portable_gen: 0.7, solar_panel: 0.9, sofa: 0.85, bench: 0.6, table: 0.8, fireplace: 1.6, grill: 1, trimmed_bush: 0.9, stool: 0.55,
-  vase: 0.6, sign: 1.3, bonfire: 0.5, matches: 0.3, garden_firepit: 0.5, boat: 0.6,
-};
+const THROW_TOP = STRUCT_TOP;
 
 /** The arc a throwable flies (tiles): from the hand to the ground at the landing spot. Matches the client's drawing. */
 export function throwArcZ(startFeet: number, endGround: number, plan: number, traveled: number): number {
@@ -593,7 +587,7 @@ function throwObstacle(w: World, b: Proj, x: number, y: number, z: number): Thro
   for (const id of w.gridQuery(w.structGrid, x, y, 120)) {
     const s = w.structs.get(id);
     if (!s || s.room || !w.structBlocks(s, x, y, 4, null)) continue;
-    const top = s.house ? (s.house.stage === 'house' ? 3.6 : 2.2) : s.kind === 'gate' || s.kind === 'lock_door' ? (s.open ? 0 : THROW_TOP[s.kind]) : THROW_TOP[s.kind] ?? 1;
+    const top = s.house ? (s.house.stage === 'house' ? 3.6 : 2.2) : s.kind === 'gate' || s.kind === 'lock_door' ? (s.open ? 0 : THROW_TOP[s.kind]) : structTop(s);
     if (z >= groundAt(w.map, s.x, s.y) + top) continue; // over it
     const sh = structShape(s);
     if (sh && sh.type !== 'circle') {

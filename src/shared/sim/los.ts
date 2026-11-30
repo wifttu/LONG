@@ -15,7 +15,8 @@ export const EYE_Z = 1.05;
 export const SAME_LEVEL = 0.8;
 
 export function feetZ(w: World, x: number, y: number): number {
-  return standHeight(w.map, x, y);
+  // up on furniture counts
+  return standHeight(w.map, x, y) + w.furnTop(x, y, 0);
 }
 
 /** True when a bullet fired from feet height fz can strike a body standing at (x,y). */

@@ -94,10 +94,12 @@ export function standHeight(map: WorldMap, px: number, py: number): number {
  * it can walk up a ramp hugging the cliff or slide along a cliff top.
  * Going down is allowed.
  */
-export function climbTooHigh(map: WorldMap, fx: number, fy: number, x: number, y: number, r: number): boolean {
+export function climbTooHigh(map: WorldMap, fx: number, fy: number, x: number, y: number, r: number, lift?: (x: number, y: number) => number): boolean {
   // piers stand too high above the water to climb out onto: swim to the beach
   if (isWaterTile(tileAt(map, fx, fy)) && tileAt(map, x, y) === T.PLANK) return true;
-  const feet = standHeight(map, fx, fy);
+  // heights include what one stands on (furniture), when given
+  const H = lift ? (px: number, py: number) => standHeight(map, px, py) + lift(px, py) : (px: number, py: number) => standHeight(map, px, py);
+  const feet = H(fx, fy);
   if (standHeight(map, x, y) - feet > MAX_STEP) return true;
   // a point just ahead must not be a wall above the feet (keeps the body out
   // of cliff faces); compared with the feet, so overhanging a drop and then
@@ -110,7 +112,7 @@ export function climbTooHigh(map: WorldMap, fx: number, fy: number, x: number, y
   const ax = x + dx * k;
   const ay = y + dy * k;
   if (isWaterTile(tileAt(map, fx, fy)) && tileAt(map, ax, ay) === T.PLANK) return true;
-  return standHeight(map, ax, ay) - feet > MAX_STEP + (LEVEL_H / 3) * ((r * 0.6 + d) / TILE);
+  return H(ax, ay) - feet > MAX_STEP + (LEVEL_H / 3) * ((r * 0.6 + d) / TILE) && standHeight(map, ax, ay) - feet > MAX_STEP;
 }
 
 /**

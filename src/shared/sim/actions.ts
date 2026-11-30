@@ -11,8 +11,8 @@ import { Biome, FISH_TABLES, NODE_KINDS, T, isWaterTile } from '../world/mapgen'
 import { STRUCT_HP, throwAimed } from './combat';
 import { addItem, count, emptySlots, hasAll, removeItem, room } from './inventory';
 import type { ActionMsg, ClientMsg, Equip, Slot, Struct } from './types';
-import { COOK_STATIONS, HEAT_SOURCES, doorDir, doorOutside, roomRect, structShape, type Player, type World } from './world';
-import { INSIDE_HOUSE, NEAR_TENT, placeProblem, type PlaceCtx } from './placement';
+import { COOK_STATIONS, HEAT_SOURCES, doorDir, doorOutside, roomRect, structShape, type Player, type World, structTop } from './world';
+import { INSIDE_HOUSE, NEAR_TENT, placeProblem, stackOnto, type PlaceCtx } from './placement';
 
 const NEAR = INTERACT_RANGE + 30;
 
@@ -902,7 +902,14 @@ function place(w: World, p: Player, i: number, x: number, y: number, rot: number
   rot = ((Math.round(rot) % 4) + 4) % 4;
   const problem = placeProblem(placeCtx(w, p), kind, x, y, rot);
   if (problem) return w.notice(p, problem, 'bad');
-  if (p.inside) return placeInRoom(w, p, i, x, y, rot);
+  // stacked: centred on top of the piece below
+  const base = stackOnto(placeCtx(w, p), kind, x, y);
+  const under = base && typeof base !== 'string' ? base : null;
+  if (under) {
+    x = under.x;
+    y = under.y;
+  }
+  if (p.inside) return placeInRoom(w, p, i, x, y, rot, under);
   if (kind === 'tent') {
     if (w.houseCount(p) >= w.houseMax(p)) return w.notice(p, `텐트·집은 최대 ${w.houseMax(p)}개까지 가질 수 있습니다. (복지센터에서 슬롯 구매)`, 'bad');
     if (w.blocked(x, y, 40, p)) return w.notice(p, '공간이 부족합니다.', 'bad');
@@ -914,6 +921,10 @@ function place(w: World, p: Player, i: number, x: number, y: number, rot: number
   removeItem(p.inv, s.id, 1);
   const hp = STRUCT_HP[kind] ?? 100;
   const st: Struct = { id: w.newId(), kind, x, y, rot, owner: p.pid, ownerName: p.name, team: p.team, hp, maxHp: hp };
+  if (under) {
+    st.lift = structTop(under);
+    st.stackOn = under.id;
+  }
   if (kind === 'boat') {
     const [dx, dy] = doorDir(rot);
     st.face = Math.atan2(dy, dx); // the bow points the chosen way
@@ -956,6 +967,7 @@ function pickupStruct(w: World, p: Player, id: number) {
   if (!s || !near(p, s.x, s.y, 110) || (s.room ?? 0) !== p.inside) return;
   if (s.owner !== p.pid) return w.notice(p, '내 물건만 회수할 수 있습니다.', 'bad');
   if (s.house?.stage === 'house') return w.notice(p, '집은 회수할 수 없습니다.', 'bad');
+  for (const o of w.structs.values()) if (o.stackOn === s.id) return w.notice(p, '위에 쌓인 물건부터 치우세요.', 'bad');
   if (s.house) {
     // everything inside the tent's room comes along
     for (const o of [...w.structs.values()]) if (o.room === s.id) pickupInto(w, p, o);
@@ -1147,7 +1159,7 @@ export function exitRoom(w: World, p: Player) {
 }
 
 /** Furniture placed inside the room the player is in. */
-function placeInRoom(w: World, p: Player, i: number, x: number, y: number, rot: number) {
+function placeInRoom(w: World, p: Player, i: number, x: number, y: number, rot: number, under: Struct | null = null) {
   const s = p.inv[i]!;
   const kind = ITEMS[s.id].place!;
   const h = w.structs.get(p.inside);
@@ -1158,6 +1170,10 @@ function placeInRoom(w: World, p: Player, i: number, x: number, y: number, rot: 
   removeItem(p.inv, s.id, 1);
   const hp = STRUCT_HP[kind] ?? 100;
   const st: Struct = { id: w.newId(), kind, x, y, rot, owner: p.pid, ownerName: p.name, team: p.team, hp, maxHp: hp, room: h.id };
+  if (under) {
+    st.lift = structTop(under);
+    st.stackOn = under.id;
+  }
   if (kind === 'container') st.inv = emptySlots(12);
   if (kind === 'cabinet') st.inv = emptySlots(20);
   if (kind === 'planter') st.plots = [null, null, null, null];

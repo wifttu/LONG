@@ -517,7 +517,7 @@ export class World {
         if (x - r < R.x + wall || x + r > R.x + R.w - wall || y - r < R.y + wall || y + r > R.y + R.h - wall) return true;
         for (const id of this.gridQuery(this.structGrid, x, y, r + 90)) {
           const s = this.structs.get(id);
-          if (s && s.room === who.inside && this.structBlocks(s, x, y, r, who) && !this.stepsOut(s, x, y, r, who, from)) return true;
+          if (s && s.room === who.inside && this.structBlocks(s, x, y, r, who) && !this.stepsOut(s, x, y, r, who, from) && !this.overIt(s, who.inside, r, from)) return true;
         }
         return false;
       }
@@ -561,7 +561,7 @@ export class World {
     // structures
     for (const id of this.gridQuery(this.structGrid, x, y, r + 90)) {
       const s = this.structs.get(id);
-      if (s && !s.room && this.structBlocks(s, x, y, r, who) && !this.stepsOut(s, x, y, r, who, from)) return true;
+      if (s && !s.room && this.structBlocks(s, x, y, r, who) && !this.stepsOut(s, x, y, r, who, from) && !this.overIt(s, 0, r, from)) return true;
     }
     // map gates
     for (const g of this.map.gates) {
@@ -570,7 +570,8 @@ export class World {
     }
     // terraces: climbing a step taller than MAX_STEP is blocked (use ramps);
     // walking off an edge is allowed and the walker falls down
-    if (from && !boat && climbTooHigh(this.map, from.x, from.y, x, y, r)) return true;
+    // (standing on furniture counts: benches make steps)
+    if (from && !boat && climbTooHigh(this.map, from.x, from.y, x, y, r, (px, py) => this.furnTop(px, py, 0, r))) return true;
     return false;
   }
 
@@ -609,6 +610,20 @@ export class World {
   }
 
   /** A walker already caught inside a thing (placed on top of it, old saves) may always move away from its centre. */
+  /** Height of the furniture top under (x,y) in the open (room 0) or a room. */
+  furnTop(x: number, y: number, room: number, margin = 0): number {
+    return furnitureTopAt(this.gridQuery(this.structGrid, x, y, 60).map((id) => this.structs.get(id)), x, y, room, margin);
+  }
+
+  /** A walker coming from `from` stands high enough to step up onto this furniture, or over this thing. */
+  private overIt(s: Struct, room: number, r: number, from?: { x: number; y: number }): boolean {
+    if (!from || s.house) return false;
+    const top = structTop(s);
+    const feet = this.furnTop(from.x, from.y, room, r);
+    if (feet >= top - 0.05) return true;
+    return STANDABLE.has(s.kind) && top - feet <= FURN_STEP;
+  }
+
   private stepsOut(s: Struct, x: number, y: number, r: number, who: Player | null, from?: { x: number; y: number }): boolean {
     if (!from || !this.structBlocks(s, from.x, from.y, r, who)) return false;
     return Math.hypot(x - s.x, y - s.y) > Math.hypot(from.x - s.x, from.y - s.y);
@@ -659,6 +674,13 @@ export class World {
       for (const o of [...this.structs.values()]) if (o.room === id) this.removeStruct(o.id);
     }
     this.structs.delete(id);
+    // whatever was stacked on it comes down to the ground
+    for (const o of this.structs.values()) {
+      if (o.stackOn !== id) continue;
+      o.stackOn = undefined;
+      o.lift = 0;
+      this.updateStruct(o);
+    }
     const cell = this.structGrid[this.cellOf(s.x, s.y)];
     const i = cell.indexOf(id);
     if (i >= 0) cell.splice(i, 1);
@@ -1496,6 +1518,49 @@ export function roomRect(h: Struct): { x: number; y: number; w: number; h: numbe
   const w = two ? 480 : big ? 352 : 224;
   const hh = two ? 352 : big ? 256 : 176;
   return { x: h.x - w / 2, y: h.y - hh / 2, w, h: hh, doorX: h.x, doorY: h.y + hh / 2 - 26 };
+}
+
+// ---------------------------------------------------------------- standing on furniture, stacking it
+/** Height (tiles) of a placed thing from its base to its top: walkers standing higher step over it. */
+export const STRUCT_TOP: Record<string, number> = {
+  fence: 1, fence_mint: 1, fence_blush: 1, gate: 1.1, lock_door: 1.95, stone_wall: 1.3, shooting_plate: 1.2, container: 0.6, cabinet: 1.2,
+  workbench: 0.9, adv_workbench: 1, vending: 2, mini_turret: 1.5, auto_defender: 1.5, marksman: 1.6, lamp_post: 2.4, village_lamp: 2.8,
+  scarecrow: 1.7, greenhouse: 2.4, sauna: 2.4, planter: 0.5, slab_planter: 0.5, fountain: 1.3, elec_well: 1.1, disassembler: 1.2,
+  portable_gen: 0.7, solar_panel: 0.9, sofa: 0.85, bench: 0.6, table: 0.8, fireplace: 1.6, grill: 1, trimmed_bush: 0.9, stool: 0.55,
+  vase: 0.6, sign: 1.3, bonfire: 0.5, matches: 0.3, garden_firepit: 0.5, boat: 0.6,
+};
+/** Furniture with a top to stand on. */
+export const STANDABLE = new Set(['bench', 'stool', 'table', 'container', 'planter', 'slab_planter']);
+/** ...and the ones that stack two high (one on another). Big or special things (vending machines, greenhouses, saunas, turrets) never do. */
+export const STACKABLE = new Set(['bench', 'stool', 'table', 'container']);
+/** The highest step up onto furniture: a bench is just low enough. */
+export const FURN_STEP = 0.65;
+/** Top of a placed thing, from the ground (tiles). */
+export function structTop(s: Struct): number {
+  return (s.lift ?? 0) + (STRUCT_TOP[s.kind] ?? 1.5);
+}
+/** Is (x,y) on the thing's footprint (or within `margin` px of it)? */
+export function onStruct(s: Struct, x: number, y: number, margin = 0): boolean {
+  const sh = structShape(s);
+  if (!sh) return false;
+  if (sh.type === 'circle') return (x - s.x) ** 2 + (y - s.y) ** 2 <= (sh.r + margin) ** 2;
+  return Math.abs(x - s.x) <= sh.w / 2 + margin && Math.abs(y - s.y) <= sh.h / 2 + margin;
+}
+/**
+ * Height above the ground (tiles) of what one stands on at (x,y), 0 when there is
+ * nothing. Furniture made to stand on counts with a `margin` (a walker with part
+ * of its body still over the edge stands on it); anything else solid counts only
+ * right over it (someone stepping across a fence from a stack of benches).
+ */
+export function furnitureTopAt(structs: Iterable<Struct | undefined>, x: number, y: number, room: number, margin = 0): number {
+  let top = 0;
+  for (const s of structs) {
+    if (!s || s.house || (s.room ?? 0) !== room) continue;
+    if ((s.kind === 'gate' || s.kind === 'lock_door') && s.open) continue;
+    if (Math.abs(s.x - x) > 60 || Math.abs(s.y - y) > 60 || !onStruct(s, x, y, STANDABLE.has(s.kind) ? margin : 0)) continue;
+    top = Math.max(top, structTop(s));
+  }
+  return top;
 }
 
 export function structShape(s: Struct): Shape | null {

@@ -586,6 +586,62 @@ describe('placing things', () => {
     expect(said.filter((t) => t.includes('집마다 하나만')).length).toBe(2);
   });
 
+  it('benches stack two high and make steps; vending machines never stack', () => {
+    const { w, p } = setup();
+    const offs = [[0, 0], [0, 60], [80, 0], [-80, 0], [0, -60]];
+    let spot = { x: 0, y: 0 };
+    for (const n of w.map.nodes) {
+      if (n.kind !== 'oak') continue;
+      const x = n.x + 200, y = n.y;
+      if (!w.townAt(x, y) && w.map.towns.every((t) => Math.hypot(t.x - x, t.y - y) > t.r + 300) &&
+        offs.every(([dx, dy]) => w.tileAt(x + dx, y + dy) === 3 && !w.blocked(x + dx, y + dy, 40, p) && Math.abs(standHeight(w.map, x + dx, y + dy) - standHeight(w.map, x, y)) < 0.05)) { spot = { x, y }; break; }
+    }
+    p.x = spot.x; p.y = spot.y + 60;
+    w.give(p, 'tent', 1); w.give(p, 'bench', 4); w.give(p, 'vending', 1); w.give(p, 'fence', 2);
+    const said: string[] = [];
+    const n0 = w.notice.bind(w);
+    w.notice = (pp, t, k) => { said.push(t); n0(pp, t, k); };
+    const slot = (id: string) => p.inv.findIndex((s) => s?.id === id);
+    w.handle(p.id, { t: 'act', a: 'place', slot: slot('tent'), x: spot.x, y: spot.y - 60, rot: 0 });
+    const benches = () => [...w.structs.values()].filter((s) => s.kind === 'bench');
+    w.handle(p.id, { t: 'act', a: 'place', slot: slot('bench'), x: spot.x + 40, y: spot.y, rot: 0 });
+    // a second bench put down a little off the first one's middle: it goes on top, centred
+    w.handle(p.id, { t: 'act', a: 'place', slot: slot('bench'), x: spot.x + 45, y: spot.y + 5, rot: 0 });
+    expect(benches().length).toBe(2);
+    const [low, high] = benches().sort((a, b) => (a.lift ?? 0) - (b.lift ?? 0));
+    expect(high.stackOn).toBe(low.id);
+    expect(high.lift).toBeCloseTo(0.6);
+    expect([high.x, high.y]).toEqual([low.x, low.y]);
+    // not three high
+    w.handle(p.id, { t: 'act', a: 'place', slot: slot('bench'), x: spot.x + 40, y: spot.y, rot: 0 });
+    expect(benches().length).toBe(2);
+    expect(said.some((t) => t.includes('2단까지만'))).toBe(true);
+    // a vending machine won't go on a bench, and nothing goes on a vending machine
+    w.handle(p.id, { t: 'act', a: 'place', slot: slot('vending'), x: spot.x + 40, y: spot.y, rot: 0 });
+    expect([...w.structs.values()].some((s) => s.kind === 'vending')).toBe(false);
+    expect(said.some((t) => t.includes('쌓을 수 없습니다'))).toBe(true);
+    // the lower bench can't be taken while something is on it
+    w.handle(p.id, { t: 'act', a: 'pickup', id: low.id });
+    expect(w.structs.has(low.id)).toBe(true);
+
+    // walking: a single bench is a step; the double stack is not, from the ground
+    const step = { id: w.newId(), kind: 'bench', x: low.x - 34, y: low.y, rot: 0, owner: p.pid, ownerName: p.name, team: '', hp: 100, maxHp: 100 } as Struct;
+    w.addStruct(step);
+    expect(w.blocked(low.x - 34, low.y, p.radius, p, false, { x: low.x - 70, y: low.y })).toBe(false); // onto the single bench
+    expect(w.blocked(low.x, low.y, p.radius, p, false, { x: low.x, y: low.y + 50 })).toBe(true); // straight onto the stack from the ground
+    expect(w.blocked(low.x, low.y, p.radius, p, false, { x: low.x - 34, y: low.y })).toBe(false); // from the step up onto the stack
+    // from the top of the stack a fence beside it is no obstacle; from the ground it is
+    const fence = { id: w.newId(), kind: 'fence', x: low.x + 32, y: low.y, rot: 1, owner: p.pid, ownerName: p.name, team: '', hp: 100, maxHp: 100 } as Struct;
+    w.addStruct(fence);
+    const walk = (x0: number, y0: number, dx: number) => {
+      let x = x0;
+      for (let k = 0; k < 40; k++) if (!w.blocked(x + dx, y0, p.radius, p, false, { x, y: y0 })) x += dx;
+      return x;
+    };
+    expect(walk(low.x, low.y, 4)).toBeGreaterThan(fence.x + 40); // from the top of the stack: over it
+    expect(walk(fence.x + 60, low.y, -4)).toBeGreaterThan(fence.x); // from the ground on the far side: stopped by it
+  });
+
   it('a boat is set on the water, boarded, moored again and picked up', () => {
     const { w, p } = setup();
     // a beach tile next to water

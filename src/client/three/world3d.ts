@@ -8,8 +8,8 @@ import { ITEMS } from '../../shared/data/items';
 import { QUESTS } from '../../shared/data/progress';
 import { SHOPS } from '../../shared/data/shops';
 import { EntFlags, type EntSnap, type GameEvent, type Struct } from '../../shared/sim/types';
-import { doorDir, roomRect, structShape } from '../../shared/sim/world';
-import { ANYWHERE, footprint, placeProblem } from '../../shared/sim/placement';
+import { doorDir, roomRect, structShape, furnitureTopAt, structTop } from '../../shared/sim/world';
+import { ANYWHERE, footprint, placeProblem, stackOnto } from '../../shared/sim/placement';
 import { throwDistance, throwMinDistance } from '../../shared/sim/combat';
 import { Biome, NODE_KINDS, T, isWaterTile, type WorldMap } from '../../shared/world/mapgen';
 import { MAX_STEP, WATER_Y, groundAt, standHeight } from '../../shared/world/height';
@@ -1366,7 +1366,8 @@ export class World3D implements SceneApi {
     const x = px2w(s.x);
     const z = px2w(s.y);
     const host = s.room ? state.structs.get(s.room) : undefined;
-    const gy = host ? standHeight(m, host.x, host.y) + 0.03 : groundAt(m, s.x, s.y);
+    // stacked furniture sits on top of the piece below
+    const gy = (host ? standHeight(m, host.x, host.y) + 0.03 : groundAt(m, s.x, s.y)) + (s.lift ?? 0);
     const g = new THREE.Group();
     g.position.set(x, gy, z);
     const view: StructView = { obj: g, key: '' };
@@ -1872,8 +1873,13 @@ export class World3D implements SceneApi {
       } else if (e.k === 'b') y = e.n !== undefined ? e.n / 100 : y + 0.75;
       let falling = false;
       if (e.k === 'p' || e.k === 'c') {
-        // stand on low objects such as pallets
-        if (!onWater) y = Math.max(y, this.objectTop(es.rx, es.ry, y));
+        // stand on low objects such as pallets, and on furniture (benches, stacks of them)
+        if (!onWater) {
+          const base = y;
+          y = Math.max(y, this.objectTop(es.rx, es.ry, y));
+          const furn = furnitureTopAt(state.structs.values(), es.rx, es.ry, this.interior?.id ?? 0, 8);
+          if (furn > 0) y = Math.max(y, base + furn);
+        }
         // gravity: drop when the ground falls away, step up at once
         if (v.ry === undefined || Math.abs(y - v.ry) > 6) {
           v.ry = y;
@@ -3258,8 +3264,23 @@ export class World3D implements SceneApi {
       : null;
     this.placeProblem = problem;
     const bad = !!problem;
-    const water = this.placing.kind === 'boat' ? WATER_Y + 0.07 : this.floorAt(p.x, p.y) + 0.02;
-    this.ghost!.position.set(px2w(p.x), water, px2w(p.y));
+    // stacking: the preview sits centred on top of the piece below
+    let gx = p.x;
+    let gz = p.y;
+    let lift = 0;
+    if (!problem && me) {
+      const base = stackOnto({
+        map: state.map, structs: state.structs.values(), pid: me.pid, team: me.team ?? '', inside: me.inside ?? 0, px: 0, py: 0,
+        townAt: () => false, nodeAlive: () => true, getStruct: (id) => state.structs.get(id),
+      }, this.placing.kind, p.x, p.y);
+      if (base && typeof base !== 'string') {
+        gx = base.x;
+        gz = base.y;
+        lift = structTop(base);
+      }
+    }
+    const water = this.placing.kind === 'boat' ? WATER_Y + 0.07 : this.floorAt(gx, gz) + 0.02 + lift;
+    this.ghost!.position.set(px2w(gx), water, px2w(gz));
     // red where it can't go, green where it can
     this.ghost!.traverse((o) => {
       const m = o as THREE.Mesh | THREE.Sprite;
@@ -3801,7 +3822,7 @@ function ripe(pl: { plantedAt: number; grow: number }): boolean {
 function structKey(s: Struct): string {
   const plots = s.plots?.map((p) => (p ? p.seed + (ripe(p) ? 'R' : 'G') : '-')).join(',') ?? '';
   const h = s.house;
-  return [s.kind, s.rot, s.color, s.text, s.powered, s.open, s.turret && s.turret.disabledUntil > state.serverTime, h?.stage, h?.color, h?.broken, h?.darkFloor, h?.floors, h?.windmill, h?.solar, plots, s.ownerName].join('|');
+  return [s.kind, s.rot, s.lift ?? 0, s.color, s.text, s.powered, s.open, s.turret && s.turret.disabledUntil > state.serverTime, h?.stage, h?.color, h?.broken, h?.darkFloor, h?.floors, h?.windmill, h?.solar, plots, s.ownerName].join('|');
 }
 
 function angleDiff(a: number, b: number): number {
