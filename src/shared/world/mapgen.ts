@@ -241,7 +241,7 @@ export const ISLANDS: IslandDef[] = [
   { id: 'mine', name: '채굴섬', cx: 905, cy: 95, r: 55, biome: Biome.NORMAL, base: T.ROCK, parts: [[905, 95, 62, 50, 0.6]] },
   { id: 'casino', name: '카지노섬', cx: 880, cy: 900, r: 28, biome: Biome.NORMAL, base: T.GRASS, parts: [[880, 900, 32, 26, 0]] },
   { id: 'boss', name: '보스섬', cx: 95, cy: 915, r: 32, biome: Biome.NORMAL, base: T.GRASS, parts: [[95, 915, 38, 30, 0.3]] },
-  { id: 'exchange', name: '교환섬', cx: 40, cy: 450, r: 16, biome: Biome.NORMAL, base: T.GRASS, parts: [[40, 450, 18, 15, 0]] },
+  { id: 'exchange', name: '교환섬', cx: 25, cy: 470, r: 16, biome: Biome.NORMAL, base: T.GRASS, parts: [[25, 470, 15, 13, 0]] },
   { id: 'bunker', name: '벙커섬', cx: 935, cy: 640, r: 28, biome: Biome.COLD, base: T.SNOW, parts: [[935, 640, 28, 32, 0]] },
 ];
 /** open sea, for tiles that belong to no island */
@@ -714,10 +714,11 @@ function buildWorld(seed: number): WorldMap {
   {
     const hx = 872;
     const hy = 92;
-    flattenCircle(hx, hy, 11, 0);
+    // level with the ground round it (not a pit), the way in two tiles wide and straight
+    flattenCircle(hx, hy, 11, elevAt(hx, hy));
     fillCircle(hx, hy, 9, T.CLIFF, true);
     fillCircle(hx, hy, 4, T.ROCK, true);
-    road(hx, hy, hx + 13, hy + 14, 1);
+    road(hx - 1, hy, hx - 1, hy + 13, 2);
     npc(hx, hy, 'hermit');
     region('hermit', '은둔자의 산', hx, hy, 8);
     region('mine_island', '채굴섬', 905, 95, 45);
@@ -853,7 +854,7 @@ function buildWorld(seed: number): WorldMap {
   }
 
   // ---------------------------------------------------------------- 교환섬
-  town('exchange', '교환섬', 40, 450, 5, { dockDir: [1, 0], fare: 99, vending: ['pix'], npcs: ['pix_npc'], turrets: 1 });
+  town('exchange', '교환섬', 25, 470, 5, { dockDir: [1, 0], fare: 99, vending: ['pix'], npcs: ['pix_npc'], turrets: 1 });
 
   // ---------------------------------------------------------------- 벙커섬: research bunker
   {
@@ -1047,6 +1048,52 @@ function buildWorld(seed: number): WorldMap {
     }
   }
 
+  // no traps: low ground ringed by higher ground (levelled towns and buildings
+  // cut into plateaus) gets a ramp up out of it; where the wall is two levels
+  // high, a notch is cut first so the next round can ramp it
+  for (let round = 0; round < 8; round++) {
+    const traps = trappedAreas({ w, h, tiles, elev, ramp, biome });
+    if (!traps.length) break;
+    const inTrap = new Uint8Array(w * h);
+    for (const a of traps) for (const i of a) inTrap[i] = 1;
+    for (const area of traps) {
+      let best: { u: number; d: number; score: number } | null = null;
+      let notch = -1;
+      for (const t of area) {
+        if (isWaterTile(tiles[t])) continue;
+        const tx = t % w;
+        const ty = (t - tx) / w;
+        for (let d = 0; d < 4; d++) {
+          const ux = tx - DIRS[d][0];
+          const uy = ty - DIRS[d][1];
+          if (!inb(ux, uy)) continue;
+          const u = idx(ux, uy);
+          if (!walkT(tiles[u]) || tiles[u] === T.PLANK || ramp[u]) continue;
+          if (elev[u] === elev[t] + 1) {
+            // a ramp on u going down towards t; better onto ground one can leave, and three wide
+            let score = inTrap[u] ? 0 : 10;
+            for (const s2 of [-1, 1]) if (canRamp(ux + DIRS[d][1] * s2, uy + DIRS[d][0] * s2, d, elev[u])) score += 2;
+            if (!best || score > best.score) best = { u, d, score };
+          } else if (elev[u] > elev[t] + 1 && notch < 0 && !inTrap[u]) notch = u;
+        }
+      }
+      if (best) {
+        const ux = best.u % w;
+        placeRamp(ux, (best.u - ux) / w, best.d);
+      } else if (notch >= 0) {
+        // cut the higher ground down one step, three tiles wide, so a ramp fits next round
+        const nx = notch % w;
+        const ny = (notch - nx) / w;
+        const L = elev[notch];
+        for (let oy = -1; oy <= 1; oy++) for (let ox = -1; ox <= 1; ox++) {
+          if (!inb(nx + ox, ny + oy)) continue;
+          const j = idx(nx + ox, ny + oy);
+          if (walkT(tiles[j]) && elev[j] === L && !ramp[j]) elev[j] = L - 1;
+        }
+      }
+    }
+  }
+
   // ramps run over three tiles: the edge tile plus up to two tiles of the
   // lower ground in front of it, so the climb is gentle but the height is
   // the same. Encoding: direction (1-4) | segment << 3 | length << 5.
@@ -1170,33 +1217,35 @@ function buildWorld(seed: number): WorldMap {
       }
       // the farming island grows two to three times the plants
       const lush = isl === 'farm' ? 2.5 : 1;
+      // (trees kept fairly sparse: room to walk, build and see)
+      const g = 0.016; // trees on open grass
       if (t === T.FOREST) {
-        if (r < 0.2) place(isl === 'farm' && r2 < 0.4 ? 'juniper' : r2 < 0.55 ? 'pine' : 'oak', x, y);
-        else if (r < 0.215) place('plant_chanterelle', x, y);
+        if (r < 0.11) place(isl === 'farm' && r2 < 0.4 ? 'juniper' : r2 < 0.55 ? 'pine' : 'oak', x, y);
+        else if (r < 0.125) place('plant_chanterelle', x, y);
       } else if (t === T.GRASS) {
-        if (r < 0.03) place(isl === 'main' && r2 < 0.3 ? 'appletree' : isl === 'farm' && r2 < 0.4 ? 'juniper' : r2 < 0.5 ? 'oak' : 'pine', x, y);
-        else if (r < 0.03 + 0.012 * lush) {
+        if (r < g) place(isl === 'main' && r2 < 0.3 ? 'appletree' : isl === 'farm' && r2 < 0.4 ? 'juniper' : r2 < 0.5 ? 'oak' : 'pine', x, y);
+        else if (r < g + 0.012 * lush) {
           const opts = isl === 'exchange' ? ['bush_mezereon'] : isl === 'arena' ? ['bush_lingonberry', 'bush_raspberry'] : isl === 'farm' ? ['bush_lingonberry', 'bush_blackberry', 'bush_raspberry', 'bush_mezereon'] : ['bush_raspberry', 'bush_blackberry'];
           place(opts[Math.floor(r2 * opts.length)], x, y);
-        } else if (r < 0.03 + 0.022 * lush) {
+        } else if (r < g + 0.022 * lush) {
           const flowers = ['plant_kingcup', 'plant_windflower', 'plant_hepatica', 'plant_poppy'];
           place(flowers[Math.floor(r2 * flowers.length)], x, y);
-        } else if (r < 0.03 + 0.03 * lush) {
+        } else if (r < g + 0.03 * lush) {
           const crops = isl === 'main' ? ['plant_wheat', 'plant_sugar_beet', 'plant_carrot'] : isl === 'farm' ? ['plant_wheat', 'plant_sugar_beet', 'plant_potato', 'plant_onion', 'plant_cucumber', 'plant_cabbage', 'plant_carrot'] : isl === 'fish' ? ['plant_cucumber', 'plant_wheat', 'plant_carrot'] : isl === 'boss' || isl === 'exchange' ? ['plant_cabbage'] : ['plant_wheat', 'plant_potato'];
           place(crops[Math.floor(r2 * crops.length)], x, y);
         }
       } else if (t === T.SNOW) {
-        if (r < 0.04) place('snowpine', x, y);
-        else if (r < 0.048 && landValue[i] < 0.35) place('bush_cloudberry', x, y);
-        else if (r < 0.051 && isl === 'bunker') place('plant_chili', x, y);
+        if (r < 0.022) place('snowpine', x, y);
+        else if (r < 0.03 && landValue[i] < 0.35) place('bush_cloudberry', x, y);
+        else if (r < 0.033 && isl === 'bunker') place('plant_chili', x, y);
       } else if (t === T.AUTUMN) {
-        if (r < 0.06) place(r2 < 0.3 ? 'juniper' : 'autumntree', x, y);
-        else if (r < 0.075) place('bush_blueberry', x, y);
-        else if (r < 0.085) place(r2 < 0.5 ? 'plant_pumpkin' : 'plant_chanterelle', x, y);
+        if (r < 0.033) place(r2 < 0.3 ? 'juniper' : 'autumntree', x, y);
+        else if (r < 0.048) place('bush_blueberry', x, y);
+        else if (r < 0.058) place(r2 < 0.5 ? 'plant_pumpkin' : 'plant_chanterelle', x, y);
       } else if (t === T.SWAMP) {
-        if (r < 0.04) place('deadtree', x, y);
-        else if (r < 0.048) place('plant_black_lotus', x, y);
-        else if (r < 0.056) place('plant_chanterelle', x, y);
+        if (r < 0.022) place('deadtree', x, y);
+        else if (r < 0.03) place('plant_black_lotus', x, y);
+        else if (r < 0.038) place('plant_chanterelle', x, y);
       } else if (t === T.ROCK) {
         // the mining island: thick with rock, metal and some titanium
         if (isl === 'mine') {
@@ -1304,6 +1353,78 @@ function buildWorld(seed: number): WorldMap {
     seed, w, h, tiles, biome, nodes, fishSpots, crates, spawns, npcs, docks, towns, gates, regions,
     campfires, signs, researchTables, airstrips, startOutposts, elev, ramp, buildings, caves,
   };
+}
+
+/**
+ * Walkable areas a walker can't get out of: low ground ringed by cliffs that
+ * has no ramp up and no way down to the sea (walking off an edge is always
+ * allowed, climbing only by ramps). Swimming counts; the caves don't (their
+ * way out is the exit). Returns the tiles of each trapped area.
+ */
+export function trappedAreas(m: Pick<WorldMap, 'w' | 'h' | 'tiles' | 'elev' | 'ramp' | 'biome'>): number[][] {
+  const { w, h, tiles, elev, ramp, biome } = m;
+  const N = w * h;
+  const walk = (i: number) => tiles[i] !== T.CLIFF && tiles[i] !== T.WALL;
+  const lvl = (i: number) => (isWaterTile(tiles[i]) ? 0 : elev[i]);
+  // areas: same level joined, and two levels joined by a ramp
+  const par = new Int32Array(N);
+  for (let i = 0; i < N; i++) par[i] = i;
+  const find = (i: number): number => {
+    while (par[i] !== i) {
+      par[i] = par[par[i]];
+      i = par[i];
+    }
+    return i;
+  };
+  const join = (a: number, b: number) => {
+    const ra = find(a);
+    const rb = find(b);
+    if (ra !== rb) par[ra] = rb;
+  };
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const i = y * w + x;
+    if (!walk(i)) continue;
+    for (const j of [x + 1 < w ? i + 1 : -1, y + 1 < h ? i + w : -1]) {
+      if (j < 0 || !walk(j)) continue;
+      const d = Math.abs(lvl(i) - lvl(j));
+      if (d === 0 || (d === 1 && (ramp[i] || ramp[j]))) join(i, j);
+    }
+  }
+  // the way out: the open sea, and the caves (left by their exit)
+  const free = new Uint8Array(N);
+  for (let i = 0; i < N; i++) if (walk(i) && ((isWaterTile(tiles[i]) && biome[i] === Biome.OCEAN) || biome[i] === Biome.CAVE)) free[find(i)] = 1;
+  // drops: from a higher area onto a lower one beside it; spread "can get out" back up them
+  const down: number[][] = [];
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const i = y * w + x;
+    if (!walk(i)) continue;
+    for (const j of [x + 1 < w ? i + 1 : -1, y + 1 < h ? i + w : -1]) {
+      if (j < 0 || !walk(j)) continue;
+      const a = find(i);
+      const b = find(j);
+      if (a === b || lvl(i) === lvl(j)) continue;
+      if (lvl(i) > lvl(j)) down.push([a, b]);
+      else down.push([b, a]);
+    }
+  }
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (const [a, b] of down) if (free[b] && !free[a]) {
+      free[a] = 1;
+      changed = true;
+    }
+  }
+  const areas = new Map<number, number[]>();
+  for (let i = 0; i < N; i++) {
+    if (!walk(i)) continue;
+    const r = find(i);
+    if (free[r]) continue;
+    let a = areas.get(r);
+    if (!a) areas.set(r, (a = []));
+    a.push(i);
+  }
+  return [...areas.values()];
 }
 
 /** Name of the island at a pixel position (the one whose shape it is inside), or the sea. */

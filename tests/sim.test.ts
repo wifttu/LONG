@@ -12,7 +12,7 @@ import { STRUCT_HP } from '../src/shared/sim/combat';
 import type { Struct } from '../src/shared/sim/types';
 import { HOUSE_COLORS } from '../src/shared/sim/actions';
 import { roomRect } from '../src/shared/sim/world';
-import { Biome, T as TT, generateWorld, isWaterTile } from '../src/shared/world/mapgen';
+import { Biome, T as TT, generateWorld, isWaterTile, trappedAreas } from '../src/shared/world/mapgen';
 
 function setup(bots = 0) {
   const w = createWorld({ ...DEFAULT_CONFIG, Bots: bots }, undefined, { bots });
@@ -68,7 +68,7 @@ describe('world', () => {
     for (const n of w.map.nodes) {
       if (n.kind !== 'oak') continue;
       const x = n.x + 140, y = n.y;
-      if (!w.townAt(x, y) && w.map.towns.every((t) => Math.hypot(t.x - x, t.y - y) > t.r + 260) && !w.blocked(x, y, 44, p) && w.tileAt(x, y) === 3 && Math.abs(standHeight(w.map, x, y) - standHeight(w.map, x, y + 60)) < 0.3) { spot = { x, y }; break; }
+      if (!w.townAt(x, y) && w.map.towns.every((t) => Math.hypot(t.x - x, t.y - y) > t.r + 260) && w.map.crates.every((c) => Math.hypot(c.x - x, c.y - y) > 15 * 32) && !w.blocked(x, y, 44, p) && w.tileAt(x, y) === 3 && Math.abs(standHeight(w.map, x, y) - standHeight(w.map, x, y + 60)) < 0.3) { spot = { x, y }; break; }
     }
     expect(spot.x).toBeGreaterThan(0);
     p.x = spot.x; p.y = spot.y + 60;
@@ -516,7 +516,7 @@ describe('placing things', () => {
     for (const n of w.map.nodes) {
       if (n.kind !== 'oak') continue;
       const x = n.x + 140, y = n.y;
-      if (!w.townAt(x, y) && w.map.towns.every((t) => Math.hypot(t.x - x, t.y - y) > t.r + 260) && !w.blocked(x, y, 44, p) && w.tileAt(x, y) === 3 && Math.abs(standHeight(w.map, x, y) - standHeight(w.map, x, y + 60)) < 0.3) { spot = { x, y }; break; }
+      if (!w.townAt(x, y) && w.map.towns.every((t) => Math.hypot(t.x - x, t.y - y) > t.r + 260) && w.map.crates.every((c) => Math.hypot(c.x - x, c.y - y) > 15 * 32) && !w.blocked(x, y, 44, p) && !w.blocked(x, y + 100, 36, p) && w.tileAt(x, y) === 3 && Math.abs(standHeight(w.map, x, y) - standHeight(w.map, x, y + 60)) < 0.3 && Math.abs(standHeight(w.map, x, y) - standHeight(w.map, x, y + 100)) < 0.3) { spot = { x, y }; break; }
     }
     p.x = spot.x; p.y = spot.y + 60;
     w.give(p, 'tent', 1); w.give(p, 'cabinet', 2); w.give(p, 'rug_blue', 1); w.give(p, 'sofa', 1);
@@ -525,7 +525,11 @@ describe('placing things', () => {
     const tent = [...w.structs.values()].find((s) => s.kind === 'tent')!;
     // outside, near the tent: a vending machine goes up
     w.give(p, 'vending', 1);
+    const said: string[] = [];
+    const n0 = w.notice.bind(w);
+    w.notice = (pp, t, k) => { said.push(t); n0(pp, t, k); };
     w.handle(p.id, { t: 'act', a: 'place', slot: slot('vending'), x: spot.x, y: spot.y + 100, rot: 0 });
+    if (![...w.structs.values()].some((s) => s.kind === 'vending')) console.log('DBG', JSON.stringify(spot), !!tent, said.join(' / '));
     expect([...w.structs.values()].some((s) => s.kind === 'vending')).toBe(true);
     // a wolf on the player's heels gives up once they are inside
     const wolf = w.spawnCreature('wolf', p.x + 60, p.y, -1);
@@ -557,7 +561,7 @@ describe('placing things', () => {
     for (const n of w.map.nodes) {
       if (n.kind !== 'oak') continue;
       const x = n.x + 260, y = n.y;
-      if (!w.townAt(x, y) && w.map.towns.every((t) => Math.hypot(t.x - x, t.y - y) > t.r + 300) &&
+      if (!w.townAt(x, y) && w.map.towns.every((t) => Math.hypot(t.x - x, t.y - y) > t.r + 300) && w.map.crates.every((c) => Math.hypot(c.x - x, c.y - y) > 15 * 32) &&
         offs.every(([dx, dy]) => w.tileAt(x + dx, y + dy) === 3 && !w.blocked(x + dx, y + dy, 48, p) && Math.abs(standHeight(w.map, x + dx, y + dy) - standHeight(w.map, x, y)) < 0.2)) { spot = { x, y }; break; }
     }
     p.x = spot.x; p.y = spot.y + 60;
@@ -593,7 +597,7 @@ describe('placing things', () => {
     for (const n of w.map.nodes) {
       if (n.kind !== 'oak') continue;
       const x = n.x + 200, y = n.y;
-      if (!w.townAt(x, y) && w.map.towns.every((t) => Math.hypot(t.x - x, t.y - y) > t.r + 300) &&
+      if (!w.townAt(x, y) && w.map.towns.every((t) => Math.hypot(t.x - x, t.y - y) > t.r + 300) && w.map.crates.every((c) => Math.hypot(c.x - x, c.y - y) > 15 * 32) &&
         offs.every(([dx, dy]) => w.tileAt(x + dx, y + dy) === 3 && !w.blocked(x + dx, y + dy, 40, p) && Math.abs(standHeight(w.map, x + dx, y + dy) - standHeight(w.map, x, y)) < 0.05)) { spot = { x, y }; break; }
     }
     p.x = spot.x; p.y = spot.y + 60;
@@ -991,6 +995,33 @@ describe('cheats', () => {
 });
 
 describe('map', () => {
+  it('has no pits to get stuck in: from anywhere one can get back out to the sea', () => {
+    const m = generateWorld(20260214);
+    expect(trappedAreas(m).map((a) => a[0])).toEqual([]);
+  });
+
+  it('keeps tents away from loot crates', () => {
+    const { w, p } = setup();
+    const c = w.map.crates.find((cr) => cr.type === 'common')!;
+    // open ground a few tiles from the crate
+    let spot: { x: number; y: number } | null = null;
+    for (let k = 0; k < 64 && !spot; k++) {
+      const a = (k / 16) * Math.PI * 2;
+      const d = 96 + (k >> 4) * 32;
+      const x = c.x + Math.cos(a) * d, y = c.y + Math.sin(a) * d;
+      if (w.tileAt(x, y) === TT.GRASS && !w.blocked(x, y, 30, p) && !w.townAt(x, y)) spot = { x, y };
+    }
+    expect(spot).not.toBeNull();
+    p.x = spot!.x; p.y = spot!.y + 50;
+    w.give(p, 'tent', 1);
+    const said: string[] = [];
+    const n0 = w.notice.bind(w);
+    w.notice = (pp, t, k) => { said.push(t); n0(pp, t, k); };
+    w.handle(p.id, { t: 'act', a: 'place', slot: p.inv.findIndex((s) => s?.id === 'tent'), x: spot!.x, y: spot!.y, rot: 0 });
+    expect([...w.structs.values()].some((s) => s.kind === 'tent')).toBe(false);
+    expect(said.some((t) => t.includes('보급 상자'))).toBe(true);
+  });
+
   it('reserves are closed except for their gate', () => {
     const m = generateWorld(20260214);
     for (const id of ['farm_garden', 'fish_lagoon', 'hunt_valley']) {

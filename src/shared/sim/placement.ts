@@ -11,6 +11,8 @@ export const ANYWHERE = new Set(['tent', 'fence', 'fence_mint', 'fence_blush', '
 export const OUTSIDE_ONLY = new Set(['matches', 'bonfire', 'garden_firepit', 'tent', 'greenhouse', 'sauna', 'vending', 'boat']);
 export const INSIDE_HOUSE = new Set(['fireplace']);
 export const NEAR_TENT = new Set(['workbench', 'adv_workbench']);
+/** no tents this close (px) to a loot crate */
+export const CRATE_KEEPOUT = 14 * TILE;
 /** big buildings a house may only have one of */
 export const ONE_PER_HOUSE: Record<string, string> = { greenhouse: '온실', sauna: '사우나' };
 const FLOOR = new Set(['rug_grey', 'rug_blue', 'garden_tile', 'garden_tile2', 'crop']);
@@ -120,6 +122,8 @@ export function placeProblem(c: PlaceCtx, kind: string, x: number, y: number, ro
         if ([T.ROAD, T.FLOOR, T.CONCRETE, T.PLANK, T.CAVE, T.ARENA].includes(t)) return '여기에는 텐트를 칠 수 없습니다.';
         for (const o of c.structs) if (o.house && Math.hypot(o.x - x, o.y - y) < CLAIM_RADIUS * 2) return '다른 집과 너무 가깝습니다.';
         for (const tw of c.map.towns) if (Math.hypot(tw.x - x, tw.y - y) < tw.r + CLAIM_RADIUS) return '마을과 너무 가깝습니다.';
+        // loot spots (warehouses, bunkers, bases, the arena...) stay open to all
+        for (const cr of c.map.crates) if (Math.hypot(cr.x - x, cr.y - y) < CRATE_KEEPOUT) return '보급 상자 근처에는 텐트를 칠 수 없습니다.';
       }
       const foreign = claimOf(c, x, y, false);
       if (foreign && kind !== 'matches') return `${foreign.ownerName}의 구역입니다.`;

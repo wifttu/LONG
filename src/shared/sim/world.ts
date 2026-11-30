@@ -1582,6 +1582,7 @@ export function structShape(s: Struct): Shape | null {
     case 'disassembler':
     case 'portable_gen':
     case 'fountain':
+      return { type: 'circle', r: 22 }; // the whole basin
     case 'elec_well':
       return { type: 'circle', r: 13 };
     case 'mini_turret':
@@ -1599,7 +1600,6 @@ export function structShape(s: Struct): Shape | null {
     case 'garden_firepit':
       return { type: 'circle', r: 21 };
     case 'fireplace':
-    case 'trimmed_bush':
     case 'solar_panel':
       return { type: 'circle', r: 12 };
     case 'grill':
