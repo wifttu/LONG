@@ -186,21 +186,54 @@ function meleeHit(w: World, p: Player, wpn: WeaponDef) {
     }
   }
   if (hit) return;
-  // resource nodes
+  // the nearest thing in front gets the blow: a tree or rock, my own furniture
+  // (knocked down), or someone's structure (needs a tool that damages them)
   const hand = p.equip.hand ? ITEMS[p.equip.hand.id] : undefined;
   let best = -1;
-  let bestD = Infinity;
-  for (const id of w.gridQuery(w.nodeGrid, p.x, p.y, range + 20)) {
-    const n = w.map.nodes[id - 1];
-    const kind = NODE_KINDS[n.kind];
-    if (!kind.tool || kind.tool === 'hand' || !w.nodeAlive(id)) continue;
-    const d = Math.hypot(n.x - p.x, n.y - p.y);
-    if (d < range + kind.radius && d < bestD && inCone(p, n.x, n.y, range + kind.radius)) {
-      best = id;
-      bestD = d;
+  let bestSd = Infinity;
+  if (!p.inside) {
+    for (const id of w.gridQuery(w.nodeGrid, p.x, p.y, range + 20)) {
+      const n = w.map.nodes[id - 1];
+      const kind = NODE_KINDS[n.kind];
+      if (!kind.tool || kind.tool === 'hand' || !w.nodeAlive(id)) continue;
+      const d = Math.hypot(n.x - p.x, n.y - p.y);
+      if (d < range + kind.radius && d - kind.radius < bestSd && inCone(p, n.x, n.y, range + kind.radius)) {
+        best = id;
+        bestSd = d - kind.radius;
+      }
     }
   }
-  if (best > 0) {
+  let own: Struct | null = null;
+  let ownSd = Infinity;
+  let other: Struct | null = null;
+  let otherSd = Infinity;
+  const mult = wpn.structDmg ?? 0;
+  for (const id of w.gridQuery(w.structGrid, p.x, p.y, range + 40)) {
+    const s = w.structs.get(id);
+    if (!s || (s.room ?? 0) !== p.inside) continue;
+    const sh = structShape(s);
+    const rr = !sh ? 12 : sh.type === 'circle' ? sh.r : Math.min(sh.w ?? 0, sh.h ?? 0) / 2;
+    const cd = Math.hypot(s.x - p.x, s.y - p.y);
+    const sd = Math.max(0, cd - rr);
+    if (!s.house && s.kind !== 'crop' && s.kind !== 'vending' && !s.turret && s.owner === p.pid) {
+      // knocking down your own things (right next to you counts even a little to the side)
+      if ((inCone(p, s.x, s.y, range + 18) || Math.max(12, cd) <= 30) && sd < ownSd) {
+        own = s;
+        ownSd = sd;
+      }
+      continue;
+    }
+    if (!sh || mult <= 0) continue;
+    const reach = sh.type === 'circle' ? sh.r : Math.max(sh.w ?? 0, sh.h ?? 0) / 2;
+    if (inCone(p, s.x, s.y, range + reach) && sd < otherSd) {
+      other = s;
+      otherSd = sd;
+    }
+  }
+  const nearest = Math.min(bestSd, ownSd, otherSd);
+  if (nearest === Infinity) return;
+  const pick = best > 0 && bestSd === nearest ? 'node' : own && ownSd === nearest ? 'own' : 'struct';
+  if (pick === 'node') {
     const n = w.map.nodes[best - 1];
     const kind = NODE_KINDS[n.kind];
     // trees only with an axe (hatchet, chainsaw); rocks and ores only with a pickaxe
@@ -236,12 +269,8 @@ function meleeHit(w: World, p: Player, wpn: WeaponDef) {
     }
     return;
   }
-  // your own furniture breaks after three hits and drops back as its item
-  for (const id of w.gridQuery(w.structGrid, p.x, p.y, range + 40)) {
-    const s = w.structs.get(id);
-    if (!s || s.house || s.kind === 'crop' || s.kind === 'vending' || s.turret || s.owner !== p.pid || (s.room ?? 0) !== p.inside) continue;
-    const fp = Math.max(12, Math.min(40, Math.hypot(s.x - p.x, s.y - p.y)));
-    if (!inCone(p, s.x, s.y, range + 18) && fp > 30) continue;
+  if (pick === 'own' && own) {
+    const s = own;
     // knocking down your own things: the weapon's own damage
     const hit = Math.max(1, Math.round(wpn.dmg));
     s.hp = Math.max(0, s.hp - hit);
@@ -257,19 +286,7 @@ function meleeHit(w: World, p: Player, wpn: WeaponDef) {
     }
     return;
   }
-  // structures (fences can be cut by anyone with a chainsaw)
-  for (const id of w.gridQuery(w.structGrid, p.x, p.y, range + 40)) {
-    const s = w.structs.get(id);
-    if (!s || (s.room ?? 0) !== p.inside) continue;
-    const sh = structShape(s);
-    if (!sh) continue;
-    const rr = sh.type === 'circle' ? sh.r : Math.max(sh.w ?? 0, sh.h ?? 0) / 2;
-    if (!inCone(p, s.x, s.y, range + rr)) continue;
-    const mult = wpn.structDmg ?? 0;
-    if (mult <= 0) continue;
-    damageStruct(w, s, wpn.dmg * mult, p);
-    return;
-  }
+  if (other) damageStruct(w, other, wpn.dmg * mult, p);
 }
 
 // ---------------------------------------------------------------- damage

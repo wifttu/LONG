@@ -1501,10 +1501,11 @@ export function structShape(s: Struct): Shape | null {
     case 'bench':
     case 'table':
       return { type: 'rect', w: 32, h: 32 };
+    case 'garden_firepit':
+      return { type: 'circle', r: 21 };
     case 'fireplace':
     case 'trimmed_bush':
     case 'solar_panel':
-    case 'garden_firepit':
       return { type: 'circle', r: 12 };
     case 'grill':
     case 'bonfire':

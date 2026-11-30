@@ -7,7 +7,7 @@ import { ITEMS, compendiumItems, type CompendiumCat, type EquipSlot } from '../.
 import { ACHIEVEMENTS, FAME_COST, QUESTS } from '../../shared/data/progress';
 import { RECIPES, matchCooking, type Recipe } from '../../shared/data/recipes';
 import { SHOPS } from '../../shared/data/shops';
-import { HOUSE_COLORS, HOUSE_UPGRADES, objectiveValue, recipeAvailable } from '../../shared/sim/actions';
+import { HOUSE_COLORS, HOUSE_UPGRADES, canDisassemble, objectiveValue, recipeAvailable } from '../../shared/sim/actions';
 import { count } from '../../shared/sim/inventory';
 import type { MeState, Slot, Stack, Struct } from '../../shared/sim/types';
 import { ctx } from '../ctx';
@@ -593,7 +593,14 @@ function renderStruct() {
     const left = (s.fuelUntil ?? 0) - state.serverTime;
     body.append(h('div', { class: 'card' }, left > 0 ? `가동 중 · 남은 시간 ${fmtTime(left)} · 전력 +40` : '연료가 없습니다.'), h('button', { class: 'btn', onclick: () => act('fuelGen', { id: s.id }) }, '연료 1통 넣기 (1시간)'));
   } else if (s.kind === 'disassembler') {
-    body.append(h('div', { class: 'muted' }, '분해할 물건을 고르세요. 재료의 일부를 돌려받습니다.'), slotGrid(me.inv, (i) => confirmBox(`${itemName(me.inv[i]!.id)} 1개를 분해할까요?`, () => act('disassemble', { slot: i }), '분해')));
+    const grid = slotGrid(me.inv, (i) => {
+      const id = me.inv[i]!.id;
+      if (!canDisassemble(id)) return toast('이 아이템은 분해할 수 없습니다.', 'bad');
+      confirmBox(`${itemName(id)} 1개를 분해할까요?`, () => act('disassemble', { slot: i }), '분해');
+    });
+    // things that can't come apart are greyed out
+    me.inv.forEach((s, i) => { if (s && !canDisassemble(s.id)) grid.children[i]?.classList.add('no-dis'); });
+    body.append(h('div', { class: 'muted' }, '분해할 물건을 고르세요. 재료의 일부를 돌려받습니다. 흐린 칸은 분해할 수 없는 아이템입니다.'), grid);
   } else if (s.turret) {
     const off = s.turret.disabledUntil > state.serverTime;
     body.append(h('div', { class: 'card' }, off ? `⚡ 무력화됨 · ${fmtTime(s.turret.disabledUntil - state.serverTime)} 후 재가동` : s.kind !== 'mini_turret' && !s.powered ? '전력이 부족해 작동하지 않습니다. 집 전력 업그레이드가 필요합니다.' : '작동 중 · 내 구역에 들어온 침입자와 위험한 동물을 공격합니다.'));

@@ -24,6 +24,9 @@ interface Interactable {
   d: number;
   run: () => void;
   pri: number;
+  /** where it is (sim px): things in front of the character win over things beside or behind it */
+  x?: number;
+  y?: number;
 }
 
 let els: Record<string, HTMLElement> = {};
@@ -447,7 +450,22 @@ function updateInteract() {
     return;
   }
   const list = findInteractables(ent.rx, ent.ry);
-  list.sort((a, b) => a.pri - b.pri || a.d - b.d);
+  // what the character faces comes first: distance, plus a penalty for things
+  // to the side or behind, plus a little for the kind of thing
+  const face = (ent.snap.f ?? 0) / 100;
+  const fx = Math.cos(face);
+  const fy = Math.sin(face);
+  const score = (it: Interactable) => {
+    let s = it.d + it.pri * 6;
+    if (it.x !== undefined && it.y !== undefined) {
+      const dx = it.x - ent.rx;
+      const dy = it.y - ent.ry;
+      const L = Math.hypot(dx, dy);
+      if (L > 6) s += (1 - (dx * fx + dy * fy) / L) * 32;
+    }
+    return s;
+  };
+  list.sort((a, b) => score(a) - score(b));
   current = list[0] ?? null;
   els.actionBtn.classList.toggle('hidden', !current || !!me.fishing || placing);
   if (current) {
@@ -466,12 +484,12 @@ function findInteractables(x: number, y: number): Interactable[] {
     if (h) {
       const R = roomRect(h);
       const dd = dist(R.doorX, R.doorY + 10);
-      if (dd < 56) out.push({ label: '밖으로 나가기', icon: '🚪', d: dd, pri: 0, run: () => act('exit') });
+      if (dd < 56) out.push({ label: '밖으로 나가기', icon: '🚪', d: dd, pri: 0, x: R.doorX, y: R.doorY + 10, run: () => act('exit') });
     }
     for (const s of state.structs.values()) {
       if (s.room !== me.inside) continue;
       const d = structDist(s, x, y);
-      if (d < 70) out.push(structInteract(s, d));
+      if (d < 70) out.push({ ...structInteract(s, d), x: s.x, y: s.y });
     }
     return out;
   }
@@ -479,42 +497,44 @@ function findInteractables(x: number, y: number): Interactable[] {
   for (const v of state.ents.values()) {
     if (v.snap.k !== 'd' || v.snap.s !== 'bag') continue;
     const d = dist(v.rx, v.ry);
-    if (d < 64) out.push({ label: '가방 열기', icon: '🎒', d, pri: 1, run: () => act('open', { kind: 'bag', id: v.snap.id }) });
+    if (d < 64) out.push({ label: '가방 열기', icon: '🎒', d, pri: 1, x: v.rx, y: v.ry, run: () => act('open', { kind: 'bag', id: v.snap.id }) });
   }
   // crates
   for (const c of state.crates.values()) {
     const d = dist(c.x, c.y);
     if (d > 72) continue;
     const locked = c.unlockAt > state.serverTime;
-    out.push({ label: locked ? `잠김 ${Math.ceil((c.unlockAt - state.serverTime) / 60)}분` : c.ready ? '상자 열기' : '상자 확인', icon: locked ? '🔒' : '📦', d, pri: 2, run: () => act('open', { kind: 'crate', id: c.id }) });
+    out.push({ label: locked ? `잠김 ${Math.ceil((c.unlockAt - state.serverTime) / 60)}분` : c.ready ? '상자 열기' : '상자 확인', icon: locked ? '🔒' : '📦', d, pri: 2, x: c.x, y: c.y, run: () => act('open', { kind: 'crate', id: c.id }) });
   }
   // npcs and vending machines
   for (const n of state.map.npcs) {
     const d = dist(n.x, n.y);
     if (d > 84) continue;
     const def = SHOPS[n.shop];
-    out.push({ label: def.name, icon: n.kind === 'vending' ? '🏪' : '💬', d, pri: 2, run: () => act('open', { kind: 'shop', shop: n.shop, x: n.x, y: n.y }) });
+    out.push({ label: def.name, icon: n.kind === 'vending' ? '🏪' : '💬', d, pri: 2, x: n.x, y: n.y, run: () => act('open', { kind: 'shop', shop: n.shop, x: n.x, y: n.y }) });
   }
   const tr = state.traveler;
-  if (tr && dist(tr.x, tr.y) < 90) out.push({ label: '떠돌이 상인', icon: '🧳', d: dist(tr.x, tr.y), pri: 2, run: () => act('open', { kind: 'shop', shop: 'traveler', x: tr.x, y: tr.y }) });
+  if (tr && dist(tr.x, tr.y) < 90) out.push({ label: '떠돌이 상인', icon: '🧳', d: dist(tr.x, tr.y), pri: 2, x: tr.x, y: tr.y, run: () => act('open', { kind: 'shop', shop: 'traveler', x: tr.x, y: tr.y }) });
   // structures
   for (const s of state.structs.values()) {
     if (s.room) continue;
     const d = structDist(s, x, y);
     if (d > 70) continue;
-    out.push(structInteract(s, d));
+    // a house is reached at its door
+    const at = s.house ? doorOutside(s, 0) : s;
+    out.push({ ...structInteract(s, d), x: at.x, y: at.y });
   }
   // map campfires: cooking
   state.map.campfires.forEach((c, i) => {
     const d = dist(c.x, c.y);
-    if (d < 76) out.push({ label: '요리하기', icon: '🍳', d, pri: 3, run: () => openCook(-(i + 1), '모닥불') });
+    if (d < 76) out.push({ label: '요리하기', icon: '🍳', d, pri: 3, x: c.x, y: c.y, run: () => openCook(-(i + 1), '모닥불') });
   });
   // gatherable plants
   for (const n of nearNodes(x, y, 60)) {
     const k = NODE_KINDS[n.kind];
     if (k.tool !== 'hand' || state.nodesDown.has(n.id)) continue;
     const d = dist(n.x, n.y);
-    if (d < 54) out.push({ label: '채집: ' + itemName(k.item!), icon: '🌿', d, pri: 4, run: () => act('gather', { id: n.id }) });
+    if (d < 54) out.push({ label: '채집: ' + itemName(k.item!), icon: '🌿', d, pri: 4, x: n.x, y: n.y, run: () => act('gather', { id: n.id }) });
   }
   // fishing
   const rod = me.equip.hand ? ITEMS[me.equip.hand.id]?.rod : undefined;
@@ -533,7 +553,7 @@ function findInteractables(x: number, y: number): Interactable[] {
   // research tables
   state.map.researchTables.forEach((r, i) => {
     const d = dist(r.x, r.y);
-    if (d < 70) out.push({ label: '연구 탁자 조사', icon: '🔬', d, pri: 2, run: () => act('table', { i }) });
+    if (d < 70) out.push({ label: '연구 탁자 조사', icon: '🔬', d, pri: 2, x: r.x, y: r.y, run: () => act('table', { i }) });
   });
   // treasure
   for (const t of me.treasure) {
@@ -715,7 +735,7 @@ function noteGains() {
   }
   // chopping or mining: show it when the blow lands, not when the swing starts
   const hand = me.equip?.hand?.id ?? '';
-  const swingRate = ['hatchet', 'pickaxe', 'e_pickaxe', 'machete'].includes(hand) ? ITEMS[hand]?.weapon?.rate ?? 0 : 0;
+  const swingRate = ['hatchet', 'pickaxe', 'machete'].includes(hand) ? ITEMS[hand]?.weapon?.rate ?? 0 : 0;
   const wait = swingRate ? Math.min(800, 920 / swingRate) * 0.5 + 40 : 0;
   gains.slice(0, 3).forEach(([id, n], i) => setTimeout(() => flyGain(id, n), wait + i * 120));
 }

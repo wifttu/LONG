@@ -1591,11 +1591,21 @@ function vendOp(w: World, p: Player, id: number, op: string, m: ActionMsg) {
 }
 
 // ---------------------------------------------------------------- disassembly
+/** Only made things come apart: crafted items, equipment and furniture. Food, fish, raw resources, seeds and the like don't. */
+const DISASSEMBLE_CATS = new Set(['weapon', 'tool', 'furniture', 'gadget', 'back', 'belt', 'hat']);
+export function canDisassemble(id: string): boolean {
+  const def = ITEMS[id];
+  if (!def) return false;
+  if (RECIPES.some((x) => x.out === id && x.station !== 'cook')) return true;
+  return DISASSEMBLE_CATS.has(def.cat);
+}
+
 function disassemble(w: World, p: Player, slot: number) {
   if (!nearStruct(w, p, ['disassembler'], 120)) return w.notice(p, '분해기 근처에서 하세요.', 'bad');
   const it = p.inv[slot];
   if (!it) return;
   const def = ITEMS[it.id];
+  if (!canDisassemble(it.id)) return w.notice(p, '이 아이템은 분해할 수 없습니다.', 'bad');
   const r = RECIPES.find((x) => x.out === it.id && x.station !== 'cook');
   removeItem(p.inv, it.id, 1);
   if (r) {

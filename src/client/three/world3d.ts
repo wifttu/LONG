@@ -1262,8 +1262,13 @@ export class World3D implements SceneApi {
     } else if (k === 'crop') {
       const pl = s.plots?.[0];
       if (pl) add(ripe(pl) ? plantKey(pl.seed) : 'sprout');
-    } else if (['matches', 'bonfire', 'garden_firepit'].includes(k)) {
-      this.addFire(0, 0, 0, k === 'bonfire' || k === 'garden_firepit' ? 1.3 : 1, g);
+    } else if (k === 'garden_firepit') {
+      // round stone-walled pit with greenery, a small fire inside (as on its icon)
+      g.add(makeFirepit());
+      this.addFire(0, 0.24, 0, 0.8, g);
+      view.light = { x, y: gy + 0.6, z, r: 7, when: 'always' };
+    } else if (['matches', 'bonfire'].includes(k)) {
+      this.addFire(0, 0, 0, k === 'bonfire' ? 1.3 : 1, g);
       view.light = { x, y: gy + 0.6, z, r: 7, when: 'always' };
     } else if (k === 'mini_turret' || k === 'auto_defender' || k === 'marksman') {
       add('turret', 0, (s.turret?.disabledUntil ?? 0) > state.serverTime ? '#777777' : k === 'auto_defender' ? '#d06050' : k === 'marksman' ? '#9a6bc0' : undefined);
@@ -1721,8 +1726,9 @@ export class World3D implements SceneApi {
         v.body.rotation.z = dead ? 1.45 : 0;
         v.body.rotation.x = 0;
         const hid = e.k === 'p' ? e.e ?? '' : '';
-        const gunKind = hasGunModel(hid) ? (hid === 'pistol' || hid === 'auto_pistol' ? 1 : 2) : 0;
-        if (gunKind && st & EntFlags.ATTACK) v.aimUntil = now + 1400;
+        const front = FRONT_TOOLS.has(hid);
+        const gunKind = front ? 2 : hasGunModel(hid) ? (hid === 'pistol' || hid === 'auto_pistol' ? 1 : 2) : 0;
+        if (gunKind && !front && st & EntFlags.ATTACK) v.aimUntil = now + 1400;
         const strikeK = v.strikeT0 !== undefined && STRIKE_TOOLS.has(hid) ? (now - v.strikeT0) / (v.strikeDur ?? 700) : -1;
         const striking = strikeK >= 0 && strikeK <= 1;
         v.strikeK = striking ? strikeK : undefined;
@@ -1838,7 +1844,21 @@ export class World3D implements SceneApi {
         const hand = v.rig.b[7].localToWorld(this.tmpV.copy(v.rig.hand));
         v.body.worldToLocal(hand);
         v.gun.position.copy(hand);
-        if (v.gun.userData.tool) {
+        if (v.gun.userData.front) {
+          // power tools: both hands, pointing ahead at the waist; raised and buzzing while in use
+          const using = !!(st & EntFlags.ATTACK);
+          const k = Math.min(1, (now - (v.gunT ?? now)) / 80);
+          v.gunT = now;
+          const tx = Math.PI / 2 + (using ? -0.04 : 0.12);
+          v.gun.rotation.set(v.gun.rotation.x + (tx - v.gun.rotation.x) * k, 0, 0);
+          if (using) {
+            const buzz = heldId === 'chainsaw' ? 0.012 : 0;
+            const thrust = heldId === 'e_pickaxe' ? Math.abs(Math.sin(now / 38)) * 0.07 : 0;
+            v.gun.position.x += (Math.random() - 0.5) * buzz * 2;
+            v.gun.position.y += (Math.random() - 0.5) * buzz * 2;
+            v.gun.position.z += thrust;
+          }
+        } else if (v.gun.userData.tool) {
           // tools ride the forearm: the handle runs on from the fist, so swings chop
           const bq = v.rig.b[7].getWorldQuaternion(this.tmpQ);
           const pq = v.body.getWorldQuaternion(this.tmpQ2).invert();
@@ -2874,6 +2894,70 @@ export class World3D implements SceneApi {
 }
 
 // ---------------------------------------------------------------- builders
+/** Garden fire pit: two courses of grey stones in a ring, a capstone rim, glowing coals, leaves and white flowers at its foot. */
+function makeFirepit(): THREE.Group {
+  const g = new THREE.Group();
+  const greys = ['#8f8b84', '#a29e97', '#7d7a74', '#99958d'].map((c) => toon({ color: c }, 0.2));
+  const R = 0.56;
+  const N = 15;
+  for (let c = 0; c < 3; c++) {
+    const top = c === 2;
+    for (let i = 0; i < N; i++) {
+      const a = ((i + (c % 2) * 0.5) / N) * Math.PI * 2;
+      const w = top ? 0.27 : 0.23 + hash2(i, c, 5) * 0.04;
+      const hgt = top ? 0.08 : 0.17;
+      const stone = new THREE.Mesh(new THREE.BoxGeometry(w, hgt, top ? 0.22 : 0.18), greys[(i * 3 + c) % greys.length]);
+      stone.position.set(Math.cos(a) * (top ? R - 0.01 : R), (top ? 0.34 + hgt / 2 : 0.085 + c * 0.17), Math.sin(a) * (top ? R - 0.01 : R));
+      stone.rotation.y = -a + Math.PI / 2;
+      stone.castShadow = true;
+      stone.receiveShadow = true;
+      g.add(stone);
+    }
+  }
+  // bed of coals inside
+  const bed = new THREE.Mesh(new THREE.CylinderGeometry(R - 0.08, R - 0.08, 0.05, 20), toon({ color: '#3b2a22' }, 0.1));
+  bed.position.y = 0.24;
+  g.add(bed);
+  const ember = new THREE.MeshBasicMaterial({ color: '#ff7a2a' });
+  for (let i = 0; i < 9; i++) {
+    const a = hash2(i, 2, 7) * Math.PI * 2;
+    const r = 0.08 + hash2(i, 3, 7) * 0.24;
+    const e = new THREE.Mesh(new THREE.DodecahedronGeometry(0.035 + hash2(i, 4, 7) * 0.02), ember);
+    e.position.set(Math.cos(a) * r, 0.27, Math.sin(a) * r);
+    g.add(e);
+  }
+  // leaves and little white flowers growing at its foot
+  const leaf = toon({ color: '#5e9e3a' }, 0.25);
+  const leaf2 = toon({ color: '#79b84a' }, 0.25);
+  const petal = toon({ color: '#ffffff' }, 0.1);
+  const heart = new THREE.MeshBasicMaterial({ color: '#f5c542' });
+  for (const [a0, n] of [[0.35, 4], [1.6, 3], [2.9, 4], [4.4, 3]] as [number, number][]) {
+    for (let j = 0; j < n; j++) {
+      const a = a0 + (j - n / 2) * 0.16;
+      const b = new THREE.Mesh(new THREE.IcosahedronGeometry(0.11 + hash2(j, a0 * 10, 3) * 0.05, 0), j % 2 ? leaf : leaf2);
+      b.position.set(Math.cos(a) * (R + 0.09), 0.08 + (j % 2) * 0.08, Math.sin(a) * (R + 0.09));
+      b.scale.y = 0.8;
+      g.add(b);
+    }
+    const fa = a0 + 0.08;
+    const fl = new THREE.Group();
+    for (let k = 0; k < 5; k++) {
+      const p = new THREE.Mesh(new THREE.SphereGeometry(0.026, 6, 4), petal);
+      p.position.set(Math.cos((k / 5) * Math.PI * 2) * 0.03, 0, Math.sin((k / 5) * Math.PI * 2) * 0.03);
+      p.scale.y = 0.5;
+      fl.add(p);
+    }
+    const c = new THREE.Mesh(new THREE.SphereGeometry(0.018, 6, 4), heart);
+    c.position.y = 0.01;
+    fl.add(c);
+    fl.position.set(Math.cos(fa) * (R + 0.15), 0.22, Math.sin(fa) * (R + 0.15));
+    fl.scale.setScalar(1.4);
+    fl.rotation.x = -0.5;
+    g.add(fl);
+  }
+  return g;
+}
+
 export function makeVending(color: string): THREE.Group {
   const g = new THREE.Group();
   const model = hasAsset('vending') ? getModel('vending') : null;
@@ -3019,7 +3103,9 @@ function describeObj(o: THREE.Object3D): string {
 }
 
 /** Held tools swung overhead in a clear strike (chopping, mining, slashing). */
-const STRIKE_TOOLS = new Set(['hatchet', 'pickaxe', 'e_pickaxe', 'machete']);
+const STRIKE_TOOLS = new Set(['hatchet', 'pickaxe', 'machete']);
+/** Power tools held out in front with both hands (no overhead swing). */
+const FRONT_TOOLS = new Set(['chainsaw', 'e_pickaxe']);
 
 /** A bright tracer streak along +x (the bullet's head at the front). */
 let streakParts: { core: THREE.BufferGeometry; glow: THREE.BufferGeometry; head: THREE.BufferGeometry; mCore: THREE.Material; mGlow: THREE.Material } | null = null;

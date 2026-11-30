@@ -672,4 +672,34 @@ describe('placing things', () => {
     w.handle(p.id, { t: 'act', a: 'respawn', choice: 'dock:hq' });
     expect(p.inside).toBe(0);
   });
+
+  it('a swing hits the nearest thing in front, not a tree behind it', () => {
+    const { w, p } = setup();
+    const tree = w.map.nodes.find((n) => n.kind === 'oak' && !w.townAt(n.x, n.y))!;
+    p.x = tree.x - 50; p.y = tree.y;
+    const chest = { id: w.newId(), kind: 'container', x: tree.x - 26, y: tree.y, rot: 0, owner: p.pid, ownerName: p.name, team: '', hp: 100, maxHp: 100, inv: [] } as unknown as Struct;
+    w.addStruct(chest);
+    w.give(p, 'hatchet', 1);
+    w.handle(p.id, { t: 'act', a: 'equip', slot: p.inv.findIndex((s) => s?.id === 'hatchet') });
+    p.input.ax = 1; p.input.ay = 0; p.input.fire = true;
+    w.step(TICK_DT);
+    p.input.fire = false;
+    expect(chest.hp).toBeLessThan(100);
+    expect(w.nodeHp.has(tree.id)).toBe(false);
+  });
+
+  it('only made things can be disassembled', () => {
+    const { w, p } = setup();
+    w.addStruct({ id: w.newId(), kind: 'disassembler', x: p.x + 30, y: p.y, rot: 0, owner: p.pid, ownerName: p.name, team: '', hp: 100, maxHp: 100 } as Struct);
+    w.give(p, 'apple', 2);
+    w.give(p, 'wood', 5);
+    w.give(p, 'hatchet', 1);
+    const slot = (id: string) => p.inv.findIndex((s) => s?.id === id);
+    w.handle(p.id, { t: 'act', a: 'disassemble', slot: slot('apple') });
+    w.handle(p.id, { t: 'act', a: 'disassemble', slot: slot('wood') });
+    expect(p.inv.find((s) => s?.id === 'apple')?.n).toBe(2);
+    expect(p.inv.find((s) => s?.id === 'wood')?.n).toBe(5);
+    w.handle(p.id, { t: 'act', a: 'disassemble', slot: slot('hatchet') });
+    expect(slot('hatchet')).toBe(-1);
+  });
 });

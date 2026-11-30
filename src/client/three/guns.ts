@@ -325,6 +325,8 @@ function buildTool(id: string): THREE.Group {
     }
   }
   b.g.userData.tool = true;
+  // power tools are held out in front with both hands, like the chainsaw in the reference
+  if (id === 'chainsaw' || id === 'e_pickaxe') b.g.userData.front = true;
   return b.g;
 }
 
