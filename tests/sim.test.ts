@@ -861,3 +861,35 @@ describe('placing things', () => {
     expect(g.x).toBeLessThan(tree.x - 20);
   });
 });
+
+describe('cheats', () => {
+  it('ghost mode walks through solid ground, takes no harm, and is put back on open ground when switched off', () => {
+    const { w, p } = setup();
+    const m = w.map;
+    // a cliff / rock tile with open ground 3 tiles to its west
+    let at: { x: number; y: number } | null = null;
+    for (let i = 0; i < m.w * m.h && !at; i++) {
+      const x = (i % m.w) * 32 + 16;
+      const y = Math.floor(i / m.w) * 32 + 16;
+      if (w.blocked(x, y, p.radius, p, false, p) && !w.blocked(x - 96, y, p.radius, p, false, p) && !w.townAt(x, y)) at = { x, y };
+    }
+    expect(at).not.toBeNull();
+    p.x = at!.x - 96;
+    p.y = at!.y;
+    p.admin = true; // cheats are for solo play / admins
+    w.handle(p.id, { t: 'act', a: 'cheat', op: 'ghost' });
+    expect(p.ghost).toBe(true);
+    p.input.mx = 1;
+    p.input.my = 0;
+    for (let k = 0; k < 20 && p.x < at!.x; k++) w.step(TICK_DT);
+    expect(p.x).toBeGreaterThanOrEqual(at!.x - 4);
+    const e = p.energy;
+    w.changeEnergy(p, -50, 'test');
+    expect(p.energy).toBe(e);
+    p.input.mx = 0;
+    p.x = at!.x;
+    w.handle(p.id, { t: 'act', a: 'cheat', op: 'ghost' });
+    expect(p.ghost).toBe(false);
+    expect(w.blocked(p.x, p.y, p.radius, p, false, p)).toBe(false);
+  });
+});

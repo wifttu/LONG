@@ -1806,6 +1806,26 @@ function cheat(w: World, p: Player, op: string, tx = 0, ty = 0, id = '', n = 1) 
       p.god = !p.god;
       say(p.god ? '무적 켜짐 (에너지가 줄지 않음)' : '무적 꺼짐');
       break;
+    case 'ghost':
+      p.ghost = !p.ghost;
+      if (!p.ghost && !p.inside && w.blocked(p.x, p.y, p.radius, p, false, p)) {
+        // switched off inside a cliff, rock or building: out to the nearest open ground
+        let best: { x: number; y: number } | null = null;
+        for (let r = 16; r <= 640 && !best; r += 16) {
+          for (let k = 0; k < 24 && !best; k++) {
+            const a = (k / 24) * Math.PI * 2;
+            const x = p.x + Math.cos(a) * r;
+            const y = p.y + Math.sin(a) * r;
+            if (!w.blocked(x, y, p.radius, p, false, p)) best = { x, y };
+          }
+        }
+        if (best) {
+          p.x = best.x;
+          p.y = best.y;
+        }
+      }
+      say(p.ghost ? '유령 모드 켜짐 (지형 통과, 피해 없음)' : '유령 모드 꺼짐');
+      break;
     case 'speed':
       p.cheatSpeed = p.cheatSpeed > 1 ? 1 : 2.2;
       say(p.cheatSpeed > 1 ? '빠른 이동 켜짐' : '빠른 이동 꺼짐');

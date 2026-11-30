@@ -188,6 +188,8 @@ export class Player {
   admin = false;
   /** test-version cheats */
   god = false;
+  /** ghost cheat: walks through terrain, walls and water and takes no harm */
+  ghost = false;
   cheatSpeed = 1;
   hurtUntil = 0;
   attackUntil = 0;
@@ -685,7 +687,7 @@ export class World {
       p.dirty = true;
     }
     let speed = p.input.run ? RUN_SPEED : WALK_SPEED;
-    if (p.swimming) speed = SWIM_SPEED;
+    if (p.swimming && !p.ghost) speed = SWIM_SPEED;
     if (p.inBoat) speed = BOAT_SPEED;
     else if (p.riding) speed = MOUNT_SPEED;
     speed *= p.hatFx('speed', 1) * p.cheatSpeed;
@@ -703,8 +705,14 @@ export class World {
       p.lastMoveAt = now;
       const nx = p.x + p.vx * dt;
       const ny = p.y + p.vy * dt;
-      if (!this.blocked(nx, p.y, p.radius, p, p.inBoat, p)) p.x = nx;
-      if (!this.blocked(p.x, ny, p.radius, p, p.inBoat, p)) p.y = ny;
+      if (p.ghost && !p.inside) {
+        // ghost: straight through cliffs, rocks, trees, buildings and water (only the map's edge stops it)
+        p.x = Math.max(p.radius, Math.min(WORLD_W - p.radius, nx));
+        p.y = Math.max(p.radius, Math.min(WORLD_H - p.radius, ny));
+      } else {
+        if (!this.blocked(nx, p.y, p.radius, p, p.inBoat, p)) p.x = nx;
+        if (!this.blocked(p.x, ny, p.radius, p, p.inBoat, p)) p.y = ny;
+      }
       if (!p.input.fire) p.face = Math.atan2(my, mx);
     }
     if (p.input.fire || Math.hypot(p.input.ax, p.input.ay) > 0.1) {
@@ -810,7 +818,7 @@ export class World {
 
   changeEnergy(p: Player, delta: number, cause: string, killer?: Player | null) {
     if (p.dead || delta === 0) return;
-    if (p.god && delta < 0) return;
+    if ((p.god || p.ghost) && delta < 0) return;
     const before = p.energy;
     p.energy = Math.max(0, Math.min(MAX_ENERGY, p.energy + delta));
     if (p.energy <= 1 && before > 0) p.lowEnergyFlag = true;

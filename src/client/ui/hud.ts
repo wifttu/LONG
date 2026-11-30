@@ -372,7 +372,7 @@ function cheatTeleportMap() {
 function cheatMenu() {
   const ops: [string, string][] = [
     ['mk', '💰 +10,000mk'], ['energy', '⚡ 에너지 가득'], ['tools', '🪓 도구·무기 세트'], ['mats', '🪵 재료 세트'],
-    ['god', '🛡️ 무적 켜기/끄기'], ['speed', '🏃 빠른 이동 켜기/끄기'], ['day', '☀️ 낮으로'], ['night', '🌙 밤으로'],
+    ['god', '🛡️ 무적 켜기/끄기'], ['speed', '🏃 빠른 이동 켜기/끄기'], ['ghost', '👻 유령 모드 켜기/끄기'], ['day', '☀️ 낮으로'], ['night', '🌙 밤으로'],
     ['town', '📍 다음 마을로 이동'], ['airdrop', '📦 공중 보급 부르기'],
   ];
   const tpBtn = h('button', { class: 'btn', onclick: () => cheatTeleportMap() }, '🗺️ 지도에서 골라 순간이동');
