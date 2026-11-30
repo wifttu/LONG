@@ -755,4 +755,24 @@ describe('placing things', () => {
     expect(pr.range).toBeCloseTo(360 * 0.75 * 0.5);
     expect(p.throwAimUntil).toBe(0);
   });
+
+  it('a thrown bomb stops at a tree, and C-4 always lands outside its own blast', () => {
+    const { w, p } = setup();
+    const tree = w.map.nodes.find((n) => n.kind === 'oak' && !w.townAt(n.x, n.y) && !w.blocked(n.x - 80, n.y, 10, null))!;
+    p.x = tree.x - 80; p.y = tree.y;
+    w.give(p, 'grenade', 1);
+    w.handle(p.id, { t: 'act', a: 'equip', slot: p.inv.findIndex((s) => s?.id === 'grenade') });
+    w.handle(p.id, { t: 'act', a: 'throw', ax: 1, ay: 0, f: 1 });
+    const g = [...w.projs.values()].find((b) => b.kind === 'throw')!;
+    for (let k = 0; k < 20; k++) w.step(TICK_DT);
+    expect(g.x).toBeLessThan(tree.x - 5); // never past the trunk
+    // C-4 thrown as short as possible still lands beyond its blast radius
+    for (let k = 0; k < 60; k++) w.step(TICK_DT);
+    w.give(p, 'c4', 1);
+    w.handle(p.id, { t: 'act', a: 'equip', slot: p.inv.findIndex((s) => s?.id === 'c4') });
+    p.x = 3000; p.y = 3000;
+    w.handle(p.id, { t: 'act', a: 'throw', ax: 0, ay: 1, f: 0 });
+    const c = [...w.projs.values()].find((b) => b.item === 'c4')!;
+    expect(c.range).toBeGreaterThan(ITEMS.c4.weapon!.radius! + p.radius);
+  });
 });

@@ -4,6 +4,7 @@ import { AGGRO_TIME, CLAIM_RADIUS, ENERGY_CHOP, ENERGY_SHOT, TICK_DT, TILE, TOWN
 import { CREATURES } from '../data/creatures';
 import { ITEMS, type WeaponDef } from '../data/items';
 import { NODE_KINDS, T } from '../world/mapgen';
+import { groundAt } from '../world/height';
 import { QUESTS } from '../data/progress';
 import { addItem, removeItem } from './inventory';
 import { SHOT_Z, bodyCovers, feetZ, rayBlock, shotClear } from './los';
@@ -76,14 +77,20 @@ export function throwDistance(wpn: WeaponDef): number {
   return wpn.range * 0.75;
 }
 
+/** The shortest throw (px): far enough that the thrower stays out of the blast. */
+export function throwMinDistance(wpn: WeaponDef): number {
+  return Math.min(throwDistance(wpn), (wpn.radius ?? 40) + 28);
+}
+
 function launchThrow(w: World, p: Player, wpn: WeaponDef, item: string, ax: number, ay: number, frac = 1) {
   if (!p.equip.hand) return;
   p.throwAimUntil = 0;
   p.equip.hand.n -= 1;
   if (p.equip.hand.n <= 0) p.equip.hand = null;
   p.dirty = true;
-  // aimed throws can land short: a quarter of the full reach at the least
-  const dist = throwDistance(wpn) * Math.max(0.25, Math.min(1, frac));
+  // aimed throws can land short, but never inside their own blast
+  const full = throwDistance(wpn);
+  const dist = Math.max(throwMinDistance(wpn), full * Math.max(0, Math.min(1, frac)));
   const spd = wpn.speed ?? 400;
   const b: Proj = {
     id: w.newId(), kind: 'throw', x: p.x, y: p.y, sx: p.x, sy: p.y, vx: ax * spd, vy: ay * spd, owner: p.id, ownerPid: p.pid,
@@ -475,12 +482,26 @@ function stepProj(w: World, b: Proj, dt: number) {
   if (b.kind === 'throw') {
     const traveled = Math.hypot(b.x - b.sx, b.y - b.sy);
     if (traveled < b.range) {
-      const nx = b.x + b.vx * dt;
-      const ny = b.y + b.vy * dt;
+      let nx = b.x + b.vx * dt;
+      let ny = b.y + b.vy * dt;
+      // don't fly past the planned landing spot
+      const left = b.range - traveled;
+      const step = Math.hypot(nx - b.x, ny - b.y);
+      if (step > left && step > 0) {
+        nx = b.x + ((nx - b.x) * left) / step;
+        ny = b.y + ((ny - b.y) * left) / step;
+      }
+      // trees, rocks, walls, fences, houses and higher ground stop it: it drops there
       const t = w.tileAt(nx, ny);
-      if (t === T.WALL || t === T.CLIFF) {
+      const thrower = w.players.get(b.owner) ?? null;
+      const hitsThing = traveled > 10 && w.blocked(nx, ny, 5, thrower && thrower.inside === (b.room ?? 0) ? thrower : null);
+      const wall = t === T.WALL || t === T.CLIFF || groundAt(w.map, nx, ny) > b.z + 1.3;
+      if (hitsThing || wall) {
+        b.x -= b.vx * dt * 0.6; // bounce back a little off what it hit
+        b.y -= b.vy * dt * 0.6;
         b.vx = 0;
         b.vy = 0;
+        b.range = 0;
       } else {
         b.x = nx;
         b.y = ny;

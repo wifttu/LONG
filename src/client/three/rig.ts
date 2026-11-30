@@ -388,6 +388,8 @@ export interface AnimInput {
   recoil?: number;
   /** one sideways slash (machete, hatchet): 0..1 through wind-up to the right, sweep across, recovery */
   slash?: number;
+  /** a power tool held out in front with both hands; use: running it; jack: a hammer drill (bobs) rather than a saw (sways) */
+  power?: { use: boolean; jack: boolean };
   t: number;
 }
 
@@ -511,6 +513,17 @@ function animateBiped(r: Rig, a: AnimInput, dt: number) {
   let strikeLean = 0;
   let strikeDip = 0;
   let twist = 0;
+  if (a.power && !a.dead && !a.swim && !a.sit) {
+    // right hand on the rear grip, left hand forward on the front handle; leaning in while it runs
+    const u = a.power.use ? 1 : 0;
+    const buzz = u * (a.power.jack ? Math.abs(Math.sin(t * 26)) * 0.12 : Math.sin(t * 30) * 0.05);
+    armR.rotation.x = damp(armR.rotation.x, -0.72 - u * 0.25, 14, dt) - buzz;
+    armR.rotation.z = damp(armR.rotation.z, 0.22, 14, dt);
+    armL.rotation.x = damp(armL.rotation.x, -1.18 - u * 0.2, 14, dt) - buzz;
+    armL.rotation.z = damp(armL.rotation.z, -0.62, 14, dt);
+    strikeLean = u * 0.2 + (a.power.jack ? buzz * 0.3 : 0);
+    twist = u && !a.power.jack ? Math.sin(t * 6) * 0.12 : 0;
+  }
   if (a.slash !== undefined && a.slash >= 0 && a.slash <= 1 && !a.dead && !a.swim && !a.sit) {
     // drawn back out to the right, swept hard across the front to the left, then back to ready
     const [armX, armZ, tw, lean] = slashPose(a.slash);

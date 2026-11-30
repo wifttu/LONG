@@ -153,6 +153,8 @@ export function initHud(root: HTMLElement) {
       ctx.scene?.setThrowFrac(1);
       throwY0 = e.clientY;
       throwHint.classList.add('on');
+      throwCancel.classList.add('on');
+      throwCancel.classList.remove('hot');
       // tell the others I'm drawing back (and keep telling while aiming)
       const send = () => { const d = ctx.scene?.throwDir(); if (d) act('throwAim', { on: true, ax: d.x, ay: d.y }); };
       send();
@@ -170,19 +172,37 @@ export function initHud(root: HTMLElement) {
   let throwY0 = 0;
   let throwPing = 0;
   const throwHint = h('div', { class: 'throw-hint' }, '↓ 끌어서 가깝게');
+  // let go over this to put it away without throwing
+  const throwCancel = h('div', { class: 'throw-cancel' }, '✕ 취소');
+  const overCancel = (e: PointerEvent) => {
+    const r = throwCancel.getBoundingClientRect();
+    return e.clientX >= r.left - 12 && e.clientX <= r.right + 12 && e.clientY >= r.top - 12 && e.clientY <= r.bottom + 12;
+  };
+  // sliding the finger sideways on the attack button turns the camera, so a
+  // player with one thumb on the stick and one on attack can still aim
+  let atkX: number | null = null;
+  attackBtn.addEventListener('pointerdown', (e) => (atkX = e.clientX));
+  for (const ev of ['pointerup', 'pointercancel'] as const) attackBtn.addEventListener(ev, () => (atkX = null));
   attackBtn.addEventListener('pointermove', (e) => {
+    if (atkX !== null && ctx.scene && e.buttons) {
+      ctx.scene.camYaw -= (e.clientX - atkX) * 0.0065;
+      atkX = e.clientX;
+    }
     if (!ctx.scene?.throwAiming) return;
-    ctx.scene.setThrowFrac(Math.max(0.25, Math.min(1, 1 - (e.clientY - throwY0) / 150)));
+    throwCancel.classList.toggle('hot', overCancel(e));
+    ctx.scene.setThrowFrac(Math.max(0, Math.min(1, 1 - (e.clientY - throwY0) / 150)));
   });
   const releaseAttack = (e: PointerEvent) => {
     controls.setFireHold(false);
     if (ctx.scene?.throwAiming) {
       const d = ctx.scene.throwDir();
       const f = ctx.scene.throwFrac;
-      ctx.scene.setThrowAim(false, e.type === 'pointerup');
+      const go = e.type === 'pointerup' && !overCancel(e);
+      ctx.scene.setThrowAim(false, go);
       clearInterval(throwPing);
       throwHint.classList.remove('on');
-      if (e.type === 'pointerup') act('throw', { ax: d.x, ay: d.y, f });
+      throwCancel.classList.remove('on', 'hot');
+      if (go) act('throw', { ax: d.x, ay: d.y, f });
       else act('throwAim', { on: false });
     }
   };
@@ -205,6 +225,7 @@ export function initHud(root: HTMLElement) {
     br,
     attackBtn,
     throwHint,
+    throwCancel,
     fishing,
     placeBar,
     cookBar,

@@ -10,6 +10,7 @@ import { SHOPS } from '../../shared/data/shops';
 import { EntFlags, type EntSnap, type GameEvent, type Struct } from '../../shared/sim/types';
 import { doorDir, roomRect, structShape } from '../../shared/sim/world';
 import { ANYWHERE, footprint, placeProblem } from '../../shared/sim/placement';
+import { throwDistance, throwMinDistance } from '../../shared/sim/combat';
 import { Biome, NODE_KINDS, T, isWaterTile } from '../../shared/world/mapgen';
 import { MAX_STEP, WATER_Y, groundAt, standHeight } from '../../shared/world/height';
 import { hash2 } from '../../shared/rng';
@@ -22,7 +23,7 @@ import { Terrain } from './terrain';
 import { GrassField } from './grass';
 import { getModel, hasAsset, loadModelManifest, type Model } from './models';
 import { STRIKE_HIT, animateRig, makeRig, toolGrip, type Rig, type RigKind } from './rig';
-import { fadeUniforms, toon } from './toon';
+import { fadeUniforms, outlineMat, toon } from './toon';
 import { hasGunModel, hasHeldModel, makeHeld } from './guns';
 import ATLAS from '../icon-atlas.json';
 import { MOUNT_SPEED, RUN_SPEED, WALK_SPEED } from '../../shared/constants';
@@ -255,10 +256,15 @@ interface EntView {
   tossT0?: number;
   /** when another player was first seen drawing back a throw */
   aimSeen0?: number;
+  /** a thrown explosive: where it left the hand and how far it was meant to fly */
+  throwFrom?: { x: number; y: number; h: number; plan: number };
   /** last shot fired (ms), for the kick */
   shotT0?: number;
   /** how hard that gun kicks (1 = rifle) */
   kickAmp?: number;
+  /** 0 carried .. 1 shouldered (eases between) */
+  aimBlend?: number;
+  aimT?: number;
   /** progress of that strike this frame (undefined when not swinging) */
   strikeK?: number;
   gunT?: number;
@@ -296,6 +302,8 @@ interface LightSrc {
 
 export interface SceneApi {
   zoomMul: number;
+  /** where the camera looks around the player (radians); the attack button can turn it */
+  camYaw: number;
   quality: 'high' | 'low';
   setQuality(q: 'high' | 'low'): void;
   setZoomMul(m: number): void;
@@ -797,6 +805,7 @@ export class World3D implements SceneApi {
     const pts = new Map<number, { x: number; y: number; sx: number; sy: number; t: number; drag: boolean }>();
     let pinch = 0;
     let holdTimer = 0;
+    let canvasFiring = false; // the fire hold was started here (not by the attack button)
     el.addEventListener('pointerdown', (e) => {
       pts.set(e.pointerId, { x: e.clientX, y: e.clientY, sx: e.clientX, sy: e.clientY, t: performance.now(), drag: false });
       try {
@@ -808,13 +817,17 @@ export class World3D implements SceneApi {
         const [a, b] = [...pts.values()];
         pinch = Math.hypot(a.x - b.x, a.y - b.y);
         a.drag = b.drag = true;
-        controls.setFireHold(false);
+        if (canvasFiring) controls.setFireHold(false);
+        canvasFiring = false;
         clearTimeout(holdTimer);
       } else {
         // holding still for a moment = keep attacking (guns, chopping)
         holdTimer = window.setTimeout(() => {
           const p = pts.get(e.pointerId);
-          if (p && !p.drag && pts.size === 1 && !state.me?.fishing) controls.setFireHold(true);
+          if (p && !p.drag && pts.size === 1 && !state.me?.fishing) {
+            controls.setFireHold(true);
+            canvasFiring = true;
+          }
         }, 220);
       }
     });
@@ -845,7 +858,8 @@ export class World3D implements SceneApi {
       pts.delete(e.pointerId);
       pinch = 0;
       clearTimeout(holdTimer);
-      controls.setFireHold(false);
+      if (canvasFiring) controls.setFireHold(false);
+      canvasFiring = false;
       if (p && !p.drag && performance.now() - p.t < 220 && e.type === 'pointerup') {
         if (!state.me?.fishing) controls.tapFire();
       }
@@ -1011,7 +1025,7 @@ export class World3D implements SceneApi {
   }
   throwFrac = 1;
   setThrowFrac(f: number) {
-    this.throwFrac = Math.max(0.25, Math.min(1, f));
+    this.throwFrac = Math.max(0, Math.min(1, f));
   }
   throwDir(): { x: number; y: number } {
     return { x: -Math.sin(this.camYaw), y: -Math.cos(this.camYaw) };
@@ -1052,7 +1066,7 @@ export class World3D implements SceneApi {
       return;
     }
     const d = this.throwDir();
-    const dist = wpn.range * 0.75 * this.throwFrac;
+    const dist = Math.max(throwMinDistance(wpn), throwDistance(wpn) * this.throwFrac);
     const sx = me.rx;
     const sy = me.ry;
     const ex = sx + d.x * dist;
@@ -1656,8 +1670,17 @@ export class World3D implements SceneApi {
         // bullets are drawn as client tracers from the muzzle (see shot fx); arrows fly as they are
         body = e.s === 'arrow' ? makeArrow() : new THREE.Group();
       } else {
-        body = new THREE.Sprite(new THREE.SpriteMaterial({ map: itemTexture(e.s!) }));
-        body.scale.set(0.6, 0.6, 1);
+        // a thrown grenade, dynamite or C-4: its own 3D model, a little larger so it reads in flight
+        const model = makeHeld(e.s!);
+        if (model) {
+          model.scale.multiplyScalar(1.7);
+          const spin = new THREE.Group();
+          spin.add(model);
+          body = spin;
+        } else {
+          body = new THREE.Sprite(new THREE.SpriteMaterial({ map: itemTexture(e.s!) }));
+          body.scale.set(0.6, 0.6, 1);
+        }
       }
     } else {
       const icon = e.s === 'bag' ? '🎒' : e.s === 'mk' ? '💰' : ITEMS[e.s!]?.icon ?? '❔';
@@ -1748,7 +1771,33 @@ export class World3D implements SceneApi {
       if (swim && !boat) y = WATER_Y - v.size * 0.45;
       if (boat) y = WATER_Y + 0.12;
       if (e.k === 'c' && onWater) y = WATER_Y - 0.08;
-      if (e.k === 'b') y = e.n !== undefined ? e.n / 100 : y + 0.75;
+      if (e.k === 'b' && e.s !== 'bullet' && e.s !== 'arrow') {
+        // throwables fly a high arc from the hand to the landing spot, then lie on the ground
+        if (!v.throwFrom) v.throwFrom = { x: e.x, y: e.y, h: y + 1.2, plan: Math.max(1, e.n ?? 1) };
+        const tf = v.throwFrom;
+        const flying = !!(e.vx || e.vy);
+        const ground = y + 0.08;
+        if (flying) {
+          const t = Math.min(1, Math.hypot(es.rx - tf.x, es.ry - tf.y) / tf.plan);
+          const peak = 0.6 + tf.plan / TILE / 6;
+          y = tf.h + (ground - tf.h) * t + peak * 4 * t * (1 - t);
+          v.ry = y;
+          v.body.rotation.x += dt * 9; // tumbling
+        } else {
+          // dropping onto the ground (straight down if something stopped it in the air)
+          if (v.ry === undefined) v.ry = ground;
+          v.vy = (v.vy ?? 0) - 22 * dt;
+          v.ry = Math.max(ground, v.ry + v.vy * dt);
+          if (v.ry <= ground) {
+            v.vy = Math.abs(v.vy) > 3 ? -v.vy * 0.25 : 0; // a small bounce
+            v.body.rotation.x += (Math.PI / 2 - (v.body.rotation.x % Math.PI)) * Math.min(1, dt * 10);
+          }
+          y = v.ry;
+          // the fuse: a pulsing glow before it goes off
+          const pulse = 1 + Math.max(0, Math.sin(now / 70)) * 0.12;
+          v.body.scale.setScalar(pulse);
+        }
+      } else if (e.k === 'b') y = e.n !== undefined ? e.n / 100 : y + 0.75;
       let falling = false;
       if (e.k === 'p' || e.k === 'c') {
         // stand on low objects such as pallets
@@ -1770,7 +1819,7 @@ export class World3D implements SceneApi {
       }
       v.root.position.set(x, y, z);
       if (e.k === 'b') {
-        v.body.rotation.y = -Math.atan2(e.vy ?? 0, e.vx ?? 0);
+        if (e.vx || e.vy) v.body.rotation.y = -Math.atan2(e.vy ?? 0, e.vx ?? 0);
         continue;
       }
       if (e.k === 'd') {
@@ -1821,7 +1870,7 @@ export class World3D implements SceneApi {
         v.body.rotation.x = 0;
         const hid = e.k === 'p' ? e.e ?? '' : '';
         const front = FRONT_TOOLS.has(hid);
-        const gunKind = front ? 2 : hasGunModel(hid) ? (hid === 'pistol' || hid === 'auto_pistol' ? 1 : 2) : 0;
+        const gunKind = front ? 0 : hasGunModel(hid) ? (hid === 'pistol' || hid === 'auto_pistol' ? 1 : 2) : 0;
         if (gunKind && !front && st & EntFlags.ATTACK) v.aimUntil = now + 1400;
         const strikeK = v.strikeT0 !== undefined && STRIKE_TOOLS.has(hid) ? (now - v.strikeT0) / (v.strikeDur ?? 700) : -1;
         const striking = strikeK >= 0 && strikeK <= 1;
@@ -1840,13 +1889,14 @@ export class World3D implements SceneApi {
           walk: (e.k === 'c' ? (CREATURES[e.s!]?.speed ?? 120) * 0.45 : WALK_SPEED) / TILE,
           run: (e.k === 'c' ? (CREATURES[e.s!]?.speed ?? 120) : RUN_SPEED) / TILE,
           sprint: (e.k === 'c' ? (CREATURES[e.s!]?.speed ?? 120) * 1.4 : MOUNT_SPEED) / TILE,
-          air: hop > 0.03 || falling, attack: !!(st & EntFlags.ATTACK) && !gunKind && !striking && throwK === undefined, swim: swim && !boat, sit: boat || mount, dead, t: now / 1000,
+          air: hop > 0.03 || falling, attack: !!(st & EntFlags.ATTACK) && !gunKind && !front && !striking && throwK === undefined, swim: swim && !boat, sit: boat || mount, dead, t: now / 1000,
           strike: striking && !SLASH_TOOLS.has(hid) ? strikeK : undefined,
           slash: striking && SLASH_TOOLS.has(hid) ? strikeK : undefined,
           throwK: throwK,
           recoil: v.shotT0 !== undefined ? Math.max(0, 1 - (now - v.shotT0) / (110 + 60 * (v.kickAmp ?? 1))) * (v.kickAmp ?? 1) : 0,
           strikeLow: hid === 'pickaxe' || hid === 'e_pickaxe',
           gun: boat ? 0 : gunKind, aim: gunKind > 0 && now < (v.aimUntil ?? 0),
+          power: front && !boat ? { use: !!(st & EntFlags.ATTACK), jack: hid === 'e_pickaxe' } : undefined,
           row: boat ? v.rowT ?? 0 : undefined, rowing: boat && v.speed > 0.3,
         }, dt);
       } else {
@@ -1951,7 +2001,10 @@ export class World3D implements SceneApi {
         v.body.worldToLocal(hand);
         v.gun.position.copy(hand);
         if (v.gun.userData.front) {
-          // power tools: both hands, pointing ahead at the waist; raised and buzzing while in use
+          // power tools: held between both hands in front, pointing ahead; buzzing while in use
+          const left = v.rig.b[6].localToWorld(this.tmpV2.copy(v.rig.hand).setX(-v.rig.hand.x));
+          v.body.worldToLocal(left);
+          v.gun.position.lerp(left, 0.5);
           const using = !!(st & EntFlags.ATTACK);
           const k = Math.min(1, (now - (v.gunT ?? now)) / 80);
           v.gunT = now;
@@ -1972,6 +2025,17 @@ export class World3D implements SceneApi {
         } else {
         const aim = now < (v.aimUntil ?? 0);
         const long = !!v.gun.userData.long;
+        // aiming: long guns come up to the shoulder (butt against it, cheek on the stock),
+        // pistols are pushed out in front at eye level with both hands
+        v.aimBlend = (v.aimBlend ?? 0) + ((aim ? 1 : 0) - (v.aimBlend ?? 0)) * Math.min(1, (now - (v.aimT ?? now)) / 70);
+        v.aimT = now;
+        if (v.aimBlend > 0.01) {
+          const sh = v.rig.b[7].getWorldPosition(this.tmpV2);
+          v.body.worldToLocal(sh);
+          if (long) sh.set(sh.x * 0.55, sh.y + 0.03, sh.z + 0.24);
+          else sh.set(sh.x * 0.2, sh.y + 0.07, sh.z + 0.38);
+          v.gun.position.lerp(sh, v.aimBlend);
+        }
         const tx = aim ? 0 : long ? 0.22 : 0.3;
         const ty = aim ? 0 : long ? -0.4 : 0;
         v.gun.rotation.x += (tx - v.gun.rotation.x) * Math.min(1, (now - (v.gunT ?? now)) / 60);
@@ -2304,7 +2368,8 @@ export class World3D implements SceneApi {
           shooter.aimUntil = performance.now() + 1400;
         }
         if (ev.fx === 'bow') {
-          this.burst(x + Math.cos(ang) * 0.5, y + 0.8, z + Math.sin(ang) * 0.5, 0xfff0a0, 2);
+          // a crossbow: just a soft white puff of the string, no sparks
+          this.burst(x + Math.cos(ang) * 0.45, y + 0.8, z + Math.sin(ang) * 0.45, 0xf2efe8, 2);
           sfx('bow', vol);
           break;
         }
@@ -3326,21 +3391,43 @@ function bulletGlowMat(): THREE.SpriteMaterial {
 }
 
 /** Wooden arrow along +x: shaft, steel head, red fletching. */
+/** A crossbow bolt flying along +x: light shaft with an ink outline, steel head, red-and-white vanes, a faint white air trail. */
+let arrowParts: { shaft: THREE.BufferGeometry; head: THREE.BufferGeometry; vane: THREE.BufferGeometry; trail: THREE.BufferGeometry; mats: THREE.Material[] } | null = null;
 function makeArrow(): THREE.Object3D {
-  const g = new THREE.Group();
-  const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, 0.75, 6), toon({ color: '#a8743f' }, 0.2));
-  shaft.rotation.z = Math.PI / 2;
-  shaft.position.x = -0.3;
-  const head = new THREE.Mesh(new THREE.ConeGeometry(0.045, 0.14, 6), toon({ color: '#c9ced3' }, 0.6));
-  head.rotation.z = -Math.PI / 2;
-  head.position.x = 0.12;
-  g.add(shaft, head);
-  for (const r of [0, Math.PI / 2]) {
-    const f = new THREE.Mesh(new THREE.PlaneGeometry(0.16, 0.08), new THREE.MeshBasicMaterial({ color: '#d94b3d', side: THREE.DoubleSide }));
-    f.position.x = -0.6;
-    f.rotation.x = r;
-    g.add(f);
+  if (!arrowParts) {
+    const shaft = new THREE.CylinderGeometry(0.028, 0.028, 0.95, 8);
+    shaft.rotateZ(Math.PI / 2);
+    shaft.translate(-0.38, 0, 0);
+    const head = new THREE.ConeGeometry(0.06, 0.18, 8);
+    head.rotateZ(-Math.PI / 2);
+    head.translate(0.16, 0, 0);
+    const vane = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(-0.68, 0, 0), new THREE.Vector3(-0.86, 0.1, 0), new THREE.Vector3(-0.9, 0, 0), new THREE.Vector3(-0.68, 0, 0), new THREE.Vector3(-0.9, 0, 0), new THREE.Vector3(-0.72, 0.0, 0)]);
+    vane.computeVertexNormals();
+    const trail = new THREE.CylinderGeometry(0.004, 0.03, 1.2, 6, 1, true);
+    trail.rotateZ(Math.PI / 2);
+    trail.translate(-1.45, 0, 0);
+    arrowParts = {
+      shaft, head, vane, trail,
+      mats: [
+        toon({ color: '#e8cf9a' }, 0.25),
+        toon({ color: '#d8dde3' }, 0.7),
+        new THREE.MeshBasicMaterial({ color: '#e04a3c', side: THREE.DoubleSide }),
+        new THREE.MeshBasicMaterial({ color: '#ffffff', side: THREE.DoubleSide }),
+        new THREE.MeshBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.28, depthWrite: false }),
+        outlineMat(0.012),
+      ],
+    };
   }
+  const P = arrowParts;
+  const g = new THREE.Group();
+  g.add(new THREE.Mesh(P.shaft, P.mats[0]), new THREE.Mesh(P.shaft, P.mats[5]), new THREE.Mesh(P.head, P.mats[1]), new THREE.Mesh(P.head, P.mats[5]));
+  for (let i = 0; i < 3; i++) {
+    const v = new THREE.Mesh(P.vane, P.mats[i === 0 ? 3 : 2]);
+    v.rotation.x = (i / 3) * Math.PI * 2;
+    g.add(v);
+  }
+  g.add(new THREE.Mesh(P.trail, P.mats[4]));
+  g.scale.setScalar(1.25);
   return g;
 }
 

@@ -1314,7 +1314,8 @@ export class World {
       if ((b.room ?? 0) !== p.inside) continue;
       ents.push({
         id: b.id, k: 'b', x: Math.round(b.x), y: Math.round(b.y), s: b.kind === 'throw' ? b.item : b.kind, vx: Math.round(b.vx), vy: Math.round(b.vy),
-        n: b.kind === 'throw' ? undefined : Math.round((b.z + 0.75) * 100),
+        // throwables: the planned flight distance (the client draws the arc); others: flight height
+        n: b.kind === 'throw' ? Math.round(b.range) : Math.round((b.z + 0.75) * 100),
       });
     }
     const snap: { t: 'snap'; tick: number; time: number; ents: EntSnap[]; me?: MeState; en: number; tr?: TravelerState | null } = {
