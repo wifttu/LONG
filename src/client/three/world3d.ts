@@ -256,8 +256,6 @@ interface EntView {
   tossT0?: number;
   /** when another player was first seen drawing back a throw */
   aimSeen0?: number;
-  /** a thrown explosive: where it left the hand and how far it was meant to fly */
-  throwFrom?: { x: number; y: number; h: number; plan: number };
   /** last shot fired (ms), for the kick */
   shotT0?: number;
   /** how hard that gun kicks (1 = rifle) */
@@ -1086,33 +1084,6 @@ export class World3D implements SceneApi {
     ta.ring.scale.setScalar((wpn.radius ?? 40) / TILE);
   }
 
-  /** Top of a rock (world height) under (x,y) in sim px, or -Infinity. */
-  private rockTop: { h: number } | null = null;
-  private rockTopAt(x: number, y: number): number {
-    const model = getModel('rock');
-    if (!model) return -Infinity;
-    if (!this.rockTop) {
-      model.geometry.computeBoundingBox();
-      this.rockTop = { h: model.geometry.boundingBox!.max.y };
-    }
-    let top = -Infinity;
-    const wx = px2w(x);
-    const wz = px2w(y);
-    const p = this.tmpV2;
-    const sc = new THREE.Vector3();
-    for (const [id, slot] of this.nodeSlots) {
-      if (slot.key !== 'rock') continue;
-      const n = state.map.nodes[id - 1];
-      const r = NODE_KINDS[n.kind]?.radius ?? 12;
-      if (Math.abs(n.x - x) > r || Math.abs(n.y - y) > r) continue;
-      slot.m.decompose(p, this.tmpQ2, sc);
-      const d = Math.hypot(p.x - wx, p.z - wz) / Math.max(0.2, (r / TILE) * sc.x);
-      // a rounded top: highest in the middle
-      if (d < 1) top = Math.max(top, p.y + this.rockTop.h * sc.y * (0.75 + 0.25 * (1 - d * d)));
-    }
-    return top;
-  }
-
   /** ms until the blow of the axe or pickaxe swinging nearest (x,y) (sim px) lands; 0 when none. */
   private strikeDelay(x: number, y: number): number {
     let best = 0;
@@ -1799,31 +1770,17 @@ export class World3D implements SceneApi {
       if (boat) y = WATER_Y + 0.12;
       if (e.k === 'c' && onWater) y = WATER_Y - 0.08;
       if (e.k === 'b' && e.s !== 'bullet' && e.s !== 'arrow') {
-        // throwables fly a high arc from the hand to the landing spot, then lie on the ground
-        if (!v.throwFrom) v.throwFrom = { x: e.x, y: e.y, h: y + 1.2, plan: Math.max(1, e.n ?? 1) };
-        const tf = v.throwFrom;
-        const flying = !!(e.vx || e.vy);
-        // resting: on the ground, or on top of a rock it came down on
-        const ground = Math.max(y, this.rockTopAt(es.rx, es.ry)) + 0.08;
-        if (flying) {
-          const t = Math.min(1, Math.hypot(es.rx - tf.x, es.ry - tf.y) / tf.plan);
-          const peak = 0.6 + tf.plan / TILE / 6;
-          y = tf.h + (ground - tf.h) * t + peak * 4 * t * (1 - t);
-          v.ry = y;
-          v.body.rotation.x += dt * 9; // tumbling
-        } else {
-          // dropping onto the ground (straight down if something stopped it in the air)
-          if (v.ry === undefined) v.ry = ground;
-          v.vy = (v.vy ?? 0) - 22 * dt;
-          v.ry = Math.max(ground, v.ry + v.vy * dt);
-          if (v.ry <= ground) {
-            v.vy = Math.abs(v.vy) > 3 ? -v.vy * 0.25 : 0; // a small bounce
-            v.body.rotation.x += (Math.PI / 2 - (v.body.rotation.x % Math.PI)) * Math.min(1, dt * 10);
-          }
-          y = v.ry;
-          // the fuse: a pulsing glow before it goes off
-          const pulse = 1 + Math.max(0, Math.sin(now / 70)) * 0.12;
-          v.body.scale.setScalar(pulse);
+        // throwables: the server flies them (arcs, bounces, rolls); follow its height smoothly
+        const target = e.n !== undefined ? e.n / 100 + 0.08 : y + 0.08;
+        if (v.ry === undefined || Math.abs(target - v.ry) > 3) v.ry = target;
+        v.ry += (target - v.ry) * Math.min(1, dt * 18);
+        y = v.ry;
+        const moving = !!(e.vx || e.vy) || Math.abs(target - v.ry) > 0.02;
+        if (moving) v.body.rotation.x += dt * 9 * Math.min(1, Math.hypot(e.vx ?? 0, e.vy ?? 0) / 150 + 0.3); // tumbling
+        else {
+          // lying still: settle flat, the fuse pulsing
+          v.body.rotation.x += (Math.PI / 2 - (v.body.rotation.x % Math.PI)) * Math.min(1, dt * 10);
+          v.body.scale.setScalar(1 + Math.max(0, Math.sin(now / 70)) * 0.12);
         }
       } else if (e.k === 'b') y = e.n !== undefined ? e.n / 100 : y + 0.75;
       let falling = false;

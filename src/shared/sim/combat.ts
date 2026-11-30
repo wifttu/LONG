@@ -4,7 +4,8 @@ import { AGGRO_TIME, CLAIM_RADIUS, ENERGY_CHOP, ENERGY_SHOT, TICK_DT, TILE, TOWN
 import { CREATURES } from '../data/creatures';
 import { ITEMS, type WeaponDef } from '../data/items';
 import { NODE_KINDS, T } from '../world/mapgen';
-import { groundAt } from '../world/height';
+import { MAX_STEP, groundAt } from '../world/height';
+import { hash2 } from '../rng';
 import { QUESTS } from '../data/progress';
 import { addItem, removeItem } from './inventory';
 import { SHOT_Z, bodyCovers, feetZ, rayBlock, shotClear } from './los';
@@ -93,12 +94,22 @@ function launchThrow(w: World, p: Player, wpn: WeaponDef, item: string, ax: numb
   const full = throwDistance(wpn);
   const dist = Math.max(throwMinDistance(wpn), full * Math.max(0, Math.min(1, frac)));
   const spd = wpn.speed ?? 400;
+  // short throws are lobbed: they take a moment in the air, not a flat dart
+  const T = Math.max(0.34, dist / spd);
+  const hs = dist / T;
   const b: Proj = {
-    id: w.newId(), kind: 'throw', x: p.x, y: p.y, sx: p.x, sy: p.y, vx: ax * spd, vy: ay * spd, owner: p.id, ownerPid: p.pid,
+    id: w.newId(), kind: 'throw', x: p.x, y: p.y, sx: p.x, sy: p.y, vx: ax * hs, vy: ay * hs, owner: p.id, ownerPid: p.pid,
     dmg: wpn.dmg * p.hatFx('dmgDealt', 1), range: dist, falloff: 0, radius: wpn.radius ?? 40, structDmg: wpn.structDmg ?? 1, pierce: true,
-    fromCreature: false, item, landAt: w.time + dist / spd + (wpn.fuse ?? 0.8), z: feetZ(w, p.x, p.y), room: p.inside || undefined,
-    plan: dist, endZ: groundAt(w.map, p.x + ax * dist, p.y + ay * dist),
+    fromCreature: false, item, landAt: w.time + T + (wpn.fuse ?? 0.8), z: feetZ(w, p.x, p.y), room: p.inside || undefined,
+    plan: dist, endZ: p.inside ? feetZ(w, p.x, p.y) : throwSurface(w, p.x + ax * dist, p.y + ay * dist),
   };
+  // the arc as real motion: up from the hand, down onto the aimed spot (a rock's top when aimed at one) after T seconds
+  const h0 = b.z + 1.2;
+  const h1 = (b.endZ ?? b.z) + 0.1;
+  const peak = 0.6 + dist / TILE / 6;
+  b.h = h0;
+  b.gz = (8 * peak) / (T * T);
+  b.vz = (h1 - h0) / T + (4 * peak) / T;
   w.projs.set(b.id, b);
   w.emitNear(p.x, p.y, { k: 'fx', fx: 'toss', x: p.x, y: p.y, id: p.id });
 }
@@ -507,76 +518,159 @@ export function throwArcZ(startFeet: number, endGround: number, plan: number, tr
   return h0 + (endGround + 0.1 - h0) * t + peak * 4 * t * (1 - t);
 }
 
-/** Would a bomb flying at (x,y) hit something there at its current height? 'rock': it comes down on a rock and stays on top. */
-function throwHits(w: World, b: Proj, x: number, y: number, traveled: number): boolean | 'rock' {
-  const z = throwArcZ(b.z, b.endZ ?? b.z, b.plan ?? b.range, traveled);
-  if (b.room) {
-    // a room: only its walls
-    const h = w.structs.get(b.room);
-    if (!h) return false;
-    const R = roomRect(h);
-    return x < R.x + 12 || x > R.x + R.w - 12 || y < R.y + 12 || y > R.y + R.h - 12;
-  }
-  const t = w.tileAt(x, y);
-  const g = groundAt(w.map, x, y);
-  if (g > z) return true; // higher ground
-  if ((t === T.WALL || t === T.CLIFF) && g + 3 > z) return true;
+/** Rock top (tiles) of node id: the same size the client draws it at. */
+function rockTop(w: World, id: number): number {
+  const n = w.map.nodes[id - 1];
+  const scale = 0.85 + hash2(id, 3, 9) * 0.3;
+  return groundAt(w.map, n.x, n.y) + (NODE_KINDS[n.kind].height ?? 1.05) * scale * 0.92;
+}
+
+/** Where a bomb aimed at (x,y) comes to rest: the ground, or the top of a rock there. */
+function throwSurface(w: World, x: number, y: number): number {
+  let z = groundAt(w.map, x, y);
   for (const id of w.gridQuery(w.nodeGrid, x, y, 40)) {
     const n = w.map.nodes[id - 1];
     const k = NODE_KINDS[n.kind];
-    if (!k.radius || !w.nodeAlive(id)) continue;
-    if (Math.hypot(n.x - x, n.y - y) > k.radius + 4) continue;
-    // trees hit with their crowns, rocks only as high as they are
-    const top = groundAt(w.map, n.x, n.y) + (k.tool === 'axe' ? Math.max(k.height ?? 3, 3.6) : k.height ?? 1);
-    if (z < top) return k.tool === 'pickaxe' && traveled > (b.plan ?? b.range) * 0.5 ? 'rock' : true;
+    if (!k.radius || k.tool === 'axe' || !w.nodeAlive(id) || (k.height ?? 3) <= MAX_STEP) continue;
+    if (Math.hypot(n.x - x, n.y - y) > k.radius - 2) continue;
+    z = Math.max(z, rockTop(w, id));
+  }
+  return z;
+}
+
+type ThrowHit = { side: true; nx: number; ny: number } | { side: false; top: number } | null;
+/**
+ * What a bomb at (x,y), height z (tiles) runs into. side: it hits the side of
+ * something (tree, house, wall, a rock's flank, a step up) and bounces off
+ * along the normal (nx,ny); top: it comes down on a rock and can rest on it.
+ */
+function throwObstacle(w: World, b: Proj, x: number, y: number, z: number): ThrowHit {
+  const away = (cx: number, cy: number): ThrowHit => {
+    const dx = x - cx;
+    const dy = y - cy;
+    const L = Math.hypot(dx, dy);
+    if (L < 1e-3) {
+      const v = Math.hypot(b.vx, b.vy) || 1;
+      return { side: true, nx: -b.vx / v, ny: -b.vy / v };
+    }
+    return { side: true, nx: dx / L, ny: dy / L };
+  };
+  if (b.room) {
+    const h = w.structs.get(b.room);
+    if (!h) return null;
+    const R = roomRect(h);
+    if (x < R.x + 12) return { side: true, nx: 1, ny: 0 };
+    if (x > R.x + R.w - 12) return { side: true, nx: -1, ny: 0 };
+    if (y < R.y + 12) return { side: true, nx: 0, ny: 1 };
+    if (y > R.y + R.h - 12) return { side: true, nx: 0, ny: -1 };
+    return null;
+  }
+  // a step up the bomb is below: it bounces back off the bank
+  const t = w.tileAt(x, y);
+  const g = groundAt(w.map, x, y) + (t === T.WALL || t === T.CLIFF ? 3 : 0);
+  if (g > Math.max(z, groundAt(w.map, b.x, b.y)) + 0.3) {
+    const v = Math.hypot(b.vx, b.vy) || 1;
+    return { side: true, nx: -b.vx / v, ny: -b.vy / v };
+  }
+  let rest: ThrowHit = null;
+  for (const id of w.gridQuery(w.nodeGrid, x, y, 40)) {
+    const n = w.map.nodes[id - 1];
+    const k = NODE_KINDS[n.kind];
+    if (!k.radius || !w.nodeAlive(id) || (k.height ?? 3) <= MAX_STEP) continue;
+    const d = Math.hypot(n.x - x, n.y - y);
+    if (k.tool === 'axe') {
+      // trees: always a bounce, off the trunk low down or the wider crown above it
+      const zg = groundAt(w.map, n.x, n.y);
+      const reach = z < zg + 1.6 ? k.radius + 4 : k.radius + 14;
+      if (d <= reach && z < zg + Math.max(k.height ?? 3, 3.6)) return away(n.x, n.y);
+      continue;
+    }
+    if (d > k.radius + 4) continue;
+    const top = rockTop(w, id);
+    if (z >= top - 0.3) rest = { side: false, top }; // coming down on top of it
+    else return away(n.x, n.y); // its side
   }
   for (const id of w.gridQuery(w.structGrid, x, y, 120)) {
     const s = w.structs.get(id);
     if (!s || s.room || !w.structBlocks(s, x, y, 4, null)) continue;
     const top = s.house ? (s.house.stage === 'house' ? 3.6 : 2.2) : s.kind === 'gate' || s.kind === 'lock_door' ? (s.open ? 0 : THROW_TOP[s.kind]) : THROW_TOP[s.kind] ?? 1;
-    if (z < groundAt(w.map, s.x, s.y) + top) return true;
+    if (z >= groundAt(w.map, s.x, s.y) + top) continue; // over it
+    const sh = structShape(s);
+    if (sh && sh.type !== 'circle') {
+      // a box: bounce off the face it hit
+      const dx = (x - s.x) / Math.max(1, sh.w / 2);
+      const dy = (y - s.y) / Math.max(1, sh.h / 2);
+      return Math.abs(dx) > Math.abs(dy) ? { side: true, nx: Math.sign(dx) || 1, ny: 0 } : { side: true, nx: 0, ny: Math.sign(dy) || 1 };
+    }
+    return away(s.x, s.y);
   }
-  return false;
+  return rest;
+}
+
+/**
+ * A thrown bomb in flight: gravity, bounces off the sides of things (back or
+ * glancing off, by the face it hit), landing on the ground or on top of a
+ * rock, a few small hops and a roll until it lies still.
+ */
+function stepThrow(w: World, b: Proj, dt: number) {
+  if (b.rest) return;
+  const g = b.gz ?? 20;
+  const h0 = b.h ?? b.z;
+  b.vz = (b.vz ?? 0) - g * dt;
+  let h = h0 + b.vz * dt;
+  let nx = b.x + b.vx * dt;
+  let ny = b.y + b.vy * dt;
+  // tested at the higher of this tick's two heights, so a fast fall onto a rock lands on it
+  const hit = throwObstacle(w, b, nx, ny, Math.max(h, h0));
+  let onRock = !!hit && !hit.side;
+  let floor = groundAt(w.map, nx, ny);
+  if (hit && hit.side) {
+    // reflect off the face: straight back when head-on, sideways when glancing
+    const dot = b.vx * hit.nx + b.vy * hit.ny;
+    if (dot < 0) {
+      b.vx -= 2 * dot * hit.nx;
+      b.vy -= 2 * dot * hit.ny;
+    }
+    b.vx *= 0.45;
+    b.vy *= 0.45;
+    nx = b.x;
+    ny = b.y;
+    floor = groundAt(w.map, nx, ny);
+    const under = throwObstacle(w, b, nx, ny, Math.max(h, h0));
+    if (under && !under.side) floor = Math.max(floor, under.top);
+    onRock = !!under && !under.side && under.top >= floor;
+  } else if (hit && !hit.side) {
+    floor = Math.max(floor, hit.top);
+  }
+  if (h <= floor) {
+    h = floor;
+    // falling faster than one tick of gravity: a hop; otherwise it is on the ground and rolls.
+    // Rock tops are rough: a bomb that lands up there loses most of its speed and stays.
+    if (b.vz < -(g * dt * 1.5 + 1.5)) {
+      b.vz = -b.vz * (onRock ? 0.12 : 0.28);
+      b.vx *= onRock ? 0.22 : 0.55;
+      b.vy *= onRock ? 0.22 : 0.55;
+    } else {
+      b.vz = 0;
+      const f = Math.max(0, 1 - (onRock ? 16 : 7) * dt);
+      b.vx *= f;
+      b.vy *= f;
+      if (Math.hypot(b.vx, b.vy) < 12) {
+        b.vx = 0;
+        b.vy = 0;
+        b.rest = true;
+      }
+    }
+  }
+  b.x = nx;
+  b.y = ny;
+  b.h = h;
 }
 
 function stepProj(w: World, b: Proj, dt: number) {
   const now = w.time;
   if (b.kind === 'throw') {
-    const traveled = Math.hypot(b.x - b.sx, b.y - b.sy);
-    if (traveled < b.range) {
-      let nx = b.x + b.vx * dt;
-      let ny = b.y + b.vy * dt;
-      // don't fly past the planned landing spot
-      const left = b.range - traveled;
-      const step = Math.hypot(nx - b.x, ny - b.y);
-      if (step > left && step > 0) {
-        nx = b.x + ((nx - b.x) * left) / step;
-        ny = b.y + ((ny - b.y) * left) / step;
-      }
-      // it flies an arc: only things taller than it is at that point stop it
-      // (trees, houses, tall walls, high ground); fences, rocks and low things are cleared
-      const hit = throwHits(w, b, nx, ny, Math.hypot(nx - b.sx, ny - b.sy));
-      if (hit === 'rock') {
-        // coming down onto a rock: it stays there, on top
-        b.x = nx;
-        b.y = ny;
-        b.vx = 0;
-        b.vy = 0;
-        b.range = 0;
-      } else if (hit) {
-        b.x -= b.vx * dt * 0.6; // bounce back a little off what it hit
-        b.y -= b.vy * dt * 0.6;
-        b.vx = 0;
-        b.vy = 0;
-        b.range = 0;
-      } else {
-        b.x = nx;
-        b.y = ny;
-      }
-    } else {
-      b.vx = 0;
-      b.vy = 0;
-    }
+    stepThrow(w, b, dt);
     if (now >= (b.landAt ?? 0)) explode(w, b);
     return;
   }

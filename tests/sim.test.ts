@@ -828,5 +828,36 @@ describe('placing things', () => {
     for (let k = 0; k < 14; k++) w.step(TICK_DT);
     expect(g.vx).toBe(0);
     expect(Math.abs(g.x - rock.x)).toBeLessThan(16);
+    expect(g.h!).toBeGreaterThan(g.z + 0.5); // up on the rock, not on the ground beside it
+  });
+  it('a bomb that hits a rock side bounces back, or glances off sideways', () => {
+    const { w, p } = setup();
+    const rock = w.map.nodes.find((n) => n.kind === 'rock' && !w.townAt(n.x, n.y) && !w.blocked(n.x - 130, n.y, 10, null) && !w.map.nodes.some((o) => o !== n && Math.abs(o.y - n.y) < 60 && o.x > n.x - 160 && o.x < n.x + 60))!;
+    const toss = (oy: number) => {
+      p.x = rock.x - 130; p.y = rock.y + oy; p.lastAttack = -99;
+      w.give(p, 'grenade', 1);
+      w.handle(p.id, { t: 'act', a: 'equip', slot: p.inv.findIndex((s) => s?.id === 'grenade') });
+      w.handle(p.id, { t: 'act', a: 'throw', ax: 1, ay: 0, f: 116 / 270 });
+      const g = [...w.projs.values()].find((b) => b.kind === 'throw')!;
+      for (let k = 0; k < 16; k++) w.step(TICK_DT);
+      w.projs.delete(g.id);
+      return { dx: g.x - rock.x, dy: g.y - p.y };
+    };
+    const head = toss(0);
+    expect(head.dx).toBeLessThan(-30); // came back toward the thrower
+    expect(Math.abs(head.dy)).toBeLessThan(2);
+    const glance = toss(9);
+    expect(glance.dy).toBeGreaterThan(6); // pushed off to the side it struck
+  });
+  it('a bomb thrown at a tree always bounces off it', () => {
+    const { w, p } = setup();
+    const tree = w.map.nodes.find((n) => n.kind === 'pine' && !w.townAt(n.x, n.y) && !w.blocked(n.x - 130, n.y, 10, null) && !w.map.nodes.some((o) => o !== n && Math.abs(o.y - n.y) < 60 && o.x > n.x - 160 && o.x < n.x + 60))!;
+    p.x = tree.x - 130; p.y = tree.y;
+    w.give(p, 'grenade', 1);
+    w.handle(p.id, { t: 'act', a: 'equip', slot: p.inv.findIndex((s) => s?.id === 'grenade') });
+    w.handle(p.id, { t: 'act', a: 'throw', ax: 1, ay: 0, f: 1 });
+    const g = [...w.projs.values()].find((b) => b.kind === 'throw')!;
+    for (let k = 0; k < 16; k++) w.step(TICK_DT);
+    expect(g.x).toBeLessThan(tree.x - 20);
   });
 });

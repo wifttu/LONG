@@ -79,6 +79,10 @@ export interface Proj {
   landAt?: number;     // throwables: time they explode
   plan?: number;       // throwables: planned flight distance (px)
   endZ?: number;       // throwables: ground height at the planned landing spot (tiles)
+  h?: number;          // throwables: current height (tiles)
+  vz?: number;         // throwables: vertical speed (tiles/s)
+  gz?: number;         // throwables: gravity for this throw's arc (tiles/s²)
+  rest?: boolean;      // throwables: lying still, waiting for the fuse
   z: number;           // shooter's feet height (tiles); bullets fly SHOT_Z above it
   room?: number;       // fired inside a tent/house room
 }
@@ -1319,8 +1323,8 @@ export class World {
       if ((b.room ?? 0) !== p.inside) continue;
       ents.push({
         id: b.id, k: 'b', x: Math.round(b.x), y: Math.round(b.y), s: b.kind === 'throw' ? b.item : b.kind, vx: Math.round(b.vx), vy: Math.round(b.vy),
-        // throwables: the planned flight distance (the client draws the arc); others: flight height
-        n: b.kind === 'throw' ? Math.round(b.range) : Math.round((b.z + 0.75) * 100),
+        // flight height (tiles x100): throwables bounce and roll, so the server says where they are
+        n: b.kind === 'throw' ? Math.round((b.h ?? b.z) * 100) : Math.round((b.z + 0.75) * 100),
       });
     }
     const snap: { t: 'snap'; tick: number; time: number; ents: EntSnap[]; me?: MeState; en: number; am?: number; ar?: number; tr?: TravelerState | null } = {
