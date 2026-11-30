@@ -382,6 +382,10 @@ export interface AnimInput {
   strike?: number;
   /** the blow lands low (pickaxe on a rock) rather than at trunk height (axe) */
   strikeLow?: boolean;
+  /** throwing: 0..1 drawing the arm back (held at 1 while aiming), 1..2 the throw itself */
+  throwK?: number;
+  /** gun kick right after a shot: 1 at the shot, fading to 0 */
+  recoil?: number;
   t: number;
 }
 
@@ -440,6 +444,8 @@ function animateBiped(r: Rig, a: AnimInput, dt: number) {
   const armAmp = (0.45 + 0.6 * runK) * moveK * (1 - air) * (float ? 0.4 : 1);
   const idle = (1 - moveK) * (a.dead ? 0 : 1);
   const t = a.t;
+  let aimLook = 0;
+  let aimKick = 0;
   legL.rotation.x = damp(legL.rotation.x, Math.sin(ph) * legAmp - air * 0.75 - sit * 1.3, 18, dt);
   legR.rotation.x = damp(legR.rotation.x, -Math.sin(ph) * legAmp + air * 0.35 - sit * 1.3, 18, dt);
   r.swing = a.attack ? Math.min(1, r.swing + dt * 6) : Math.max(0, r.swing - dt * 4);
@@ -465,15 +471,50 @@ function animateBiped(r: Rig, a: AnimInput, dt: number) {
     const two = a.gun === 2;
     const aim = a.aim ? 1 : 0;
     const sway = armSwing * 0.25 * (1 - aim);
-    armR.rotation.x = damp(armR.rotation.x, aim ? -1.45 : two ? -0.75 + sway : -0.45 + sway, 18, dt);
+    // the shot kicks the arms (and muzzle) up, then they settle back on target
+    const kick = (a.recoil ?? 0) * aim;
+    armR.rotation.x = damp(armR.rotation.x, aim ? -1.45 : two ? -0.75 + sway : -0.45 + sway, 18, dt) - kick * 0.32;
     armR.rotation.z = damp(armR.rotation.z, aim ? (two ? 0.18 : 0.08) : two ? 0.35 : 0.14, 18, dt);
     if (two || aim) {
-      armL.rotation.x = damp(armL.rotation.x, aim ? (two ? -1.35 : -1.4) : -1.0 + sway, 18, dt);
+      armL.rotation.x = damp(armL.rotation.x, aim ? (two ? -1.35 : -1.4) : -1.0 + sway, 18, dt) - kick * 0.28;
       armL.rotation.z = damp(armL.rotation.z, aim ? (two ? -0.55 : -0.7) : -0.75, 18, dt);
     }
+    aimLook = aim;
+    aimKick = kick;
   }
   let strikeLean = 0;
   let strikeDip = 0;
+  let twist = 0;
+  if (a.throwK !== undefined && a.throwK >= 0 && a.throwK <= 2 && !a.dead && !a.swim && !a.sit) {
+    const ease = (k: number) => k * k * (3 - 2 * k);
+    let arm: number;
+    let lean: number;
+    let tw: number;
+    let reach: number;
+    if (a.throwK <= 1) {
+      // wind up: throwing arm drawn back high, shoulders turned, free arm pointing at the target
+      const k = ease(a.throwK);
+      arm = -0.4 + (-2.75 + 0.4) * k;
+      lean = -0.12 * k;
+      tw = 0.45 * k;
+      reach = k;
+    } else {
+      // the throw: whip the arm over and forward, turn through, then settle
+      const r = a.throwK - 1;
+      const f = Math.min(1, r / 0.35);
+      const back = r > 0.35 ? ease((r - 0.35) / 0.65) : 0;
+      arm = -2.75 + (-0.7 + 2.75) * (f * f) + (-0.4 + 0.7) * back;
+      lean = -0.12 + 0.42 * f - 0.3 * back;
+      tw = 0.45 - 0.75 * f + 0.3 * back;
+      reach = 1 - f;
+    }
+    armR.rotation.x = arm;
+    armR.rotation.z = 0.32;
+    armL.rotation.x = -1.2 * reach;
+    armL.rotation.z = -0.2 - 0.2 * reach;
+    strikeLean = lean;
+    twist = tw;
+  }
   if (a.strike !== undefined && a.strike >= 0 && a.strike <= 1 && !a.dead && !a.swim && !a.sit) {
     // both hands on the handle: raise it high, bring it down hard, recover
     const [arm, lean, dip] = strikePose(a.strike, !!a.strikeLow);
@@ -487,11 +528,13 @@ function animateBiped(r: Rig, a: AnimInput, dt: number) {
   const bob = Math.abs(Math.sin(ph)) * (0.016 + 0.03 * runK) * moveK * (1 - air);
   hips.position.y = r.restY + bob + Math.sin(t * 2.1) * 0.004 * idle - sit * 0.08 + (float ? 0.05 + Math.sin(t * 2.4) * 0.04 : 0) - strikeDip * r.height * 0.4;
   r.lean = damp(r.lean, 0.08 * moveK + 0.16 * runK + 0.2 * sprintK - air * 0.1 + r.swing * 0.12, 8, dt);
-  spine.rotation.x = r.lean + strikeLean;
+  // aiming: lean into the gun a little; a shot rocks the body back
+  spine.rotation.x = r.lean + strikeLean + aimLook * 0.08 - aimKick * 0.12;
   hips.rotation.y = Math.sin(ph) * 0.12 * moveK * (1 - air);
-  spine.rotation.y = -Math.sin(ph) * 0.1 * moveK * (1 - air) + r.swing * chop * 0.25;
-  head.rotation.x = -r.lean * 0.6 + Math.sin(t * 2.1 + 0.6) * 0.03 * idle;
-  head.rotation.z = Math.sin(t * 0.9) * 0.04 * idle;
+  spine.rotation.y = -Math.sin(ph) * 0.1 * moveK * (1 - air) + r.swing * chop * 0.25 + twist;
+  head.rotation.x = -r.lean * 0.6 + Math.sin(t * 2.1 + 0.6) * 0.03 * idle * (1 - aimLook) + aimLook * 0.1;
+  // cheek down to the sights
+  head.rotation.z = Math.sin(t * 0.9) * 0.04 * idle * (1 - aimLook) + aimLook * 0.16;
 }
 
 function animateQuad(r: Rig, a: AnimInput, dt: number) {

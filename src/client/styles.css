@@ -614,3 +614,6 @@ summary { cursor: pointer; padding: 6px 0; }
 .cheat-item { background: none; border: 0; padding: 0; font: inherit; cursor: pointer; }
 .cheat-item:active .slot { transform: scale(0.92); }
 .slot.no-dis { opacity: 0.35; filter: grayscale(0.8); }
+/* the attack button shows the item in hand */
+.tps-attack .atk-art { display: block; width: 74%; height: 74%; margin: auto; filter: drop-shadow(0 2px 2px rgba(0, 0, 0, 0.45)); pointer-events: none; }
+.tps-attack.has-art { display: flex; align-items: center; justify-content: center; padding: 0; }

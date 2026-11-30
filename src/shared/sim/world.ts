@@ -603,7 +603,8 @@ export class World {
       return (s.x - x) ** 2 + (s.y - y) ** 2 < rr * rr;
     }
     if (shape.type === 'rect') {
-      if ((s.kind === 'gate' || s.kind === 'lock_door') && who && this.canAccess(who, s)) return false;
+      // gates and doors block while shut and let anyone through while open
+      if ((s.kind === 'gate' || s.kind === 'lock_door') && s.open) return false;
       return circleRect(x, y, r, s.x - shape.w / 2, s.y - shape.h / 2, shape.w, shape.h);
     }
     // house: solid from outside, entered through its door into the room

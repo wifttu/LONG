@@ -702,4 +702,45 @@ describe('placing things', () => {
     w.handle(p.id, { t: 'act', a: 'disassemble', slot: slot('hatchet') });
     expect(slot('hatchet')).toBe(-1);
   });
+
+  it('gates open for anyone, locked doors only with access, and shut ones block', () => {
+    const { w, p } = setup();
+    const q = w.addPlayer({ name: '손님', skin: 'player_blue', pid: 'guest-1' });
+    const mk = (kind: string, dx: number): Struct => {
+      const s = { id: w.newId(), kind, x: p.x + dx, y: p.y + 60, rot: 0, owner: p.pid, ownerName: p.name, team: '', hp: 300, maxHp: 300 } as Struct;
+      w.addStruct(s);
+      return s;
+    };
+    const gate = mk('gate', 0);
+    const door = mk('lock_door', 120);
+    expect(w.blocked(gate.x, gate.y, 10, p)).toBe(true);
+    q.x = gate.x; q.y = gate.y - 30;
+    w.handle(q.id, { t: 'act', a: 'gate', id: gate.id });
+    expect(gate.open).toBe(true);
+    expect(w.blocked(gate.x, gate.y, 10, q)).toBe(false);
+    q.x = door.x; q.y = door.y - 30;
+    w.handle(q.id, { t: 'act', a: 'gate', id: door.id });
+    expect(door.open).toBeFalsy();
+    p.x = door.x; p.y = door.y + 30;
+    w.handle(p.id, { t: 'act', a: 'gate', id: door.id });
+    expect(door.open).toBe(true);
+    w.handle(p.id, { t: 'act', a: 'gate', id: door.id });
+    expect(door.open).toBe(false);
+  });
+
+  it('an aimed throw flies the way it was aimed and uses one grenade', () => {
+    const { w, p } = setup();
+    w.give(p, 'grenade', 3);
+    w.handle(p.id, { t: 'act', a: 'equip', slot: p.inv.findIndex((s) => s?.id === 'grenade') });
+    expect(p.equip.hand?.id).toBe('grenade');
+    w.handle(p.id, { t: 'act', a: 'throw', ax: 0, ay: -1 });
+    const pr = [...w.projs.values()].find((b) => b.kind === 'throw')!;
+    expect(pr).toBeTruthy();
+    expect(pr.vy).toBeLessThan(0);
+    expect(Math.abs(pr.vx)).toBeLessThan(1e-6);
+    expect(p.equip.hand?.n).toBe(2);
+    // too soon for another
+    w.handle(p.id, { t: 'act', a: 'throw', ax: 1, ay: 0 });
+    expect(p.equip.hand?.n).toBe(2);
+  });
 });

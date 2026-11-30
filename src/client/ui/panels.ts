@@ -877,12 +877,12 @@ export function showVend(d: { id: number; owner: string; sells: { stack: Stack; 
 }
 
 // ================================================================ dialogs
-export function pinDialog(data: { id: number; owner: string }) {
+export function pinDialog(data: { id: number; owner: string; door?: number }) {
   let pin = '';
   const disp = h('div', { class: 'pin-disp' }, '_____');
   const upd = () => (disp.textContent = pin.padEnd(5, '_').replace(/\d/g, '●'));
-  const key = (k: string) => h('button', { class: 'btn ghost key', onclick: () => { if (k === '⌫') pin = pin.slice(0, -1); else if (pin.length < 5) pin += k; upd(); if (pin.length === 5) { act('pin', { id: data.id, pin }); closePopup(); } } }, k);
-  popup(h('div', null, h('div', { class: 'pop-title' }, `🔒 ${data.owner}의 집`), h('div', { class: 'muted' }, 'PIN 5자리를 입력하세요.'), disp, h('div', { class: 'keypad' }, ...['1', '2', '3', '4', '5', '6', '7', '8', '9', '⌫', '0'].map(key))));
+  const key = (k: string) => h('button', { class: 'btn ghost key', onclick: () => { if (k === '⌫') pin = pin.slice(0, -1); else if (pin.length < 5) pin += k; upd(); if (pin.length === 5) { act('pin', { id: data.id, pin, door: data.door ?? 0 }); closePopup(); } } }, k);
+  popup(h('div', null, h('div', { class: 'pop-title' }, data.door ? `🔒 ${data.owner}의 잠긴 문` : `🔒 ${data.owner}의 집`), h('div', { class: 'muted' }, 'PIN 5자리를 입력하세요.'), disp, h('div', { class: 'keypad' }, ...['1', '2', '3', '4', '5', '6', '7', '8', '9', '⌫', '0'].map(key))));
 }
 
 export function houseSetupDialog(id: number) {

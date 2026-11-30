@@ -8,7 +8,7 @@ import { ACHIEVEMENTS, FAME_COST, FAME_MAX, QUESTS, type Objective } from '../da
 import { RECIPES, matchCooking, recipe as getRecipe, type Recipe } from '../data/recipes';
 import { LRI_HOUSE_SLOT_PRICES, LRI_VAULT_PRICE, SHOPS, type ShopDef } from '../data/shops';
 import { Biome, FISH_TABLES, NODE_KINDS, T, isWaterTile } from '../world/mapgen';
-import { STRUCT_HP } from './combat';
+import { STRUCT_HP, throwAimed } from './combat';
 import { addItem, count, emptySlots, hasAll, removeItem, room } from './inventory';
 import type { ActionMsg, ClientMsg, Equip, Slot, Struct } from './types';
 import { COOK_STATIONS, HEAT_SOURCES, doorDir, doorOutside, roomRect, structShape, type Player, type World } from './world';
@@ -110,7 +110,9 @@ const ACTIONS: Record<string, Handler> = {
   place: (w, p, m) => place(w, p, num(m.slot, -1), num(m.x), num(m.y), num(m.rot)),
   pickup: (w, p, m) => pickupStruct(w, p, num(m.id)),
   house: (w, p, m) => houseOp(w, p, num(m.id), str(m.op), m),
-  pin: (w, p, m) => enterPin(w, p, num(m.id), str(m.pin)),
+  pin: (w, p, m) => enterPin(w, p, num(m.id), str(m.pin), num(m.door)),
+  gate: (w, p, m) => toggleGate(w, p, num(m.id)),
+  throw: (w, p, m) => throwAimed(w, p, num(m.ax), num(m.ay)),
   plant: (w, p, m) => plantInPlanter(w, p, num(m.id), num(m.plot), num(m.slot, -1)),
   harvest: (w, p, m) => harvest(w, p, num(m.id), num(m.plot)),
   gather: (w, p, m) => gatherNode(w, p, num(m.id)),
@@ -1067,14 +1069,32 @@ function houseOp(w: World, p: Player, id: number, op: string, m: ActionMsg) {
   w.emitTo(p, { k: 'ui', ui: 'struct', data: structView(w, p, bench ?? h) });
 }
 
-function enterPin(w: World, p: Player, id: number, pin: string) {
+function enterPin(w: World, p: Player, id: number, pin: string, door = 0) {
   const h = w.structs.get(id);
-  if (!h?.house || !near(p, h.x, h.y, 160)) return;
+  const d = door ? w.structs.get(door) : undefined;
+  if (!h?.house || !near(p, (d ?? h).x, (d ?? h).y, 160)) return;
   if (!h.house.pin || h.house.pin !== pin) return w.notice(p, 'PIN이 틀렸습니다.', 'bad');
   if (!p.pins.includes(id)) p.pins.push(id);
   w.notice(p, '문이 열렸습니다.', 'good');
   p.dirty = true;
-  enterRoom(w, p, id);
+  // a locked door in the claim: open it; the house itself: go in
+  if (d && d.kind === 'lock_door') toggleGate(w, p, d.id);
+  else enterRoom(w, p, id);
+}
+
+/** Open or shut a fence gate (anyone) or a locked door (owner, team, or who knows the house PIN). */
+function toggleGate(w: World, p: Player, id: number) {
+  const s = w.structs.get(id);
+  if (!s || (s.kind !== 'gate' && s.kind !== 'lock_door') || (s.room ?? 0) !== p.inside) return;
+  if (!near(p, s.x, s.y, 90)) return;
+  if (s.kind === 'lock_door' && !w.canAccess(p, s)) {
+    const house = w.houseOf(s);
+    if (house?.house?.pin) return w.emitTo(p, { k: 'ui', ui: 'pin', data: { id: house.id, owner: s.ownerName, door: s.id } });
+    return w.notice(p, '잠긴 문입니다.', 'bad');
+  }
+  s.open = !s.open;
+  w.updateStruct(s);
+  w.emitNear(s.x, s.y, { k: 'fx', fx: 'door', x: s.x, y: s.y, id: s.id });
 }
 
 // ---------------------------------------------------------------- rooms (inside tents and houses)

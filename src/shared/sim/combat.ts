@@ -47,27 +47,13 @@ export function playerAttack(w: World, p: Player) {
   p.face = Math.atan2(ay, ax);
 
   if (wpn.kind === 'melee') {
-    if (wpn.ammo === 'fuel') {
-      if (!useFuel(w, p)) return;
-    }
     w.changeEnergy(p, -ENERGY_CHOP * 0.5, 'drain');
     meleeHit(w, p, wpn);
     w.emitNear(p.x, p.y, { k: 'fx', fx: hand?.id === 'chainsaw' ? 'saw' : 'swing', x: p.x, y: p.y, id: p.id });
     return;
   }
   if (wpn.kind === 'throw') {
-    if (!p.equip.hand) return;
-    p.equip.hand.n -= 1;
-    if (p.equip.hand.n <= 0) p.equip.hand = null;
-    p.dirty = true;
-    const dist = wpn.range * 0.75;
-    const spd = wpn.speed ?? 400;
-    const b: Proj = {
-      id: w.newId(), kind: 'throw', x: p.x, y: p.y, sx: p.x, sy: p.y, vx: ax * spd, vy: ay * spd, owner: p.id, ownerPid: p.pid,
-      dmg: wpn.dmg * p.hatFx('dmgDealt', 1), range: dist, falloff: 0, radius: wpn.radius ?? 40, structDmg: wpn.structDmg ?? 1, pierce: true,
-      fromCreature: false, item: hand!.id, landAt: now + dist / spd + 0.6, z: feetZ(w, p.x, p.y), room: p.inside || undefined,
-    };
-    w.projs.set(b.id, b);
+    launchThrow(w, p, wpn, hand!.id, ax, ay);
     return;
   }
   // guns and bows
@@ -85,22 +71,44 @@ export function playerAttack(w: World, p: Player) {
   fireGun(w, p, wpn, hand!.id);
 }
 
-function noAmmo(w: World, p: Player, msg: string) {
-  if (!p.bot) w.notice(p, msg, 'bad');
+/** How far a throwable lands (px). */
+export function throwDistance(wpn: WeaponDef): number {
+  return wpn.range * 0.75;
 }
 
-function useFuel(w: World, p: Player): boolean {
-  if (p.fuel <= 0) {
-    if (removeItem(p.inv, 'fuel', 1)) {
-      p.fuel = 90;
-      p.dirty = true;
-    } else {
-      if (!p.bot) w.notice(p, '전기톱 연료가 없습니다. (연료 필요)', 'bad');
-      return false;
-    }
-  }
-  p.fuel -= 1 / 5; // ~0.2s of fuel per swing at 5 swings/s
-  return true;
+function launchThrow(w: World, p: Player, wpn: WeaponDef, item: string, ax: number, ay: number) {
+  if (!p.equip.hand) return;
+  p.equip.hand.n -= 1;
+  if (p.equip.hand.n <= 0) p.equip.hand = null;
+  p.dirty = true;
+  const dist = throwDistance(wpn);
+  const spd = wpn.speed ?? 400;
+  const b: Proj = {
+    id: w.newId(), kind: 'throw', x: p.x, y: p.y, sx: p.x, sy: p.y, vx: ax * spd, vy: ay * spd, owner: p.id, ownerPid: p.pid,
+    dmg: wpn.dmg * p.hatFx('dmgDealt', 1), range: dist, falloff: 0, radius: wpn.radius ?? 40, structDmg: wpn.structDmg ?? 1, pierce: true,
+    fromCreature: false, item, landAt: w.time + dist / spd + 0.6, z: feetZ(w, p.x, p.y), room: p.inside || undefined,
+  };
+  w.projs.set(b.id, b);
+  w.emitNear(p.x, p.y, { k: 'fx', fx: 'toss', x: p.x, y: p.y, id: p.id });
+}
+
+/** A player let go of an aimed throw: the held throwable flies toward (ax, ay). */
+export function throwAimed(w: World, p: Player, ax: number, ay: number) {
+  if (p.dead || p.typing || p.cooking || p.inBoat) return;
+  const hand = p.equip.hand ? ITEMS[p.equip.hand.id] : undefined;
+  const wpn = hand?.weapon;
+  if (!wpn || wpn.kind !== 'throw') return;
+  const L = Math.hypot(ax, ay);
+  if (!(L > 0.01)) return;
+  if (w.time - p.lastAttack < 1 / wpn.rate) return;
+  p.lastAttack = w.time;
+  p.attackUntil = w.time + 0.25;
+  p.face = Math.atan2(ay, ax);
+  launchThrow(w, p, wpn, hand!.id, ax / L, ay / L);
+}
+
+function noAmmo(w: World, p: Player, msg: string) {
+  if (!p.bot) w.notice(p, msg, 'bad');
 }
 
 export function fireGun(w: World, p: Player, wpn: WeaponDef, itemId: string) {
@@ -215,7 +223,7 @@ function meleeHit(w: World, p: Player, wpn: WeaponDef) {
     const rr = !sh ? 12 : sh.type === 'circle' ? sh.r : Math.min(sh.w ?? 0, sh.h ?? 0) / 2;
     const cd = Math.hypot(s.x - p.x, s.y - p.y);
     const sd = Math.max(0, cd - rr);
-    if (!s.house && s.kind !== 'crop' && s.kind !== 'vending' && !s.turret && s.owner === p.pid) {
+    if (!s.house && s.kind !== 'crop' && !INVINCIBLE.has(s.kind) && !s.turret && s.owner === p.pid) {
       // knocking down your own things (right next to you counts even a little to the side)
       if ((inCone(p, s.x, s.y, range + 18) || Math.max(12, cd) <= 30) && sd < ownSd) {
         own = s;
@@ -375,14 +383,16 @@ function setTimeout0(f: () => void, w: World, delay: number) {
   pendingRemovals.push({ at: w.time + delay, f });
 }
 
+const INVINCIBLE = new Set(['vending', 'greenhouse', 'sauna']);
+
 export function damageStruct(w: World, s: Struct, dmg: number, attacker: Player | null) {
   if (s.kind === 'shooting_plate') return;
   if (attacker && s.owner && s.owner !== attacker.pid) {
     if (!w.cfg.PVP) return;
     if (w.townAt(s.x, s.y)) setAggro(w, attacker);
   }
-  // houses, tents and vending machines can't be broken
-  if (s.house || s.kind === 'vending') return;
+  // houses, tents, vending machines, greenhouses and saunas can't be broken
+  if (s.house || INVINCIBLE.has(s.kind)) return;
   if (s.turret) {
     // turrets are never destroyed: every 100 damage stuns them for 3 minutes
     if (s.turret.disabledUntil > w.time) return;

@@ -13,7 +13,7 @@ import { controls } from '../controls';
 import { ctx } from '../ctx';
 import { sfx } from '../sound';
 import { state } from '../state';
-import { closePopup, closeSheet, currentSheet, h, icon, initPopups, initSheets, initToasts, itemName, mk, openSheet, popup, rarityLabel, sheetOpen, toast } from './core';
+import { closePopup, closeSheet, currentSheet, h, icon, iconArt, initPopups, initSheets, initToasts, itemName, mk, openSheet, popup, rarityLabel, sheetOpen, toast } from './core';
 import { houseSetupDialog, mapImage, openCook, openInventory, openMap, pinDialog, recipeBook, refreshOpenPanels, showContainer, showShop, showStruct, showVend } from './panels';
 
 const act = (a: string, extra: Record<string, unknown> = {}) => ctx.act(a, extra);
@@ -23,6 +23,8 @@ interface Interactable {
   icon: string;
   d: number;
   run: () => void;
+  /** long-press on the action button (e.g. the owner's panel for a gate) */
+  more?: () => void;
   pri: number;
   /** where it is (sim px): things in front of the character win over things beside or behind it */
   x?: number;
@@ -105,7 +107,22 @@ export function initHud(root: HTMLElement) {
     chatInput.value = '';
     toggleChat(false);
   };
-  const actionBtn = h('button', { class: 'act-btn', id: 'act-btn', onclick: () => current?.run() }, h('span', { class: 'act-icon' }, '✋'), h('span', { class: 'act-label' }, ''));
+  // tap runs the action; holding it opens the thing's panel where it has one
+  let holdTimer = 0;
+  let held = false;
+  const actionBtn = h('button', {
+    class: 'act-btn', id: 'act-btn',
+    onclick: () => { if (held) { held = false; return; } current?.run(); },
+    onpointerdown: () => {
+      held = false;
+      clearTimeout(holdTimer);
+      const more = current?.more;
+      if (more) holdTimer = window.setTimeout(() => { held = true; more(); }, 550);
+    },
+    onpointerup: () => clearTimeout(holdTimer),
+    onpointercancel: () => clearTimeout(holdTimer),
+    onpointerleave: () => clearTimeout(holdTimer),
+  }, h('span', { class: 'act-icon' }, '✋'), h('span', { class: 'act-label' }, ''));
   const side = h(
     'div',
     { class: 'side-btns' },
@@ -128,11 +145,25 @@ export function initHud(root: HTMLElement) {
       e.preventDefault();
       return;
     }
+    // throwables: hold to aim (the arc and blast circle show), let go to throw
+    if (ITEMS[state.me?.equip.hand?.id ?? '']?.weapon?.kind === 'throw') {
+      ctx.scene?.setThrowAim(true);
+      attackBtn.setPointerCapture(e.pointerId);
+      e.preventDefault();
+      return;
+    }
     controls.setFireHold(true);
     attackBtn.setPointerCapture(e.pointerId);
     e.preventDefault();
   });
-  const releaseAttack = () => controls.setFireHold(false);
+  const releaseAttack = (e: PointerEvent) => {
+    controls.setFireHold(false);
+    if (ctx.scene?.throwAiming) {
+      const d = ctx.scene.throwDir();
+      ctx.scene.setThrowAim(false, e.type === 'pointerup');
+      if (e.type === 'pointerup') act('throw', { ax: d.x, ay: d.y });
+    }
+  };
   attackBtn.addEventListener('pointerup', releaseAttack);
   attackBtn.addEventListener('pointercancel', releaseAttack);
 
@@ -207,6 +238,7 @@ export function initHud(root: HTMLElement) {
 
   state.on('me', () => {
     noteGains();
+    updateAttackIcon();
     updateStats();
     refreshOpenPanels();
     updateQuickbar();
@@ -617,7 +649,10 @@ function structInteract(s: Struct, d: number): Interactable {
   if (COOK_STATIONS.includes(s.kind)) return { label: '요리하기', icon: '🍳', d, pri: 3, run: () => openCook(s.id, name) };
   if (s.kind === 'boat') return { label: mine ? '내 보트' : `${s.ownerName}의 보트`, icon: '🛶', d, pri: 2, run: () => boatMenu(s, mine) };
   if (s.house) return { label: name + ' 들어가기', icon: s.house.stage === 'house' ? '🏠' : '⛺', d, pri: 2, run: () => act('enter', { id: s.id }) };
-  if (s.kind === 'gate' || s.kind === 'lock_door') return { label: name, icon: '🚪', d, pri: 6, run: () => act('open', { kind: 'struct', id: s.id }) };
+  if (s.kind === 'gate' || s.kind === 'lock_door') {
+    // tap: open or shut it; hold: the owner's panel (move, pick up)
+    return { label: s.open ? '문 닫기' : '문 열기', icon: s.kind === 'lock_door' && !s.open ? '🔒' : '🚪', d, pri: 2, run: () => act('gate', { id: s.id }), more: () => act('open', { kind: 'struct', id: s.id }) };
+  }
   if (s.kind.startsWith('fence') || s.kind === 'stone_wall' || s.kind === 'shooting_plate') return { label: name, icon: '🚧', d: d + 20, pri: 7, run: () => act('open', { kind: 'struct', id: s.id }) };
   return { label, icon: ic, d, pri: 3, run: () => act('open', { kind: 'struct', id: s.id }) };
 }
@@ -709,6 +744,21 @@ function confirmPlace() {
   const s = me?.inv[sc.placing.slot];
   // keep placing fences while we still have them
   if (!(s && s.n > 1 && ['fence', 'fence_mint', 'fence_blush', 'stone_wall', 'garden_tile', 'garden_tile2'].includes(s.id))) stopPlacing();
+}
+
+// ---------------------------------------------------------------- attack button shows what's in hand
+let attackShows = '?';
+function updateAttackIcon() {
+  const btn = document.querySelector('.tps-attack') as HTMLElement | null;
+  const id = state.me?.equip.hand?.id ?? '';
+  if (!btn || id === attackShows) return;
+  attackShows = id;
+  btn.innerHTML = '';
+  const art = id ? iconArt(id, 'atk-art') : null;
+  if (art) btn.append(art);
+  else btn.textContent = id ? ITEMS[id]?.icon ?? '⚔️' : '⚔️';
+  btn.classList.toggle('has-art', !!art);
+  btn.title = id ? `${itemName(id)} 사용 (누르고 있기)` : '공격 (누르고 있기)';
 }
 
 // ---------------------------------------------------------------- feeling of getting things

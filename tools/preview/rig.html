@@ -62,7 +62,7 @@ list.forEach(([key, kind, h], i) => {
 let t = Number(q.get('t') || 0.6);
 for (let f = 0; f < 60; f++) {
   t += 1 / 60;
-  rigs.forEach((rg, i) => animateRig(rg, { speed, walk: 1.5, run: 4, sprint: 6, t, strike: strikes.length ? strikes[i] : undefined, strikeLow: held.includes('pickaxe'), gun: q.get('front') ? 2 : undefined }, 1 / 60));
+  rigs.forEach((rg, i) => animateRig(rg, { speed, walk: 1.5, run: 4, sprint: 6, t, strike: strikes.length ? strikes[i] : undefined, strikeLow: held.includes('pickaxe'), gun: q.get('front') ? 2 : undefined, throwK: q.get('throwk') ? Number(q.get('throwk').split(',')[i]) : undefined, ...(q.get('recoil') ? { gun: 2, aim: true, recoil: Number(q.get('recoil').split(',')[i]) } : {}) }, 1 / 60));
 }
 if (held) rigs.forEach((rg, i) => {
   const tool = makeHeld(held);
@@ -73,7 +73,9 @@ if (held) rigs.forEach((rg, i) => {
   tool.position.copy(pos);
   const bq = rg.b[7].getWorldQuaternion(new THREE.Quaternion());
   const pq = rg.root.getWorldQuaternion(new THREE.Quaternion()).invert();
-  if (q.get('front')) tool.rotation.set(Math.PI / 2 + 0.12, 0, 0);
+  if (q.get('recoil')) { const k = Number(q.get('recoil').split(',')[i]); tool.rotation.set(-k * 0.22, 0, 0); tool.position.z -= k * 0.07; }
+  else if (q.get('throwk')) tool.quaternion.copy(pq.multiply(bq));
+  else if (q.get('front')) tool.rotation.set(Math.PI / 2 + 0.12, 0, 0);
   else tool.quaternion.copy(pq.multiply(bq)).multiply(toolGrip(strikes.length ? strikes[i] : undefined, new THREE.Quaternion()));
   rg.root.add(tool);
 });

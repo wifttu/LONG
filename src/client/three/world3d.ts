@@ -251,6 +251,10 @@ interface EntView {
   /** an overhead strike in progress (axe, pickaxe): start time and length (ms) */
   strikeT0?: number;
   strikeDur?: number;
+  /** a throw was let go at this time (ms) */
+  tossT0?: number;
+  /** last shot fired (ms), for the kick */
+  shotT0?: number;
   /** progress of that strike this frame (undefined when not swinging) */
   strikeK?: number;
   gunT?: number;
@@ -295,6 +299,11 @@ export interface SceneApi {
   startPlacing(slot: number, kind: string): void;
   stopPlacing(): void;
   ghostTarget(): { x: number; y: number };
+  /** Aiming a throwable: show where it lands while held; on release (thrown=true) play the throw. */
+  setThrowAim(on: boolean, thrown?: boolean): void;
+  readonly throwAiming: boolean;
+  /** Direction (sim x,y, unit) a throw goes: where the camera looks. */
+  throwDir(): { x: number; y: number };
   /** Screen point (CSS px) where something just gathered comes from: the node just hit, else my character. */
   gatherScreenPos(): { x: number; y: number } | null;
   /** why the current placement spot is not allowed (null = fine) */
@@ -988,6 +997,70 @@ export class World3D implements SceneApi {
     return { dx, dz };
   }
 
+  // ---------------------------------------------------------------- aimed throwing
+  private throwAim: { t0: number; arc: THREE.Line; ring: THREE.Group } | null = null;
+  get throwAiming(): boolean {
+    return !!this.throwAim;
+  }
+  throwDir(): { x: number; y: number } {
+    return { x: -Math.sin(this.camYaw), y: -Math.cos(this.camYaw) };
+  }
+  setThrowAim(on: boolean, thrown = false) {
+    if (on && !this.throwAim) {
+      const arc = new THREE.Line(new THREE.BufferGeometry().setFromPoints(Array.from({ length: 28 }, () => new THREE.Vector3())), new THREE.LineDashedMaterial({ color: 0xffffff, dashSize: 0.22, gapSize: 0.14, transparent: true, opacity: 0.9, depthTest: false }));
+      arc.renderOrder = 30;
+      arc.frustumCulled = false;
+      const ring = new THREE.Group();
+      const edge = new THREE.Mesh(new THREE.RingGeometry(0.84, 1, 48), new THREE.MeshBasicMaterial({ color: 0xff5a3a, transparent: true, opacity: 1, depthTest: false, side: THREE.DoubleSide }));
+      const fill = new THREE.Mesh(new THREE.CircleGeometry(0.84, 48), new THREE.MeshBasicMaterial({ color: 0xff6b4a, transparent: true, opacity: 0.32, depthTest: false, side: THREE.DoubleSide }));
+      const dot = new THREE.Mesh(new THREE.CircleGeometry(0.08, 16), new THREE.MeshBasicMaterial({ color: 0xffffff, depthTest: false, side: THREE.DoubleSide }));
+      for (const m of [edge, fill, dot]) {
+        m.rotation.x = -Math.PI / 2;
+        m.renderOrder = 30;
+        ring.add(m);
+      }
+      dot.scale.setScalar(1);
+      this.scene.add(arc, ring);
+      this.throwAim = { t0: performance.now(), arc, ring };
+      this.updateThrowAim();
+    } else if (!on && this.throwAim) {
+      this.scene.remove(this.throwAim.arc, this.throwAim.ring);
+      this.throwAim.arc.geometry.dispose();
+      this.throwAim = null;
+      const v = this.ents.get(state.myId);
+      if (thrown && v) v.tossT0 = performance.now();
+    }
+  }
+  /** Arc from the hand to where it lands, and the blast circle there. */
+  private updateThrowAim() {
+    const ta = this.throwAim;
+    const me = state.myEnt();
+    const wpn = ITEMS[state.me?.equip.hand?.id ?? '']?.weapon;
+    if (!ta || !me || !wpn || wpn.kind !== 'throw') {
+      if (ta) this.setThrowAim(false);
+      return;
+    }
+    const d = this.throwDir();
+    const dist = wpn.range * 0.75;
+    const sx = me.rx;
+    const sy = me.ry;
+    const ex = sx + d.x * dist;
+    const ey = sy + d.y * dist;
+    const y0 = this.floorAt(sx, sy) + 1.3;
+    const y1 = this.interior ? this.interior.floor : Math.max(WATER_Y, groundAt(state.map, ex, ey));
+    const pos = ta.arc.geometry.attributes.position as THREE.BufferAttribute;
+    const n = pos.count;
+    const peak = 0.6 + dist / TILE / 6;
+    for (let i = 0; i < n; i++) {
+      const t = i / (n - 1);
+      pos.setXYZ(i, px2w(sx + (ex - sx) * t), y0 + (y1 - y0) * t + peak * 4 * t * (1 - t), px2w(sy + (ey - sy) * t));
+    }
+    pos.needsUpdate = true;
+    ta.arc.computeLineDistances();
+    ta.ring.position.set(px2w(ex), y1 + 0.05, px2w(ey));
+    ta.ring.scale.setScalar((wpn.radius ?? 40) / TILE);
+  }
+
   /** ms until the blow of the axe or pickaxe swinging nearest (x,y) (sim px) lands; 0 when none. */
   private strikeDelay(x: number, y: number): number {
     let best = 0;
@@ -1222,7 +1295,7 @@ export class World3D implements SceneApi {
         view.label.pos.set(x, gy + (s.house.stage === 'house' ? 3.6 : 2), z);
       }
     } else if (FENCES.includes(k)) {
-      g.add(makeBarrier(k, yaw, s.color));
+      g.add(makeBarrier(k, yaw, s.color, !!s.open));
     } else if (k === 'boat') {
       const [bdx, bdy] = doorDir(rot);
       const boatFace = s.face ?? Math.atan2(bdy, bdx);
@@ -1690,7 +1763,11 @@ export class World3D implements SceneApi {
       }
       // ---- characters
       const moving = !!es.prev && Math.hypot(e.x - es.prev.x, e.y - es.prev.y) > 0.5;
-      const face = (e.f ?? 0) / 100;
+      let face = (e.f ?? 0) / 100;
+      if (id === state.myId && this.throwAim) {
+        const td = this.throwDir();
+        face = Math.atan2(td.y, td.x);
+      }
       const targetYaw = Math.atan2(Math.cos(face), Math.sin(face));
       if (v.glb) {
         let d = targetYaw - v.yaw;
@@ -1732,13 +1809,19 @@ export class World3D implements SceneApi {
         const strikeK = v.strikeT0 !== undefined && STRIKE_TOOLS.has(hid) ? (now - v.strikeT0) / (v.strikeDur ?? 700) : -1;
         const striking = strikeK >= 0 && strikeK <= 1;
         v.strikeK = striking ? strikeK : undefined;
+        // throwing: drawn back while I aim, then the throw itself
+        let throwK: number | undefined;
+        if (id === state.myId && this.throwAim) throwK = Math.min(1, (now - this.throwAim.t0) / 220);
+        else if (v.tossT0 !== undefined && now - v.tossT0 < 480) throwK = 1 + (now - v.tossT0) / 480;
         animateRig(v.rig, {
           speed: boat || mount ? 0 : v.speed,
           walk: (e.k === 'c' ? (CREATURES[e.s!]?.speed ?? 120) * 0.45 : WALK_SPEED) / TILE,
           run: (e.k === 'c' ? (CREATURES[e.s!]?.speed ?? 120) : RUN_SPEED) / TILE,
           sprint: (e.k === 'c' ? (CREATURES[e.s!]?.speed ?? 120) * 1.4 : MOUNT_SPEED) / TILE,
-          air: hop > 0.03 || falling, attack: !!(st & EntFlags.ATTACK) && !gunKind && !striking, swim: swim && !boat, sit: boat || mount, dead, t: now / 1000,
+          air: hop > 0.03 || falling, attack: !!(st & EntFlags.ATTACK) && !gunKind && !striking && throwK === undefined, swim: swim && !boat, sit: boat || mount, dead, t: now / 1000,
           strike: striking ? strikeK : undefined,
+          throwK: throwK,
+          recoil: v.shotT0 !== undefined ? Math.max(0, 1 - (now - v.shotT0) / 140) : 0,
           strikeLow: hid === 'pickaxe' || hid === 'e_pickaxe',
           gun: boat ? 0 : gunKind, aim: gunKind > 0 && now < (v.aimUntil ?? 0),
           row: boat ? v.rowT ?? 0 : undefined, rowing: boat && v.speed > 0.3,
@@ -1871,6 +1954,12 @@ export class World3D implements SceneApi {
         v.gun.rotation.x += (tx - v.gun.rotation.x) * Math.min(1, (now - (v.gunT ?? now)) / 60);
         v.gun.rotation.y += (ty - v.gun.rotation.y) * Math.min(1, (now - (v.gunT ?? now)) / 60);
         v.gunT = now;
+        // recoil: the gun jumps back and the muzzle flips up, then returns
+        const kick = aim && v.shotT0 !== undefined ? Math.max(0, 1 - (now - v.shotT0) / 140) : 0;
+        if (kick > 0) {
+          v.gun.position.z -= kick * 0.07;
+          v.gun.rotation.x -= kick * 0.22;
+        }
         }
       }
       v.held.position.set(Math.cos(face) * 0.42, 0.62 + (mount ? 0.55 : 0), Math.sin(face) * 0.3 + 0.1);
@@ -2174,6 +2263,11 @@ export class World3D implements SceneApi {
       case 'shot':
       case 'bow': {
         const ang = (ev.v ?? 0) / 100;
+        const shooter = ev.id ? this.ents.get(ev.id) : undefined;
+        if (shooter) {
+          shooter.shotT0 = performance.now();
+          shooter.aimUntil = performance.now() + 1400;
+        }
         this.burst(x + Math.cos(ang) * 0.5, y + 0.8, z + Math.sin(ang) * 0.5, 0xfff0a0, 2);
         if (ev.fx === 'shot') {
           this.muzzleFlash(x + Math.cos(ang) * 0.75, y + 0.78, z + Math.sin(ang) * 0.75);
@@ -2206,6 +2300,16 @@ export class World3D implements SceneApi {
         };
         if (delay > 0) setTimeout(go, delay);
         else go();
+        break;
+      }
+      case 'door':
+        sfx('pick', vol);
+        break;
+      case 'toss': {
+        const v = ev.id ? this.ents.get(ev.id) : undefined;
+        // my own throw already started when I let go
+        if (v && !(v.tossT0 !== undefined && performance.now() - v.tossT0 < 600)) v.tossT0 = performance.now();
+        sfx('swing', vol);
         break;
       }
       case 'swing':
@@ -2534,6 +2638,7 @@ export class World3D implements SceneApi {
     });
     this.guard('lighting', () => this.updateLighting(now));
     this.guard('ghost', () => this.updateGhost());
+    this.guard('throw', () => this.updateThrowAim());
     this.guard('input', () => this.sendInput());
     this.renderSafe();
     this.guard('labels', () => this.labels.update(this.camera, this.viewW, this.viewH));
@@ -3169,15 +3274,21 @@ function makeArrow(): THREE.Object3D {
 
 /** Fences, gates, doors, stone walls and target plates: one tile wide, facing x (yaw turns them). */
 export { makeStandee, floorTexture };
-export function makeBarrier(kind: string, yaw: number, color?: string): THREE.Group {
+export function makeBarrier(kind: string, yaw: number, color?: string, open = false): THREE.Group {
   const g = new THREE.Group();
+  // a gate's or door's leaf hangs on a hinge at its left post and swings open
+  const leaf = new THREE.Group();
+  const HINGE = -0.44;
+  leaf.position.x = HINGE;
+  leaf.rotation.y = open ? -1.45 : 0;
+  let into: THREE.Object3D = g;
   const box = (w: number, h: number, d: number, x: number, y: number, mat: THREE.Material, rz = 0) => {
     const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
-    m.position.set(x, y, 0);
+    m.position.set(into === leaf ? x - HINGE : x, y, 0);
     m.rotation.z = rz;
     m.castShadow = true;
     m.receiveShadow = true;
-    g.add(m);
+    into.add(m);
     return m;
   };
   const woodCol = kind === 'fence_mint' ? '#8fd3c1' : kind === 'fence_blush' ? '#e8a0b4' : color ?? '#b07a45';
@@ -3198,6 +3309,8 @@ export function makeBarrier(kind: string, yaw: number, color?: string): THREE.Gr
     }
   } else if (kind === 'gate') {
     for (const dx of [-0.48, 0.48]) box(0.12, 1.1, 0.12, dx, 0.55, dark);
+    g.add(leaf);
+    into = leaf;
     box(0.84, 0.08, 0.05, 0, 0.25, wood);
     box(0.84, 0.08, 0.05, 0, 0.8, wood);
     for (let i = 0; i < 4; i++) box(0.16, 0.72, 0.04, -0.3 + i * 0.2, 0.52, wood);
@@ -3205,12 +3318,15 @@ export function makeBarrier(kind: string, yaw: number, color?: string): THREE.Gr
   } else if (kind === 'lock_door') {
     for (const dx of [-0.5, 0.5]) box(0.12, 1.9, 0.14, dx, 0.95, dark);
     box(1.12, 0.12, 0.14, 0, 1.9, dark);
+    g.add(leaf);
+    into = leaf;
     for (let i = 0; i < 4; i++) box(0.22, 1.78, 0.08, -0.33 + i * 0.22, 0.89, wood);
     box(0.88, 0.1, 0.1, 0, 0.45, dark);
     box(0.88, 0.1, 0.1, 0, 1.35, dark);
     const lock = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.16, 0.06), toon({ color: '#e0b83a' }, 0.6));
-    lock.position.set(0.3, 0.95, 0.09);
-    g.add(lock);
+    lock.position.set(0.3 - HINGE, 0.95, 0.09);
+    leaf.add(lock);
+    into = g;
   } else if (kind === 'stone_wall') {
     const stone = toon({ color: color ?? '#9a9a96' }, 0.2);
     const stone2 = toon({ color: shade(color ?? '#9a9a96', -0.12) }, 0.2);
@@ -3337,7 +3453,7 @@ function ripe(pl: { plantedAt: number; grow: number }): boolean {
 function structKey(s: Struct): string {
   const plots = s.plots?.map((p) => (p ? p.seed + (ripe(p) ? 'R' : 'G') : '-')).join(',') ?? '';
   const h = s.house;
-  return [s.kind, s.rot, s.color, s.text, s.powered, s.turret && s.turret.disabledUntil > state.serverTime, h?.stage, h?.color, h?.broken, h?.darkFloor, h?.floors, h?.windmill, h?.solar, plots, s.ownerName].join('|');
+  return [s.kind, s.rot, s.color, s.text, s.powered, s.open, s.turret && s.turret.disabledUntil > state.serverTime, h?.stage, h?.color, h?.broken, h?.darkFloor, h?.floors, h?.windmill, h?.solar, plots, s.ownerName].join('|');
 }
 
 function angleDiff(a: number, b: number): number {

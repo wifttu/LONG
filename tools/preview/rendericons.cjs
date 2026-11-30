@@ -1,0 +1,22 @@
+// Render icons from tools/preview/<page>.html (gunicons, placeicons) into <outdir>/render_<id>.png
+//   node tools/preview/rendericons.cjs gunicons tools/raw/icons [id,id,...]   (dev server on :5173)
+const { chromium } = require('playwright');
+const fs = require('fs');
+(async () => {
+  const [page, outdir, only] = process.argv.slice(2);
+  const b = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
+  const p = await b.newPage();
+  p.on('pageerror', (e) => console.log(e.message));
+  await p.goto(`http://127.0.0.1:5173/tools/preview/${page}.html`);
+  await p.waitForFunction(() => document.title === 'done', null, { timeout: 120000 });
+  const icons = await p.evaluate(() => window.__icons);
+  const want = only ? new Set(only.split(',')) : null;
+  let n = 0;
+  for (const [k, v] of Object.entries(icons)) {
+    if (want && !want.has(k)) continue;
+    fs.writeFileSync(`${outdir}/render_${k}.png`, Buffer.from(v.split(',')[1], 'base64'));
+    n++;
+  }
+  console.log(n);
+  await b.close();
+})();

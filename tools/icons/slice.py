@@ -9,7 +9,43 @@ RAW = os.path.join(ROOT, '..', 'raw', 'icons')
 OUT = os.path.join(ROOT, '..', '..', 'public', 'assets')
 C = 128
 icons = {}
+# icons whose generated picture has a stray speck beside the object
+CLEAN_SPECKS = {'metal_block'}
+
+def drop_specks(cell):
+    """Clear detached bits much smaller than the main object."""
+    al = cell.split()[3]
+    w, h = al.size
+    px = al.load()
+    seen = set()
+    comps = []
+    for y in range(h):
+        for x in range(w):
+            if (x, y) in seen or px[x, y] <= 24: continue
+            stack = [(x, y)]; seen.add((x, y)); pts = []
+            while stack:
+                cx, cy = stack.pop(); pts.append((cx, cy))
+                for nx, ny in ((cx+1,cy),(cx-1,cy),(cx,cy+1),(cx,cy-1)):
+                    if 0 <= nx < w and 0 <= ny < h and (nx, ny) not in seen and px[nx, ny] > 24:
+                        seen.add((nx, ny)); stack.append((nx, ny))
+            comps.append(pts)
+    big = max((len(c) for c in comps), default=0)
+    out = cell.copy()
+    o = out.load()
+    for c in comps:
+        if len(c) < big * 0.02:
+            for (x, y) in c:
+                # a speck's soft edge too
+                for dx in (-1, 0, 1):
+                    for dy in (-1, 0, 1):
+                        if 0 <= x + dx < w and 0 <= y + dy < h:
+                            r, g, b, _ = o[x + dx, y + dy]
+                            o[x + dx, y + dy] = (r, g, b, 0)
+    return out
+
 def put(iid, cell):
+    if iid in CLEAN_SPECKS:
+        cell = drop_specks(cell)
     a = cell.split()[3].point(lambda v: 255 if v > 24 else 0)
     bb = a.getbbox()
     if not bb:
