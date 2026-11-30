@@ -249,6 +249,8 @@ interface EntView {
   heldId: string;
   gun?: THREE.Group | null;
   aimUntil?: number;
+  /** a power tool counts as running until then (ms) */
+  powerUntil?: number;
   /** an overhead strike in progress (axe, pickaxe): start time and length (ms) */
   strikeT0?: number;
   strikeDur?: number;
@@ -352,6 +354,10 @@ export class World3D implements SceneApi {
   /** trees falling over and rocks breaking apart after the last hit */
   private fallers: { obj: THREE.Object3D; t0: number; axis: THREE.Vector3; base: THREE.Quaternion; rock: boolean; s: THREE.Vector3 }[] = [];
   private nodeChunks = new Map<string, number[]>();
+  /** when each shown node chunk was last in view (ms): chunks linger a while after turning away */
+  private nodeChunkSeen = new Map<string, number>();
+  /** node chunks near the player whose models have been set up (whichever way the camera faces) */
+  private nodeChunkReady = new Set<string>();
   private nodeLights = new Map<number, LightSrc>();
   private ents = new Map<number, EntView>();
   private structs = new Map<number, StructView>();
@@ -377,7 +383,7 @@ export class World3D implements SceneApi {
   private roofs: { obj: THREE.Object3D; x0: number; y0: number; x1: number; y1: number }[] = [];
   private particles: { m: THREE.Mesh; v: THREE.Vector3; life: number; max: number }[] = [];
   private tracers: { l: THREE.Line; life: number }[] = [];
-  private fishLine: THREE.Line;
+  private fishLine: THREE.Mesh;
   private bobber: THREE.Mesh;
   private snow: THREE.Points;
   private travelerView: EntView | null = null;
@@ -442,8 +448,9 @@ export class World3D implements SceneApi {
     g.fillRect(0, 0, 64, 64);
     this.shadowTex = new THREE.CanvasTexture(c);
 
-    const lineGeo = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3()]);
-    this.fishLine = new THREE.Line(lineGeo, new THREE.LineBasicMaterial({ color: 0xffffff }));
+    // a thin tube rather than a 1px GL line: it reads the same from every camera angle
+    this.fishLine = new THREE.Mesh(FISH_LINE_GEO, new THREE.MeshBasicMaterial({ color: 0xf4f4f4 }));
+    this.fishLine.frustumCulled = false;
     this.fishLine.visible = false;
     this.scene.add(this.fishLine);
     this.bobber = new THREE.Mesh(new THREE.SphereGeometry(0.09, 10, 8), new THREE.MeshBasicMaterial({ color: 0xff3b3b }));
@@ -805,6 +812,12 @@ export class World3D implements SceneApi {
     let holdTimer = 0;
     let canvasFiring = false; // the fire hold was started here (not by the attack button)
     el.addEventListener('pointerdown', (e) => {
+      // a new first finger means no other finger is down: drop any touch whose lift was missed
+      // (a stale one made every later drag count as a pinch, so the camera wouldn't turn)
+      if (e.isPrimary && pts.size) {
+        pts.clear();
+        pinch = 0;
+      }
       pts.set(e.pointerId, { x: e.clientX, y: e.clientY, sx: e.clientX, sy: e.clientY, t: performance.now(), drag: false });
       try {
         el.setPointerCapture(e.pointerId);
@@ -936,12 +949,28 @@ export class World3D implements SceneApi {
     const cx1 = Math.floor((this.myX + R) / NODE_CHUNK);
     const cz0 = Math.floor((this.myZ - R) / NODE_CHUNK);
     const cz1 = Math.floor((this.myZ + R) / NODE_CHUNK);
+    const now = performance.now();
+    let prepared = 0;
     for (let cz = cz0; cz <= cz1; cz++) {
       for (let cx = cx0; cx <= cx1; cx++) {
         const mx = (cx + 0.5) * NODE_CHUNK - this.myX;
         const mz = (cz + 0.5) * NODE_CHUNK - this.myZ;
         const d = Math.hypot(mx, mz);
         if (d > R + NODE_CHUNK) continue;
+        // set up the models of everything around (behind the camera too), a chunk or two a frame,
+        // so turning round never has to create them on the spot
+        const key = cx + ',' + cz;
+        if (!this.nodeChunkReady.has(key) && prepared < 2) {
+          this.nodeChunkReady.add(key);
+          prepared++;
+          for (const id of nodesInChunk(cx, cz)) {
+            const n = state.map.nodes[id - 1];
+            const vis = nodeVisual(n.kind, false, id);
+            if (vis) this.instancer(vis.key);
+            const down = nodeVisual(n.kind, true, id);
+            if (down) this.instancer(down.key);
+          }
+        }
         if (d > 9) {
           box.min.set(cx * NODE_CHUNK - 2, -1, cz * NODE_CHUNK - 2);
           box.max.set((cx + 1) * NODE_CHUNK + 2, 7, (cz + 1) * NODE_CHUNK + 2);
@@ -950,10 +979,13 @@ export class World3D implements SceneApi {
         want.add(cx + ',' + cz);
       }
     }
+    for (const k of want) this.nodeChunkSeen.set(k, now);
     for (const [k, ids] of this.nodeChunks) {
-      if (want.has(k)) continue;
+      // out of view: kept for a few seconds, so swinging the camera back and forth doesn't rebuild them
+      if (want.has(k) || now - (this.nodeChunkSeen.get(k) ?? 0) < 4000) continue;
       for (const id of ids) this.hideNode(id);
       this.nodeChunks.delete(k);
+      this.nodeChunkSeen.delete(k);
     }
     let built = 0;
     for (const k of want) {
@@ -1855,6 +1887,8 @@ export class World3D implements SceneApi {
         v.body.rotation.x = 0;
         const hid = e.k === 'p' ? e.e ?? '' : '';
         const front = FRONT_TOOLS.has(hid);
+        // a power tool stays "running" between blows, so the pose (and head) hold steady
+        if (front && st & EntFlags.ATTACK) v.powerUntil = now + 450;
         const gunKind = front ? 0 : hasGunModel(hid) ? (hid === 'pistol' || hid === 'auto_pistol' ? 1 : 2) : 0;
         if (gunKind && !front && st & EntFlags.ATTACK) v.aimUntil = now + 1400;
         const strikeK = v.strikeT0 !== undefined && STRIKE_TOOLS.has(hid) ? (now - v.strikeT0) / (v.strikeDur ?? 700) : -1;
@@ -1881,7 +1915,7 @@ export class World3D implements SceneApi {
           recoil: v.shotT0 !== undefined ? Math.max(0, 1 - (now - v.shotT0) / (110 + 60 * (v.kickAmp ?? 1))) * (v.kickAmp ?? 1) : 0,
           strikeLow: hid === 'pickaxe' || hid === 'e_pickaxe',
           gun: boat ? 0 : gunKind, aim: gunKind > 0 && now < (v.aimUntil ?? 0),
-          power: front && !boat ? { use: !!(st & EntFlags.ATTACK), jack: hid === 'e_pickaxe' } : undefined,
+          power: front && !boat ? { use: now < (v.powerUntil ?? 0), jack: hid === 'e_pickaxe' } : undefined,
           row: boat ? v.rowT ?? 0 : undefined, rowing: boat && v.speed > 0.3,
         }, dt);
       } else {
@@ -1988,7 +2022,7 @@ export class World3D implements SceneApi {
         if (v.gun.userData.front) {
           // power tools: the rear grip is where the right hand reaches with the arm out
           // forward and down; the tool points ahead and the left hand takes the front handle
-          const using = !!(st & EntFlags.ATTACK);
+          const using = now < (v.powerUntil ?? 0);
           const sh = v.rig.b[7].getWorldPosition(this.tmpV2);
           v.body.worldToLocal(sh);
           const reach = v.rig.hand.length() * 0.97;
@@ -2723,21 +2757,18 @@ export class World3D implements SceneApi {
       const wob = f.phase === 'reel' ? Math.sin(now / 50) * 0.1 : f.phase === 'bite' ? Math.sin(now / 30) * 0.06 : Math.sin(now / 500) * 0.03;
       const bx = px2w(spot.x) + wob;
       const bz = px2w(spot.y);
-      const pos = this.fishLine.geometry.attributes.position as THREE.BufferAttribute;
       // from the tip of the rod in the hand (fallback: in front of the angler)
       const rod = myView?.gun;
       const tip = rod?.userData.tip as THREE.Object3D | undefined;
       for (const d of (rod?.userData.dangle ?? []) as THREE.Object3D[]) d.visible = false;
       if (tip && rod!.visible) {
         rod!.updateMatrixWorld(true);
-        const w = tip.getWorldPosition(this.tmpV);
-        pos.setXYZ(0, w.x, w.y, w.z);
+        tip.getWorldPosition(this.tmpV);
       } else {
         const face = Math.atan2(spot.y - me.ry, spot.x - me.rx);
-        pos.setXYZ(0, this.myX + Math.cos(face) * 0.6, gy + 1.5, this.myZ + Math.sin(face) * 0.6);
+        this.tmpV.set(this.myX + Math.cos(face) * 0.6, gy + 1.5, this.myZ + Math.sin(face) * 0.6);
       }
-      pos.setXYZ(1, bx, WATER_Y + 0.05, bz);
-      pos.needsUpdate = true;
+      stretchLine(this.fishLine, this.tmpV, this.tmpV2.set(bx, WATER_Y + 0.05, bz));
       this.fishLine.visible = true;
       this.bobber.visible = true;
       const dunk = f.phase === 'bite' ? -0.08 + Math.abs(Math.sin(now / 90)) * -0.06 : 0.04;
@@ -2786,7 +2817,7 @@ export class World3D implements SceneApi {
 
   // ---------------------------------------------------------------- other players fishing
   /** Line and bobber for every other player who is fishing (their snapshot says so; the spot is the nearest one). */
-  private otherFishing = new Map<number, { line: THREE.Line; bob: THREE.Mesh }>();
+  private otherFishing = new Map<number, { line: THREE.Mesh; bob: THREE.Mesh }>();
   private updateOthersFishing(now: number) {
     const seen = new Set<number>();
     for (const [id, v] of this.ents) {
@@ -2803,34 +2834,29 @@ export class World3D implements SceneApi {
       seen.add(id);
       let f = this.otherFishing.get(id);
       if (!f) {
-        const geo = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3()]);
-        f = { line: new THREE.Line(geo, (this.fishLine.material as THREE.Material)), bob: new THREE.Mesh(this.bobber.geometry, this.bobber.material) };
+        f = { line: new THREE.Mesh(FISH_LINE_GEO, this.fishLine.material), bob: new THREE.Mesh(this.bobber.geometry, this.bobber.material) };
+        f.line.frustumCulled = false;
         this.scene.add(f.line, f.bob);
         this.otherFishing.set(id, f);
       }
       const bite = !!((e.st ?? 0) & EntFlags.BITE);
       const bx = px2w(spot.x) + (bite ? Math.sin(now / 30) * 0.06 : Math.sin(now / 500 + id) * 0.03);
       const bz = px2w(spot.y);
-      const pos = f.line.geometry.attributes.position as THREE.BufferAttribute;
       const tip = v.gun?.userData.tip as THREE.Object3D | undefined;
       if (tip && v.gun!.visible) {
         v.gun!.updateMatrixWorld(true);
-        const w = tip.getWorldPosition(this.tmpV);
-        pos.setXYZ(0, w.x, w.y, w.z);
+        tip.getWorldPosition(this.tmpV);
       } else {
         const face = Math.atan2(spot.y - ent.ry, spot.x - ent.rx);
-        pos.setXYZ(0, v.root.position.x + Math.cos(face) * 0.6, v.root.position.y + 1.5, v.root.position.z + Math.sin(face) * 0.6);
+        this.tmpV.set(v.root.position.x + Math.cos(face) * 0.6, v.root.position.y + 1.5, v.root.position.z + Math.sin(face) * 0.6);
       }
-      pos.setXYZ(1, bx, WATER_Y + 0.05, bz);
-      pos.needsUpdate = true;
-      f.line.geometry.computeBoundingSphere();
+      stretchLine(f.line, this.tmpV, this.tmpV2.set(bx, WATER_Y + 0.05, bz));
       f.bob.position.set(bx, WATER_Y + (bite ? -0.08 + Math.abs(Math.sin(now / 90)) * -0.06 : 0.04), bz);
       for (const d of (v.gun?.userData.dangle ?? []) as THREE.Object3D[]) d.visible = false;
     }
     for (const [id, f] of this.otherFishing) {
       if (seen.has(id)) continue;
       this.scene.remove(f.line, f.bob);
-      f.line.geometry.dispose();
       this.otherFishing.delete(id);
       for (const d of (this.ents.get(id)?.gun?.userData.dangle ?? []) as THREE.Object3D[]) d.visible = true;
     }
@@ -2860,6 +2886,7 @@ export class World3D implements SceneApi {
    */
   private renderSafe() {
     lastDrawn = null;
+    this.guard('warmUp', () => this.warmUp());
     try {
       this.renderer.render(this.scene, this.camera);
     } catch (e) {
@@ -2867,6 +2894,67 @@ export class World3D implements SceneApi {
       this.noteError('render ' + (bad ? describeObj(bad) : '?'), e);
       if (bad) bad.visible = false;
     }
+    for (const m of this.warmForced) m.frustumCulled = true;
+    this.warmForced.length = 0;
+  }
+
+  // ---------------------------------------------------------------- GPU warm-up
+  // Things out of view haven't had their textures and geometry sent to the GPU
+  // (or their shaders built) yet, so swinging the camera round onto them made a
+  // single frame do all of it: a freeze of up to a second on a phone. Instead a
+  // few are sent each frame in the background, whichever way the camera faces.
+  private warmQueue: THREE.Mesh[] = [];
+  private warmScanAt = 0;
+  private warmForced: THREE.Mesh[] = [];
+  private warmUp() {
+    const now = performance.now();
+    if (!this.warmQueue.length) {
+      if (now < this.warmScanAt) return;
+      this.warmScanAt = now + 500;
+      this.scene.traverseVisible((o) => {
+        const m = o as THREE.Mesh;
+        if (m.isMesh && m.frustumCulled && (!warmGeo.has(m.geometry) || this.coldTexture(m.material))) this.warmQueue.push(m);
+      });
+    }
+    let tex = 2; // texture uploads are the slow part: a couple a frame
+    let geo = 12;
+    while (this.warmQueue.length && geo > 0) {
+      const m = this.warmQueue[this.warmQueue.length - 1];
+      if (!m.parent) {
+        this.warmQueue.pop();
+        continue;
+      }
+      let t = this.coldTexture(m.material);
+      while (t && tex > 0) {
+        this.renderer.initTexture(t);
+        tex--;
+        t = this.coldTexture(m.material);
+      }
+      if (t) break; // out of texture budget: carry on next frame
+      this.warmQueue.pop();
+      if (!warmGeo.has(m.geometry)) {
+        // drawn once this frame even though it is off screen: geometry goes up, shader gets built
+        m.frustumCulled = false;
+        this.warmForced.push(m);
+        warmGeo.add(m.geometry);
+        geo--;
+      }
+    }
+  }
+  /** A texture on this material that hasn't been sent to the GPU yet. */
+  private coldTexture(mat: THREE.Material | THREE.Material[]): THREE.Texture | null {
+    const props = this.renderer.properties;
+    for (const m of Array.isArray(mat) ? mat : [mat]) {
+      const rec = m as unknown as Record<string, unknown>;
+      for (const k of TEX_SLOTS) {
+        const t = rec[k] as THREE.Texture | null | undefined;
+        if (!t || !t.isTexture || t.version === 0) continue;
+        const img = t.image as { width?: number; complete?: boolean } | undefined;
+        if (!img || img.complete === false || !img.width) continue; // not loaded yet
+        if ((props.get(t) as { __version?: number }).__version !== t.version) return t;
+      }
+    }
+    return null;
   }
 
   private sendInput() {
@@ -3338,8 +3426,12 @@ function floorTexture(kind: string): THREE.Texture {
 // Remember the object being drawn, so a draw that throws can be pinned on it.
 // (Objects with their own onBeforeRender keep theirs and aren't tracked.)
 let lastDrawn: THREE.Object3D | null = null;
-THREE.Object3D.prototype.onBeforeRender = function (this: THREE.Object3D) {
+/** Geometries the GPU already has (drawn at least once). */
+const warmGeo = new WeakSet<THREE.BufferGeometry>();
+const TEX_SLOTS = ['map', 'gradientMap', 'alphaMap', 'emissiveMap', 'normalMap', 'aoMap', 'lightMap', 'bumpMap', 'specularMap'];
+THREE.Object3D.prototype.onBeforeRender = function (this: THREE.Object3D, _r: unknown, _s: unknown, _c: unknown, geometry: THREE.BufferGeometry) {
   lastDrawn = this;
+  if (geometry) warmGeo.add(geometry);
 };
 function describeObj(o: THREE.Object3D): string {
   const path: string[] = [];
@@ -3348,6 +3440,18 @@ function describeObj(o: THREE.Object3D): string {
 }
 
 /** Held tools swung overhead in a clear strike (chopping, mining, slashing). */
+/** Fishing line: a unit-long thin tube along +y, stretched between two points by stretchLine. */
+const FISH_LINE_GEO = new THREE.CylinderGeometry(0.008, 0.008, 1, 5, 1, true).translate(0, 0.5, 0);
+const _lineDir = new THREE.Vector3();
+const _lineUp = new THREE.Vector3(0, 1, 0);
+function stretchLine(m: THREE.Object3D, a: THREE.Vector3, b: THREE.Vector3) {
+  _lineDir.subVectors(b, a);
+  const L = _lineDir.length();
+  m.position.copy(a);
+  if (L > 1e-4) m.quaternion.setFromUnitVectors(_lineUp, _lineDir.multiplyScalar(1 / L));
+  m.scale.set(1, Math.max(L, 1e-4), 1);
+}
+
 const STRIKE_TOOLS = new Set(['hatchet', 'pickaxe', 'machete']);
 /** Of those, the ones swung sideways (a slash) rather than brought down overhead. */
 const SLASH_TOOLS = new Set(['hatchet', 'machete']);

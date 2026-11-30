@@ -463,19 +463,27 @@ const _sm = new THREE.Matrix4();
  * edge = 1, -z when -1) leading. Returns how much of the swing applies (0 at
  * rest .. 1 mid-swing) to blend with the carried pose.
  */
+const SLASH_LEFT = Number((globalThis as { SLASH_LEFT?: number }).SLASH_LEFT ?? -0.8);
+const SLASH_FWD = Number((globalThis as { SLASH_FWD?: number }).SLASH_FWD ?? 0.16);
 export function slashHold(r: Rig, s: number, edge: 1 | -1, parent: THREE.Object3D, pos: THREE.Vector3, quat: THREE.Quaternion): number {
   if (s < 0 || s > 1) return 0;
   const ease = (k: number) => k * k * (3 - 2 * k);
-  const w = s < 0.2 ? ease(s / 0.2) : s > 0.75 ? ease((1 - s) / 0.25) : 1;
+  // held on the arc almost to the end, so the hand-off back to the carry grip is short and in front of the body
+  const w = s < 0.2 ? ease(s / 0.2) : s > 0.9 ? ease((1 - s) / 0.1) : 1;
   const RIGHT = 1.75; // drawn back out to the right
-  const LEFT = -1.3; // finished across on the left
-  const phi = s < 0.36 ? RIGHT : s < 0.64 ? RIGHT + (LEFT - RIGHT) * ease((s - 0.36) / 0.28) : LEFT;
+  const LEFT = SLASH_LEFT; // finished across in front, on the left (not round at the side, through the arm)
+  const REST = 0.5; // back round the front to the right hand's carry spot
+  const phi =
+    s < 0.36 ? RIGHT
+    : s < 0.64 ? RIGHT + (LEFT - RIGHT) * ease((s - 0.36) / 0.28)
+    : s < 0.7 ? LEFT
+    : LEFT + (REST - LEFT) * ease((s - 0.7) / 0.3);
   r.b[7].getWorldPosition(_sv);
   parent.worldToLocal(_sv);
-  // the arc's centre: middle of the chest, a little below the shoulders
+  // the arc's centre: in front of the chest, a little below the shoulders, so the blade never cuts the body
   const cx = 0;
   const cy = _sv.y - 0.05;
-  const cz = _sv.z + 0.02;
+  const cz = _sv.z + SLASH_FWD;
   const reach = r.hand.length() + 0.06;
   _sy.set(-Math.sin(phi), 0.14, Math.cos(phi)).normalize(); // handle: out along the arc, tipped up a little
   pos.set(cx, cy, cz).addScaledVector(_sy, reach);

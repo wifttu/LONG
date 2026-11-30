@@ -36,6 +36,8 @@ const span = Math.max(1, n - 1) * 1.6;
 const cam = new THREE.PerspectiveCamera(30, W / H, 0.1, 100);
 cam.position.set(0, 2.2, span * 0.5 + 6);
 cam.lookAt(0, 0.6, 0);
+// &cam=top: from above and in front, to see what passes through the body
+if (q.get('cam') === 'top') { cam.position.set(0, span * 0.5 + 6, 2.2); cam.lookAt(0, 0.6, 0); }
 await loadModelManifest('/assets/models/');
 const rigs = [];
 list.forEach(([key, kind, h], i) => {
