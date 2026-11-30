@@ -22,7 +22,7 @@ import { LabelLayer, type Label } from './labels';
 import { Terrain } from './terrain';
 import { GrassField } from './grass';
 import { getModel, hasAsset, loadModelManifest, type Model } from './models';
-import { STRIKE_HIT, animateRig, makeRig, reachFor, toolGrip, type Rig, type RigKind } from './rig';
+import { STRIKE_HIT, animateRig, makeRig, reachFor, slashHold, toolGrip, type Rig, type RigKind } from './rig';
 import { fadeUniforms, outlineMat, toon } from './toon';
 import { hasGunModel, hasHeldModel, makeHeld } from './guns';
 import ATLAS from '../icon-atlas.json';
@@ -1086,6 +1086,33 @@ export class World3D implements SceneApi {
     ta.ring.scale.setScalar((wpn.radius ?? 40) / TILE);
   }
 
+  /** Top of a rock (world height) under (x,y) in sim px, or -Infinity. */
+  private rockTop: { h: number } | null = null;
+  private rockTopAt(x: number, y: number): number {
+    const model = getModel('rock');
+    if (!model) return -Infinity;
+    if (!this.rockTop) {
+      model.geometry.computeBoundingBox();
+      this.rockTop = { h: model.geometry.boundingBox!.max.y };
+    }
+    let top = -Infinity;
+    const wx = px2w(x);
+    const wz = px2w(y);
+    const p = this.tmpV2;
+    const sc = new THREE.Vector3();
+    for (const [id, slot] of this.nodeSlots) {
+      if (slot.key !== 'rock') continue;
+      const n = state.map.nodes[id - 1];
+      const r = NODE_KINDS[n.kind]?.radius ?? 12;
+      if (Math.abs(n.x - x) > r || Math.abs(n.y - y) > r) continue;
+      slot.m.decompose(p, this.tmpQ2, sc);
+      const d = Math.hypot(p.x - wx, p.z - wz) / Math.max(0.2, (r / TILE) * sc.x);
+      // a rounded top: highest in the middle
+      if (d < 1) top = Math.max(top, p.y + this.rockTop.h * sc.y * (0.75 + 0.25 * (1 - d * d)));
+    }
+    return top;
+  }
+
   /** ms until the blow of the axe or pickaxe swinging nearest (x,y) (sim px) lands; 0 when none. */
   private strikeDelay(x: number, y: number): number {
     let best = 0;
@@ -1776,7 +1803,8 @@ export class World3D implements SceneApi {
         if (!v.throwFrom) v.throwFrom = { x: e.x, y: e.y, h: y + 1.2, plan: Math.max(1, e.n ?? 1) };
         const tf = v.throwFrom;
         const flying = !!(e.vx || e.vy);
-        const ground = y + 0.08;
+        // resting: on the ground, or on top of a rock it came down on
+        const ground = Math.max(y, this.rockTopAt(es.rx, es.ry)) + 0.08;
         if (flying) {
           const t = Math.min(1, Math.hypot(es.rx - tf.x, es.ry - tf.y) / tf.plan);
           const peak = 0.6 + tf.plan / TILE / 6;
@@ -2001,11 +2029,15 @@ export class World3D implements SceneApi {
         v.body.worldToLocal(hand);
         v.gun.position.copy(hand);
         if (v.gun.userData.front) {
-          // power tools: rear grip by the right hip, pointing ahead; both hands on the handles
-          const hp = v.rig.b[1].getWorldPosition(this.tmpV2);
-          v.body.worldToLocal(hp);
+          // power tools: the rear grip is where the right hand reaches with the arm out
+          // forward and down; the tool points ahead and the left hand takes the front handle
           const using = !!(st & EntFlags.ATTACK);
-          v.gun.position.set(hp.x - 0.05, hp.y + 0.12 - (using ? 0.03 : 0), hp.z + (using ? 0.16 : 0.1));
+          const sh = v.rig.b[7].getWorldPosition(this.tmpV2);
+          v.body.worldToLocal(sh);
+          const reach = v.rig.hand.length() * 0.97;
+          const dy = using ? -0.5 : -0.75;
+          const dl = Math.hypot(dy, 1);
+          v.gun.position.set(sh.x * 0.6, sh.y + (dy / dl) * reach, sh.z + reach / dl);
           const k = Math.min(1, (now - (v.gunT ?? now)) / 80);
           v.gunT = now;
           const tx = Math.PI / 2 + (using ? 0.1 : 0.14);
@@ -2029,7 +2061,17 @@ export class World3D implements SceneApi {
           // tools ride the forearm: the handle runs on from the fist, so swings chop
           const bq = v.rig.b[7].getWorldQuaternion(this.tmpQ);
           const pq = v.body.getWorldQuaternion(this.tmpQ2).invert();
-          v.gun.quaternion.copy(pq.multiply(bq)).multiply(toolGrip(v.strikeK, gripQ, SLASH_TOOLS.has(heldId)));
+          v.gun.quaternion.copy(pq.multiply(bq)).multiply(toolGrip(v.strikeK, gripQ, false));
+          if (SLASH_TOOLS.has(heldId) && v.strikeK !== undefined) {
+            // a flat sweep from right to left in front of the chest, the hand on the handle
+            const wgt = slashHold(v.rig, v.strikeK, heldId === 'machete' ? -1 : 1, v.body, this.tmpV2, this.tmpQ2);
+            if (wgt > 0) {
+              v.gun.position.lerp(this.tmpV2, wgt);
+              v.gun.quaternion.slerp(this.tmpQ2, wgt);
+              v.gun.updateMatrixWorld(true);
+              reachFor(v.rig, 7, v.gun.getWorldPosition(this.tmpV));
+            }
+          }
         } else {
         const aim = now < (v.aimUntil ?? 0);
         const long = !!v.gun.userData.long;
@@ -3354,7 +3396,7 @@ const STRIKE_TOOLS = new Set(['hatchet', 'pickaxe', 'machete']);
 const SLASH_TOOLS = new Set(['hatchet', 'machete']);
 /** Where the hands hold each power tool (tool space): right = rear grip, left = front/side handle. */
 const POWER_GRIPS: Record<string, { r: THREE.Vector3; l: THREE.Vector3 }> = {
-  e_pickaxe: { r: new THREE.Vector3(0, -0.015, 0), l: new THREE.Vector3(0.15, 0.45, 0) },
+  e_pickaxe: { r: new THREE.Vector3(0, -0.015, 0), l: new THREE.Vector3(0.09, 0.24, 0) },
   chainsaw: { r: new THREE.Vector3(0, -0.015, 0), l: new THREE.Vector3(0, 0.23, 0.11) },
 };
 /** Power tools held out in front with both hands (no overhead swing). */

@@ -187,6 +187,9 @@ export class Player {
   cheatSpeed = 1;
   hurtUntil = 0;
   attackUntil = 0;
+  /** a tap on attack is remembered until this time, so it isn't lost to the cooldown */
+  attackWantUntil = 0;
+  fireWas = false;
   /** holding a throwable drawn back, until this time (refreshed while aiming) */
   throwAimUntil = 0;
   region = '';

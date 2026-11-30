@@ -800,4 +800,33 @@ describe('placing things', () => {
     p.input.fire = false;
     expect(p.ammo).toBe(14);
   });
+
+  it('a tap on attack during the cooldown still lands once the tool is ready', () => {
+    const { w, p } = setup();
+    const tree = w.map.nodes.find((n) => n.kind === 'oak' && !w.townAt(n.x, n.y))!;
+    p.x = tree.x - 30; p.y = tree.y;
+    w.give(p, 'hatchet', 1);
+    w.handle(p.id, { t: 'act', a: 'equip', slot: p.inv.findIndex((s) => s?.id === 'hatchet') });
+    p.input.ax = 1; p.input.ay = 0;
+    p.input.fire = true; w.step(TICK_DT); p.input.fire = false; w.step(TICK_DT);
+    const hp1 = w.nodeHp.get(tree.id);
+    // a short tap 0.2s later, during the 0.83s cooldown
+    for (let k = 0; k < 4; k++) w.step(TICK_DT);
+    p.input.fire = true; w.step(TICK_DT); p.input.fire = false;
+    for (let k = 0; k < 20 * 0.8; k++) w.step(TICK_DT);
+    expect(w.nodeHp.get(tree.id)).toBe(hp1! - 1);
+  });
+
+  it('a bomb thrown onto a rock stays up on it', () => {
+    const { w, p } = setup();
+    const rock = w.map.nodes.find((n) => n.kind === 'rock' && !w.townAt(n.x, n.y) && !w.blocked(n.x - 130, n.y, 10, null) && !w.map.nodes.some((o) => o !== n && Math.abs(o.y - n.y) < 30 && o.x > n.x - 140 && o.x < n.x + 30))!;
+    p.x = rock.x - 130; p.y = rock.y;
+    w.give(p, 'grenade', 1);
+    w.handle(p.id, { t: 'act', a: 'equip', slot: p.inv.findIndex((s) => s?.id === 'grenade') });
+    w.handle(p.id, { t: 'act', a: 'throw', ax: 1, ay: 0, f: 132 / 270 });
+    const g = [...w.projs.values()].find((b) => b.kind === 'throw')!;
+    for (let k = 0; k < 14; k++) w.step(TICK_DT);
+    expect(g.vx).toBe(0);
+    expect(Math.abs(g.x - rock.x)).toBeLessThan(16);
+  });
 });

@@ -192,8 +192,12 @@ export function initHud(root: HTMLElement) {
     throwCancel.classList.toggle('hot', overCancel(e));
     ctx.scene.setThrowFrac(Math.max(0, Math.min(1, 1 - (e.clientY - throwY0) / 150)));
   });
+  let atkDownAt = 0;
+  attackBtn.addEventListener('pointerdown', () => (atkDownAt = performance.now()));
   const releaseAttack = (e: PointerEvent) => {
     controls.setFireHold(false);
+    // a quick tap: make sure the press reaches the game even if it was shorter than a frame
+    if (e.type === 'pointerup' && performance.now() - atkDownAt < 160 && !ctx.scene?.throwAiming && !state.me?.fishing) controls.tapFire();
     if (ctx.scene?.throwAiming) {
       const d = ctx.scene.throwDir();
       const f = ctx.scene.throwFrac;

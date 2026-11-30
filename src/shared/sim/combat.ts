@@ -41,6 +41,7 @@ export function playerAttack(w: World, p: Player) {
   if (p.burstLeft > 0) return;
   if (now - p.lastAttack < 1 / wpn.rate) return;
   p.lastAttack = now;
+  p.attackWantUntil = 0;
   p.attackUntil = now + 0.25;
   if (p.riding) p.riding = false;
   const ax = p.input.ax;
@@ -459,7 +460,14 @@ export function updateCombat(w: World, dt: number) {
       p.burstLeft--;
       p.nextBurst = now + 0.08;
     }
-    if (p.input.fire && !p.typing) w.hooks.playerAttack(w, p);
+    // a press during the cooldown isn't lost: it goes off as soon as the weapon is ready
+    // (only the press itself is remembered, so letting go of an automatic gun doesn't fire one more)
+    if (p.input.fire && !p.fireWas) {
+      const rate = (p.equip.hand ? ITEMS[p.equip.hand.id]?.weapon?.rate : undefined) ?? 2;
+      p.attackWantUntil = Math.max(now + 0.3, p.lastAttack + 1 / rate + 0.05);
+    }
+    p.fireWas = p.input.fire;
+    if ((p.input.fire || now < p.attackWantUntil) && !p.typing) w.hooks.playerAttack(w, p);
   }
   // projectiles
   for (const b of [...w.projs.values()]) stepProj(w, b, dt);
@@ -499,8 +507,8 @@ export function throwArcZ(startFeet: number, endGround: number, plan: number, tr
   return h0 + (endGround + 0.1 - h0) * t + peak * 4 * t * (1 - t);
 }
 
-/** Would a bomb flying at (x,y) hit something there at its current height? */
-function throwHits(w: World, b: Proj, x: number, y: number, traveled: number): boolean {
+/** Would a bomb flying at (x,y) hit something there at its current height? 'rock': it comes down on a rock and stays on top. */
+function throwHits(w: World, b: Proj, x: number, y: number, traveled: number): boolean | 'rock' {
   const z = throwArcZ(b.z, b.endZ ?? b.z, b.plan ?? b.range, traveled);
   if (b.room) {
     // a room: only its walls
@@ -520,7 +528,7 @@ function throwHits(w: World, b: Proj, x: number, y: number, traveled: number): b
     if (Math.hypot(n.x - x, n.y - y) > k.radius + 4) continue;
     // trees hit with their crowns, rocks only as high as they are
     const top = groundAt(w.map, n.x, n.y) + (k.tool === 'axe' ? Math.max(k.height ?? 3, 3.6) : k.height ?? 1);
-    if (z < top) return true;
+    if (z < top) return k.tool === 'pickaxe' && traveled > (b.plan ?? b.range) * 0.5 ? 'rock' : true;
   }
   for (const id of w.gridQuery(w.structGrid, x, y, 120)) {
     const s = w.structs.get(id);
@@ -547,7 +555,15 @@ function stepProj(w: World, b: Proj, dt: number) {
       }
       // it flies an arc: only things taller than it is at that point stop it
       // (trees, houses, tall walls, high ground); fences, rocks and low things are cleared
-      if (throwHits(w, b, nx, ny, Math.hypot(nx - b.sx, ny - b.sy))) {
+      const hit = throwHits(w, b, nx, ny, Math.hypot(nx - b.sx, ny - b.sy));
+      if (hit === 'rock') {
+        // coming down onto a rock: it stays there, on top
+        b.x = nx;
+        b.y = ny;
+        b.vx = 0;
+        b.vy = 0;
+        b.range = 0;
+      } else if (hit) {
         b.x -= b.vx * dt * 0.6; // bounce back a little off what it hit
         b.y -= b.vy * dt * 0.6;
         b.vx = 0;

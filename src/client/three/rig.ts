@@ -451,6 +451,42 @@ function strikePose(s: number, low: boolean): [number, number, number] {
   return [lerp(DOWN, READY, k), lerp(low ? 0.38 : 0.26, 0.04, k), 0.05 * (1 - k)];
 }
 
+const _sv = new THREE.Vector3();
+const _sx = new THREE.Vector3();
+const _sy = new THREE.Vector3();
+const _sz = new THREE.Vector3();
+const _sm = new THREE.Matrix4();
+/**
+ * Where a slashing blade is at swing progress s (in `parent`'s space): the hand
+ * sweeps a flat arc in front of the chest from the right (drawn back) across to
+ * the left, the handle pointing out along the arc and the edge (tool +z when
+ * edge = 1, -z when -1) leading. Returns how much of the swing applies (0 at
+ * rest .. 1 mid-swing) to blend with the carried pose.
+ */
+export function slashHold(r: Rig, s: number, edge: 1 | -1, parent: THREE.Object3D, pos: THREE.Vector3, quat: THREE.Quaternion): number {
+  if (s < 0 || s > 1) return 0;
+  const ease = (k: number) => k * k * (3 - 2 * k);
+  const w = s < 0.2 ? ease(s / 0.2) : s > 0.75 ? ease((1 - s) / 0.25) : 1;
+  const RIGHT = 1.75; // drawn back out to the right
+  const LEFT = -1.3; // finished across on the left
+  const phi = s < 0.36 ? RIGHT : s < 0.64 ? RIGHT + (LEFT - RIGHT) * ease((s - 0.36) / 0.28) : LEFT;
+  r.b[7].getWorldPosition(_sv);
+  parent.worldToLocal(_sv);
+  // the arc's centre: middle of the chest, a little below the shoulders
+  const cx = 0;
+  const cy = _sv.y - 0.05;
+  const cz = _sv.z + 0.02;
+  const reach = r.hand.length() + 0.06;
+  _sy.set(-Math.sin(phi), 0.14, Math.cos(phi)).normalize(); // handle: out along the arc, tipped up a little
+  pos.set(cx, cy, cz).addScaledVector(_sy, reach);
+  _sz.set(Math.cos(phi), 0, Math.sin(phi)).multiplyScalar(edge); // the edge leads the sweep
+  _sx.crossVectors(_sy, _sz).normalize();
+  _sz.crossVectors(_sx, _sy).normalize();
+  _sm.makeBasis(_sx, _sy, _sz);
+  quat.setFromRotationMatrix(_sm);
+  return w;
+}
+
 const _reach = new THREE.Vector3();
 const _rest = new THREE.Vector3();
 /**
@@ -545,7 +581,7 @@ function animateBiped(r: Rig, a: AnimInput, dt: number) {
     armR.rotation.z = damp(armR.rotation.z, 0.22, 14, dt);
     armL.rotation.x = damp(armL.rotation.x, -1.18 - u * 0.2, 14, dt) - buzz;
     armL.rotation.z = damp(armL.rotation.z, -0.62, 14, dt);
-    strikeLean = u * 0.2 + (a.power.jack ? buzz * 0.3 : 0);
+    strikeLean = u * 0.2; // the body stays steady; only the tool and hands shake
     twist = u && !a.power.jack ? Math.sin(t * 6) * 0.12 : 0;
   }
   if (a.slash !== undefined && a.slash >= 0 && a.slash <= 1 && !a.dead && !a.swim && !a.sit) {
