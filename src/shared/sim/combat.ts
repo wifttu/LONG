@@ -76,12 +76,14 @@ export function throwDistance(wpn: WeaponDef): number {
   return wpn.range * 0.75;
 }
 
-function launchThrow(w: World, p: Player, wpn: WeaponDef, item: string, ax: number, ay: number) {
+function launchThrow(w: World, p: Player, wpn: WeaponDef, item: string, ax: number, ay: number, frac = 1) {
   if (!p.equip.hand) return;
+  p.throwAimUntil = 0;
   p.equip.hand.n -= 1;
   if (p.equip.hand.n <= 0) p.equip.hand = null;
   p.dirty = true;
-  const dist = throwDistance(wpn);
+  // aimed throws can land short: a quarter of the full reach at the least
+  const dist = throwDistance(wpn) * Math.max(0.25, Math.min(1, frac));
   const spd = wpn.speed ?? 400;
   const b: Proj = {
     id: w.newId(), kind: 'throw', x: p.x, y: p.y, sx: p.x, sy: p.y, vx: ax * spd, vy: ay * spd, owner: p.id, ownerPid: p.pid,
@@ -93,7 +95,7 @@ function launchThrow(w: World, p: Player, wpn: WeaponDef, item: string, ax: numb
 }
 
 /** A player let go of an aimed throw: the held throwable flies toward (ax, ay). */
-export function throwAimed(w: World, p: Player, ax: number, ay: number) {
+export function throwAimed(w: World, p: Player, ax: number, ay: number, frac = 1) {
   if (p.dead || p.typing || p.cooking || p.inBoat) return;
   const hand = p.equip.hand ? ITEMS[p.equip.hand.id] : undefined;
   const wpn = hand?.weapon;
@@ -104,7 +106,7 @@ export function throwAimed(w: World, p: Player, ax: number, ay: number) {
   p.lastAttack = w.time;
   p.attackUntil = w.time + 0.25;
   p.face = Math.atan2(ay, ax);
-  launchThrow(w, p, wpn, hand!.id, ax / L, ay / L);
+  launchThrow(w, p, wpn, hand!.id, ax / L, ay / L, frac);
 }
 
 function noAmmo(w: World, p: Player, msg: string) {

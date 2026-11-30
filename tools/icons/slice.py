@@ -1,6 +1,14 @@
 # Cut the generated 4x4 icon sheets into one atlas (public/assets/icons.webp)
 # plus a JSON index id -> cell. Each icon is trimmed to its alpha bounds and
 # centred in a 128px cell.
+#
+# The committed atlas is the source of truth: some cells were fixed by hand
+# after the sheets were cut, and tools/raw (the sheets) is not in git. So the
+# usual way to change icons is to replace only those cells:
+#   python3 tools/icons/slice.py --only hatchet,pickaxe
+# which cuts just those ids from their sources and pastes them into the
+# existing atlas (same layout). A full rebuild from the sheets needs --all and
+# will undo any hand fixes.
 import json, os, sys
 from PIL import Image, ImageOps, ImageEnhance
 ROOT = os.path.dirname(os.path.abspath(__file__))
@@ -91,6 +99,25 @@ mask = Image.new('L', m.size, 0)
 ImageDraw.Draw(mask).polygon([(110, 199), (138, 177), (182, 140), (239, 159), (236, 203), (191, 222), (188, 234), (109, 217)], fill=255)
 m.putalpha(Image.composite(m.split()[3], Image.new('L', m.size, 0), mask))
 put('matches', m)
+ONLY = None
+if '--only' in sys.argv:
+    ONLY = sys.argv[sys.argv.index('--only') + 1].split(',')
+elif '--all' not in sys.argv:
+    sys.exit('Use --only id,id to replace just those icons in the committed atlas, or --all to rebuild everything from the sheets (undoes hand fixes).')
+if ONLY is not None:
+    index_path = os.path.join(ROOT, '..', '..', 'src', 'client', 'icon-atlas.json')
+    meta = json.load(open(index_path))
+    atlas = Image.open(os.path.join(OUT, 'icons.webp')).convert('RGBA')
+    for iid in ONLY:
+        if iid not in meta['ids'] or iid not in icons:
+            sys.exit(f'unknown or uncut icon: {iid}')
+        n = meta['ids'][iid]
+        x, y = (n % meta['cols']) * C, (n // meta['cols']) * C
+        atlas.paste(Image.new('RGBA', (C, C), (0, 0, 0, 0)), (x, y))
+        atlas.paste(icons[iid], (x + 4, y + 4))
+    atlas.save(os.path.join(OUT, 'icons.webp'), 'WEBP', quality=88, method=6)
+    print('replaced', len(ONLY), 'icons in the atlas')
+    sys.exit(0)
 ids = sorted(icons)
 cols = 18
 rows = (len(ids) + cols - 1) // cols

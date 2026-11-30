@@ -743,4 +743,16 @@ describe('placing things', () => {
     w.handle(p.id, { t: 'act', a: 'throw', ax: 1, ay: 0 });
     expect(p.equip.hand?.n).toBe(2);
   });
+
+  it('an aimed throw can land short, and drawing back shows to others', () => {
+    const { w, p } = setup();
+    w.give(p, 'grenade', 2);
+    w.handle(p.id, { t: 'act', a: 'equip', slot: p.inv.findIndex((s) => s?.id === 'grenade') });
+    w.handle(p.id, { t: 'act', a: 'throwAim', on: true, ax: 1, ay: 0 });
+    expect(p.throwAimUntil).toBeGreaterThan(w.time);
+    w.handle(p.id, { t: 'act', a: 'throw', ax: 1, ay: 0, f: 0.5 });
+    const pr = [...w.projs.values()].find((b) => b.kind === 'throw')!;
+    expect(pr.range).toBeCloseTo(360 * 0.75 * 0.5);
+    expect(p.throwAimUntil).toBe(0);
+  });
 });

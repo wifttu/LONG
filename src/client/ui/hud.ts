@@ -150,6 +150,14 @@ export function initHud(root: HTMLElement) {
     // throwables: hold to aim (the arc and blast circle show), let go to throw
     if (ITEMS[state.me?.equip.hand?.id ?? '']?.weapon?.kind === 'throw') {
       ctx.scene?.setThrowAim(true);
+      ctx.scene?.setThrowFrac(1);
+      throwY0 = e.clientY;
+      throwHint.classList.add('on');
+      // tell the others I'm drawing back (and keep telling while aiming)
+      const send = () => { const d = ctx.scene?.throwDir(); if (d) act('throwAim', { on: true, ax: d.x, ay: d.y }); };
+      send();
+      clearInterval(throwPing);
+      throwPing = window.setInterval(send, 500);
       attackBtn.setPointerCapture(e.pointerId);
       e.preventDefault();
       return;
@@ -158,12 +166,24 @@ export function initHud(root: HTMLElement) {
     attackBtn.setPointerCapture(e.pointerId);
     e.preventDefault();
   });
+  // while drawing back: slide the finger down to throw shorter, back up for the full reach
+  let throwY0 = 0;
+  let throwPing = 0;
+  const throwHint = h('div', { class: 'throw-hint' }, '↓ 끌어서 가깝게');
+  attackBtn.addEventListener('pointermove', (e) => {
+    if (!ctx.scene?.throwAiming) return;
+    ctx.scene.setThrowFrac(Math.max(0.25, Math.min(1, 1 - (e.clientY - throwY0) / 150)));
+  });
   const releaseAttack = (e: PointerEvent) => {
     controls.setFireHold(false);
     if (ctx.scene?.throwAiming) {
       const d = ctx.scene.throwDir();
+      const f = ctx.scene.throwFrac;
       ctx.scene.setThrowAim(false, e.type === 'pointerup');
-      if (e.type === 'pointerup') act('throw', { ax: d.x, ay: d.y });
+      clearInterval(throwPing);
+      throwHint.classList.remove('on');
+      if (e.type === 'pointerup') act('throw', { ax: d.x, ay: d.y, f });
+      else act('throwAim', { on: false });
     }
   };
   attackBtn.addEventListener('pointerup', releaseAttack);
@@ -184,6 +204,7 @@ export function initHud(root: HTMLElement) {
     quick,
     br,
     attackBtn,
+    throwHint,
     fishing,
     placeBar,
     cookBar,

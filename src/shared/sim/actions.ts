@@ -112,7 +112,15 @@ const ACTIONS: Record<string, Handler> = {
   house: (w, p, m) => houseOp(w, p, num(m.id), str(m.op), m),
   pin: (w, p, m) => enterPin(w, p, num(m.id), str(m.pin), num(m.door)),
   gate: (w, p, m) => toggleGate(w, p, num(m.id)),
-  throw: (w, p, m) => throwAimed(w, p, num(m.ax), num(m.ay)),
+  throw: (w, p, m) => throwAimed(w, p, num(m.ax), num(m.ay), num(m.f, 1)),
+  throwAim: (w, p, m) => {
+    // drawing back a throwable: others see the stance, facing where it is aimed
+    const on = !!m.on && ITEMS[p.equip.hand?.id ?? '']?.weapon?.kind === 'throw';
+    p.throwAimUntil = on ? w.time + 4 : 0;
+    const ax = num(m.ax);
+    const ay = num(m.ay);
+    if (on && (ax || ay)) p.face = Math.atan2(ay, ax);
+  },
   plant: (w, p, m) => plantInPlanter(w, p, num(m.id), num(m.plot), num(m.slot, -1)),
   harvest: (w, p, m) => harvest(w, p, num(m.id), num(m.plot)),
   gather: (w, p, m) => gatherNode(w, p, num(m.id)),

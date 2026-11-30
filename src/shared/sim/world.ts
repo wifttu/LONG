@@ -185,6 +185,8 @@ export class Player {
   cheatSpeed = 1;
   hurtUntil = 0;
   attackUntil = 0;
+  /** holding a throwable drawn back, until this time (refreshed while aiming) */
+  throwAimUntil = 0;
   region = '';
   climate = Biome.NORMAL;
   sawUse = 0;
@@ -1284,6 +1286,7 @@ export class World {
       if (o.hurtUntil > now) st |= EntFlags.HURT;
       if (this.time - o.jumpAt < 0.55) st |= EntFlags.JUMP;
       if (o.attackUntil > now) st |= EntFlags.ATTACK;
+      if (o.throwAimUntil > now) st |= EntFlags.THROW_AIM;
       ents.push({
         id: o.id, k: 'p', x: Math.round(o.x), y: Math.round(o.y), s: o.skin, nm: o.name, f: Math.round(o.face * 100),
         h: Math.round(o.energy), st, e: (o.emoteUntil > now ? 'emote:' + o.emote : '') || (o.equip.hand?.id ?? ''),

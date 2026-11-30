@@ -115,7 +115,8 @@ export class Terrain {
   }
 
   /** Keep chunks around (x,z) loaded. */
-  update(x: number, z: number, radius: number) {
+  /** Keep the chunks around (x,z) built; at most `budget` new ones this frame, nearest first. */
+  update(x: number, z: number, radius: number, budget = 4) {
     const c0x = Math.floor((x - radius) / CHUNK);
     const c1x = Math.floor((x + radius) / CHUNK);
     const c0z = Math.floor((z - radius * 1.4) / CHUNK);
@@ -133,8 +134,14 @@ export class Terrain {
       }
     }
     let built = 0;
-    for (const k of want) {
-      if (this.chunks.has(k) || built > 3) continue; // spread work over frames
+    const order = [...want].filter((k) => !this.chunks.has(k));
+    order.sort((a, b) => {
+      const [ax, az] = a.split(',').map(Number);
+      const [bx, bz] = b.split(',').map(Number);
+      return Math.hypot((ax + 0.5) * CHUNK - x, (az + 0.5) * CHUNK - z) - Math.hypot((bx + 0.5) * CHUNK - x, (bz + 0.5) * CHUNK - z);
+    });
+    for (const k of order) {
+      if (built >= budget) break; // spread work over frames
       const [cx, cz] = k.split(',').map(Number);
       const g = this.buildChunk(cx, cz);
       this.group.add(g);

@@ -253,6 +253,8 @@ interface EntView {
   strikeDur?: number;
   /** a throw was let go at this time (ms) */
   tossT0?: number;
+  /** when another player was first seen drawing back a throw */
+  aimSeen0?: number;
   /** last shot fired (ms), for the kick */
   shotT0?: number;
   /** how hard that gun kicks (1 = rifle) */
@@ -304,6 +306,9 @@ export interface SceneApi {
   /** Aiming a throwable: show where it lands while held; on release (thrown=true) play the throw. */
   setThrowAim(on: boolean, thrown?: boolean): void;
   readonly throwAiming: boolean;
+  /** how far the aimed throw goes, as a share of the full reach (0.25..1) */
+  readonly throwFrac: number;
+  setThrowFrac(f: number): void;
   /** Direction (sim x,y, unit) a throw goes: where the camera looks. */
   throwDir(): { x: number; y: number };
   /** Screen point (CSS px) where something just gathered comes from: the node just hit, else my character. */
@@ -1004,6 +1009,10 @@ export class World3D implements SceneApi {
   get throwAiming(): boolean {
     return !!this.throwAim;
   }
+  throwFrac = 1;
+  setThrowFrac(f: number) {
+    this.throwFrac = Math.max(0.25, Math.min(1, f));
+  }
   throwDir(): { x: number; y: number } {
     return { x: -Math.sin(this.camYaw), y: -Math.cos(this.camYaw) };
   }
@@ -1043,7 +1052,7 @@ export class World3D implements SceneApi {
       return;
     }
     const d = this.throwDir();
-    const dist = wpn.range * 0.75;
+    const dist = wpn.range * 0.75 * this.throwFrac;
     const sx = me.rx;
     const sy = me.ry;
     const ex = sx + d.x * dist;
@@ -1448,6 +1457,8 @@ export class World3D implements SceneApi {
   }
 
   // ---------------------------------------------------------------- rooms inside tents and houses
+  /** my character jumped far this frame (respawn, ferry, teleport) */
+  private jumped = false;
   private interior: { id: number; key: string; group: THREE.Group; hidden: THREE.Object3D[]; floor: number; bg: THREE.Color | null; fog: [number, number] } | null = null;
 
   /** Ground height for things at sim position (px,py): the room floor while inside. */
@@ -1704,8 +1715,12 @@ export class World3D implements SceneApi {
         es.rx += (e.x - es.rx) * Math.min(1, k * 1.2);
         es.ry += (e.y - es.ry) * Math.min(1, k * 1.2);
         if (Math.hypot(e.x - es.rx, e.y - es.ry) > 160) {
+          // a jump (respawn, ferry, teleport): be there at once, camera and ground too
           es.rx = e.x;
           es.ry = e.y;
+          v.ry = undefined;
+          v.vy = 0;
+          this.jumped = true;
         }
       } else if (es.prev) {
         const span = Math.max(1, es.t - es.pt);
@@ -1814,6 +1829,11 @@ export class World3D implements SceneApi {
         // throwing: drawn back while I aim, then the throw itself
         let throwK: number | undefined;
         if (id === state.myId && this.throwAim) throwK = Math.min(1, (now - this.throwAim.t0) / 220);
+        else if (id !== state.myId && st & EntFlags.THROW_AIM) {
+          v.aimSeen0 ??= now;
+          throwK = Math.min(1, (now - v.aimSeen0) / 220);
+        }
+        if (!(st & EntFlags.THROW_AIM)) v.aimSeen0 = undefined;
         else if (v.tossT0 !== undefined && now - v.tossT0 < 480) throwK = 1 + (now - v.tossT0) / 480;
         animateRig(v.rig, {
           speed: boat || mount ? 0 : v.speed,
@@ -2514,6 +2534,12 @@ export class World3D implements SceneApi {
     }
     const myView = this.ents.get(state.myId);
     const gy = myView?.ry ?? groundAt(state.map, this.myX * TILE, this.myZ * TILE);
+    if (this.jumped) {
+      this.jumped = false;
+      this.camTarget.set(this.myX, Math.max(WATER_Y - 0.3, gy) + 0.95, this.myZ);
+      this.camDistShown = this.camDist;
+      if (!this.interior) this.guard('terrain', () => this.terrain.update(this.myX, this.myZ, 34, 40));
+    }
     this.guard('camera', () => this.updateCamera(dt, Math.max(WATER_Y - 0.3, gy)));
     this.guard('world', () => {
     if (this.interior) {

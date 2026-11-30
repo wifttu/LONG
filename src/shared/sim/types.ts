@@ -197,6 +197,8 @@ export const EntFlags = {
   ATTACK: 1024,
   SLEEP: 2048,
   JUMP: 4096,
+  /** drawing back to throw (others see the stance) */
+  THROW_AIM: 8192,
 } as const;
 
 /** Private state for the controlling client. */
