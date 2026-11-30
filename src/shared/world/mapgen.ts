@@ -346,12 +346,20 @@ export function generateWorld(seed: number): WorldMap {
   }
   const elevAt = (x: number, y: number) => (inb(x, y) ? elev[idx(x, y)] : 0);
   /** Force a rect (tiles, inclusive) to one level so buildings and towns sit on flat ground. */
+  /** ground deliberately levelled (towns, buildings, docks): the terrace tidy-up leaves it alone */
+  const levelled = new Uint8Array(w * h);
   const flatten = (x0: number, y0: number, x1: number, y1: number, level?: number) => {
     const L = level ?? elevAt(Math.round((x0 + x1) / 2), Math.round((y0 + y1) / 2));
-    for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) if (inb(x, y)) elev[idx(x, y)] = L;
+    for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) if (inb(x, y)) {
+      elev[idx(x, y)] = L;
+      levelled[idx(x, y)] = 1;
+    }
   };
   const flattenCircle = (cx: number, cy: number, r: number, level = 0) => {
-    for (let y = Math.floor(cy - r); y <= cy + r; y++) for (let x = Math.floor(cx - r); x <= cx + r; x++) if (inb(x, y) && (x - cx) ** 2 + (y - cy) ** 2 <= r * r) elev[idx(x, y)] = level;
+    for (let y = Math.floor(cy - r); y <= cy + r; y++) for (let x = Math.floor(cx - r); x <= cx + r; x++) if (inb(x, y) && (x - cx) ** 2 + (y - cy) ** 2 <= r * r) {
+      elev[idx(x, y)] = level;
+      levelled[idx(x, y)] = 1;
+    }
   };
   const buildings: { x: number; y: number; w: number; h: number }[] = [];
 
@@ -700,6 +708,56 @@ export function generateWorld(seed: number): WorldMap {
   // roads from HQ to other main-island places
   road(M.cx, M.cy, M.cx - 4, M.cy - 24);
   road(M.cx, M.cy, M.cx + 30, M.cy - 18);
+
+  // ---------------------------------------------------------------- tidy terraces
+  // Levelling towns and buildings cut into plateaus and left slivers behind: cliff
+  // "fins" one or two tiles wide, narrow cracks, and one-tile steps between two
+  // cliffs. Anything narrower than 3 tiles goes; a one-tile step drops to the level below.
+  {
+    const low = (i: number) => isWaterTile(tiles[i]);
+    const fixable = (i: number) => !low(i) && !levelled[i];
+    for (let pass = 0; pass < 4; pass++) {
+      for (let L = 3; L >= 1; L--) {
+        // high ground at >= L that isn't part of any 3x3 block at >= L: a fin or finger, lowered
+        const keep = new Uint8Array(w * h);
+        for (let y = 1; y < h - 1; y++) for (let x = 1; x < w - 1; x++) {
+          let ok = true;
+          for (let oy = -1; oy <= 1 && ok; oy++) for (let ox = -1; ox <= 1 && ok; ox++) {
+            const j = idx(x + ox, y + oy);
+            if (low(j) || elev[j] < L) ok = false;
+          }
+          if (ok) for (let oy = -1; oy <= 1; oy++) for (let ox = -1; ox <= 1; ox++) keep[idx(x + ox, y + oy)] = 1;
+        }
+        for (let i = 0; i < w * h; i++) if (elev[i] >= L && !keep[i] && fixable(i)) elev[i] = L - 1;
+        // low ground below L that isn't part of any 3x3 block below L: a crack between plateaus, filled
+        const open = new Uint8Array(w * h);
+        for (let y = 1; y < h - 1; y++) for (let x = 1; x < w - 1; x++) {
+          let ok = true;
+          for (let oy = -1; oy <= 1 && ok; oy++) for (let ox = -1; ox <= 1 && ok; ox++) {
+            const j = idx(x + ox, y + oy);
+            if (!low(j) && elev[j] >= L) ok = false;
+          }
+          if (ok) for (let oy = -1; oy <= 1; oy++) for (let ox = -1; ox <= 1; ox++) open[idx(x + ox, y + oy)] = 1;
+        }
+        for (let i = 0; i < w * h; i++) if (elev[i] < L && !open[i] && fixable(i)) elev[i] = L;
+      }
+      // a one-tile step with a cliff up on one side and a cliff down on the other
+      const step: number[] = [];
+      for (let y = 1; y < h - 1; y++) for (let x = 1; x < w - 1; x++) {
+        const i = idx(x, y);
+        if (!fixable(i) || !elev[i]) continue;
+        let hi = false;
+        let lo = false;
+        for (let oy = -1; oy <= 1; oy++) for (let ox = -1; ox <= 1; ox++) {
+          const j = idx(x + ox, y + oy);
+          if (elev[j] > elev[i]) hi = true;
+          else if (elev[j] < elev[i] && !low(j)) lo = true;
+        }
+        if (hi && lo) step.push(i);
+      }
+      for (const i of step) elev[i]--;
+    }
+  }
 
   // ---------------------------------------------------------------- cliffs and ramps
   for (let i = 0; i < w * h; i++) {

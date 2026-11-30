@@ -122,6 +122,18 @@ if (held) rigs.forEach((rg, i) => {
   rg.root.add(tool);
 });
 r.render(scene, cam);
+// &info=1: the first rig's measurements (arm length, shoulder, body box), for tuning held-tool motion
+if (q.get('info') && rigs[0]) {
+  const rg = rigs[0];
+  rg.root.updateMatrixWorld(true);
+  const box = new THREE.Box3();
+  rg.root.traverse((o) => { if (o.isSkinnedMesh || o.isMesh) { o.geometry.computeBoundingBox(); box.union(o.geometry.boundingBox.clone().applyMatrix4(o.matrixWorld)); } });
+  const sh = rg.b[7].getWorldPosition(new THREE.Vector3());
+  const shL = rg.b[6].getWorldPosition(new THREE.Vector3());
+  const sp = rg.b[2].getWorldPosition(new THREE.Vector3());
+  const hd = rg.b[3].getWorldPosition(new THREE.Vector3());
+  console.log('INFO ' + JSON.stringify({ arm: rg.hand.length().toFixed(3), shR: sh.toArray().map((v) => +v.toFixed(3)), shL: shL.toArray().map((v) => +v.toFixed(3)), spine: sp.toArray().map((v) => +v.toFixed(3)), head: hd.toArray().map((v) => +v.toFixed(3)), box: [box.min.toArray().map((v) => +v.toFixed(3)), box.max.toArray().map((v) => +v.toFixed(3))] }));
+}
 document.title = 'done';
 </script>
 </body></html>

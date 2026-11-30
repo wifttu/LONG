@@ -393,21 +393,35 @@ export interface AnimInput {
   t: number;
 }
 
-/** Sideways slash at progress s: [arm x, arm z, body twist, lean]. The blade crosses the front at STRIKE_HIT. */
-function slashPose(s: number): [number, number, number, number] {
+/**
+ * Sideways slash keyframes at progress s. The arms are short, so the sweep comes
+ * mostly from turning the upper body: tw is the torso twist (+ brings the right
+ * shoulder forward, round to the left), psi the arm's swing about the right
+ * shoulder in torso space (+ out to the right, 0 straight ahead, - across).
+ * The blade crosses the front at STRIKE_HIT.
+ */
+type SlashKey = { tw: number; psi: number; lean: number; armX: number; armZ: number };
+const SLASH_READY: SlashKey = { tw: 0, psi: 0.55, lean: 0.04, armX: -0.55, armZ: -0.15 };
+const SLASH_BACK: SlashKey = { tw: -0.7, psi: 1.35, lean: 0, armX: -1.15, armZ: -1.25 }; // drawn back out to the right
+const SLASH_ACROSS: SlashKey = { tw: 1.12, psi: -0.3, lean: 0.18, armX: -1.35, armZ: 0.4 }; // swept round to the left
+function slashKey(s: number): SlashKey {
   const ease = (k: number) => k * k * (3 - 2 * k);
-  const lerp = (a: number, b: number, k: number) => a + (b - a) * k;
-  // ready, drawn back to the right, across to the left
-  const R: [number, number, number, number] = [-0.55, -0.15, 0, 0.04];
-  const B: [number, number, number, number] = [-1.15, -1.25, 0.6, 0.0];
-  const L: [number, number, number, number] = [-1.35, 0.55, -0.65, 0.2];
-  const mix = (p: typeof R, q: typeof R, k: number) => p.map((v, i) => lerp(v, q[i], k)) as typeof R;
-  if (s < 0.36) return mix(R, B, ease(s / 0.36));
+  const mix = (p: SlashKey, q: SlashKey, k: number): SlashKey => ({
+    tw: p.tw + (q.tw - p.tw) * k, psi: p.psi + (q.psi - p.psi) * k, lean: p.lean + (q.lean - p.lean) * k,
+    armX: p.armX + (q.armX - p.armX) * k, armZ: p.armZ + (q.armZ - p.armZ) * k,
+  });
+  if (s < 0.36) return mix(SLASH_READY, SLASH_BACK, ease(s / 0.36));
   if (s < 0.64) {
     const k = (s - 0.36) / 0.28;
-    return mix(B, L, k * k * (2 - k)); // fast through the middle
+    return mix(SLASH_BACK, SLASH_ACROSS, k * k * (2 - k)); // fast through the middle
   }
-  return mix(L, R, ease((s - 0.64) / 0.36));
+  if (s < 0.7) return SLASH_ACROSS;
+  return mix(SLASH_ACROSS, SLASH_READY, ease((s - 0.7) / 0.3));
+}
+/** Sideways slash at progress s: [arm x, arm z, body twist, lean]. */
+function slashPose(s: number): [number, number, number, number] {
+  const k = slashKey(s);
+  return [k.armX, k.armZ, k.tw, k.lean];
 }
 
 /** Wind-up, blow and recovery of an overhead strike, as [arm angle, body lean, dip] for progress s (0..1). */
@@ -457,37 +471,33 @@ const _sy = new THREE.Vector3();
 const _sz = new THREE.Vector3();
 const _sm = new THREE.Matrix4();
 /**
- * Where a slashing blade is at swing progress s (in `parent`'s space): the hand
- * sweeps a flat arc in front of the chest from the right (drawn back) across to
- * the left, the handle pointing out along the arc and the edge (tool +z when
- * edge = 1, -z when -1) leading. Returns how much of the swing applies (0 at
- * rest .. 1 mid-swing) to blend with the carried pose.
+ * Where a slashing blade is at swing progress s (in `parent`'s space). The hand
+ * stays at arm's length from the right shoulder (which the torso twist carries
+ * round), so it never sinks into the body; the handle runs on outward from the
+ * fist, tipped up a little, with the edge (tool +z when edge = 1, -z when -1)
+ * leading the sweep. Returns how much of the swing applies (0 at rest .. 1
+ * mid-swing) to blend with the carried pose.
  */
-const SLASH_LEFT = Number((globalThis as { SLASH_LEFT?: number }).SLASH_LEFT ?? -0.8);
-const SLASH_FWD = Number((globalThis as { SLASH_FWD?: number }).SLASH_FWD ?? 0.16);
 export function slashHold(r: Rig, s: number, edge: 1 | -1, parent: THREE.Object3D, pos: THREE.Vector3, quat: THREE.Quaternion): number {
   if (s < 0 || s > 1) return 0;
   const ease = (k: number) => k * k * (3 - 2 * k);
-  // held on the arc almost to the end, so the hand-off back to the carry grip is short and in front of the body
-  const w = s < 0.2 ? ease(s / 0.2) : s > 0.9 ? ease((1 - s) / 0.1) : 1;
-  const RIGHT = 1.75; // drawn back out to the right
-  const LEFT = SLASH_LEFT; // finished across in front, on the left (not round at the side, through the arm)
-  const REST = 0.5; // back round the front to the right hand's carry spot
-  const phi =
-    s < 0.36 ? RIGHT
-    : s < 0.64 ? RIGHT + (LEFT - RIGHT) * ease((s - 0.36) / 0.28)
-    : s < 0.7 ? LEFT
-    : LEFT + (REST - LEFT) * ease((s - 0.7) / 0.3);
+  const w = s < 0.15 ? ease(s / 0.15) : s > 0.9 ? ease((1 - s) / 0.1) : 1;
+  const k = slashKey(s);
   r.b[7].getWorldPosition(_sv);
   parent.worldToLocal(_sv);
-  // the arc's centre: in front of the chest, a little below the shoulders, so the blade never cuts the body
-  const cx = 0;
-  const cy = _sv.y - 0.05;
-  const cz = _sv.z + SLASH_FWD;
-  const reach = r.hand.length() + 0.06;
-  _sy.set(-Math.sin(phi), 0.14, Math.cos(phi)).normalize(); // handle: out along the arc, tipped up a little
-  pos.set(cx, cy, cz).addScaledVector(_sy, reach);
-  _sz.set(Math.cos(phi), 0, Math.sin(phi)).multiplyScalar(edge); // the edge leads the sweep
+  // the arm's direction: psi about the shoulder in torso space, turned with the torso
+  const ax = -Math.sin(k.psi);
+  const az = Math.cos(k.psi);
+  const c = Math.cos(k.tw);
+  const sn = Math.sin(k.tw);
+  _sy.set(ax * c + az * sn, -0.25, -ax * sn + az * c).normalize();
+  pos.copy(_sv).addScaledVector(_sy, r.hand.length() * 0.97);
+  // handle: on out from the fist, nearly level
+  _sy.y = 0;
+  _sy.normalize();
+  _sy.y = 0.2;
+  _sy.normalize();
+  _sz.set(_sy.z, 0, -_sy.x).normalize().multiplyScalar(edge); // across the handle, the way it sweeps
   _sx.crossVectors(_sy, _sz).normalize();
   _sz.crossVectors(_sx, _sy).normalize();
   _sm.makeBasis(_sx, _sy, _sz);
@@ -581,6 +591,7 @@ function animateBiped(r: Rig, a: AnimInput, dt: number) {
   let strikeLean = 0;
   let strikeDip = 0;
   let twist = 0;
+  let slashTw = 0;
   if (a.power && !a.dead && !a.swim && !a.sit) {
     // right hand on the rear grip, left hand forward on the front handle; leaning in while it runs
     const u = a.power.use ? 1 : 0;
@@ -601,6 +612,7 @@ function animateBiped(r: Rig, a: AnimInput, dt: number) {
     armL.rotation.z = -0.35;
     twist = tw;
     strikeLean = lean;
+    slashTw = tw;
   }
   if (a.throwK !== undefined && a.throwK >= 0 && a.throwK <= 2 && !a.dead && !a.swim && !a.sit) {
     const ease = (k: number) => k * k * (3 - 2 * k);
@@ -650,6 +662,8 @@ function animateBiped(r: Rig, a: AnimInput, dt: number) {
   hips.rotation.y = Math.sin(ph) * 0.12 * moveK * (1 - air);
   spine.rotation.y = -Math.sin(ph) * 0.1 * moveK * (1 - air) + r.swing * chop * 0.25 + twist;
   head.rotation.x = -r.lean * 0.6 + Math.sin(t * 2.1 + 0.6) * 0.03 * idle * (1 - aimLook) + aimLook * 0.1;
+  // through a slash the head keeps looking ahead while the shoulders turn
+  head.rotation.y = -slashTw * 0.65;
   // cheek down to the sights
   head.rotation.z = Math.sin(t * 0.9) * 0.04 * idle * (1 - aimLook) + aimLook * 0.08;
   if (a.power?.use && !a.dead) {

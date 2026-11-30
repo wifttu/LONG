@@ -314,9 +314,9 @@ describe('cliffs, line of sight and chasing', () => {
   it('cannot see a player standing back from the cliff edge above', () => {
     const [x, y] = edge!;
     const below = { x: x * T + 16, y: (y + 2) * T + 16 };
-    // further back on the upper level: hidden by the cliff
+    // further back on the upper level: hidden by the cliff (3 tiles back, the head still shows over the edge)
     let back: { x: number; y: number } | null = null;
-    for (let k = 3; k < 8 && !back; k++) {
+    for (let k = 4; k < 8 && !back; k++) {
       const i = (y - k) * m.w + x;
       if (m.elev[i] === 1 && !m.ramp[i]) back = { x: x * T + 16, y: (y - k) * T + 16 };
     }
