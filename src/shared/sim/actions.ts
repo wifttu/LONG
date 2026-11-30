@@ -1294,6 +1294,7 @@ function gatherNode(w: World, p: Player, id: number) {
   const n = w.map.nodes[id - 1];
   if (!n || !w.nodeAlive(id) || !near(p, n.x, n.y, 70)) return;
   const k = NODE_KINDS[n.kind];
+  if (k?.fruit) return pickFruit(w, p, id);
   if (!k || k.tool !== 'hand' || !k.item) return;
   let amount = w.rng.int(k.min ?? 1, k.max ?? 1);
   if (w.rng.chance(p.hatFx('harvest', 0))) amount *= 2;
@@ -1305,6 +1306,20 @@ function gatherNode(w: World, p: Player, id: number) {
   p.dirty = true;
 }
 
+
+/** Pick the fruit off a living fruit tree; the tree stays, the fruit grows back. */
+function pickFruit(w: World, p: Player, id: number) {
+  const n = w.map.nodes[id - 1];
+  const f = NODE_KINDS[n.kind].fruit!;
+  if (!w.fruitReady(id)) return w.notice(p, '아직 열매가 다시 열리지 않았습니다.', 'bad');
+  let amount = w.rng.int(f.min, f.max);
+  if (w.rng.chance(p.hatFx('harvest', 0))) amount *= 2;
+  w.give(p, f.item, amount);
+  w.fruitUntil.set(id, w.time + f.regrow);
+  w.emitAll({ k: 'fruit', id, ready: false });
+  w.emitNear(n.x, n.y, { k: 'fx', fx: 'pick', x: n.x, y: n.y });
+  p.dirty = true;
+}
 
 function greenhouseOp(w: World, p: Player, id: number, op: string, m: ActionMsg) {
   const s = w.structs.get(id);

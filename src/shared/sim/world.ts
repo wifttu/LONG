@@ -253,6 +253,8 @@ export class World {
   crates = new Map<number, CrateState>();
   nodeHp = new Map<number, number>();
   nodeDownUntil = new Map<number, number>();
+  /** fruit trees that were picked: node id -> when the fruit is back */
+  fruitUntil = new Map<number, number>();
   fishLeft = new Map<number, number>();
   fishRegenAt = new Map<number, number>();
   demand = new Map<string, number>();
@@ -344,6 +346,10 @@ export class World {
   }
   nodeAlive(id: number): boolean {
     const until = this.nodeDownUntil.get(id);
+    return until === undefined || until <= this.time;
+  }
+  fruitReady(id: number): boolean {
+    const until = this.fruitUntil.get(id);
     return until === undefined || until <= this.time;
   }
   townAt(x: number, y: number) {
@@ -1097,6 +1103,13 @@ export class World {
         this.emitAll({ k: 'node', id, up: true });
       }
     }
+    // picked fruit grows back
+    for (const [id, until] of this.fruitUntil) {
+      if (until <= now) {
+        this.fruitUntil.delete(id);
+        this.emitAll({ k: 'fruit', id, ready: true });
+      }
+    }
     // fishing spots regenerate
     for (const [id, at] of this.fishRegenAt) {
       if (at <= now) {
@@ -1417,6 +1430,7 @@ export class World {
       },
       structs: [...this.structs.values()],
       nodesDown: [...this.nodeDownUntil.keys()],
+      fruitGone: [...this.fruitUntil.keys()],
       fishLeft: [...this.fishLeft.entries()],
       crates,
       markers,

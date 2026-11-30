@@ -224,6 +224,7 @@ function nodeVisual(kind: string, down: boolean, id: number): { key: string; col
     if (d === 'picnic') return { key: 'picnic', scale: 1 };
     return { key: d, scale: 1 };
   }
+  if (k.fruit && !down && state.fruitGone.has(id)) return { key: kind + '_bare', scale: s };
   if (k.tool === 'axe') return down ? { key: 'stump', scale: s } : { key: TREE_MODEL[kind] ?? 'oak', scale: s };
   if (k.tool === 'pickaxe') {
     if (down) return null;

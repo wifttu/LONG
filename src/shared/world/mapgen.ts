@@ -166,6 +166,8 @@ export interface NodeKind {
   height?: number;
   plant?: boolean;      // harvestable plant (counts for compendium)
   extra?: { item: string; p: number; min: number; max: number }; // bonus drop
+  /** fruit picked by hand without felling the tree; grows back after `regrow` s */
+  fruit?: { item: string; min: number; max: number; regrow: number };
 }
 
 export const NODE_KINDS: Record<string, NodeKind> = {};
@@ -176,7 +178,7 @@ nk({ kind: 'oak', name: '참나무', item: 'wood', min: 2, max: 3, tool: 'axe', 
 nk({ kind: 'pine', name: '소나무', item: 'wood', min: 2, max: 3, tool: 'axe', hp: 10, regrow: 480, radius: 8 });
 nk({ kind: 'snowpine', name: '눈 덮인 전나무', item: 'wood', min: 2, max: 3, tool: 'axe', hp: 12, regrow: 600, radius: 8 });
 nk({ kind: 'juniper', name: '향나무', item: 'juniper', min: 2, max: 3, tool: 'axe', hp: 12, regrow: 600, radius: 8 });
-nk({ kind: 'appletree', name: '사과나무', item: 'wood', min: 1, max: 2, tool: 'axe', hp: 10, regrow: 480, radius: 9, extra: { item: 'apple', p: 1, min: 1, max: 3 } });
+nk({ kind: 'appletree', name: '사과나무', item: 'wood', min: 1, max: 2, tool: 'axe', hp: 10, regrow: 480, radius: 9, fruit: { item: 'apple', min: 2, max: 3, regrow: 300 } });
 nk({ kind: 'autumntree', name: '단풍나무', item: 'wood', min: 2, max: 3, tool: 'axe', hp: 10, regrow: 480, radius: 9 });
 nk({ kind: 'deadtree', name: '죽은 나무', item: 'wood', min: 1, max: 2, tool: 'axe', hp: 6, regrow: 600, radius: 7 });
 nk({ kind: 'rock', name: '바위', item: 'stone', min: 2, max: 4, tool: 'pickaxe', hp: 10, regrow: 600, radius: 12, extra: { item: 'metal_scrap', p: 0.25, min: 1, max: 1 } });
@@ -1274,15 +1276,37 @@ function buildWorld(seed: number): WorldMap {
     }
   }
   for (const [x, y] of caveLamps) deco(x, y, 'deco_lamp');
+  // tiles holding something solid (trees, rocks, props): new solid things keep
+  // a gap from them wide enough to walk through
+  const solid = new Uint8Array(w * h);
   for (const n of decoNodes) {
     n.id = nodeId++;
     nodes.push(n);
-    occupied[idx(Math.floor(n.x / TILE), Math.floor(n.y / TILE))] = 1;
+    const j = idx(Math.floor(n.x / TILE), Math.floor(n.y / TILE));
+    occupied[j] = 1;
+    if (NODE_KINDS[n.kind].radius > 0) solid[j] = 1;
   }
+  /** room for a solid node at (x, y): nothing solid within two tiles, and no
+   * cliff, wall or ramp right beside it to pinch the way */
+  const roomy = (x: number, y: number) => {
+    for (let dy = -2; dy <= 2; dy++) {
+      for (let dx = -2; dx <= 2; dx++) {
+        if (dx * dx + dy * dy > 4 || !inb(x + dx, y + dy)) continue;
+        const j = idx(x + dx, y + dy);
+        if (solid[j]) return false;
+        if (Math.abs(dx) <= 1 && Math.abs(dy) <= 1 && (ramp[j] || tiles[j] === T.CLIFF || tiles[j] === T.WALL)) return false;
+      }
+    }
+    return true;
+  };
 
   const islandOf = (x: number, y: number) => islOf(idx(x, y)).id;
   const reserveAt = (x: number, y: number) => reserves.find((r) => (x - r.x) ** 2 + (y - r.y) ** 2 <= r.r * r.r)?.kind;
   const place = (kind: string, x: number, y: number) => {
+    if (NODE_KINDS[kind].radius > 0) {
+      if (!roomy(x, y)) return;
+      solid[idx(x, y)] = 1;
+    }
     nodes.push({ id: nodeId++, kind, x: px(x) + (hash2(x, y, seed + 5) - 0.5) * 14, y: px(y) + (hash2(y, x, seed + 6) - 0.5) * 14 });
     occupied[idx(x, y)] = 1;
   };

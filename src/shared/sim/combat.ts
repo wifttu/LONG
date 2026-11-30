@@ -297,6 +297,11 @@ function meleeHit(w: World, p: Player, wpn: WeaponDef) {
       w.emitAll({ k: 'node', id: best, up: false });
       if (kind.min && kind.item) w.give(p, kind.item, w.rng.int(kind.min, kind.max ?? kind.min) * (kind.tool === 'axe' ? p.hatFx('wood', 1) : 1));
       if (kind.extra && w.rng.chance(kind.extra.p)) w.give(p, kind.extra.item, w.rng.int(kind.extra.min, kind.extra.max));
+      // fruit still hanging comes down with the tree; it regrows with fruit on
+      if (kind.fruit) {
+        if (w.fruitReady(best)) w.give(p, kind.fruit.item, w.rng.int(kind.fruit.min, kind.fruit.max));
+        if (w.fruitUntil.delete(best)) w.emitAll({ k: 'fruit', id: best, ready: true });
+      }
       if (kind.tool === 'axe') {
         p.stats.trees = (p.stats.trees ?? 0) + 1;
         if (p.stats.trees >= 100) w.unlockAch(p, 'deforest');

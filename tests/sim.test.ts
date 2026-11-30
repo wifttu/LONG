@@ -12,7 +12,7 @@ import { STRUCT_HP } from '../src/shared/sim/combat';
 import type { Struct } from '../src/shared/sim/types';
 import { HOUSE_COLORS } from '../src/shared/sim/actions';
 import { roomRect } from '../src/shared/sim/world';
-import { Biome, T as TT, generateWorld, isWaterTile, trappedAreas } from '../src/shared/world/mapgen';
+import { Biome, NODE_KINDS, T as TT, generateWorld, isWaterTile, trappedAreas } from '../src/shared/world/mapgen';
 
 function setup(bots = 0) {
   const w = createWorld({ ...DEFAULT_CONFIG, Bots: bots }, undefined, { bots });
@@ -166,6 +166,26 @@ describe('world', () => {
     expect(p.inv.find((s) => s?.id === 'wood')?.n ?? 0).toBeGreaterThan(5);
   });
 
+  it('apples are picked by hand, the tree stays, and the fruit grows back', () => {
+    const { w, p } = setup();
+    const tree = w.map.nodes.find((n) => n.kind === 'appletree')!;
+    p.x = tree.x - 30; p.y = tree.y;
+    const apples = () => p.inv.find((s) => s?.id === 'apple')?.n ?? 0;
+    w.handle(p.id, { t: 'act', a: 'gather', id: tree.id });
+    const got = apples();
+    expect(got).toBeGreaterThanOrEqual(2);
+    expect(w.nodeAlive(tree.id)).toBe(true);
+    expect(w.fruitReady(tree.id)).toBe(false);
+    // picked bare: nothing more until it grows back
+    w.handle(p.id, { t: 'act', a: 'gather', id: tree.id });
+    expect(apples()).toBe(got);
+    w.time += 301;
+    w.slowUpdate();
+    expect(w.fruitReady(tree.id)).toBe(true);
+    w.handle(p.id, { t: 'act', a: 'gather', id: tree.id });
+    expect(apples()).toBeGreaterThan(got);
+  });
+
   it('rocks only give way to a pickaxe; a machete cannot chop', () => {
     const { w, p } = setup();
     const rock = w.map.nodes.find((n) => n.kind === 'rock')!;
@@ -212,6 +232,35 @@ describe('world', () => {
     const w2 = createWorld({ ...DEFAULT_CONFIG, Bots: 0 }, save, { bots: 0 });
     const p2 = w2.addPlayer({ name: '테스터', skin: 'player_orange', pid: 'test-1' });
     expect(p2.mk).toBe(777);
+  });
+});
+
+describe('trees and rocks', () => {
+  it('leave room to walk between them', () => {
+    const m = generateWorld(DEFAULT_CONFIG.Seed);
+    const T = 32;
+    const solid = m.nodes.filter((n) => (NODE_KINDS[n.kind]?.radius ?? 0) > 0);
+    const grid = new Map<string, typeof solid>();
+    for (const n of solid) {
+      const k = Math.floor(n.x / T) + ',' + Math.floor(n.y / T);
+      if (!grid.has(k)) grid.set(k, []);
+      grid.get(k)!.push(n);
+    }
+    let tight = 0;
+    for (const a of solid) {
+      const ax = Math.floor(a.x / T);
+      const ay = Math.floor(a.y / T);
+      for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) {
+        for (const b of grid.get(ax + dx + ',' + (ay + dy)) ?? []) {
+          if (b.id <= a.id) continue;
+          // the gap between the two edges is wider than a player
+          const gap = Math.hypot(a.x - b.x, a.y - b.y) - NODE_KINDS[a.kind].radius - NODE_KINDS[b.kind].radius;
+          if (gap < 22) tight++;
+        }
+      }
+    }
+    expect(tight).toBe(0);
+    expect(m.nodes.filter((n) => n.kind === 'appletree').length).toBeGreaterThan(20);
   });
 });
 

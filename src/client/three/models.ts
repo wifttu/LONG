@@ -19,7 +19,7 @@ export interface Model {
 
 /** Target heights in world units (1 unit = 1 tile). */
 export const MODEL_HEIGHT: Record<string, number> = {
-  pine: 3.6, cypress: 3.9, oak: 3.3, snowpine: 3.5, autumntree: 3.2, appletree: 3.0, deadtree: 2.8, rock: 1.05, stump: 0.45,
+  pine: 3.6, cypress: 3.9, oak: 3.3, snowpine: 3.5, autumntree: 3.2, appletree: 3.0, appletree_bare: 3.0, deadtree: 2.8, rock: 1.05, stump: 0.45,
   bush: 0.9, player: 1.25, npc: 1.3, tent: 1.6, workbench: 0.9, chest: 0.7, barrel: 0.95, crate: 0.85, vending: 1.9, lamp: 2.4,
   bench: 0.6, turret: 1.3, town_turret: 2.3, boat: 0.7, ferry: 2.3, sign: 1.3,
   // furniture made 3D from its painted icon
@@ -109,6 +109,7 @@ const BUILDERS: Record<string, () => Part[]> = {
   oak: () => [cyl(0.2, 0.28, 1.3, TRUNK), blob(1.0, '#7cc04a', 0, 2.1, 0, 0.85), blob(0.7, '#8ccc55', 0.6, 2.4, 0.2), blob(0.7, '#72b545', -0.55, 2.3, -0.2)],
   snowpine: () => [cyl(0.16, 0.22, 1.2, TRUNK), cone(1.0, 1.3, '#3f7d4a', 0, 1.0), cone(0.95, 0.5, '#f4f8fb', 0, 1.65), cone(0.8, 1.2, '#477f52', 0, 1.7), cone(0.6, 0.45, '#f4f8fb', 0, 2.4), cone(0.55, 1.0, '#4f8a5a', 0, 2.4)],
   autumntree: () => [cyl(0.2, 0.28, 1.3, TRUNK), blob(1.0, '#ef8a3a', 0, 2.1, 0, 0.85), blob(0.65, '#f39c4a', 0.6, 2.4, 0.2), blob(0.65, '#e57a2e', -0.55, 2.3, -0.2)],
+  appletree_bare: () => [cyl(0.2, 0.26, 1.2, TRUNK), blob(1.0, '#6fb447', 0, 2.0, 0, 0.85)],
   appletree: () => [cyl(0.2, 0.26, 1.2, TRUNK), blob(1.0, '#6fb447', 0, 2.0, 0, 0.85), ...[0, 1, 2, 3, 4, 5].map((k) => blob(0.12, '#e53935', Math.cos(k) * 0.8, 1.8 + (k % 3) * 0.25, Math.sin(k) * 0.8, 1, 0))],
   deadtree: () => [cyl(0.12, 0.22, 2.2, '#6b5242'), box(0.12, 0.9, 0.12, '#6b5242', 0.3, 1.3, 0, 0.5), box(0.1, 0.7, 0.1, '#6b5242', -0.3, 1.6, 0.1, -0.4)],
   stump: () => [cyl(0.24, 0.28, 0.4, TRUNK), cyl(0.22, 0.22, 0.04, '#d9b98a', 0, 0.4)],
@@ -221,6 +222,86 @@ export async function loadModelManifest(base = 'assets/models/', onProgress?: (d
       onProgress?.(++done, entries.length);
     }),
   );
+  deriveModels();
+}
+
+/** Models made from another asset by repainting its texture (a picked apple
+ * tree is the apple tree with its apples painted over in leaf green). */
+const DERIVED: Record<string, { from: string; paint: (px: Uint8ClampedArray, w: number, h: number) => void }> = {
+  appletree_bare: { from: 'appletree', paint: paintOutApples },
+};
+
+function deriveModels() {
+  for (const [key, d] of Object.entries(DERIVED)) {
+    const src = models.get(d.from);
+    const map = (src?.material as THREE.MeshToonMaterial | undefined)?.map;
+    const img = map?.image as CanvasImageSource & { width: number; height: number } | undefined;
+    if (!src?.fromAsset || !map || !img?.width) continue;
+    try {
+      const cv = document.createElement('canvas');
+      cv.width = img.width;
+      cv.height = img.height;
+      const g = cv.getContext('2d', { willReadFrequently: true })!;
+      g.drawImage(img, 0, 0);
+      const data = g.getImageData(0, 0, cv.width, cv.height);
+      d.paint(data.data, cv.width, cv.height);
+      g.putImageData(data, 0, 0);
+      const tex = new THREE.CanvasTexture(cv);
+      tex.flipY = map.flipY;
+      tex.wrapS = map.wrapS;
+      tex.wrapT = map.wrapT;
+      tex.colorSpace = THREE.SRGBColorSpace;
+      const material = toon({ map: tex, color: 0xffffff }, 0.25, 0, true);
+      models.set(key, { key, geometry: src.geometry, material, height: src.height, fromAsset: true });
+    } catch (err) {
+      console.warn('model', key, err);
+    }
+  }
+}
+
+/** Paint the red fruit in a tree texture over with the leaf colour, keeping
+ * its light and shade; the bark (a browner red) is left alone. */
+function paintOutApples(px: Uint8ClampedArray, w: number, h: number) {
+  const n = w * h;
+  const mask = new Uint8Array(n);
+  let lr = 0, lg = 0, lb = 0, ln = 0, ar = 0, an = 0;
+  for (let i = 0; i < n; i++) {
+    const r = px[i * 4], g = px[i * 4 + 1], b = px[i * 4 + 2];
+    const mx = Math.max(r, g, b), mn = Math.min(r, g, b);
+    if (r === mx && r > g && r > b && mx > 20 && (mx - mn) / mx > 0.45) {
+      // hue in degrees, red at 0: fruit sits below ~14 degrees, bark around 21
+      const hue = (60 * (g - b)) / (mx - mn);
+      if (hue > -12 && hue < 14) {
+        mask[i] = 1;
+        ar += r;
+        an++;
+        continue;
+      }
+    }
+    if (g > r * 1.15 && g > b * 1.4 && g > 90) {
+      lr += r; lg += g; lb += b; ln++;
+    }
+  }
+  if (!an || !ln) return;
+  lr /= ln; lg /= ln; lb /= ln; ar /= an;
+  // the soft rim around each apple mixes red into the leaves: take it too
+  for (let pass = 0; pass < 3; pass++) {
+    const was = mask.slice();
+    for (let i = 0; i < n; i++) {
+      if (was[i]) continue;
+      const x = i % w;
+      if ((x > 0 && was[i - 1]) || (x < w - 1 && was[i + 1]) || (i >= w && was[i - w]) || (i < n - w && was[i + w])) mask[i] = 2;
+    }
+  }
+  for (let i = 0; i < n; i++) {
+    if (!mask[i]) continue;
+    const r = px[i * 4], g = px[i * 4 + 1];
+    if (mask[i] === 2 && r <= g) continue;
+    const k = mask[i] === 1 ? Math.max(0.55, Math.min(1.15, r / ar)) : Math.max(0.55, Math.min(1.1, (r + g) / (lr + lg)));
+    px[i * 4] = Math.min(255, lr * k);
+    px[i * 4 + 1] = Math.min(255, lg * k);
+    px[i * 4 + 2] = Math.min(255, lb * k);
+  }
 }
 
 /** Copy a geometry with every attribute as plain float32. Compressed GLBs
