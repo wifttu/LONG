@@ -247,7 +247,7 @@ export interface MeState {
 export type GameEvent =
   | { k: 'chat'; from: string; text: string; ch: string; id?: number }
   | { k: 'notice'; text: string; kind?: 'info' | 'good' | 'bad' | 'event' }
-  | { k: 'fx'; fx: string; x: number; y: number; x2?: number; y2?: number; v?: number; id?: number; h?: number; mx?: number; on?: 'node' | 'struct'; hole?: number; sp?: number; rg?: number }
+  | { k: 'fx'; fx: string; x: number; y: number; x2?: number; y2?: number; v?: number; id?: number; h?: number; mx?: number; on?: 'node' | 'struct'; hole?: number; sp?: number; rg?: number; it?: string; a?: number[] }
   | { k: 'struct'; s: Struct }
   | { k: 'unstruct'; id: number }
   | { k: 'node'; id: number; up: boolean; hp?: number }

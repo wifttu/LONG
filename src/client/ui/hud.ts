@@ -25,6 +25,8 @@ interface Interactable {
   run: () => void;
   /** long-press on the action button (e.g. the owner's panel for a gate) */
   more?: () => void;
+  /** small line under the label (e.g. "길게 누르면 옮기기·회수") */
+  hint?: string;
   pri: number;
   /** where it is (sim px): things in front of the character win over things beside or behind it */
   x?: number;
@@ -138,7 +140,7 @@ export function initHud(root: HTMLElement) {
   );
   const quick = h('div', { class: 'quickbar', id: 'quickbar' });
   // third-person: hold to attack / use the held tool, and a jump button
-  const attackBtn = h('button', { class: 'tps-attack', title: '공격 (누르고 있기)' }, '⚔️');
+  const attackBtn = h('button', { class: 'tps-attack', title: '공격 (누르고 있기)' }, '✋');
   attackBtn.addEventListener('pointerdown', (e) => {
     if (state.me?.fishing) {
       act('reel');
@@ -503,6 +505,7 @@ function updateInteract() {
   if (current) {
     els.actIcon.textContent = current.icon;
     els.actLabel.textContent = current.label;
+    if (current.hint) els.actLabel.append(h('span', { class: 'act-hint' }, current.hint));
   }
 }
 
@@ -651,7 +654,7 @@ function structInteract(s: Struct, d: number): Interactable {
   if (s.house) return { label: name + ' 들어가기', icon: s.house.stage === 'house' ? '🏠' : '⛺', d, pri: 2, run: () => act('enter', { id: s.id }) };
   if (s.kind === 'gate' || s.kind === 'lock_door') {
     // tap: open or shut it; hold: the owner's panel (move, pick up)
-    return { label: s.open ? '문 닫기' : '문 열기', icon: s.kind === 'lock_door' && !s.open ? '🔒' : '🚪', d, pri: 2, run: () => act('gate', { id: s.id }), more: () => act('open', { kind: 'struct', id: s.id }) };
+    return { label: s.open ? '문 닫기' : '문 열기', icon: s.kind === 'lock_door' && !s.open ? '🔒' : '🚪', d, pri: 2, run: () => act('gate', { id: s.id }), more: () => act('open', { kind: 'struct', id: s.id }), hint: mine ? '길게: 옮기기·회수' : undefined };
   }
   if (s.kind.startsWith('fence') || s.kind === 'stone_wall' || s.kind === 'shooting_plate') return { label: name, icon: '🚧', d: d + 20, pri: 7, run: () => act('open', { kind: 'struct', id: s.id }) };
   return { label, icon: ic, d, pri: 3, run: () => act('open', { kind: 'struct', id: s.id }) };
@@ -756,7 +759,7 @@ function updateAttackIcon() {
   btn.innerHTML = '';
   const art = id ? iconArt(id, 'atk-art') : null;
   if (art) btn.append(art);
-  else btn.textContent = id ? ITEMS[id]?.icon ?? '⚔️' : '⚔️';
+  else btn.textContent = id ? ITEMS[id]?.icon ?? '⚔️' : '✋'; // bare hands
   btn.classList.toggle('has-art', !!art);
   btn.title = id ? `${itemName(id)} 사용 (누르고 있기)` : '공격 (누르고 있기)';
 }

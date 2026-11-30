@@ -255,6 +255,8 @@ interface EntView {
   tossT0?: number;
   /** last shot fired (ms), for the kick */
   shotT0?: number;
+  /** how hard that gun kicks (1 = rifle) */
+  kickAmp?: number;
   /** progress of that strike this frame (undefined when not swinging) */
   strikeK?: number;
   gunT?: number;
@@ -1819,9 +1821,10 @@ export class World3D implements SceneApi {
           run: (e.k === 'c' ? (CREATURES[e.s!]?.speed ?? 120) : RUN_SPEED) / TILE,
           sprint: (e.k === 'c' ? (CREATURES[e.s!]?.speed ?? 120) * 1.4 : MOUNT_SPEED) / TILE,
           air: hop > 0.03 || falling, attack: !!(st & EntFlags.ATTACK) && !gunKind && !striking && throwK === undefined, swim: swim && !boat, sit: boat || mount, dead, t: now / 1000,
-          strike: striking ? strikeK : undefined,
+          strike: striking && !SLASH_TOOLS.has(hid) ? strikeK : undefined,
+          slash: striking && SLASH_TOOLS.has(hid) ? strikeK : undefined,
           throwK: throwK,
-          recoil: v.shotT0 !== undefined ? Math.max(0, 1 - (now - v.shotT0) / 140) : 0,
+          recoil: v.shotT0 !== undefined ? Math.max(0, 1 - (now - v.shotT0) / (110 + 60 * (v.kickAmp ?? 1))) * (v.kickAmp ?? 1) : 0,
           strikeLow: hid === 'pickaxe' || hid === 'e_pickaxe',
           gun: boat ? 0 : gunKind, aim: gunKind > 0 && now < (v.aimUntil ?? 0),
           row: boat ? v.rowT ?? 0 : undefined, rowing: boat && v.speed > 0.3,
@@ -1945,7 +1948,7 @@ export class World3D implements SceneApi {
           // tools ride the forearm: the handle runs on from the fist, so swings chop
           const bq = v.rig.b[7].getWorldQuaternion(this.tmpQ);
           const pq = v.body.getWorldQuaternion(this.tmpQ2).invert();
-          v.gun.quaternion.copy(pq.multiply(bq)).multiply(toolGrip(v.strikeK, gripQ));
+          v.gun.quaternion.copy(pq.multiply(bq)).multiply(toolGrip(v.strikeK, gripQ, SLASH_TOOLS.has(heldId)));
         } else {
         const aim = now < (v.aimUntil ?? 0);
         const long = !!v.gun.userData.long;
@@ -1955,7 +1958,7 @@ export class World3D implements SceneApi {
         v.gun.rotation.y += (ty - v.gun.rotation.y) * Math.min(1, (now - (v.gunT ?? now)) / 60);
         v.gunT = now;
         // recoil: the gun jumps back and the muzzle flips up, then returns
-        const kick = aim && v.shotT0 !== undefined ? Math.max(0, 1 - (now - v.shotT0) / 140) : 0;
+        const kick = aim && v.shotT0 !== undefined ? Math.max(0, 1 - (now - v.shotT0) / (110 + 60 * (v.kickAmp ?? 1))) * (v.kickAmp ?? 1) : 0;
         if (kick > 0) {
           v.gun.position.z -= kick * 0.07;
           v.gun.rotation.x -= kick * 0.22;
@@ -2118,35 +2121,35 @@ export class World3D implements SceneApi {
   }
 
   // ---------------------------------------------------------------- bullets in flight and the holes they leave
-  private vbullets: { obj: THREE.Object3D; trail: THREE.Mesh; x: number; y: number; dx: number; dy: number; h: number; sp: number; d: number; max: number; fade: number }[] = [];
+  private vbullets: { obj: THREE.Object3D; trail: THREE.Mesh; x: number; y: number; dx: number; dy: number; h: number; sp: number; d: number; max: number; fade: number; w: number; len: number }[] = [];
   private trailGeo = new THREE.BoxGeometry(1, 0.035, 0.035);
   private holes: { obj: THREE.Sprite; t: number }[] = [];
   private holeTex: THREE.Texture | null = null;
 
   /** A visible bullet from the muzzle along the shot, until it reaches its impact or range. */
-  private fireTracer(px: number, py: number, ang: number, h: number, sp: number, range: number) {
-    const obj = makeBulletStreak();
+  private fireTracer(px: number, py: number, ang: number, h: number, sp: number, range: number, g: GunFx = GUN_FX.assault) {
+    const obj = makeBulletStreak(g.color);
     const dx = Math.cos(ang);
     const dy = Math.sin(ang);
     obj.rotation.y = -ang;
     this.scene.add(obj);
     // a fading smoke-light trail from the muzzle to the bullet
-    const trail = new THREE.Mesh(this.trailGeo, new THREE.MeshBasicMaterial({ color: 0xffe2a0, transparent: true, opacity: 0.55, blending: THREE.AdditiveBlending, depthWrite: false }));
+    const trail = new THREE.Mesh(this.trailGeo, new THREE.MeshBasicMaterial({ color: g.color, transparent: true, opacity: 0.45 * g.core, blending: THREE.AdditiveBlending, depthWrite: false }));
     trail.rotation.y = -ang;
     this.scene.add(trail);
     // the visible flight is slowed a little so the eye can follow it
-    const vb = { obj, trail, x: px + dx * 22, y: py + dy * 22, dx, dy, h, sp: Math.min(sp, 760), d: 0, max: range, fade: -1 };
+    const vb = { obj, trail, x: px + dx * 22, y: py + dy * 22, dx, dy, h, sp: Math.min(sp, g.speed), d: 0, max: range, fade: -1, w: g.core, len: g.len };
     this.vbullets.push(vb);
     this.placeTracer(vb);
   }
   private placeTracer(b: (typeof this.vbullets)[number]) {
     b.obj.position.set(px2w(b.x + b.dx * b.d), b.h, px2w(b.y + b.dy * b.d));
     const tl = Math.max(0.01, px2w(b.d));
-    b.trail.scale.set(tl, 1, 1);
+    b.trail.scale.set(tl, b.w, b.w);
     b.trail.position.set(px2w(b.x + (b.dx * b.d) / 2), b.h, px2w(b.y + (b.dy * b.d) / 2));
     // the streak is never longer than the way already travelled
     const len = Math.min(1, (b.d + 22) / 40);
-    b.obj.scale.set(len, 1, 1);
+    b.obj.scale.set(len * b.len, b.w, b.w);
   }
   /** An impact at (x,y) ends the flight of tracers passing through it. */
   private stopTracers(x: number, y: number) {
@@ -2223,7 +2226,19 @@ export class World3D implements SceneApi {
   }
 
   private flashTex: THREE.Texture | null = null;
-  private muzzleFlash(x: number, y: number, z: number) {
+  /** A spent case flipping out to the shooter's right. */
+  private ejectShell(x: number, y: number, z: number, ang: number, color: number) {
+    const m = new THREE.Mesh(this.partGeo, new THREE.MeshBasicMaterial({ color }));
+    m.position.set(x, y, z);
+    m.scale.set(0.5, 0.9, 0.5);
+    this.scene.add(m);
+    // right of the facing (sim angle ang, world x = cos, z = sin)
+    const rx = -Math.sin(ang);
+    const rz = Math.cos(ang);
+    this.particles.push({ m, v: new THREE.Vector3(rx * (1.6 + Math.random()), 2.6 + Math.random(), rz * (1.6 + Math.random())), life: 0, max: 0.55 });
+  }
+
+  private muzzleFlash(x: number, y: number, z: number, size = 1) {
     if (!this.flashTex) {
       const c = document.createElement('canvas');
       c.width = c.height = 64;
@@ -2238,7 +2253,7 @@ export class World3D implements SceneApi {
     }
     const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.flashTex, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false }));
     sp.position.set(x, y, z);
-    sp.scale.setScalar(0.55);
+    sp.scale.setScalar(0.55 * size);
     this.scene.add(sp);
     this.particles.push({ m: sp as unknown as THREE.Mesh, v: new THREE.Vector3(0, 0, 0), life: 0, max: 0.07 });
   }
@@ -2268,12 +2283,21 @@ export class World3D implements SceneApi {
           shooter.shotT0 = performance.now();
           shooter.aimUntil = performance.now() + 1400;
         }
-        this.burst(x + Math.cos(ang) * 0.5, y + 0.8, z + Math.sin(ang) * 0.5, 0xfff0a0, 2);
-        if (ev.fx === 'shot') {
-          this.muzzleFlash(x + Math.cos(ang) * 0.75, y + 0.78, z + Math.sin(ang) * 0.75);
-          this.fireTracer(ev.x, ev.y, ang, ev.h !== undefined ? ev.h / 100 : y + 0.75, ev.sp ?? 900, ev.rg ?? 420);
+        if (ev.fx === 'bow') {
+          this.burst(x + Math.cos(ang) * 0.5, y + 0.8, z + Math.sin(ang) * 0.5, 0xfff0a0, 2);
+          sfx('bow', vol);
+          break;
         }
-        sfx(ev.fx === 'bow' ? 'bow' : 'shot', vol);
+        // each gun has its own flash, tracer, sound, kick and shells
+        const g = GUN_FX[ev.it ?? ''] ?? GUN_FX.assault;
+        if (shooter) shooter.kickAmp = g.kick;
+        this.burst(x + Math.cos(ang) * 0.5, y + 0.8, z + Math.sin(ang) * 0.5, 0xfff0a0, Math.round(2 * g.flash + 1));
+        this.muzzleFlash(x + Math.cos(ang) * 0.75, y + 0.78, z + Math.sin(ang) * 0.75, g.flash);
+        const h = ev.h !== undefined ? ev.h / 100 : y + 0.75;
+        for (const a of ev.a ?? [ev.v ?? 0]) this.fireTracer(ev.x, ev.y, a / 100, h, ev.sp ?? 900, ev.rg ?? 420, g);
+        if (g.shell) this.ejectShell(x + Math.cos(ang) * 0.3, y + 0.8, z + Math.sin(ang) * 0.3, ang, g.shell);
+        if (ev.id === state.myId) this.shake = Math.max(this.shake, g.shake);
+        sfx(g.sound, vol);
         break;
       }
       case 'tshot':
@@ -3209,12 +3233,32 @@ function describeObj(o: THREE.Object3D): string {
 
 /** Held tools swung overhead in a clear strike (chopping, mining, slashing). */
 const STRIKE_TOOLS = new Set(['hatchet', 'pickaxe', 'machete']);
+/** Of those, the ones swung sideways (a slash) rather than brought down overhead. */
+const SLASH_TOOLS = new Set(['hatchet', 'machete']);
 /** Power tools held out in front with both hands (no overhead swing). */
 const FRONT_TOOLS = new Set(['chainsaw', 'e_pickaxe']);
 
+/** How each gun shows a shot: flash size, tracer thickness/length/colour/speed, sound, camera shake, kick and shell colour. */
+interface GunFx { flash: number; core: number; len: number; color: number; speed: number; sound: string; shake: number; kick: number; shell: number }
+const BRASS = 0xd9a441;
+const GUN_FX: Record<string, GunFx> = {
+  pistol: { flash: 0.7, core: 0.75, len: 0.7, color: 0xffe9a0, speed: 720, sound: 'pistol', shake: 0, kick: 0.8, shell: BRASS },
+  auto_pistol: { flash: 0.65, core: 0.7, len: 0.65, color: 0xffd9f0, speed: 720, sound: 'pistol', shake: 0, kick: 0.6, shell: BRASS },
+  smg: { flash: 0.7, core: 0.7, len: 0.7, color: 0xffe9a0, speed: 760, sound: 'smg', shake: 0, kick: 0.5, shell: BRASS },
+  assault: { flash: 0.95, core: 1, len: 1, color: 0xffd27a, speed: 780, sound: 'rifle', shake: 0.04, kick: 0.9, shell: BRASS },
+  semi_rifle: { flash: 1, core: 1.1, len: 1.2, color: 0xffd27a, speed: 820, sound: 'rifle', shake: 0.06, kick: 1.2, shell: BRASS },
+  modern_rifle: { flash: 0.9, core: 1.05, len: 1.2, color: 0xe2c8ff, speed: 820, sound: 'rifle', shake: 0.05, kick: 1, shell: BRASS },
+  burst_rifle: { flash: 0.85, core: 1, len: 1.1, color: 0xe2c8ff, speed: 800, sound: 'rifle', shake: 0.04, kick: 0.8, shell: BRASS },
+  shotgun: { flash: 1.6, core: 0.55, len: 0.45, color: 0xffb35a, speed: 700, sound: 'shotgun', shake: 0.3, kick: 1.8, shell: 0xc0392b },
+  auto_shotgun: { flash: 1.4, core: 0.55, len: 0.45, color: 0xa8d0ff, speed: 700, sound: 'shotgun', shake: 0.22, kick: 1.4, shell: 0x2f6fb5 },
+  machinegun: { flash: 1.2, core: 1.25, len: 1.3, color: 0xff9a3a, speed: 800, sound: 'mg', shake: 0.08, kick: 0.9, shell: BRASS },
+  sniper: { flash: 1.7, core: 1.8, len: 2.6, color: 0xbfe8ff, speed: 1100, sound: 'sniper', shake: 0.4, kick: 2.2, shell: BRASS },
+};
+
 /** A bright tracer streak along +x (the bullet's head at the front). */
 let streakParts: { core: THREE.BufferGeometry; glow: THREE.BufferGeometry; head: THREE.BufferGeometry; mCore: THREE.Material; mGlow: THREE.Material } | null = null;
-function makeBulletStreak(): THREE.Object3D {
+const glowByColor = new Map<number, THREE.Material>();
+function makeBulletStreak(color = 0xffb43a): THREE.Object3D {
   if (!streakParts) {
     const core = new THREE.CylinderGeometry(0.04, 0.01, 1.4, 6);
     core.rotateZ(Math.PI / 2);
@@ -3229,7 +3273,9 @@ function makeBulletStreak(): THREE.Object3D {
     };
   }
   const g = new THREE.Group();
-  g.add(new THREE.Mesh(streakParts.core, streakParts.mCore), new THREE.Mesh(streakParts.glow, streakParts.mGlow), new THREE.Mesh(streakParts.head, streakParts.mCore));
+  let glow = glowByColor.get(color);
+  if (!glow) glowByColor.set(color, (glow = new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.5, blending: THREE.AdditiveBlending, depthWrite: false })));
+  g.add(new THREE.Mesh(streakParts.core, streakParts.mCore), new THREE.Mesh(streakParts.glow, glow), new THREE.Mesh(streakParts.head, streakParts.mCore));
   // a glowing dot that faces the camera, so the bullet shows even flying straight away from it
   g.add(new THREE.Sprite(bulletGlowMat()));
   (g.children[3] as THREE.Sprite).scale.setScalar(0.42);

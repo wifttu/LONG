@@ -116,14 +116,16 @@ export function fireGun(w: World, p: Player, wpn: WeaponDef, itemId: string) {
     if (p.ammo <= 0) return;
     p.ammo--;
   }
-  p.dirty = p.dirty || p.ammo % 5 === 0;
+  p.dirty = true; // the ammo counter follows every shot
   w.changeEnergy(p, -ENERGY_SHOT, 'drain');
   const pellets = wpn.pellets ?? 1;
   const spreadMul = p.hatFx('spread', 1);
   const baseAng = Math.atan2(p.input.ay, p.input.ax);
+  const angs: number[] = [];
   for (let i = 0; i < pellets; i++) {
     let ang = baseAng + (w.rng.float() - 0.5) * 2 * (wpn.spread ?? 0) * spreadMul;
     if (pellets > 1 && spreadMul >= 1) ang = baseAng + ((i - (pellets - 1) / 2) / (pellets - 1)) * (wpn.spread ?? 0.25) * 1.6 + (w.rng.float() - 0.5) * 0.05;
+    angs.push(Math.round(ang * 100));
     const spd = wpn.speed ?? 900;
     const b: Proj = {
       id: w.newId(), kind: wpn.kind === 'bow' ? 'arrow' : 'bullet', x: p.x + Math.cos(ang) * 14, y: p.y + Math.sin(ang) * 14,
@@ -133,7 +135,8 @@ export function fireGun(w: World, p: Player, wpn: WeaponDef, itemId: string) {
     };
     w.projs.set(b.id, b);
   }
-  w.emitNear(p.x, p.y, { k: 'fx', fx: wpn.kind === 'bow' ? 'bow' : 'shot', x: p.x, y: p.y, id: p.id, v: Math.round(baseAng * 100), sp: wpn.speed ?? 900, rg: wpn.range, h: Math.round((feetZ(w, p.x, p.y) + SHOT_Z) * 100) });
+  // every pellet's direction and the gun, so each gun looks and sounds like itself
+  w.emitNear(p.x, p.y, { k: 'fx', fx: wpn.kind === 'bow' ? 'bow' : 'shot', x: p.x, y: p.y, id: p.id, v: Math.round(baseAng * 100), sp: wpn.speed ?? 900, rg: wpn.range, h: Math.round((feetZ(w, p.x, p.y) + SHOT_Z) * 100), it: itemId, a: pellets > 1 ? angs : undefined });
   if (!p.equip.hand || ITEMS[p.equip.hand.id]?.weapon?.kind !== 'bow') {
     // gunshots scare wildlife nearby
     for (const c of w.creatures.values()) {

@@ -617,3 +617,4 @@ summary { cursor: pointer; padding: 6px 0; }
 /* the attack button shows the item in hand */
 .tps-attack .atk-art { display: block; width: 74%; height: 74%; margin: auto; filter: drop-shadow(0 2px 2px rgba(0, 0, 0, 0.45)); pointer-events: none; }
 .tps-attack.has-art { display: flex; align-items: center; justify-content: center; padding: 0; }
+.act-label .act-hint { display: block; font-size: 9px; opacity: 0.85; margin-top: 1px; white-space: nowrap; }

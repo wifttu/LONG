@@ -386,7 +386,26 @@ export interface AnimInput {
   throwK?: number;
   /** gun kick right after a shot: 1 at the shot, fading to 0 */
   recoil?: number;
+  /** one sideways slash (machete, hatchet): 0..1 through wind-up to the right, sweep across, recovery */
+  slash?: number;
   t: number;
+}
+
+/** Sideways slash at progress s: [arm x, arm z, body twist, lean]. The blade crosses the front at STRIKE_HIT. */
+function slashPose(s: number): [number, number, number, number] {
+  const ease = (k: number) => k * k * (3 - 2 * k);
+  const lerp = (a: number, b: number, k: number) => a + (b - a) * k;
+  // ready, drawn back to the right, across to the left
+  const R: [number, number, number, number] = [-0.55, -0.15, 0, 0.04];
+  const B: [number, number, number, number] = [-1.15, -1.25, 0.6, 0.0];
+  const L: [number, number, number, number] = [-1.35, 0.55, -0.65, 0.2];
+  const mix = (p: typeof R, q: typeof R, k: number) => p.map((v, i) => lerp(v, q[i], k)) as typeof R;
+  if (s < 0.36) return mix(R, B, ease(s / 0.36));
+  if (s < 0.64) {
+    const k = (s - 0.36) / 0.28;
+    return mix(B, L, k * k * (2 - k)); // fast through the middle
+  }
+  return mix(L, R, ease((s - 0.64) / 0.36));
 }
 
 /** Wind-up, blow and recovery of an overhead strike, as [arm angle, body lean, dip] for progress s (0..1). */
@@ -397,9 +416,16 @@ export const TOOL_GRIP = new THREE.Quaternion().setFromEuler(new THREE.Euler(Mat
 /** During a swing the handle runs on from the arms (wrist cocked a little), so the head goes over the shoulder and comes down in front. */
 const STRIKE_COCK = Number((globalThis as { STRIKE_COCK?: number }).STRIKE_COCK ?? 0.55);
 const STRIKE_GRIP = new THREE.Quaternion().setFromEuler(new THREE.Euler(Math.PI - STRIKE_COCK, 0, 0));
-/** Grip for a held tool at swing progress s (undefined: not swinging). */
-export function toolGrip(s: number | undefined, out: THREE.Quaternion): THREE.Quaternion {
+/** During a slash the blade lies flat to the swing, its edge leading (turned a quarter about the handle). */
+const SLASH_TURN = Number((globalThis as { SLASH_TURN?: number }).SLASH_TURN ?? Math.PI / 2);
+const SLASH_GRIP = new THREE.Quaternion().setFromEuler(new THREE.Euler(Math.PI - 0.35, 0, 0)).multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), SLASH_TURN));
+/** Grip for a held tool at swing progress s (undefined: not swinging); slash: a sideways swing. */
+export function toolGrip(s: number | undefined, out: THREE.Quaternion, slash = false): THREE.Quaternion {
   if (s === undefined || s < 0 || s > 1) return out.copy(TOOL_GRIP);
+  if (slash) {
+    const k = s < 0.2 ? s / 0.2 : s > 0.8 ? (1 - s) / 0.2 : 1;
+    return out.copy(TOOL_GRIP).slerp(SLASH_GRIP, k * k * (3 - 2 * k));
+  }
   // turn into the swing grip quickly, back to carrying at the end
   const k = s < 0.18 ? s / 0.18 : s > 0.8 ? (1 - s) / 0.2 : 1;
   const e = k * k * (3 - 2 * k);
@@ -485,6 +511,16 @@ function animateBiped(r: Rig, a: AnimInput, dt: number) {
   let strikeLean = 0;
   let strikeDip = 0;
   let twist = 0;
+  if (a.slash !== undefined && a.slash >= 0 && a.slash <= 1 && !a.dead && !a.swim && !a.sit) {
+    // drawn back out to the right, swept hard across the front to the left, then back to ready
+    const [armX, armZ, tw, lean] = slashPose(a.slash);
+    armR.rotation.x = armX;
+    armR.rotation.z = armZ;
+    armL.rotation.x = -0.5;
+    armL.rotation.z = -0.35;
+    twist = tw;
+    strikeLean = lean;
+  }
   if (a.throwK !== undefined && a.throwK >= 0 && a.throwK <= 2 && !a.dead && !a.swim && !a.sit) {
     const ease = (k: number) => k * k * (3 - 2 * k);
     let arm: number;

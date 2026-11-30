@@ -65,7 +65,13 @@ function noise(dur: number, vol: number, hp = 800) {
 
 export function sfx(name: string, vol = 1) {
   switch (name) {
-    case 'shot': noise(0.12, vol, 400); tone(140, 0.08, 'square', vol * 0.6, -80); break;
+    case 'shot':
+    case 'rifle': noise(0.12, vol, 400); tone(140, 0.08, 'square', vol * 0.6, -80); break;
+    case 'pistol': noise(0.07, vol * 0.8, 1000); tone(240, 0.05, 'square', vol * 0.45, -140); break;
+    case 'smg': noise(0.06, vol * 0.7, 1300); tone(280, 0.04, 'square', vol * 0.35, -120); break;
+    case 'shotgun': noise(0.3, vol * 1.25, 140); tone(85, 0.2, 'sawtooth', vol * 0.7, -45); break;
+    case 'mg': noise(0.1, vol * 1.05, 260); tone(110, 0.08, 'square', vol * 0.65, -55); break;
+    case 'sniper': noise(0.32, vol * 1.3, 110); tone(65, 0.32, 'sine', vol, -28); setTimeout(() => noise(0.45, vol * 0.3, 260), 190); break;
     case 'bow': tone(500, 0.08, 'triangle', vol * 0.5, -300); break;
     case 'hit': tone(220, 0.08, 'square', vol * 0.5, -120); break;
     case 'chop': noise(0.06, vol * 0.8, 1500); tone(180, 0.05, 'triangle', vol * 0.4); break;

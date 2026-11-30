@@ -299,8 +299,8 @@ const gun = (id: string, name: string, value: number, w: Omit<WeaponDef, 'kind'>
 add({ id: 'crossbow', name: '석궁', icon: '🏹', cat: 'weapon', value: 900, stack: 1, equip: 'hand', weapon: { kind: 'bow', dmg: 30, rate: 0.8, range: 430, falloff: 0.1, spread: 0.02, speed: 650, ammo: 'arrow' } });
 gun('pistol', '반자동 권총', 900, { dmg: 7, rate: 3, range: 380, falloff: 0.4, spread: 0.06 });
 gun('auto_pistol', '풀오토 권총', 2600, { dmg: 6, rate: 9, range: 320, falloff: 0.5, spread: 0.12, auto: true }, { tint: '#9b51e0' });
-gun('shotgun', '산탄총', 1400, { dmg: 3, rate: 1.2, range: 300, falloff: 0.8, spread: 0.26, pellets: 5 });
-gun('auto_shotgun', '자동 산탄총', 2800, { dmg: 3, rate: 2.5, range: 280, falloff: 0.8, spread: 0.28, pellets: 5, auto: true });
+gun('shotgun', '산탄총', 1400, { dmg: 3, rate: 1.2, range: 300, falloff: 0.8, spread: 0.26, pellets: 6 });
+gun('auto_shotgun', '자동 산탄총', 2800, { dmg: 3, rate: 2.5, range: 280, falloff: 0.8, spread: 0.28, pellets: 6, auto: true });
 gun('assault', '돌격소총', 2400, { dmg: 4, rate: 10, range: 470, falloff: 0.75, spread: 0.1, auto: true });
 gun('smg', '기관단총', 2200, { dmg: 9, rate: 6, range: 380, falloff: 0.45, spread: 0.08, auto: true });
 gun('semi_rifle', '반자동 소총', 2000, { dmg: 12, rate: 2, range: 560, falloff: 0.25, spread: 0.03 });
