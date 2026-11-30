@@ -240,9 +240,15 @@ export const ISLANDS: IslandDef[] = [
   { id: 'arena', name: '아레나섬', cx: 520, cy: 115, r: 55, biome: Biome.NORMAL, base: T.GRASS, parts: [[520, 115, 70, 48, 0]] },
   { id: 'mine', name: '채굴섬', cx: 905, cy: 95, r: 55, biome: Biome.NORMAL, base: T.ROCK, parts: [[905, 95, 62, 50, 0.6]] },
   { id: 'casino', name: '카지노섬', cx: 880, cy: 900, r: 28, biome: Biome.NORMAL, base: T.GRASS, parts: [[880, 900, 32, 26, 0]] },
-  { id: 'boss', name: '보스섬', cx: 95, cy: 915, r: 32, biome: Biome.NORMAL, base: T.GRASS, parts: [[95, 915, 38, 30, 0.3]] },
+  { id: 'boss', name: '보스섬', cx: 100, cy: 905, r: 44, biome: Biome.NORMAL, base: T.GRASS, parts: [[100, 905, 46, 42, 0]] },
   { id: 'exchange', name: '교환섬', cx: 25, cy: 470, r: 16, biome: Biome.NORMAL, base: T.GRASS, parts: [[25, 470, 15, 13, 0]] },
   { id: 'bunker', name: '벙커섬', cx: 935, cy: 640, r: 28, biome: Biome.COLD, base: T.SNOW, parts: [[935, 640, 28, 32, 0]] },
+  // rare plants: the only place black lotus grows wild
+  { id: 'flower', name: '희귀식물섬', cx: 560, cy: 908, r: 50, biome: Biome.NORMAL, base: T.GRASS, parts: [[555, 905, 70, 40, 0.05], [612, 924, 36, 24, 0.25]] },
+  // small islands out at sea: nothing built on them, somewhere to land a boat
+  ...([[380, 55, 9, 7], [700, 60, 10, 8], [690, 200, 8, 7], [40, 610, 7, 6], [250, 860, 9, 7], [960, 790, 9, 8], [690, 575, 7, 6], [450, 38, 6, 5], [978, 420, 6, 5]] as const).map(
+    ([cx, cy, rx, ry], k): IslandDef => ({ id: 'islet' + k, name: '작은 섬', cx, cy, r: Math.max(rx, ry), biome: Biome.NORMAL, base: T.GRASS, parts: [[cx, cy, rx, ry, k * 0.7]] }),
+  ),
 ];
 /** open sea, for tiles that belong to no island */
 const SEA: IslandDef = { id: 'sea', name: '바다', cx: 0, cy: 0, r: 99, biome: Biome.OCEAN, base: T.DEEP, parts: [] };
@@ -473,31 +479,50 @@ function buildWorld(seed: number): WorldMap {
     }
     return { x: x0 + 1, y: y0 + 1, w: ww - 2, h: hh - 2 };
   };
-  const road = (x0: number, y0: number, x1: number, y1: number, width = 2) => {
-    const steps = Math.max(Math.abs(x1 - x0), Math.abs(y1 - y0));
-    for (let s = 0; s <= steps; s++) {
-      const x = Math.round(x0 + ((x1 - x0) * s) / steps);
-      const y = Math.round(y0 + ((y1 - y0) * s) / steps);
-      for (let a = 0; a < width; a++) {
-        for (let b = 0; b < width; b++) {
-          const t = get(x + a, y + b);
-          if (!isWaterTile(t) && t !== T.WALL && t !== T.FLOOR && t !== T.CONCRETE && t !== T.PLANK) set(x + a, y + b, T.ROAD);
-          if (t === T.CLIFF) set(x + a, y + b, T.ROAD);
-        }
+  /** centre lines of the roads (and the land part of piers), smoothed and given ramps once the terrain is done */
+  const roadPaths: [number, number][][] = [];
+  /**
+   * A road: straight runs (along the longer way first, then across), `width`
+   * tiles wide with rounded corners. Its levels are evened out later.
+   */
+  const road = (x0: number, y0: number, x1: number, y1: number, width = 3) => {
+    const cells: [number, number][] = [];
+    const sx = Math.sign(x1 - x0);
+    const sy = Math.sign(y1 - y0);
+    if (Math.abs(x1 - x0) >= Math.abs(y1 - y0)) {
+      for (let x = x0; x !== x1 + sx || (sx === 0 && cells.length === 0); x += sx || 1) {
+        cells.push([x, y0]);
+        if (sx === 0) break;
+      }
+      for (let y = y0 + sy; sy !== 0 && y !== y1 + sy; y += sy) cells.push([x1, y]);
+    } else {
+      for (let y = y0; y !== y1 + sy; y += sy) cells.push([x0, y]);
+      for (let x = x0 + sx; sx !== 0 && x !== x1 + sx; x += sx) cells.push([x, y1]);
+    }
+    const R2 = (width / 2) ** 2 + 0.25;
+    for (const [cx, cy] of cells) {
+      for (let oy = -2; oy <= 2; oy++) for (let ox = -2; ox <= 2; ox++) {
+        if (ox * ox + oy * oy > R2) continue;
+        const t = get(cx + ox, cy + oy);
+        if (!isWaterTile(t) && t !== T.WALL && t !== T.FLOOR && t !== T.CONCRETE && t !== T.PLANK) set(cx + ox, cy + oy, T.ROAD);
       }
     }
+    roadPaths.push(cells);
   };
   /** Walk from (x,y) in direction (dx,dy) until water and lay a pier. Returns pier tip (tiles). */
   const pier = (x: number, y: number, dx: number, dy: number, len = 6) => {
     let cx = x;
     let cy = y;
     let guard = 0;
+    const way: [number, number][] = [];
     while (!isWaterTile(get(cx, cy)) && guard++ < 80) {
       set(cx, cy, T.ROAD);
       set(cx + Math.abs(dy), cy + Math.abs(dx), T.ROAD);
+      way.push([cx, cy]);
       cx += dx;
       cy += dy;
     }
+    roadPaths.push(way);
     const planks: [number, number][] = [];
     for (let k = 0; k < len; k++) {
       set(cx, cy, T.PLANK);
@@ -841,16 +866,28 @@ function buildWorld(seed: number): WorldMap {
 
   // ---------------------------------------------------------------- 보스섬
   {
+    // the raid base stands at the far (north) end; the boat comes in at the south end
     const R = ISLANDS[9];
-    const inner = building(R.cx - 5, R.cy - 6, 10, 8, T.CONCRETE, 's', 2);
+    const by = R.cy - 26;
+    const inner = building(R.cx - 5, by, 10, 8, T.CONCRETE, 's', 2);
     crate(inner.x + 1, inner.y + 1, 'vault');
     crate(inner.x + 6, inner.y + 1, 'military');
-    spawns.push({ creature: 'soldier_boss', x: px(R.cx), y: px(R.cy - 2), r: TILE * 2, n: 1 });
-    spawns.push({ creature: 'soldier', x: px(R.cx), y: px(R.cy + 6), r: 4 * TILE, n: 3 });
-    const tip = pier(R.cx, R.cy + 4, 0, 1);
+    spawns.push({ creature: 'soldier_boss', x: px(R.cx), y: px(by + 4), r: TILE * 2, n: 1 });
+    spawns.push({ creature: 'soldier', x: px(R.cx), y: px(by + 12), r: 4 * TILE, n: 3 });
+    region('boss_base', '보스 기지', R.cx, by + 5, 14);
+    road(R.cx - 1, by + 9, R.cx - 1, R.cy + 22, 2);
+    const tip = pier(R.cx, R.cy + 22, 0, 1);
     docks.push({ id: 'boss', name: '보스섬', x: px(tip.x), y: px(tip.y - 2), fare: 1499, starting: false });
     npc(tip.x + 2, tip.y - 2, 'captain');
-    region('boss', '보스섬', R.cx, R.cy, 14);
+    region('boss', '보스섬', R.cx, R.cy + 20, 14);
+  }
+
+  // ---------------------------------------------------------------- 희귀식물섬: flower meadows and lotus ponds
+  {
+    town('flower', '희귀식물섬 항구', 560, 878, 7, { dockDir: [0, -1], fare: 599, vending: ['farm_b'], turrets: 1 });
+    lake(530, 915, 5);
+    lake(590, 922, 4);
+    region('flower', '희귀식물섬', 560, 908, 60);
   }
 
   // ---------------------------------------------------------------- 교환섬
@@ -960,6 +997,37 @@ function buildWorld(seed: number): WorldMap {
     }
   }
 
+  // ---------------------------------------------------------------- even roads
+  // A road keeps one level across its width and changes a level at a time
+  // along it (no one-tile bumps); a tile of shoulder each side goes with it so
+  // no ragged wall runs alongside. The level changes get ramps below.
+  for (const cells of roadPaths) {
+    const raw = cells.map(([x, y]) => (inb(x, y) && !isWaterTile(get(x, y)) ? elev[idx(x, y)] : -1));
+    const L = raw.map((v, i) => {
+      if (v < 0) return -1;
+      const counts = new Map<number, number>();
+      for (let k = Math.max(0, i - 3); k <= Math.min(raw.length - 1, i + 3); k++) if (raw[k] >= 0) counts.set(raw[k], (counts.get(raw[k]) ?? 0) + 1);
+      let best = v;
+      for (const [lv, c] of counts) if (c > (counts.get(best) ?? 0)) best = lv;
+      return best;
+    });
+    for (let i = 1; i < L.length; i++) {
+      if (L[i] < 0 || L[i - 1] < 0) continue;
+      L[i] = Math.max(L[i - 1] - 1, Math.min(L[i - 1] + 1, L[i]));
+    }
+    cells.forEach(([cx, cy], i) => {
+      if (L[i] < 0) return;
+      for (let oy = -2; oy <= 2; oy++) for (let ox = -2; ox <= 2; ox++) {
+        const d2 = ox * ox + oy * oy;
+        if (d2 > 6.25 || !inb(cx + ox, cy + oy)) continue;
+        const j = idx(cx + ox, cy + oy);
+        const t = tiles[j];
+        if (isWaterTile(t) || t === T.WALL || t === T.CLIFF || t === T.PLANK || levelled[j] === 1) continue;
+        if (t === T.ROAD ? d2 <= 2.5 : Math.abs(elev[j] - L[i]) <= 1) elev[j] = L[i];
+      }
+    });
+  }
+
   // ---------------------------------------------------------------- cliffs and ramps
   for (let i = 0; i < w * h; i++) {
     if (isWaterTile(tiles[i])) elev[i] = 0;
@@ -986,6 +1054,26 @@ function buildWorld(seed: number): WorldMap {
       if (canRamp(sx, sy, d, L)) ramp[idx(sx, sy)] = d + 1;
     }
   };
+  // roads change level by ramps the full width of the road
+  for (const cells of roadPaths) {
+    for (let i = 1; i < cells.length; i++) {
+      const [ax, ay] = cells[i - 1];
+      const [bx, by] = cells[i];
+      if (!inb(ax, ay) || !inb(bx, by)) continue;
+      const a = idx(ax, ay);
+      const b = idx(bx, by);
+      if (!walkT(tiles[a]) || !walkT(tiles[b]) || Math.abs(elev[a] - elev[b]) !== 1) continue;
+      const [ux, uy, lx, ly] = elev[a] > elev[b] ? [ax, ay, bx, by] : [bx, by, ax, ay];
+      const d = DIRS.findIndex(([dx, dy]) => dx === lx - ux && dy === ly - uy);
+      if (d < 0) continue;
+      const L = elev[idx(ux, uy)];
+      for (const o of [-1, 0, 1]) {
+        const tx = ux + DIRS[d][1] * o;
+        const ty = uy + DIRS[d][0] * o;
+        if (canRamp(tx, ty, d, L)) ramp[idx(tx, ty)] = d + 1;
+      }
+    }
+  }
   // roads always get ramps where they change level
   for (let y = 1; y < h - 1; y++) for (let x = 1; x < w - 1; x++) {
     const i = idx(x, y);
@@ -1207,10 +1295,20 @@ function buildWorld(seed: number): WorldMap {
       const r2 = hash2(x, y, seed + 23);
       const isl = islandOf(x, y);
       const res = reserveAt(x, y);
+      if (isl === 'flower' && (t === T.GRASS || t === T.FOREST)) {
+        // rare plant meadows: few trees, flowers everywhere, black lotus (only here) round the ponds
+        const nearPond = lakes.some((l) => (x - l.x) ** 2 + (y - l.y) ** 2 <= (l.r + 4) ** 2);
+        if (r < 0.01) place(r2 < 0.5 ? 'appletree' : 'oak', x, y);
+        else if (r < (nearPond ? 0.12 : 0.06)) {
+          const rare = nearPond ? ['plant_black_lotus', 'plant_black_lotus', 'plant_black_lotus', 'plant_hepatica'] : ['plant_black_lotus', 'plant_hepatica', 'plant_poppy', 'plant_windflower', 'plant_kingcup', 'plant_chanterelle', 'bush_lingonberry'];
+          place(rare[Math.floor(r2 * rare.length)], x, y);
+        }
+        continue;
+      }
       if (res === 'plant') {
         // the secret garden: rare flowers and plants, thick on the ground
         if (r < 0.1) {
-          const rare = ['plant_black_lotus', 'plant_hepatica', 'plant_poppy', 'plant_chanterelle', 'bush_lingonberry', 'bush_cloudberry', 'plant_chili'];
+          const rare = ['plant_hepatica', 'plant_poppy', 'plant_windflower', 'plant_chanterelle', 'bush_lingonberry', 'bush_cloudberry', 'plant_chili'];
           place(rare[Math.floor(r2 * rare.length)], x, y);
         }
         continue;
@@ -1237,15 +1335,13 @@ function buildWorld(seed: number): WorldMap {
       } else if (t === T.SNOW) {
         if (r < 0.022) place('snowpine', x, y);
         else if (r < 0.03 && landValue[i] < 0.35) place('bush_cloudberry', x, y);
-        else if (r < 0.033 && isl === 'bunker') place('plant_chili', x, y);
       } else if (t === T.AUTUMN) {
-        if (r < 0.033) place(r2 < 0.3 ? 'juniper' : 'autumntree', x, y);
+        if (r < 0.033) place('autumntree', x, y);
         else if (r < 0.048) place('bush_blueberry', x, y);
-        else if (r < 0.058) place(r2 < 0.5 ? 'plant_pumpkin' : 'plant_chanterelle', x, y);
+        else if (r < 0.058) place(r2 < 0.4 ? 'plant_pumpkin' : r2 < 0.7 ? 'plant_chanterelle' : 'plant_chili', x, y);
       } else if (t === T.SWAMP) {
         if (r < 0.022) place('deadtree', x, y);
-        else if (r < 0.03) place('plant_black_lotus', x, y);
-        else if (r < 0.038) place('plant_chanterelle', x, y);
+        else if (r < 0.034) place('plant_chanterelle', x, y);
       } else if (t === T.ROCK) {
         // the mining island: thick with rock, metal and some titanium
         if (isl === 'mine') {
@@ -1348,6 +1444,8 @@ function buildWorld(seed: number): WorldMap {
   addSpawns('arena', 'capercaillie', 2, 2, green);
   addSpawns('swamp', 'duck', 4, 2, [T.SWAMP]);
   addSpawns('mine', 'goat', 3, 2, [T.ROCK]);
+  addSpawns('flower', 'duck', 3, 2, [T.GRASS, T.SAND]);
+  addSpawns('flower', 'hare', 2, 2, [T.GRASS]);
 
   return {
     seed, w, h, tiles, biome, nodes, fishSpots, crates, spawns, npcs, docks, towns, gates, regions,

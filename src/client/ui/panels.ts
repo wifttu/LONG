@@ -958,7 +958,7 @@ function drawFullMap(cv: HTMLCanvasElement, names: boolean) {
       g.strokeText(t.name, t.x * sc, t.y * sc - 6 * dpr);
       g.fillText(t.name, t.x * sc, t.y * sc - 6 * dpr);
     }
-    for (const r of state.map.regions.filter((r) => ['swamp', 'arena', 'bunker', 'boss', 'mine_island', 'hermit', 'casino_hall', 'military_base', 'military_bunker', 'main_lake', 'farm_garden', 'fish_lagoon', 'hunt_valley'].includes(r.id))) {
+    for (const r of state.map.regions.filter((r) => ['swamp', 'arena', 'bunker', 'boss_base', 'mine_island', 'hermit', 'casino_hall', 'military_base', 'military_bunker', 'main_lake', 'farm_garden', 'fish_lagoon', 'hunt_valley'].includes(r.id))) {
       g.strokeText(r.name, r.x * sc, r.y * sc);
       g.fillText(r.name, r.x * sc, r.y * sc);
     }

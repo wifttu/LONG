@@ -231,7 +231,9 @@ function nodeVisual(kind: string, down: boolean, id: number): { key: string; col
     const color = tint ? new THREE.Color(tint) : undefined;
     return { key: 'rock', color, scale: s };
   }
-  if (kind.startsWith('bush_')) return { key: down ? (hasAsset('bush') ? 'bush' : 'bush_empty') : hasAsset('bush_berry') ? 'bush_berry' : kind, scale: s * 0.95 };
+  // cloudberries grow in the snow: cold, muted bushes rather than summer green
+  const frost = kind === 'bush_cloudberry' ? new THREE.Color('#b9cdd0') : undefined;
+  if (kind.startsWith('bush_')) return { key: down ? (hasAsset('bush') ? 'bush' : 'bush_empty') : hasAsset('bush_berry') ? 'bush_berry' : kind, color: frost, scale: s * 0.95 };
   return { key: down ? 'sprout' : kind, scale: 1 };
 }
 
