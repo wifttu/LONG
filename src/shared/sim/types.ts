@@ -256,7 +256,7 @@ export type GameEvent =
   | { k: 'struct'; s: Struct }
   | { k: 'unstruct'; id: number }
   | { k: 'node'; id: number; up: boolean; hp?: number }
-  | { k: 'fruit'; id: number; ready: boolean }
+  | { k: 'fruit'; id: number; left: number }
   | { k: 'crate'; id: number; ready: boolean; x?: number; y?: number; type?: string; unlockAt?: number; dynamic?: boolean }
   | { k: 'uncrate'; id: number }
   | { k: 'fishspot'; id: number; left: number }

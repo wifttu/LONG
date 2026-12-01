@@ -1,7 +1,7 @@
 // Client-side mirror of the world: deterministic map + dynamic state from
 // snapshots and events. The renderer and the UI both read from here.
 
-import { generateWorld, type WorldMap } from '../shared/world/mapgen';
+import { fruitPicks, generateWorld, type WorldMap } from '../shared/world/mapgen';
 import type { EntSnap, GameEvent, MeState, Struct } from '../shared/sim/types';
 import type { TravelerState } from '../shared/sim/world';
 
@@ -52,8 +52,8 @@ export class ClientState {
   ents = new Map<number, EntView>();
   structs = new Map<number, Struct>();
   nodesDown = new Set<number>();
-  /** fruit trees that have been picked bare */
-  fruitGone = new Set<number>();
+  /** fruit trees that have been picked: picks left (full trees are not listed) */
+  fruitLeft = new Map<number, number>();
   fishLeft = new Map<number, number>();
   crates = new Map<number, CrateView>();
   markers = new Map<string, Marker>();
@@ -74,7 +74,7 @@ export class ClientState {
     this.listeners.get(ev)?.forEach((f) => f(data));
   }
 
-  welcome(msg: { you: number; seed: number; time: number; cfg: Record<string, unknown>; structs: Struct[]; nodesDown: number[]; fruitGone?: number[]; fishLeft: [number, number][]; crates: CrateView[]; markers: GameEvent[] }) {
+  welcome(msg: { you: number; seed: number; time: number; cfg: Record<string, unknown>; structs: Struct[]; nodesDown: number[]; fruit?: [number, number][]; fishLeft: [number, number][]; crates: CrateView[]; markers: GameEvent[] }) {
     this.myId = msg.you;
     this.map = generateWorld(msg.seed);
     this.time = msg.time;
@@ -82,7 +82,7 @@ export class ClientState {
     this.cfg = msg.cfg;
     for (const s of msg.structs) this.structs.set(s.id, s);
     for (const id of msg.nodesDown) this.nodesDown.add(id);
-    for (const id of msg.fruitGone ?? []) this.fruitGone.add(id);
+    for (const [id, left] of msg.fruit ?? []) this.fruitLeft.set(id, left);
     for (const [id, n] of msg.fishLeft) this.fishLeft.set(id, n);
     for (const c of this.map.crates) this.crates.set(c.id, { id: c.id, x: c.x, y: c.y, type: c.type, ready: true, unlockAt: 0, dynamic: false });
     for (const c of msg.crates) this.crates.set(c.id, { ...this.crates.get(c.id), ...c });
@@ -143,8 +143,8 @@ export class ClientState {
         this.emit('node', ev.id);
         break;
       case 'fruit':
-        if (ev.ready) this.fruitGone.delete(ev.id);
-        else this.fruitGone.add(ev.id);
+        if (ev.left >= fruitPicks(ev.id, this.map.nodes[ev.id - 1]?.kind ?? '')) this.fruitLeft.delete(ev.id);
+        else this.fruitLeft.set(ev.id, ev.left);
         this.emit('node', ev.id);
         break;
       case 'crate': {

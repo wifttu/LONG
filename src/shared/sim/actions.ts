@@ -7,7 +7,7 @@ import { FISH, ITEMS, compendiumItems, type CompendiumCat, type EquipSlot, type 
 import { ACHIEVEMENTS, FAME_COST, FAME_MAX, QUESTS, type Objective } from '../data/progress';
 import { RECIPES, matchCooking, recipe as getRecipe, type Recipe } from '../data/recipes';
 import { LRI_HOUSE_SLOT_PRICES, LRI_VAULT_PRICE, SHOPS, type ShopDef } from '../data/shops';
-import { Biome, FISH_TABLES, NODE_KINDS, T, isWaterTile } from '../world/mapgen';
+import { Biome, FISH_TABLES, NODE_KINDS, T, fruitPicks, isWaterTile } from '../world/mapgen';
 import { STRUCT_HP, throwAimed } from './combat';
 import { addItem, count, emptySlots, hasAll, removeItem, room } from './inventory';
 import type { ActionMsg, ClientMsg, Equip, Slot, Struct } from './types';
@@ -1307,16 +1307,16 @@ function gatherNode(w: World, p: Player, id: number) {
 }
 
 
-/** Pick the fruit off a living fruit tree; the tree stays, the fruit grows back. */
+/** Pick one fruit off a living fruit tree; the tree stays and fills up
+ * again a while after the last pick. */
 function pickFruit(w: World, p: Player, id: number) {
   const n = w.map.nodes[id - 1];
   const f = NODE_KINDS[n.kind].fruit!;
-  if (!w.fruitReady(id)) return w.notice(p, '아직 열매가 다시 열리지 않았습니다.', 'bad');
-  let amount = w.rng.int(f.min, f.max);
-  if (w.rng.chance(p.hatFx('harvest', 0))) amount *= 2;
-  w.give(p, f.item, amount);
-  w.fruitUntil.set(id, w.time + f.regrow);
-  w.emitAll({ k: 'fruit', id, ready: false });
+  const left = w.fruitLeft(id);
+  if (left <= 0) return w.notice(p, '아직 열매가 다시 열리지 않았습니다.', 'bad');
+  w.give(p, f.item, w.rng.chance(p.hatFx('harvest', 0)) ? 2 : 1);
+  w.fruitTaken.set(id, { n: fruitPicks(id, n.kind) - left + 1, until: w.time + f.regrow });
+  w.emitAll({ k: 'fruit', id, left: left - 1 });
   w.emitNear(n.x, n.y, { k: 'fx', fx: 'pick', x: n.x, y: n.y });
   p.dirty = true;
 }

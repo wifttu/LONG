@@ -11,7 +11,7 @@ import { EntFlags, type EntSnap, type GameEvent, type Struct } from '../../share
 import { doorDir, roomRect, structShape, furnitureTopAt, structTop } from '../../shared/sim/world';
 import { ANYWHERE, footprint, placeProblem, stackOnto } from '../../shared/sim/placement';
 import { throwDistance, throwMinDistance } from '../../shared/sim/combat';
-import { Biome, NODE_KINDS, T, isWaterTile, type WorldMap } from '../../shared/world/mapgen';
+import { Biome, NODE_KINDS, T, fruitPicks, isWaterTile, type WorldMap } from '../../shared/world/mapgen';
 import { MAX_STEP, WATER_Y, groundAt, standHeight } from '../../shared/world/height';
 import { hash2 } from '../../shared/rng';
 import type { Connection } from '../net';
@@ -224,7 +224,12 @@ function nodeVisual(kind: string, down: boolean, id: number): { key: string; col
     if (d === 'picnic') return { key: 'picnic', scale: 1 };
     return { key: d, scale: 1 };
   }
-  if (k.fruit && !down && state.fruitGone.has(id)) return { key: kind + '_bare', scale: s };
+  // a fruit tree being picked: fewer fruit on it each time, bare at the end
+  const left = k.fruit && !down ? state.fruitLeft.get(id) : undefined;
+  if (left !== undefined) {
+    const f = left / fruitPicks(id, kind);
+    return { key: kind + (f <= 0 ? '_bare' : f > 0.6 ? '_m3' : f > 0.4 ? '_m2' : '_m1'), scale: s };
+  }
   if (k.tool === 'axe') return down ? { key: 'stump', scale: s } : { key: TREE_MODEL[kind] ?? 'oak', scale: s };
   if (k.tool === 'pickaxe') {
     if (down) return null;

@@ -12,7 +12,7 @@ import { STRUCT_HP } from '../src/shared/sim/combat';
 import type { Struct } from '../src/shared/sim/types';
 import { HOUSE_COLORS } from '../src/shared/sim/actions';
 import { roomRect } from '../src/shared/sim/world';
-import { Biome, NODE_KINDS, T as TT, generateWorld, isWaterTile, trappedAreas } from '../src/shared/world/mapgen';
+import { Biome, NODE_KINDS, T as TT, fruitPicks, generateWorld, isWaterTile, trappedAreas } from '../src/shared/world/mapgen';
 
 function setup(bots = 0) {
   const w = createWorld({ ...DEFAULT_CONFIG, Bots: bots }, undefined, { bots });
@@ -166,24 +166,29 @@ describe('world', () => {
     expect(p.inv.find((s) => s?.id === 'wood')?.n ?? 0).toBeGreaterThan(5);
   });
 
-  it('apples are picked by hand, the tree stays, and the fruit grows back', () => {
+  it('apples come off one at a time, three or four per tree, and grow back', () => {
     const { w, p } = setup();
-    const tree = w.map.nodes.find((n) => n.kind === 'appletree')!;
+    const trees = w.map.nodes.filter((n) => n.kind === 'appletree');
+    const counts = new Set(trees.map((n) => fruitPicks(n.id, n.kind)));
+    expect([...counts].sort()).toEqual([3, 4]);
+    const tree = trees[0];
+    const full = fruitPicks(tree.id, tree.kind);
     p.x = tree.x - 30; p.y = tree.y;
     const apples = () => p.inv.find((s) => s?.id === 'apple')?.n ?? 0;
-    w.handle(p.id, { t: 'act', a: 'gather', id: tree.id });
-    const got = apples();
-    expect(got).toBeGreaterThanOrEqual(2);
-    expect(w.nodeAlive(tree.id)).toBe(true);
-    expect(w.fruitReady(tree.id)).toBe(false);
+    for (let k = 1; k <= full; k++) {
+      w.handle(p.id, { t: 'act', a: 'gather', id: tree.id });
+      expect(apples()).toBe(k);
+      expect(w.fruitLeft(tree.id)).toBe(full - k);
+      expect(w.nodeAlive(tree.id)).toBe(true);
+    }
     // picked bare: nothing more until it grows back
     w.handle(p.id, { t: 'act', a: 'gather', id: tree.id });
-    expect(apples()).toBe(got);
+    expect(apples()).toBe(full);
     w.time += 301;
     w.slowUpdate();
-    expect(w.fruitReady(tree.id)).toBe(true);
+    expect(w.fruitLeft(tree.id)).toBe(full);
     w.handle(p.id, { t: 'act', a: 'gather', id: tree.id });
-    expect(apples()).toBeGreaterThan(got);
+    expect(apples()).toBe(full + 1);
   });
 
   it('rocks only give way to a pickaxe; a machete cannot chop', () => {

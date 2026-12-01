@@ -13,7 +13,7 @@ import { ITEMS, compendiumItems, type CompendiumCat } from '../data/items';
 import { LOOT, fameHouseBonus } from '../data/progress';
 import { MYSTERY_POOL, TRAVELER_POOL, VAULT_SLOTS } from '../data/shops';
 import { Rng } from '../rng';
-import { Biome, NODE_KINDS, T, generateWorld, isSolidTile, isWaterTile, type WorldMap } from '../world/mapgen';
+import { Biome, NODE_KINDS, T, fruitPicks, generateWorld, isSolidTile, isWaterTile, type WorldMap } from '../world/mapgen';
 import { MAX_STEP, climbTooHigh } from '../world/height';
 import { addItem, emptySlots, room } from './inventory';
 import type {
@@ -253,8 +253,8 @@ export class World {
   crates = new Map<number, CrateState>();
   nodeHp = new Map<number, number>();
   nodeDownUntil = new Map<number, number>();
-  /** fruit trees that were picked: node id -> when the fruit is back */
-  fruitUntil = new Map<number, number>();
+  /** fruit trees that were picked: node id -> picks taken, and when it fills up again */
+  fruitTaken = new Map<number, { n: number; until: number }>();
   fishLeft = new Map<number, number>();
   fishRegenAt = new Map<number, number>();
   demand = new Map<string, number>();
@@ -348,9 +348,12 @@ export class World {
     const until = this.nodeDownUntil.get(id);
     return until === undefined || until <= this.time;
   }
-  fruitReady(id: number): boolean {
-    const until = this.fruitUntil.get(id);
-    return until === undefined || until <= this.time;
+  /** picks left on a fruit tree */
+  fruitLeft(id: number): number {
+    const n = this.map.nodes[id - 1];
+    const full = n ? fruitPicks(id, n.kind) : 0;
+    const t = this.fruitTaken.get(id);
+    return t && t.until > this.time ? Math.max(0, full - t.n) : full;
   }
   townAt(x: number, y: number) {
     for (const t of this.map.towns) if (Math.hypot(t.x - x, t.y - y) < t.r) return t;
@@ -1104,10 +1107,10 @@ export class World {
       }
     }
     // picked fruit grows back
-    for (const [id, until] of this.fruitUntil) {
-      if (until <= now) {
-        this.fruitUntil.delete(id);
-        this.emitAll({ k: 'fruit', id, ready: true });
+    for (const [id, t] of this.fruitTaken) {
+      if (t.until <= now) {
+        this.fruitTaken.delete(id);
+        this.emitAll({ k: 'fruit', id, left: this.fruitLeft(id) });
       }
     }
     // fishing spots regenerate
@@ -1430,7 +1433,7 @@ export class World {
       },
       structs: [...this.structs.values()],
       nodesDown: [...this.nodeDownUntil.keys()],
-      fruitGone: [...this.fruitUntil.keys()],
+      fruit: [...this.fruitTaken.keys()].map((id) => [id, this.fruitLeft(id)] as [number, number]),
       fishLeft: [...this.fishLeft.entries()],
       crates,
       markers,

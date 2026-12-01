@@ -627,7 +627,7 @@ function findInteractables(x: number, y: number): Interactable[] {
   // fruit on the trees (reached from beside the trunk)
   for (const n of nearNodes(x, y, 60)) {
     const f = NODE_KINDS[n.kind].fruit;
-    if (!f || state.nodesDown.has(n.id) || state.fruitGone.has(n.id)) continue;
+    if (!f || state.nodesDown.has(n.id) || state.fruitLeft.get(n.id) === 0) continue;
     const d = dist(n.x, n.y);
     if (d < 58) out.push({ label: '채집: ' + itemName(f.item), icon: '🍎', d, pri: 4, x: n.x, y: n.y, run: () => act('gather', { id: n.id }) });
   }

@@ -110,6 +110,9 @@ const BUILDERS: Record<string, () => Part[]> = {
   snowpine: () => [cyl(0.16, 0.22, 1.2, TRUNK), cone(1.0, 1.3, '#3f7d4a', 0, 1.0), cone(0.95, 0.5, '#f4f8fb', 0, 1.65), cone(0.8, 1.2, '#477f52', 0, 1.7), cone(0.6, 0.45, '#f4f8fb', 0, 2.4), cone(0.55, 1.0, '#4f8a5a', 0, 2.4)],
   autumntree: () => [cyl(0.2, 0.28, 1.3, TRUNK), blob(1.0, '#ef8a3a', 0, 2.1, 0, 0.85), blob(0.65, '#f39c4a', 0.6, 2.4, 0.2), blob(0.65, '#e57a2e', -0.55, 2.3, -0.2)],
   appletree_bare: () => [cyl(0.2, 0.26, 1.2, TRUNK), blob(1.0, '#6fb447', 0, 2.0, 0, 0.85)],
+  appletree_m3: () => BUILDERS.appletree().slice(0, 6),
+  appletree_m2: () => BUILDERS.appletree().slice(0, 5),
+  appletree_m1: () => BUILDERS.appletree().slice(0, 3),
   appletree: () => [cyl(0.2, 0.26, 1.2, TRUNK), blob(1.0, '#6fb447', 0, 2.0, 0, 0.85), ...[0, 1, 2, 3, 4, 5].map((k) => blob(0.12, '#e53935', Math.cos(k) * 0.8, 1.8 + (k % 3) * 0.25, Math.sin(k) * 0.8, 1, 0))],
   deadtree: () => [cyl(0.12, 0.22, 2.2, '#6b5242'), box(0.12, 0.9, 0.12, '#6b5242', 0.3, 1.3, 0, 0.5), box(0.1, 0.7, 0.1, '#6b5242', -0.3, 1.6, 0.1, -0.4)],
   stump: () => [cyl(0.24, 0.28, 0.4, TRUNK), cyl(0.22, 0.22, 0.04, '#d9b98a', 0, 0.4)],
@@ -225,43 +228,185 @@ export async function loadModelManifest(base = 'assets/models/', onProgress?: (d
   deriveModels();
 }
 
-/** Models made from another asset by repainting its texture (a picked apple
- * tree is the apple tree with its apples painted over in leaf green). */
-const DERIVED: Record<string, { from: string; paint: (px: Uint8ClampedArray, w: number, h: number) => void }> = {
-  appletree_bare: { from: 'appletree', paint: paintOutApples },
+/** A fruit tree being picked bit by bit: models with fewer and fewer fruit
+ * on it, each stage with the share of fruit already picked. All stages share
+ * one texture, the original beside a copy with the fruit painted out in leaf
+ * green; the triangles of a picked fruit look up the painted copy. */
+const FRUIT_STAGES: Record<string, [string, number][]> = {
+  appletree: [['_m3', 0.3], ['_m2', 0.55], ['_m1', 0.8], ['_bare', 1]],
 };
 
 function deriveModels() {
-  for (const [key, d] of Object.entries(DERIVED)) {
-    const src = models.get(d.from);
+  for (const [from, stages] of Object.entries(FRUIT_STAGES)) {
+    const src = models.get(from);
     const map = (src?.material as THREE.MeshToonMaterial | undefined)?.map;
-    const img = map?.image as CanvasImageSource & { width: number; height: number } | undefined;
+    const img = map?.image as (CanvasImageSource & { width: number; height: number }) | undefined;
     if (!src?.fromAsset || !map || !img?.width) continue;
     try {
-      const cv = document.createElement('canvas');
-      cv.width = img.width;
-      cv.height = img.height;
-      const g = cv.getContext('2d', { willReadFrequently: true })!;
-      g.drawImage(img, 0, 0);
-      const data = g.getImageData(0, 0, cv.width, cv.height);
-      d.paint(data.data, cv.width, cv.height);
-      g.putImageData(data, 0, 0);
-      const tex = new THREE.CanvasTexture(cv);
-      tex.flipY = map.flipY;
-      tex.wrapS = map.wrapS;
-      tex.wrapT = map.wrapT;
-      tex.colorSpace = THREE.SRGBColorSpace;
-      const material = toon({ map: tex, color: 0xffffff }, 0.25, 0, true);
-      models.set(key, { key, geometry: src.geometry, material, height: src.height, fromAsset: true });
+      buildFruitStages(src, map, img, stages);
     } catch (err) {
-      console.warn('model', key, err);
+      console.warn('model', from, err);
     }
+  }
+}
+
+function buildFruitStages(src: Model, map: THREE.Texture, img: CanvasImageSource & { width: number; height: number }, stages: [string, number][]) {
+  const w = img.width;
+  const h = img.height;
+  const cv = document.createElement('canvas');
+  cv.width = w * 2;
+  cv.height = h;
+  const g = cv.getContext('2d', { willReadFrequently: true })!;
+  g.drawImage(img, 0, 0);
+  g.drawImage(img, w, 0);
+  const data = g.getImageData(w, 0, w, h);
+  const core = paintOutApples(data.data, w, h);
+  if (!core) return;
+  g.putImageData(data, w, 0);
+  const tex = new THREE.CanvasTexture(cv);
+  tex.flipY = map.flipY;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  const material = toon({ map: tex, color: 0xffffff }, 0.25, 0, true);
+
+  const geo = src.geometry.index ? src.geometry.toNonIndexed() : src.geometry.clone();
+  const pos = geo.attributes.position;
+  const uv = geo.attributes.uv;
+  if (!uv) return;
+  geo.computeBoundingBox();
+  geo.computeBoundingSphere();
+  const tris = pos.count / 3;
+  const isFruit = (u: number, v: number) => core[Math.min(h - 1, Math.max(0, Math.floor(v * h))) * w + Math.min(w - 1, Math.max(0, Math.floor(u * w)))] === 1;
+  // triangle centres; which triangles are fruit
+  const c = new Float32Array(tris * 3);
+  const fruit: number[] = [];
+  let edges = 0;
+  for (let t = 0; t < tris; t++) {
+    const a = t * 3;
+    for (let k = 0; k < 3; k++) {
+      c[a] += pos.getX(a + k) / 3;
+      c[a + 1] += pos.getY(a + k) / 3;
+      c[a + 2] += pos.getZ(a + k) / 3;
+    }
+    let mu = 0;
+    let mv = 0;
+    let red = false;
+    for (let k = 0; k < 3; k++) {
+      mu += uv.getX(a + k) / 3;
+      mv += uv.getY(a + k) / 3;
+      if (isFruit(uv.getX(a + k), uv.getY(a + k))) red = true;
+    }
+    if (!red && !isFruit(mu, mv)) continue;
+    fruit.push(t);
+    edges += Math.hypot(pos.getX(a) - pos.getX(a + 1), pos.getY(a) - pos.getY(a + 1), pos.getZ(a) - pos.getZ(a + 1));
+  }
+  if (!fruit.length) return;
+  const e = edges / fruit.length;
+  // group the fruit triangles into single fruit: link centres close together
+  const link = e * 1.6;
+  const parent = fruit.map((_, i) => i);
+  const find = (i: number): number => (parent[i] === i ? i : (parent[i] = find(parent[i])));
+  const cell = (i: number) => [0, 1, 2].map((d) => Math.floor(c[fruit[i] * 3 + d] / link));
+  const grid = new Map<string, number[]>();
+  fruit.forEach((_, i) => {
+    const k = cell(i).join(',');
+    if (!grid.has(k)) grid.set(k, []);
+    grid.get(k)!.push(i);
+  });
+  fruit.forEach((t, i) => {
+    const [gx, gy, gz] = cell(i);
+    for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) for (let dz = -1; dz <= 1; dz++) {
+      for (const j of grid.get(gx + dx + ',' + (gy + dy) + ',' + (gz + dz)) ?? []) {
+        if (j >= i) continue;
+        const u = fruit[j];
+        if (Math.hypot(c[t * 3] - c[u * 3], c[t * 3 + 1] - c[u * 3 + 1], c[t * 3 + 2] - c[u * 3 + 2]) < link) parent[find(i)] = find(j);
+      }
+    }
+  });
+  const groups = new Map<number, number[]>();
+  fruit.forEach((t, i) => {
+    const r = find(i);
+    if (!groups.has(r)) groups.set(r, []);
+    groups.get(r)!.push(t);
+  });
+  // each fruit as a ball (centre, reach), taken off in a fixed shuffled order
+  const balls = [...groups.values()].map((ts) => {
+    let x = 0, y = 0, z = 0;
+    for (const t of ts) {
+      x += c[t * 3] / ts.length;
+      y += c[t * 3 + 1] / ts.length;
+      z += c[t * 3 + 2] / ts.length;
+    }
+    let r = 0;
+    for (const t of ts) for (let k = 0; k < 3; k++) r = Math.max(r, Math.hypot(pos.getX(t * 3 + k) - x, pos.getY(t * 3 + k) - y, pos.getZ(t * 3 + k) - z));
+    const order = Math.abs(Math.sin(x * 12.9898 + y * 78.233 + z * 37.719) * 43758.5453) % 1;
+    return { x, y, z, r2: (r + e * 0.5) ** 2, n: ts.length, order };
+  });
+  balls.sort((a, b) => a.order - b.order);
+  // the middle of the crown: picked fruit are pressed back into it
+  const bb = geo.boundingBox!;
+  const lo = bb.min.y + (bb.max.y - bb.min.y) * 0.45;
+  const cb = new THREE.Box3();
+  for (let k = 0; k < pos.count; k++) if (pos.getY(k) > lo) cb.expandByPoint(new THREE.Vector3(pos.getX(k), pos.getY(k), pos.getZ(k)));
+  const C = cb.getCenter(new THREE.Vector3());
+  const nrm = geo.attributes.normal;
+  for (const [suffix, share] of stages) {
+    const picked: typeof balls = [];
+    let n = 0;
+    for (const b of balls) {
+      if (n >= share * fruit.length) break;
+      picked.push(b);
+      n += b.n;
+    }
+    const out = new Float32Array(uv.count * 2);
+    for (let t = 0; t < tris; t++) {
+      const off = share >= 1 || picked.some((b) => (c[t * 3] - b.x) ** 2 + (c[t * 3 + 1] - b.y) ** 2 + (c[t * 3 + 2] - b.z) ** 2 < b.r2) ? 0.5 : 0;
+      for (let k = t * 3; k < t * 3 + 3; k++) {
+        out[k * 2] = Math.min(1, Math.max(0, uv.getX(k))) / 2 + off;
+        out[k * 2 + 1] = uv.getY(k);
+      }
+    }
+    // press each picked fruit flat into the crown, so no apple-shaped bump is
+    // left; the move depends only on where a point is, so the surface stays closed
+    const P = new Float32Array(pos.count * 3);
+    const N = new Float32Array(pos.count * 3);
+    for (let k = 0; k < pos.count; k++) {
+      P[k * 3] = pos.getX(k); P[k * 3 + 1] = pos.getY(k); P[k * 3 + 2] = pos.getZ(k);
+      if (nrm) { N[k * 3] = nrm.getX(k); N[k * 3 + 1] = nrm.getY(k); N[k * 3 + 2] = nrm.getZ(k); }
+    }
+    for (const b of share >= 1 ? balls : picked) {
+      const R = Math.sqrt(b.r2);
+      let nx = b.x - C.x, ny = b.y - C.y, nz = b.z - C.z;
+      const nl = Math.hypot(nx, ny, nz) || 1;
+      nx /= nl; ny /= nl; nz /= nl;
+      const base = nl - (R - e * 0.5) * 0.6;
+      for (let k = 0; k < pos.count; k++) {
+        const dx = P[k * 3] - b.x, dy = P[k * 3 + 1] - b.y, dz = P[k * 3 + 2] - b.z;
+        const d = Math.hypot(dx, dy, dz);
+        if (d >= R * 1.15) continue;
+        const f = Math.min(1, Math.max(0, (R * 1.15 - d) / (R * 0.45)));
+        const wgt = f * f * (3 - 2 * f);
+        const above = (P[k * 3] - C.x) * nx + (P[k * 3 + 1] - C.y) * ny + (P[k * 3 + 2] - C.z) * nz - base;
+        if (above <= 0) continue;
+        P[k * 3] -= nx * above * wgt; P[k * 3 + 1] -= ny * above * wgt; P[k * 3 + 2] -= nz * above * wgt;
+        const mx = N[k * 3] * (1 - wgt) + nx * wgt, my = N[k * 3 + 1] * (1 - wgt) + ny * wgt, mz = N[k * 3 + 2] * (1 - wgt) + nz * wgt;
+        const ml = Math.hypot(mx, my, mz) || 1;
+        N[k * 3] = mx / ml; N[k * 3 + 1] = my / ml; N[k * 3 + 2] = mz / ml;
+      }
+    }
+    const sg = new THREE.BufferGeometry();
+    sg.setAttribute('position', new THREE.BufferAttribute(P, 3));
+    if (nrm) sg.setAttribute('normal', new THREE.BufferAttribute(N, 3));
+    sg.setAttribute('uv', new THREE.BufferAttribute(out, 2));
+    sg.boundingBox = geo.boundingBox;
+    sg.boundingSphere = geo.boundingSphere;
+    const key = src.key + suffix;
+    models.set(key, { key, geometry: sg, material, height: src.height, fromAsset: true });
   }
 }
 
 /** Paint the red fruit in a tree texture over with the leaf colour, keeping
  * its light and shade; the bark (a browner red) is left alone. */
-function paintOutApples(px: Uint8ClampedArray, w: number, h: number) {
+function paintOutApples(px: Uint8ClampedArray, w: number, h: number): Uint8Array | null {
   const n = w * h;
   const mask = new Uint8Array(n);
   let lr = 0, lg = 0, lb = 0, ln = 0, ar = 0, an = 0;
@@ -282,10 +427,11 @@ function paintOutApples(px: Uint8ClampedArray, w: number, h: number) {
       lr += r; lg += g; lb += b; ln++;
     }
   }
-  if (!an || !ln) return;
+  if (!an || !ln) return null;
   lr /= ln; lg /= ln; lb /= ln; ar /= an;
-  // the soft rim around each apple mixes red into the leaves: take it too
-  for (let pass = 0; pass < 3; pass++) {
+  const core = mask.map((m) => (m === 1 ? 1 : 0));
+  // the soft rim and the stem around each apple: take them too
+  for (let pass = 0; pass < 6; pass++) {
     const was = mask.slice();
     for (let i = 0; i < n; i++) {
       if (was[i]) continue;
@@ -295,13 +441,16 @@ function paintOutApples(px: Uint8ClampedArray, w: number, h: number) {
   }
   for (let i = 0; i < n; i++) {
     if (!mask[i]) continue;
-    const r = px[i * 4], g = px[i * 4 + 1];
-    if (mask[i] === 2 && r <= g) continue;
-    const k = mask[i] === 1 ? Math.max(0.55, Math.min(1.15, r / ar)) : Math.max(0.55, Math.min(1.1, (r + g) / (lr + lg)));
+    const r = px[i * 4], g = px[i * 4 + 1], b = px[i * 4 + 2];
+    // round the apple: reddish or brown (rim, stem) and dark (outline) go;
+    // the leaves keep their own colour
+    if (mask[i] === 2 && r <= g && Math.max(r, g, b) > 90) continue;
+    const k = mask[i] === 1 ? Math.max(0.55, Math.min(1.15, r / ar)) : Math.max(0.5, Math.min(1.1, (r + g) / (lr + lg)));
     px[i * 4] = Math.min(255, lr * k);
     px[i * 4 + 1] = Math.min(255, lg * k);
     px[i * 4 + 2] = Math.min(255, lb * k);
   }
+  return core;
 }
 
 /** Copy a geometry with every attribute as plain float32. Compressed GLBs

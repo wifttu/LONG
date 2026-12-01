@@ -166,8 +166,18 @@ export interface NodeKind {
   height?: number;
   plant?: boolean;      // harvestable plant (counts for compendium)
   extra?: { item: string; p: number; min: number; max: number }; // bonus drop
-  /** fruit picked by hand without felling the tree; grows back after `regrow` s */
-  fruit?: { item: string; min: number; max: number; regrow: number };
+  /** fruit picked by hand without felling the tree, one at a time: each tree
+   * holds picks[0]..picks[1] (fixed per tree); it fills up again `regrow` s
+   * after the last pick */
+  fruit?: { item: string; picks: [number, number]; regrow: number };
+}
+
+/** How many times a fruit tree can be picked when full (3 or 4 for apples). */
+export function fruitPicks(id: number, kind: string): number {
+  const f = NODE_KINDS[kind]?.fruit;
+  if (!f) return 0;
+  const [a, b] = f.picks;
+  return a + Math.min(b - a, Math.floor(hash2(id, 77, 4057) * (b - a + 1)));
 }
 
 export const NODE_KINDS: Record<string, NodeKind> = {};
@@ -178,7 +188,7 @@ nk({ kind: 'oak', name: '참나무', item: 'wood', min: 2, max: 3, tool: 'axe', 
 nk({ kind: 'pine', name: '소나무', item: 'wood', min: 2, max: 3, tool: 'axe', hp: 10, regrow: 480, radius: 8 });
 nk({ kind: 'snowpine', name: '눈 덮인 전나무', item: 'wood', min: 2, max: 3, tool: 'axe', hp: 12, regrow: 600, radius: 8 });
 nk({ kind: 'juniper', name: '향나무', item: 'juniper', min: 2, max: 3, tool: 'axe', hp: 12, regrow: 600, radius: 8 });
-nk({ kind: 'appletree', name: '사과나무', item: 'wood', min: 1, max: 2, tool: 'axe', hp: 10, regrow: 480, radius: 9, fruit: { item: 'apple', min: 2, max: 3, regrow: 300 } });
+nk({ kind: 'appletree', name: '사과나무', item: 'wood', min: 1, max: 2, tool: 'axe', hp: 10, regrow: 480, radius: 9, fruit: { item: 'apple', picks: [3, 4], regrow: 300 } });
 nk({ kind: 'autumntree', name: '단풍나무', item: 'wood', min: 2, max: 3, tool: 'axe', hp: 10, regrow: 480, radius: 9 });
 nk({ kind: 'deadtree', name: '죽은 나무', item: 'wood', min: 1, max: 2, tool: 'axe', hp: 6, regrow: 600, radius: 7 });
 nk({ kind: 'rock', name: '바위', item: 'stone', min: 2, max: 4, tool: 'pickaxe', hp: 10, regrow: 600, radius: 12, extra: { item: 'metal_scrap', p: 0.25, min: 1, max: 1 } });
