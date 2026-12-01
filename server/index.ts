@@ -116,7 +116,9 @@ wss.on('connection', (ws, req) => {
       const pid = String(msg.pid ?? '').slice(0, 64);
       if (!pid) return;
       for (const c of clients) if (c.playerId && world.players.get(c.playerId)?.pid === pid) c.ws.close(4003, '다른 곳에서 접속했습니다.');
-      const p = world.addPlayer({ name: String(msg.name ?? ''), skin: String(msg.skin ?? ''), pid });
+      // cos: what the player bought in the store (test purchases for now; real
+      // purchases will be checked here against the payment receipts)
+      const p = world.addPlayer({ name: String(msg.name ?? ''), skin: String(msg.skin ?? ''), pid, cos: msg.cos });
       client.playerId = p.id;
       clients.add(client);
       ws.send(JSON.stringify(world.welcome(p)));

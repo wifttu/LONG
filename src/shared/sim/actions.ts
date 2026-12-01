@@ -1292,6 +1292,7 @@ function harvest(w: World, p: Player, id: number, plot: number) {
 function startEmote(w: World, p: Player, id: string) {
   const def = EMOTE_BY_ID[id];
   if (!def || p.dead || p.inBoat || p.riding || p.swimming || p.fishing) return;
+  if (def.rare && !p.cosmetics.has(def.id)) return w.notice(p, '상점에서 구매한 레어 모션만 쓸 수 있습니다.', 'bad');
   p.emote = def.id;
   p.emoteSeq = (p.emoteSeq + 1) % 100;
   p.emoteUntil = w.time + (def.loop ? EMOTE_LOOP_MAX : def.dur);
@@ -1743,7 +1744,7 @@ function command(w: World, p: Player, text: string) {
       return;
     }
     case 'help':
-      say('/kill 즉사, /roll 주사위, /team create 이름 | invite 닉네임 | join 이름 | leave, /emote ' + EMOTES.map((e) => e.id).join('|') + '');
+      say('/kill 즉사, /roll 주사위, /team create 이름 | invite 닉네임 | join 이름 | leave, /emote ' + EMOTES.filter((e) => !e.rare).map((e) => e.id).join('|') + '');
       if (p.admin) say('관리자: /give 아이템 개수, /mk 금액, /tp x y, /time day|night, /airdrop, /heli, /kick 닉네임');
       return;
     case 'emote':

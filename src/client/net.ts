@@ -55,8 +55,8 @@ export class LocalConnection implements Connection {
     this.world = createWorld(cfg, save);
   }
 
-  join(name: string, skin: string, pid: string) {
-    const p = this.world.addPlayer({ name, skin, pid }, { admin: true });
+  join(name: string, skin: string, pid: string, cos: string[] = []) {
+    const p = this.world.addPlayer({ name, skin, pid, cos }, { admin: true });
     this.playerId = p.id;
     queueMicrotask(() => this.onMessage(this.world.welcome(p) as unknown as ServerMsg));
     this.last = performance.now();
@@ -122,7 +122,7 @@ export class WsConnection implements Connection {
   onClose: (reason: string) => void = () => {};
   private queue: ClientMsg[] = [];
 
-  constructor(url: string, join: { name: string; skin: string; pid: string; password?: string }) {
+  constructor(url: string, join: { name: string; skin: string; pid: string; password?: string; cos?: string[] }) {
     this.ws = new WebSocket(url);
     this.ws.onopen = () => {
       this.ws.send(JSON.stringify({ t: 'join', ...join }));

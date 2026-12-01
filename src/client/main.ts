@@ -9,10 +9,12 @@ import { ctx } from './ctx';
 import { LocalConnection, WsConnection, clearLocalSave, loadLocalSave, playerId, type Connection, type ServerMsg } from './net';
 import { unlockAudio } from './sound';
 import { state } from './state';
-import { h, toast } from './ui/core';
+import { h, iconArt, toast } from './ui/core';
 import { initHud } from './ui/hud';
 import { World3D } from './three/world3d';
 
+import { openStore } from './ui/storeui';
+import { ownedItems } from './store';
 const SKINS = ['player_orange', 'player_green', 'player_blue', 'player_purple', 'player_red', 'player_yellow', 'player_grey', 'player_pink'];
 const PREF_KEY = 'nordvik-prefs';
 
@@ -112,14 +114,14 @@ function showMenu() {
     } else clearLocalSave();
     const conn = new LocalConnection(cfg, save);
     startGame(conn);
-    conn.join(prefs.name, prefs.skin, playerId());
+    conn.join(prefs.name, prefs.skin, playerId(), ownedItems());
   };
   const startOnline = () => {
     prefs.name = getName();
     prefs.server = serverInput.value.trim() || defaultServer();
     savePrefs(prefs);
     unlockAudio();
-    const conn = new WsConnection(prefs.server, { name: prefs.name, skin: prefs.skin, pid: playerId(), password: pwInput.value });
+    const conn = new WsConnection(prefs.server, { name: prefs.name, skin: prefs.skin, pid: playerId(), password: pwInput.value, cos: ownedItems() });
     startGame(conn);
   };
 
@@ -129,6 +131,7 @@ function showMenu() {
       { class: 'menu-card' },
       h('div', { class: 'logo' }, h('div', { class: 'logo-sub' }, 'NORDVIK ISLAND'), h('h1', null, '노르빅 섬'), h('div', { class: 'logo-tag' }, '연구하고, 낚시하고, 집을 짓고, 살아남으세요')),
       h('div', { class: 'menu-sec' }, h('div', { class: 'sec-title' }, '내 연구원'), nameInput, skinGrid),
+      h('div', { class: 'menu-sec' }, h('button', { class: 'btn big store-open', onclick: () => openStore() }, iconArt('amethyst', 'store-gem'), '상점 · 레어 모션')),
       h(
         'div',
         { class: 'menu-sec' },

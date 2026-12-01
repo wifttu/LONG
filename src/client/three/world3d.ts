@@ -25,6 +25,8 @@ import { getModel, hasAsset, loadModelManifest, type Model } from './models';
 import { STRIKE_HIT, animateRig, makeRig, reachFor, slashHold, toolGrip, type Rig, type RigKind } from './rig';
 import { fadeUniforms, outlineMat, toon } from './toon';
 import { hasGunModel, hasHeldModel, makeHeld } from './guns';
+import { EMOTE_BY_ID } from '../../shared/data/emotes';
+import { disposeFace, drawFace, makeFace, type Face } from './face';
 import ATLAS from '../icon-atlas.json';
 import { artHtml } from '../ui/core';
 import { MOUNT_SPEED, RUN_SPEED, WALK_SPEED } from '../../shared/constants';
@@ -193,8 +195,45 @@ const MODEL_ALIAS: Record<string, string> = { ghost_big: 'ghost' };
 const KIND_SCALE: Partial<Record<RigKind, number>> = { quad: 0.85, hop: 0.75, bird: 0.7, seal: 0.6, float: 0.95 };
 
 /** Hue rotation (radians) from the orange base model to each player skin. */
+/** Small drawn pictures for emote effects: a heart, a puff of steam. */
+const fxTex = new Map<string, THREE.Texture>();
+function fxTexture(kind: 'heart' | 'puff'): THREE.Texture {
+  let t = fxTex.get(kind);
+  if (t) return t;
+  const c = document.createElement('canvas');
+  c.width = c.height = 64;
+  const g = c.getContext('2d')!;
+  if (kind === 'heart') {
+    g.beginPath();
+    g.moveTo(32, 54);
+    g.bezierCurveTo(2, 34, 10, 6, 32, 20);
+    g.bezierCurveTo(54, 6, 62, 34, 32, 54);
+    g.fillStyle = '#ff4d70';
+    g.fill();
+    g.lineWidth = 3;
+    g.strokeStyle = '#a3163a';
+    g.stroke();
+    g.fillStyle = 'rgba(255,255,255,0.8)';
+    g.beginPath();
+    g.ellipse(22, 22, 6, 4, -0.6, 0, Math.PI * 2);
+    g.fill();
+  } else {
+    for (const [x, y, r] of [[24, 36, 16], [40, 32, 18], [32, 22, 14]]) {
+      const gr = g.createRadialGradient(x, y, 0, x, y, r);
+      gr.addColorStop(0, 'rgba(255,255,255,0.95)');
+      gr.addColorStop(1, 'rgba(255,255,255,0)');
+      g.fillStyle = gr;
+      g.fillRect(0, 0, 64, 64);
+    }
+  }
+  t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  fxTex.set(kind, t);
+  return t;
+}
+
 /** The moment of each emote shown in its picture on the emote wheel (seconds in). */
-const EMOTE_SNAP: Record<string, number> = { wave: 0.9, bow: 0.8, dance: 0.24, sit: 1, cheer: 0.29, heart: 1, angry: 0.13, laugh: 0.6 };
+const EMOTE_SNAP: Record<string, number> = { wave: 0.9, bow: 0.8, dance: 0.24, sit: 1, cheer: 0.29, heart: 1, angry: 0.13, laugh: 0.6, r_heart: 1, r_cry: 1.1, r_laugh: 0.6, r_rage: 1.6 };
 const SKIN_HUE: Record<string, number> = {
   player_orange: 0, player_green: 1.75, player_blue: 3.3, player_purple: 4.3, player_red: -0.42, player_yellow: 0.48, player_grey: 3.0, player_pink: -0.95,
 };
@@ -271,6 +310,10 @@ interface EntView {
   /** the emote being acted out ('id:seq') and when it started (ms) */
   emoteKey?: string;
   emoteT0?: number;
+  /** the face a rare emote puts on, and the hearts / steam rising from it */
+  face?: Face;
+  fx?: { s: THREE.Sprite; t0: number; vx: number; vz: number; life: number }[];
+  fxNext?: number;
   /** an overhead strike in progress (axe, pickaxe): start time and length (ms) */
   strikeT0?: number;
   strikeDur?: number;
@@ -1156,12 +1199,28 @@ export class World3D implements SceneApi {
     const r = this.renderer;
     const clear = r.getClearColor(new THREE.Color());
     const alpha = r.getClearAlpha();
+    let face: Face | undefined;
     for (const id of ids) {
       // held at a telling moment of the motion (the damped joints settle first)
       const t = EMOTE_SNAP[id] ?? 1;
       // a bow and sitting read best from the side
       rig.root.rotation.y = id === 'sit' || id === 'bow' ? 1.15 : 0.45;
       for (let k = 0; k < 30; k++) animateRig(rig, { speed: 0, walk: 1.5, run: 3.5, sprint: 6, t, emote: id, emoteT: t }, 1 / 30);
+      // rare emotes: the face too
+      const def = EMOTE_BY_ID[id];
+      // rare emotes are shown closer, so the face reads
+      if (def?.face) {
+        cam.position.set(0.12, 0.72, 1.55);
+        cam.lookAt(0, 0.56, 0);
+        rig.root.rotation.y = 0.25;
+      } else {
+        cam.position.set(0.25, 0.85, 2.7);
+        cam.lookAt(0, 0.5, 0);
+      }
+      if (def?.face) {
+        face ??= makeFace(rig, SKIN_HUE[skin] ?? 0);
+        drawFace(face, def.face, t, 1);
+      } else if (face) drawFace(face, 'hearts', 0, 0);
       rig.root.updateMatrixWorld(true);
       r.setRenderTarget(rt);
       r.setClearColor(0x000000, 0);
@@ -1177,6 +1236,7 @@ export class World3D implements SceneApi {
     r.setClearColor(clear, alpha);
     rt.dispose();
     for (const m of rig.mats) m.dispose();
+    if (face) disposeFace(face);
     this.emotePics = { key, urls };
     return urls;
   }
@@ -1860,7 +1920,51 @@ export class World3D implements SceneApi {
     return v;
   }
 
+  /** A rare emote: the face it puts on, and hearts or steam rising off the head. */
+  private emoteFace(v: EntView, e: EntSnap, x: number, y: number, z: number, now: number) {
+    const parts = (e.e ?? '').startsWith('emote:') ? (e.e as string).split(':') : null;
+    const def = parts ? EMOTE_BY_ID[parts[1]] : undefined;
+    const t = (now - (v.emoteT0 ?? now)) / 1000;
+    if (def?.face && v.rig && (e.s ?? '').startsWith('player_')) {
+      v.face ??= makeFace(v.rig, SKIN_HUE[e.s!] ?? 0);
+      const ease = (k: number) => {
+        const c = Math.max(0, Math.min(1, k));
+        return c * c * (3 - 2 * c);
+      };
+      drawFace(v.face, def.face, t, ease(t / 0.25) * ease((def.dur - t) / 0.3));
+      // hearts float up from a smitten head; steam puffs off an angry one
+      if ((def.face === 'hearts' || (def.face === 'rage' && t > 0.7)) && t < def.dur - 0.4 && now >= (v.fxNext ?? 0)) {
+        v.fxNext = now + (def.face === 'hearts' ? 320 : 230);
+        const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: def.face === 'hearts' ? fxTexture('heart') : fxTexture('puff'), transparent: true, depthWrite: false }));
+        const side = def.face === 'rage' ? ((v.fx?.length ?? 0) % 2 ? 1 : -1) : Math.random() * 2 - 1;
+        s.position.set(x + side * 0.28, y + v.size * 0.92, z);
+        s.scale.setScalar(def.face === 'hearts' ? 0.26 : 0.3);
+        this.scene.add(s);
+        (v.fx ??= []).push({ s, t0: now, vx: side * 0.25, vz: (Math.random() - 0.5) * 0.2, life: def.face === 'hearts' ? 1300 : 900 });
+      }
+    } else if (v.face?.group.visible) drawFace(v.face, 'hearts', 0, 0);
+    if (v.fx?.length) {
+      const dt = 1 / 60;
+      v.fx = v.fx.filter((p) => {
+        const a = (now - p.t0) / p.life;
+        if (a >= 1) {
+          this.scene.remove(p.s);
+          p.s.material.dispose();
+          return false;
+        }
+        p.s.position.x += p.vx * dt;
+        p.s.position.z += p.vz * dt;
+        p.s.position.y += 0.9 * dt;
+        p.s.material.opacity = Math.min(1, (1 - a) * 2.2);
+        p.s.scale.multiplyScalar(1 + 0.25 * dt);
+        return true;
+      });
+    }
+  }
+
   private disposeEnt(v: EntView) {
+    if (v.face) disposeFace(v.face);
+    for (const p of v.fx ?? []) this.scene.remove(p.s);
     for (const m of v.mats) this.billboardMats.delete(m as THREE.MeshBasicMaterial);
     v.root.traverse((o) => this.billboards.delete(o as THREE.Mesh));
     this.scene.remove(v.root);
@@ -2259,6 +2363,7 @@ export class World3D implements SceneApi {
       v.bubble = bubble ? this.labels.add('bubble emoji', bubble) : null;
     }
     if (v.bubble) v.bubble.pos.set(x, y + v.size + 0.75 + (mount ? 0.55 : 0), z);
+    this.emoteFace(v, e, x, y + (mount ? 0.55 : 0), z, now);
     if (now >= v.sayUntil && v.bubbleKind === '__say') {
       this.labels.remove(v.bubble);
       v.bubble = null;

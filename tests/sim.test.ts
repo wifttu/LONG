@@ -215,6 +215,24 @@ describe('world', () => {
     expect(p.emoteUntil).toBe(0);
   });
 
+  it('rare emotes only for players who bought them in the store', () => {
+    const w = createWorld({ ...DEFAULT_CONFIG, Bots: 0 }, undefined, { bots: 0 });
+    const plain = w.addPlayer({ name: '그냥', skin: 'player_orange', pid: 'plain' });
+    const buyer = w.addPlayer({ name: '구매자', skin: 'player_blue', pid: 'buyer', cos: ['r_heart', 'not-a-thing', 42] });
+    expect([...buyer.cosmetics]).toEqual(['r_heart']);
+    w.handle(plain.id, { t: 'act', a: 'emote', e: 'r_heart' });
+    expect(plain.emoteUntil).toBe(0);
+    w.handle(buyer.id, { t: 'act', a: 'emote', e: 'r_heart' });
+    expect(buyer.emote).toBe('r_heart');
+    expect(buyer.emoteUntil).toBeGreaterThan(w.time);
+    w.handle(buyer.id, { t: 'act', a: 'emote', e: 'r_rage' }); // not bought
+    expect(buyer.emote).toBe('r_heart');
+    // joining again later with a new purchase
+    w.addPlayer({ name: '그냥', skin: 'player_orange', pid: 'plain', cos: ['r_cry'] });
+    w.handle(plain.id, { t: 'act', a: 'emote', e: 'r_cry' });
+    expect(plain.emote).toBe('r_cry');
+  });
+
   it('rocks only give way to a pickaxe; a machete cannot chop', () => {
     const { w, p } = setup();
     const rock = w.map.nodes.find((n) => n.kind === 'rock')!;

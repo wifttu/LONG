@@ -13,6 +13,7 @@ import { ITEMS, compendiumItems, type CompendiumCat } from '../data/items';
 import { LOOT, fameHouseBonus } from '../data/progress';
 import { MYSTERY_POOL, TRAVELER_POOL, VAULT_SLOTS } from '../data/shops';
 import { Rng } from '../rng';
+import { EMOTE_BY_ID } from '../data/emotes';
 import { Biome, NODE_KINDS, T, fruitPicks, generateWorld, isSolidTile, isWaterTile, type WorldMap } from '../world/mapgen';
 import { MAX_STEP, climbTooHigh } from '../world/height';
 import { addItem, emptySlots, room } from './inventory';
@@ -160,6 +161,8 @@ export class Player {
   emoteUntil = 0;
   /** counts emotes started, so the same emote twice in a row plays again */
   emoteSeq = 0;
+  /** things bought in the store (rare emotes...), as the player's client reports them on joining */
+  cosmetics = new Set<string>();
   /** world time of the last jump (cosmetic hop, seen by everyone) */
   jumpAt = -10;
   aggroUntil = 0;
@@ -390,10 +393,16 @@ export class World {
   }
 
   // ---------------------------------------------------------------- players
-  addPlayer(join: { name: string; skin: string; pid: string }, opts: { bot?: BotBrain | null; admin?: boolean } = {}): Player {
+  addPlayer(join: { name: string; skin: string; pid: string; cos?: unknown }, opts: { bot?: BotBrain | null; admin?: boolean } = {}): Player {
+    // store purchases (test purchases for now; a real store would be checked by the server)
+    const cos = Array.isArray(join.cos) ? join.cos.filter((c): c is string => typeof c === 'string' && !!EMOTE_BY_ID[c]?.rare).slice(0, 64) : [];
     const existing = [...this.players.values()].find((p) => p.pid === join.pid);
-    if (existing) return existing;
+    if (existing) {
+      existing.cosmetics = new Set(cos);
+      return existing;
+    }
     const p = new Player(this.newId(), join.pid, sanitizeName(join.name), join.skin || 'player_orange');
+    p.cosmetics = new Set(cos);
     p.bot = opts.bot ?? null;
     p.admin = !!opts.admin || this.cfg.AdminIDs.split(/\s+/).includes(join.pid);
     const save = this.saves.get(join.pid);

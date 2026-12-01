@@ -700,7 +700,7 @@ export function poseEmote(r: Rig, id: string, t: number) {
   // the left arm the other way round. The head is wider than the shoulders,
   // so raised arms go up and out, not straight up.)
   let lift = 0; // hips up (+) or down (-), unit height
-  switch (id) {
+  switch (def.pose ?? id) {
     case 'wave': {
       // right hand up beside the head, waving side to side
       set(armR.rotation, -0.35, 0, -2.05 - Math.sin(t * 9) * 0.4);
@@ -774,6 +774,16 @@ export function poseEmote(r: Rig, id: string, t: number) {
       set(armR.rotation, 0.25, 0, -0.65 - Math.sin(t * 20) * 0.12);
       set(spine.rotation, 0.2, 0, 0);
       set(head.rotation, 0.15, Math.sin(t * 14) * 0.18, 0);
+      break;
+    }
+    case 'cry': {
+      // hands up at the face, head down, shoulders heaving with sobs
+      const s = Math.sin(t * 9);
+      lift = Math.abs(s) * 0.012;
+      set(armL.rotation, -1.6, 0, -0.5);
+      set(armR.rotation, -1.6, 0, 0.5);
+      set(spine.rotation, 0.1 + Math.sin(t * 18) * 0.035, 0, 0);
+      set(head.rotation, 0.04, Math.sin(t * 4.5) * 0.12, 0);
       break;
     }
     case 'laugh': {

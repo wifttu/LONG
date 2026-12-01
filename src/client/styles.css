@@ -643,12 +643,45 @@ summary { cursor: pointer; padding: 6px 0; }
 /* emote wheel: pictures of my character doing each emote round a circle */
 .emote-wheel { position: fixed; inset: 0; z-index: 60; display: flex; align-items: center; justify-content: center; background: rgba(8, 12, 18, .32); animation: ewIn .14s ease-out; }
 @keyframes ewIn { from { opacity: 0; transform: scale(.92); } to { opacity: 1; transform: none; } }
-.ew-ring { position: relative; width: min(80vh, 340px); height: min(80vh, 340px); border-radius: 50%;
-  background: radial-gradient(circle, rgba(18, 26, 36, .5) 0 27%, rgba(18, 26, 36, .82) 28% 100%); border: 2px solid rgba(255, 255, 255, .16); box-shadow: 0 10px 34px rgba(0, 0, 0, .45); }
-.ew-slot { position: absolute; transform: translate(-50%, -50%); width: 27%; aspect-ratio: 1; border-radius: 50%; padding: 0; overflow: visible;
+.ew-ring { position: relative; width: min(86vh, 360px); height: min(86vh, 360px); border-radius: 50%;
+  background: radial-gradient(circle, rgba(60, 30, 110, .55) 0 31%, rgba(18, 26, 36, .84) 32% 100%); border: 2px solid rgba(255, 255, 255, .16); box-shadow: 0 10px 34px rgba(0, 0, 0, .45); }
+.ew-slot { position: absolute; transform: translate(-50%, -50%); width: 19%; aspect-ratio: 1; border-radius: 50%; padding: 0; overflow: visible;
   background: rgba(255, 255, 255, .1); border: 2px solid rgba(255, 255, 255, .22); display: flex; align-items: center; justify-content: center; }
 .ew-slot img { width: 104%; height: 104%; object-fit: contain; margin-top: -14%; pointer-events: none; filter: drop-shadow(0 2px 2px rgba(0, 0, 0, .35)); }
 .ew-slot:active { background: rgba(242, 201, 76, .75); }
 .ew-name { position: absolute; bottom: -7px; left: 50%; transform: translateX(-50%); font-size: 11px; padding: 1px 7px; border-radius: 8px; background: rgba(0, 0, 0, .62); color: #fff; white-space: nowrap; pointer-events: none; }
-.ew-center { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); width: 26%; aspect-ratio: 1; border-radius: 50%;
+.ew-center { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); width: 11%; aspect-ratio: 1; border-radius: 50%; padding: 0;
   background: rgba(255, 255, 255, .1); border: 1px solid rgba(255, 255, 255, .22); color: #e8eef2; font: inherit; font-size: 14px; }
+
+.ew-slot.rare { border-color: #c79bff; background: radial-gradient(circle, rgba(170, 110, 255, .32), rgba(90, 50, 160, .22)); box-shadow: 0 0 12px rgba(180, 120, 255, .45); }
+.ew-slot.locked img { filter: grayscale(.85) brightness(.55); }
+.ew-rare { position: absolute; top: -6px; left: 50%; transform: translateX(-50%); font-size: 9px; font-weight: 700; padding: 0 6px; border-radius: 7px; background: linear-gradient(90deg, #9b5cff, #d58bff); color: #fff; letter-spacing: .5px; pointer-events: none; }
+.ew-lock { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; pointer-events: none; }
+.ew-lock .ui-art { width: 42%; height: 42%; }
+
+/* store (from the title screen) */
+.store-open { display: flex; align-items: center; justify-content: center; gap: 8px; background: linear-gradient(90deg, #7b45e0, #b06cff); color: #fff; border: none; }
+.store-gem { display: inline-block; width: 24px; height: 24px; background-repeat: no-repeat; }
+.store { position: fixed; inset: 0; z-index: 80; display: flex; align-items: center; justify-content: center; padding: calc(10px + var(--sat, 0px)) calc(14px + var(--sar, 0px)) calc(10px + var(--sab, 0px)) calc(14px + var(--sal, 0px)); background: rgba(6, 10, 16, .6); }
+.store-panel { width: min(960px, 100%); height: 100%; max-height: 520px; display: flex; flex-direction: column; border-radius: 18px; background: #1b2330; border: 1px solid rgba(255, 255, 255, .1); box-shadow: 0 14px 40px rgba(0, 0, 0, .5); overflow: hidden; }
+.store-head { display: flex; align-items: center; gap: 12px; padding: 10px 14px; border-bottom: 1px solid rgba(255, 255, 255, .08); }
+.store-title { display: flex; align-items: center; gap: 6px; font-size: 18px; font-weight: 700; color: #f1e8ff; }
+.store-tabs { display: flex; gap: 6px; }
+.store-tabs .chip { font: inherit; font-size: 13px; padding: 5px 14px; border: 1px solid rgba(255, 255, 255, .14); background: rgba(255, 255, 255, .06); color: #e6dfd1; }
+.store-tabs .chip.on { background: #f2c94c; color: #2b2b2b; border-color: #f2c94c; }
+.store-note { margin-left: auto; font-size: 11px; color: #b9a9d9; }
+.store-close { width: 34px; height: 34px; border-radius: 50%; border: none; background: rgba(255, 255, 255, .1); color: #fff; font-size: 16px; }
+.store-body { flex: 1; overflow-y: auto; padding: 12px; }
+.store-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 12px; }
+.store-card { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 10px; border-radius: 14px; background: linear-gradient(180deg, rgba(150, 95, 255, .22), rgba(40, 30, 70, .35)); border: 1px solid rgba(200, 160, 255, .35); }
+.store-pic { position: relative; width: 100%; aspect-ratio: 1; border-radius: 10px; background: radial-gradient(circle, rgba(255, 255, 255, .12), rgba(0, 0, 0, .15)); display: flex; align-items: center; justify-content: center; }
+.store-pic img { width: 100%; height: 100%; object-fit: contain; }
+.store-grade { position: absolute; top: 6px; left: 6px; font-size: 10px; font-weight: 700; padding: 1px 8px; border-radius: 8px; background: linear-gradient(90deg, #9b5cff, #d58bff); color: #fff; }
+.store-name { font-size: 14px; font-weight: 700; color: #fff; text-align: center; }
+.store-desc { font-size: 11px; color: #c9bde0; text-align: center; }
+.store-buy { width: 100%; display: flex; align-items: center; justify-content: center; gap: 4px; font-size: 13px; padding: 7px 6px; margin-top: 4px; background: #f2c94c; color: #2b2b2b; border: none; }
+.store-buy.asking { background: #ff9b4a; color: #fff; }
+.store-buy.owned { background: rgba(255, 255, 255, .12); color: #cfe9cf; }
+.price-gem { display: inline-block; width: 18px; height: 18px; background-repeat: no-repeat; }
+.store-empty { height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; color: #c9bde0; font-size: 13px; }
+.store-empty b { font-size: 16px; color: #fff; }

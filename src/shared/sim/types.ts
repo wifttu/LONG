@@ -160,7 +160,7 @@ export interface InputMsg {
 export type ActionMsg = { t: 'act'; a: string; [k: string]: unknown };
 
 export type ClientMsg =
-  | { t: 'join'; name: string; skin: string; pid: string; password?: string }
+  | { t: 'join'; name: string; skin: string; pid: string; password?: string; cos?: string[] }
   | InputMsg
   | ActionMsg
   | { t: 'chat'; text: string; ch: 'local' | 'global' | 'team' }

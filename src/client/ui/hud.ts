@@ -2,6 +2,7 @@
 // fishing and placement overlays, death screen. Also routes server UI events.
 
 import { SURFACE_H, TILE } from '../../shared/constants';
+import { ownedItems } from '../store';
 import { EMOTES } from '../../shared/data/emotes';
 import { CREATURES } from '../../shared/data/creatures';
 import { ITEMS } from '../../shared/data/items';
@@ -436,18 +437,28 @@ function emoteMenu() {
   const old = document.querySelector('.emote-wheel');
   if (old) return old.remove();
   const pics = ctx.scene?.emotePreviews(EMOTES.map((e) => e.id)) ?? new Map<string, string>();
+  const owned = new Set(ownedItems());
   const close = () => wheel.remove();
   const ring = h('div', { class: 'ew-ring' },
-    ...EMOTES.map((e, k) => {
-      const a = -Math.PI / 2 + (k * Math.PI * 2) / EMOTES.length;
+    ...EMOTES.map((e) => {
+      // the usual emotes round the outside, the rare ones on an inner ring
+      const ring = EMOTES.filter((x) => !!x.rare === !!e.rare);
+      const k = ring.indexOf(e);
+      const a = -Math.PI / 2 + (e.rare ? Math.PI / ring.length : 0) + (k * Math.PI * 2) / ring.length;
+      const rad = e.rare ? 21 : 39;
       const pic = pics.get(e.id);
+      const locked = e.rare && !owned.has(e.id);
       return h('button', {
-        class: 'ew-slot',
-        style: `left:${(50 + 37 * Math.cos(a)).toFixed(1)}%;top:${(50 + 37 * Math.sin(a)).toFixed(1)}%`,
-        onclick: () => { act('emote', { e: e.id }); close(); },
-      }, pic ? h('img', { src: pic, alt: '' }) : null, h('span', { class: 'ew-name' }, e.name));
+        class: 'ew-slot' + (e.rare ? ' rare' : '') + (locked ? ' locked' : ''),
+        style: `left:${(50 + rad * Math.cos(a)).toFixed(1)}%;top:${(50 + rad * Math.sin(a)).toFixed(1)}%`,
+        onclick: () => {
+          if (locked) return toast(`'${e.name}'은(는) 레어 모션이에요. 타이틀 화면의 상점에서 구할 수 있어요.`);
+          act('emote', { e: e.id });
+          close();
+        },
+      }, pic ? h('img', { src: pic, alt: '' }) : null, e.rare ? h('span', { class: 'ew-rare' }, '레어') : null, locked ? h('span', { class: 'ew-lock' }, art('ui_lock')) : null, h('span', { class: 'ew-name' }, e.name));
     }),
-    h('button', { class: 'ew-center', onclick: close }, '닫기'),
+    h('button', { class: 'ew-center', onclick: close, title: '닫기' }, '✕'),
   );
   const wheel = h('div', { class: 'emote-wheel', onclick: (ev: Event) => { if (ev.target === wheel) close(); } }, ring);
   document.body.append(wheel);
