@@ -26,6 +26,7 @@ import { STRIKE_HIT, animateRig, makeRig, reachFor, slashHold, toolGrip, type Ri
 import { fadeUniforms, outlineMat, toon } from './toon';
 import { hasGunModel, hasHeldModel, makeHeld } from './guns';
 import ATLAS from '../icon-atlas.json';
+import { artHtml } from '../ui/core';
 import { MOUNT_SPEED, RUN_SPEED, WALK_SPEED } from '../../shared/constants';
 
 const HORIZON = new THREE.Color('#cfe8f7');
@@ -1777,8 +1778,9 @@ export class World3D implements SceneApi {
         }
       }
     } else {
-      const icon = e.s === 'bag' ? '🎒' : e.s === 'mk' ? '💰' : ITEMS[e.s!]?.icon ?? '❔';
-      body = new THREE.Sprite(new THREE.SpriteMaterial({ map: e.s === 'bag' || e.s === 'mk' ? emojiTexture(icon) : itemTexture(e.s!, 'rgba(255,255,255,0.55)') }));
+      // a dropped bag or money shows its painted picture like any item
+      const pic = e.s === 'bag' ? 'ui_bag' : e.s === 'mk' ? 'ui_coin' : e.s!;
+      body = new THREE.Sprite(new THREE.SpriteMaterial({ map: itemTexture(pic, 'rgba(255,255,255,0.55)') }));
       body.scale.set(0.62, 0.62, 1);
       body.position.y = 0.45;
     }
@@ -2180,9 +2182,9 @@ export class World3D implements SceneApi {
     }
     // bubble: typing, emote, bite
     let bubble = '';
-    if (st & EntFlags.TYPING) bubble = '💬…';
-    else if (isEmote) bubble = EMOTES[eq.slice(6)] ?? escapeHtml(eq.slice(6));
-    else if (st & EntFlags.BITE && e.id === state.myId) bubble = '❗';
+    if (st & EntFlags.TYPING) bubble = artHtml('ui_chat');
+    else if (isEmote) bubble = EMOTES.includes(eq.slice(6)) ? artHtml('ui_' + eq.slice(6)) : escapeHtml(eq.slice(6));
+    else if (st & EntFlags.BITE && e.id === state.myId) bubble = artHtml('ui_warning');
     if (now < v.sayUntil) bubble = '';
     if (bubble !== v.bubbleKind && now >= v.sayUntil) {
       v.bubbleKind = bubble;
@@ -3800,7 +3802,7 @@ function makeHouse(color: string, dark: boolean, twoFloors: boolean, broken: boo
 }
 
 // ---------------------------------------------------------------- misc
-const EMOTES: Record<string, string> = { wave: '👋', dance: '💃', sit: '🪑', cheer: '🎉', heart: '❤️', angry: '💢', laugh: '😂', sad: '😢' };
+const EMOTES = ['wave', 'dance', 'sit', 'cheer', 'heart', 'angry', 'laugh', 'sad'];
 
 function escapeHtml(s: string): string {
   return s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);

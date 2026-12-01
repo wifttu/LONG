@@ -62,6 +62,17 @@ export function iconArt(id: string, cls = 'ico'): HTMLElement | null {
   });
 }
 
+/** A painted picture from the atlas (items and screen icons: 'ui_bag', 'ui_coin'...),
+ * falling back to another picture when there is none for `id`. */
+export function art(id: string, fallback = 'ui_hand', cls = 'ui-art'): HTMLElement {
+  return iconArt(id, cls) ?? iconArt(fallback, cls) ?? h('span', { class: cls });
+}
+
+/** The same picture as HTML, for labels drawn over the 3D view. */
+export function artHtml(id: string, cls = 'ui-art'): string {
+  return iconArt(id, cls)?.outerHTML ?? '';
+}
+
 /** Square item icon with optional count badge. */
 export function icon(id: string, n?: number, opts: { small?: boolean; unknown?: boolean } = {}): HTMLElement {
   const def = ITEMS[id];

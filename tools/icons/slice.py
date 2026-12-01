@@ -79,6 +79,11 @@ for k, sh in enumerate(sheets):
     if not os.path.exists(p):
         print('missing sheet', k); continue
     im = Image.open(p).convert('RGBA')
+    if sh.get('haze'):
+        # some sheets come with a faint see-through haze over the background:
+        # take that much alpha off everywhere, keeping the soft edges
+        t = sh['haze']
+        im.putalpha(im.split()[3].point(lambda v: 0 if v <= t else round((v - t) * 255 / (255 - t))))
     W, H = im.size
     gx, gy = sh.get('grid', [4, 4])
     cw, chh = W // gx, H // gy
