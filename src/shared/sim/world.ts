@@ -158,6 +158,8 @@ export class Player {
   typing = false;
   emote = '';
   emoteUntil = 0;
+  /** counts emotes started, so the same emote twice in a row plays again */
+  emoteSeq = 0;
   /** world time of the last jump (cosmetic hop, seen by everyone) */
   jumpAt = -10;
   aggroUntil = 0;
@@ -738,6 +740,8 @@ export class World {
     if (p.input.fire && hand?.id === 'chainsaw') speed *= 0.6;
     p.vx = mx * speed;
     p.vy = my * speed;
+    // walking off or using something ends an emote
+    if ((moving || p.input.fire) && p.emoteUntil > now) p.emoteUntil = 0;
     if (moving) {
       p.lastMoveAt = now;
       const nx = p.x + p.vx * dt;
@@ -1351,7 +1355,7 @@ export class World {
       if (o.throwAimUntil > now) st |= EntFlags.THROW_AIM;
       ents.push({
         id: o.id, k: 'p', x: Math.round(o.x), y: Math.round(o.y), s: o.skin, nm: o.name, f: Math.round(o.face * 100),
-        h: Math.round(o.energy), st, e: (o.emoteUntil > now ? 'emote:' + o.emote : '') || (o.equip.hand?.id ?? ''),
+        h: Math.round(o.energy), st, e: (o.emoteUntil > now ? `emote:${o.emote}:${o.emoteSeq}` : '') || (o.equip.hand?.id ?? ''),
         n: o.fame, tm: o.team || undefined,
       });
     }

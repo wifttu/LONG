@@ -639,3 +639,16 @@ summary { cursor: pointer; padding: 6px 0; }
 .fish-title .ui-art { width: 22px; height: 22px; }
 .reel-mark { position: absolute; right: -6px; top: -8px; width: 30px; height: 30px; }
 .reel-mark .ico, .reel-mark .ui-art { width: 100%; height: 100%; }
+
+/* emote wheel: pictures of my character doing each emote round a circle */
+.emote-wheel { position: fixed; inset: 0; z-index: 60; display: flex; align-items: center; justify-content: center; background: rgba(8, 12, 18, .32); animation: ewIn .14s ease-out; }
+@keyframes ewIn { from { opacity: 0; transform: scale(.92); } to { opacity: 1; transform: none; } }
+.ew-ring { position: relative; width: min(80vh, 340px); height: min(80vh, 340px); border-radius: 50%;
+  background: radial-gradient(circle, rgba(18, 26, 36, .5) 0 27%, rgba(18, 26, 36, .82) 28% 100%); border: 2px solid rgba(255, 255, 255, .16); box-shadow: 0 10px 34px rgba(0, 0, 0, .45); }
+.ew-slot { position: absolute; transform: translate(-50%, -50%); width: 27%; aspect-ratio: 1; border-radius: 50%; padding: 0; overflow: visible;
+  background: rgba(255, 255, 255, .1); border: 2px solid rgba(255, 255, 255, .22); display: flex; align-items: center; justify-content: center; }
+.ew-slot img { width: 104%; height: 104%; object-fit: contain; margin-top: -14%; pointer-events: none; filter: drop-shadow(0 2px 2px rgba(0, 0, 0, .35)); }
+.ew-slot:active { background: rgba(242, 201, 76, .75); }
+.ew-name { position: absolute; bottom: -7px; left: 50%; transform: translateX(-50%); font-size: 11px; padding: 1px 7px; border-radius: 8px; background: rgba(0, 0, 0, .62); color: #fff; white-space: nowrap; pointer-events: none; }
+.ew-center { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); width: 26%; aspect-ratio: 1; border-radius: 50%;
+  background: rgba(255, 255, 255, .1); border: 1px solid rgba(255, 255, 255, .22); color: #e8eef2; font: inherit; font-size: 14px; }

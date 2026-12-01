@@ -3,6 +3,7 @@
 
 import { CAMPFIRE_LIFETIME, CLAIM_RADIUS, FISH_SPOT_MAX, FISH_SPOT_REGEN, INTERACT_RANGE, START_MK, TILE, BASE_SLOTS, MAX_ENERGY } from '../constants';
 import { CREATURES } from '../data/creatures';
+import { EMOTES, EMOTE_BY_ID, EMOTE_LOOP_MAX } from '../data/emotes';
 import { FISH, ITEMS, compendiumItems, type CompendiumCat, type EquipSlot, type Rarity } from '../data/items';
 import { ACHIEVEMENTS, FAME_COST, FAME_MAX, QUESTS, type Objective } from '../data/progress';
 import { RECIPES, matchCooking, recipe as getRecipe, type Recipe } from '../data/recipes';
@@ -138,10 +139,7 @@ const ACTIONS: Record<string, Handler> = {
   },
   cheat: (w, p, m) => cheat(w, p, str(m.op), num(m.x), num(m.y), str(m.id), num(m.n, 1)),
   cave: (w, p, m) => caveWalk(w, p, str(m.id), str(m.dir)),
-  emote: (w, p, m) => {
-    p.emote = str(m.e).slice(0, 12);
-    p.emoteUntil = w.time + 3;
-  },
+  emote: (w, p, m) => startEmote(w, p, str(m.e)),
   fame: (w, p) => fameUp(w, p),
   lri: (w, p, m) => lri(w, p, str(m.op), m),
   vend: (w, p, m) => vendOp(w, p, num(m.id), str(m.op), m),
@@ -1290,6 +1288,15 @@ function harvest(w: World, p: Player, id: number, plot: number) {
   if (s.kind !== 'crop' && w.structs.has(s.id)) w.emitTo(p, { k: 'ui', ui: 'struct', data: structView(w, p, s) });
 }
 
+/** The character acts out an emote (it stops when they move or use something). */
+function startEmote(w: World, p: Player, id: string) {
+  const def = EMOTE_BY_ID[id];
+  if (!def || p.dead || p.inBoat || p.riding || p.swimming || p.fishing) return;
+  p.emote = def.id;
+  p.emoteSeq = (p.emoteSeq + 1) % 100;
+  p.emoteUntil = w.time + (def.loop ? EMOTE_LOOP_MAX : def.dur);
+}
+
 function gatherNode(w: World, p: Player, id: number) {
   const n = w.map.nodes[id - 1];
   if (!n || !w.nodeAlive(id) || !near(p, n.x, n.y, 70)) return;
@@ -1736,12 +1743,11 @@ function command(w: World, p: Player, text: string) {
       return;
     }
     case 'help':
-      say('/kill 즉사, /roll 주사위, /team create 이름 | invite 닉네임 | join 이름 | leave, /emote wave|dance|sit|cheer');
+      say('/kill 즉사, /roll 주사위, /team create 이름 | invite 닉네임 | join 이름 | leave, /emote ' + EMOTES.map((e) => e.id).join('|') + '');
       if (p.admin) say('관리자: /give 아이템 개수, /mk 금액, /tp x y, /time day|night, /airdrop, /heli, /kick 닉네임');
       return;
     case 'emote':
-      p.emote = (args[0] ?? 'wave').slice(0, 12);
-      p.emoteUntil = w.time + 3;
+      startEmote(w, p, args[0] ?? 'wave');
       return;
     case 'team': {
       const sub = (args[0] ?? '').toLowerCase();

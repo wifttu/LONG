@@ -193,6 +193,8 @@ const MODEL_ALIAS: Record<string, string> = { ghost_big: 'ghost' };
 const KIND_SCALE: Partial<Record<RigKind, number>> = { quad: 0.85, hop: 0.75, bird: 0.7, seal: 0.6, float: 0.95 };
 
 /** Hue rotation (radians) from the orange base model to each player skin. */
+/** The moment of each emote shown in its picture on the emote wheel (seconds in). */
+const EMOTE_SNAP: Record<string, number> = { wave: 0.9, bow: 0.8, dance: 0.24, sit: 1, cheer: 0.29, heart: 1, angry: 0.13, laugh: 0.6 };
 const SKIN_HUE: Record<string, number> = {
   player_orange: 0, player_green: 1.75, player_blue: 3.3, player_purple: 4.3, player_red: -0.42, player_yellow: 0.48, player_grey: 3.0, player_pink: -0.95,
 };
@@ -266,6 +268,9 @@ interface EntView {
   aimUntil?: number;
   /** a power tool counts as running until then (ms) */
   powerUntil?: number;
+  /** the emote being acted out ('id:seq') and when it started (ms) */
+  emoteKey?: string;
+  emoteT0?: number;
   /** an overhead strike in progress (axe, pickaxe): start time and length (ms) */
   strikeT0?: number;
   strikeDur?: number;
@@ -334,6 +339,8 @@ export interface SceneApi {
   setThrowFrac(f: number): void;
   /** Direction (sim x,y, unit) a throw goes: where the camera looks. */
   throwDir(): { x: number; y: number };
+  /** Pictures of my character doing each emote (data URLs), for the emote wheel. */
+  emotePreviews(ids: string[]): Map<string, string>;
   /** Screen point (CSS px) where something just gathered comes from: the node just hit, else my character. */
   gatherScreenPos(): { x: number; y: number } | null;
   /** why the current placement spot is not allowed (null = fine) */
@@ -1121,6 +1128,59 @@ export class World3D implements SceneApi {
   setThrowFrac(f: number) {
     this.throwFrac = Math.max(0, Math.min(1, f));
   }
+  /** My character acting out each emote, as small transparent pictures (data
+   * URLs) for the emote wheel; made once per skin. */
+  private emotePics: { key: string; urls: Map<string, string> } | null = null;
+  emotePreviews(ids: string[], size = 168): Map<string, string> {
+    const skin = state.myEnt()?.snap.s ?? 'player_orange';
+    const key = skin + '|' + ids.join(',');
+    if (this.emotePics?.key === key) return this.emotePics.urls;
+    const urls = new Map<string, string>();
+    const rig = makeRig('player_orange', 1, SKIN_HUE[skin] ?? 0, true);
+    if (!rig) return urls;
+    const scene = new THREE.Scene();
+    scene.add(new THREE.HemisphereLight(0xffffff, 0x9a8a78, 2.4));
+    const sun = new THREE.DirectionalLight(0xffffff, 1.5);
+    sun.position.set(1.5, 3, 2.5);
+    scene.add(sun, rig.root);
+    // seen a little from the side and above, the whole body in frame
+    const cam = new THREE.PerspectiveCamera(30, 1, 0.1, 20);
+    cam.position.set(0.25, 0.85, 2.7);
+    cam.lookAt(0, 0.5, 0);
+    const rt = new THREE.WebGLRenderTarget(size, size, { samples: 4 });
+    rt.texture.colorSpace = THREE.SRGBColorSpace;
+    const buf = new Uint8Array(size * size * 4);
+    const cv = document.createElement('canvas');
+    cv.width = cv.height = size;
+    const g = cv.getContext('2d')!;
+    const r = this.renderer;
+    const clear = r.getClearColor(new THREE.Color());
+    const alpha = r.getClearAlpha();
+    for (const id of ids) {
+      // held at a telling moment of the motion (the damped joints settle first)
+      const t = EMOTE_SNAP[id] ?? 1;
+      // a bow and sitting read best from the side
+      rig.root.rotation.y = id === 'sit' || id === 'bow' ? 1.15 : 0.45;
+      for (let k = 0; k < 30; k++) animateRig(rig, { speed: 0, walk: 1.5, run: 3.5, sprint: 6, t, emote: id, emoteT: t }, 1 / 30);
+      rig.root.updateMatrixWorld(true);
+      r.setRenderTarget(rt);
+      r.setClearColor(0x000000, 0);
+      r.clear();
+      r.render(scene, cam);
+      r.readRenderTargetPixels(rt, 0, 0, size, size, buf);
+      const img = g.createImageData(size, size);
+      for (let y = 0; y < size; y++) img.data.set(buf.subarray((size - 1 - y) * size * 4, (size - y) * size * 4), y * size * 4);
+      g.putImageData(img, 0, 0);
+      urls.set(id, cv.toDataURL());
+    }
+    r.setRenderTarget(null);
+    r.setClearColor(clear, alpha);
+    rt.dispose();
+    for (const m of rig.mats) m.dispose();
+    this.emotePics = { key, urls };
+    return urls;
+  }
+
   throwDir(): { x: number; y: number } {
     return { x: -Math.sin(this.camYaw), y: -Math.cos(this.camYaw) };
   }
@@ -1974,7 +2034,15 @@ export class World3D implements SceneApi {
         }
         if (!(st & EntFlags.THROW_AIM)) v.aimSeen0 = undefined;
         else if (v.tossT0 !== undefined && now - v.tossT0 < 480) throwK = 1 + (now - v.tossT0) / 480;
+        // an emote: 'emote:<id>:<seq>' in place of the held item
+        const em = (e.e ?? '').startsWith('emote:') ? (e.e as string).split(':') : null;
+        if (em && v.emoteKey !== em[1] + ':' + em[2]) {
+          v.emoteKey = em[1] + ':' + em[2];
+          v.emoteT0 = now;
+        } else if (!em) v.emoteKey = undefined;
         animateRig(v.rig, {
+          emote: em ? em[1] : undefined,
+          emoteT: em ? (now - (v.emoteT0 ?? now)) / 1000 : undefined,
           speed: boat || mount ? 0 : v.speed,
           walk: (e.k === 'c' ? (CREATURES[e.s!]?.speed ?? 120) * 0.45 : WALK_SPEED) / TILE,
           run: (e.k === 'c' ? (CREATURES[e.s!]?.speed ?? 120) : RUN_SPEED) / TILE,
@@ -2183,7 +2251,6 @@ export class World3D implements SceneApi {
     // bubble: typing, emote, bite
     let bubble = '';
     if (st & EntFlags.TYPING) bubble = artHtml('ui_chat');
-    else if (isEmote) bubble = EMOTES.includes(eq.slice(6)) ? artHtml('ui_' + eq.slice(6)) : escapeHtml(eq.slice(6));
     else if (st & EntFlags.BITE && e.id === state.myId) bubble = artHtml('ui_warning');
     if (now < v.sayUntil) bubble = '';
     if (bubble !== v.bubbleKind && now >= v.sayUntil) {
@@ -3802,7 +3869,6 @@ function makeHouse(color: string, dark: boolean, twoFloors: boolean, broken: boo
 }
 
 // ---------------------------------------------------------------- misc
-const EMOTES = ['wave', 'dance', 'sit', 'cheer', 'heart', 'angry', 'laugh', 'sad'];
 
 function escapeHtml(s: string): string {
   return s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);

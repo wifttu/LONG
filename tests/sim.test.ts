@@ -191,6 +191,30 @@ describe('world', () => {
     expect(apples()).toBe(full + 1);
   });
 
+  it('emotes: acted out for a while, looping ones until you move, unknown ones ignored', () => {
+    const { w, p } = setup();
+    const step = (s: number) => { for (let k = 0; k < Math.round(s * 20); k++) w.step(TICK_DT); };
+    w.handle(p.id, { t: 'act', a: 'emote', e: 'nope' });
+    expect(p.emoteUntil).toBe(0);
+    w.handle(p.id, { t: 'act', a: 'emote', e: 'wave' });
+    expect(p.emote).toBe('wave');
+    const seq = p.emoteSeq;
+    step(1);
+    expect(p.emoteUntil).toBeGreaterThan(w.time);
+    step(2);
+    expect(p.emoteUntil).toBeLessThanOrEqual(w.time); // a one-off ends by itself
+    // the same emote again plays again (a new number)
+    w.handle(p.id, { t: 'act', a: 'emote', e: 'wave' });
+    expect(p.emoteSeq).not.toBe(seq);
+    // dancing goes on until the player walks off
+    w.handle(p.id, { t: 'act', a: 'emote', e: 'dance' });
+    step(5);
+    expect(p.emoteUntil).toBeGreaterThan(w.time);
+    w.handle(p.id, { t: 'in', mx: 1, my: 0, ax: 1, ay: 0, fire: false, run: false } as never);
+    step(0.2);
+    expect(p.emoteUntil).toBe(0);
+  });
+
   it('rocks only give way to a pickaxe; a machete cannot chop', () => {
     const { w, p } = setup();
     const rock = w.map.nodes.find((n) => n.kind === 'rock')!;
@@ -1058,6 +1082,52 @@ describe('map', () => {
   it('has no pits to get stuck in: from anywhere one can get back out to the sea', () => {
     const m = generateWorld(20260214);
     expect(trappedAreas(m).map((a) => a[0])).toEqual([]);
+  });
+
+  it('a pocket beside the middle of a ramp counts as a pit (the middle is too high to step onto from the side)', () => {
+    // a ramp down to the west over three tiles, with low ground beside its middle walled in by higher ground
+    const w = 9, h = 7;
+    const tiles = new Uint8Array(w * h).fill(TT.GRASS);
+    const elev = new Uint8Array(w * h).fill(2);
+    const ramp = new Uint8Array(w * h);
+    const biome = new Uint8Array(w * h).fill(Biome.NORMAL);
+    const at = (x: number, y: number) => y * w + x;
+    for (let x = 0; x < w; x++) { tiles[at(x, 0)] = TT.DEEP; biome[at(x, 0)] = Biome.OCEAN; elev[at(x, 0)] = 0; }
+    for (let x = 1; x <= 4; x++) elev[at(x, 1)] = 0; // the low ground the ramp runs down to, by the sea
+    for (let x = 1; x <= 3; x++) elev[at(x, 2)] = 0;
+    elev[at(4, 2)] = 1;
+    // ramp: top at (4,2)... laid along row 2 going west: seg 0 at x=4 (level 1), seg 1-2 at x=3,2 (level 0)
+    [4, 3, 2].forEach((x, seg) => (ramp[at(x, 2)] = 4 | (seg << 3) | (3 << 5)));
+    for (let x = 5; x < w; x++) elev[at(x, 2)] = 1;
+    elev[at(3, 3)] = 0; // the pocket under the ramp's middle
+    const pits = trappedAreas({ w, h, tiles, elev, ramp, biome } as Parameters<typeof trappedAreas>[0]);
+    expect(pits.some((a) => a.includes(at(3, 3)))).toBe(true);
+  });
+
+  it('has no one-tile ridges, and trees and rocks keep off the cliff edges', () => {
+    const m = generateWorld(20260214);
+    const W = m.w;
+    const ground = (i: number) => !isWaterTile(m.tiles[i]) && ![TT.CLIFF, TT.WALL, TT.PLANK, TT.FLOOR].includes(m.tiles[i]);
+    let ridges = 0;
+    for (let y = 1; y < 1000 - 1; y++) for (let x = 1; x < W - 1; x++) {
+      const i = y * W + x;
+      if (!ground(i) || m.ramp[i]) continue;
+      const L = m.elev[i];
+      const below = (j: number) => ground(j) && m.elev[j] < L;
+      if ((below(i - 1) && below(i + 1)) || (below(i - W) && below(i + W))) ridges++;
+    }
+    expect(ridges).toBe(0);
+    let onEdge = 0;
+    for (const n of m.nodes) {
+      if (!(NODE_KINDS[n.kind]?.radius > 0) || n.kind.startsWith('deco_')) continue;
+      const x = Math.floor(n.x / 32), y = Math.floor(n.y / 32);
+      const L = m.elev[y * W + x];
+      for (let oy = -1; oy <= 1; oy++) for (let ox = -1; ox <= 1; ox++) {
+        const j = (y + oy) * W + x + ox;
+        if (!isWaterTile(m.tiles[j]) && m.elev[j] !== L) { onEdge++; oy = 2; break; }
+      }
+    }
+    expect(onEdge).toBe(0);
   });
 
   it('keeps tents away from loot crates', () => {

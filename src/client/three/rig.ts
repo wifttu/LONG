@@ -7,6 +7,7 @@ import * as THREE from 'three';
 import { getModel } from './models';
 
 import { outlineMat, toon } from './toon';
+import { EMOTE_BY_ID } from '../../shared/data/emotes';
 export { outlineMat, toon } from './toon';
 
 /** biped: people and robots; quad: four-legged animals; bird: two-legged
@@ -390,6 +391,9 @@ export interface AnimInput {
   slash?: number;
   /** a power tool held out in front with both hands; use: running it; jack: a hammer drill (bobs) rather than a saw (sways) */
   power?: { use: boolean; jack: boolean };
+  /** an emote being acted out, and seconds since it started */
+  emote?: string;
+  emoteT?: number;
   t: number;
 }
 
@@ -671,6 +675,119 @@ function animateBiped(r: Rig, a: AnimInput, dt: number) {
     head.rotation.x = 0.32 - (r.lean + strikeLean) * 0.6;
     head.rotation.z = 0;
   }
+  if (a.emote && !a.dead && !a.swim && !a.sit && moveK < 0.3) poseEmote(r, a.emote, a.emoteT ?? 0);
+}
+
+/**
+ * The body acting out an emote, t seconds in. It blends in over the first
+ * moments and, for one-off emotes, back out at the end.
+ */
+export function poseEmote(r: Rig, id: string, t: number) {
+  const [, hips, spine, head, legL, legR, armL, armR] = r.b;
+  const def = EMOTE_BY_ID[id];
+  if (!def) return;
+  const ease = (k: number) => {
+    const c = Math.max(0, Math.min(1, k));
+    return c * c * (3 - 2 * c);
+  };
+  const f = ease(t / 0.25) * (def.loop ? 1 : ease((def.dur - t) / 0.3));
+  const set = (o: THREE.Euler, x?: number, y?: number, z?: number) => {
+    if (x !== undefined) o.x += (x - o.x) * f;
+    if (y !== undefined) o.y += (y - o.y) * f;
+    if (z !== undefined) o.z += (z - o.z) * f;
+  };
+  // (arm z: + swings the right arm in towards the body, - out to the side;
+  // the left arm the other way round. The head is wider than the shoulders,
+  // so raised arms go up and out, not straight up.)
+  let lift = 0; // hips up (+) or down (-), unit height
+  switch (id) {
+    case 'wave': {
+      // right hand up beside the head, waving side to side
+      set(armR.rotation, -0.35, 0, -2.05 - Math.sin(t * 9) * 0.4);
+      set(armL.rotation, 0.05, 0, -0.1);
+      set(head.rotation, 0, 0, 0.12);
+      set(spine.rotation, undefined, undefined, -0.06);
+      break;
+    }
+    case 'bow': {
+      // down, a moment held, back up
+      const p = t / def.dur;
+      const k = p < 0.35 ? ease(p / 0.35) : p < 0.62 ? 1 : ease(1 - (p - 0.62) / 0.38);
+      set(spine.rotation, 0.78 * k, 0, 0);
+      set(head.rotation, 0.35 * k, 0, 0);
+      set(armL.rotation, 0.15 * k, 0, -0.06);
+      set(armR.rotation, 0.15 * k, 0, 0.06);
+      break;
+    }
+    case 'dance': {
+      const b = t * 6.5;
+      const s = Math.sin(b);
+      lift = Math.abs(Math.sin(b)) * 0.035;
+      set(hips.rotation, undefined, Math.sin(b / 2) * 0.38, undefined);
+      set(armL.rotation, -0.35, 0, 1.2 + 0.8 * Math.max(0, s));
+      set(armR.rotation, -0.35, 0, -(1.2 + 0.8 * Math.max(0, -s)));
+      set(legL.rotation, -Math.max(0, s) * 0.5, undefined, undefined);
+      set(legR.rotation, -Math.max(0, -s) * 0.5, undefined, undefined);
+      set(spine.rotation, 0, undefined, s * 0.14);
+      set(head.rotation, 0, 0, -s * 0.12);
+      break;
+    }
+    case 'sit': {
+      // down on the ground, legs out in front, leaning back on the hands
+      lift = -r.restY * 0.6;
+      set(legL.rotation, -1.5, 0, -0.1);
+      set(legR.rotation, -1.5, 0, 0.1);
+      set(spine.rotation, -0.18, 0, 0);
+      set(armL.rotation, 0.55, 0, 0.3);
+      set(armR.rotation, 0.55, 0, -0.3);
+      set(head.rotation, 0.05, Math.sin(t * 0.7) * 0.25, 0);
+      break;
+    }
+    case 'cheer': {
+      // both arms up, hopping
+      const j = Math.abs(Math.sin(t * 5.5));
+      lift = j * 0.07;
+      set(armL.rotation, -0.35, 0, 2.2 + Math.sin(t * 11) * 0.15);
+      set(armR.rotation, -0.35, 0, -2.2 - Math.sin(t * 11) * 0.15);
+      set(legL.rotation, -j * 0.35, undefined, undefined);
+      set(legR.rotation, -j * 0.35, undefined, undefined);
+      set(head.rotation, -0.18, 0, 0);
+      break;
+    }
+    case 'heart': {
+      // both hands together in front of the chest, making a heart; swaying
+      const s = Math.sin(t * 3.2);
+      lift = Math.abs(s) * 0.012;
+      set(armL.rotation, -1.3, 0, -0.6);
+      set(armR.rotation, -1.3, 0, 0.6);
+      set(spine.rotation, 0, 0, s * 0.12);
+      set(head.rotation, 0, 0, s * 0.1);
+      break;
+    }
+    case 'angry': {
+      // stamping, fists out at the sides, head shaking
+      const s = Math.sin(t * 12);
+      lift = -Math.abs(s) * 0.01;
+      set(legL.rotation, -Math.max(0, -s) * 0.55, undefined, undefined);
+      set(legR.rotation, -Math.max(0, s) * 0.55, undefined, undefined);
+      set(armL.rotation, 0.25, 0, 0.65 + Math.sin(t * 20) * 0.12);
+      set(armR.rotation, 0.25, 0, -0.65 - Math.sin(t * 20) * 0.12);
+      set(spine.rotation, 0.2, 0, 0);
+      set(head.rotation, 0.15, Math.sin(t * 14) * 0.18, 0);
+      break;
+    }
+    case 'laugh': {
+      // leaning back, shaking, hands on the belly
+      const s = Math.sin(t * 16);
+      lift = s * 0.008;
+      set(spine.rotation, -0.28 + s * 0.05, 0, 0);
+      set(head.rotation, -0.3, 0, 0);
+      set(armL.rotation, -0.75, 0, -0.45);
+      set(armR.rotation, -0.75, 0, 0.45);
+      break;
+    }
+  }
+  hips.position.y += lift * f;
 }
 
 function animateQuad(r: Rig, a: AnimInput, dt: number) {

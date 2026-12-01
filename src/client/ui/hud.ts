@@ -2,6 +2,7 @@
 // fishing and placement overlays, death screen. Also routes server UI events.
 
 import { SURFACE_H, TILE } from '../../shared/constants';
+import { EMOTES } from '../../shared/data/emotes';
 import { CREATURES } from '../../shared/data/creatures';
 import { ITEMS } from '../../shared/data/items';
 import { ACHIEVEMENTS } from '../../shared/data/progress';
@@ -137,7 +138,6 @@ export function initHud(root: HTMLElement) {
     h('button', { class: 'round', id: 'btn-boat', onclick: () => act('boat'), title: '보트에서 내리기' }, art('boat')),
     h('button', { class: 'round cheat-btn', onclick: () => cheatMenu(), title: '치트 (테스트용)' }, art('ui_tools')),
     h('button', { class: 'round', id: 'btn-full', onclick: () => toggleFullscreen(), title: '전체 화면' }, art('ui_fullscreen')),
-    h('button', { class: 'round', id: 'btn-run', onclick: () => { controls.runToggle = !controls.runToggle; document.getElementById('btn-run')!.classList.toggle('on', controls.runToggle); }, title: '달리기' }, art('ui_run')),
   );
   const quick = h('div', { class: 'quickbar', id: 'quickbar' });
   // third-person: hold to attack / use the held tool, and a jump button
@@ -431,9 +431,26 @@ function cheatItems() {
   openSheet('cheat-items', '📦 모든 아이템 (테스트)', body, { full: true });
 }
 
+/** The emote wheel: a ring of pictures of my character doing each emote; tap one to act it out. */
 function emoteMenu() {
-  const list = ['wave', 'dance', 'sit', 'cheer', 'heart', 'angry', 'laugh', 'sad'];
-  popup(h('div', null, h('div', { class: 'pop-title' }, '감정 표현'), h('div', { class: 'row wrap' }, ...list.map((id) => h('button', { class: 'btn ghost emote', onclick: () => { act('emote', { e: id }); closePopup(); } }, art('ui_' + id))))));
+  const old = document.querySelector('.emote-wheel');
+  if (old) return old.remove();
+  const pics = ctx.scene?.emotePreviews(EMOTES.map((e) => e.id)) ?? new Map<string, string>();
+  const close = () => wheel.remove();
+  const ring = h('div', { class: 'ew-ring' },
+    ...EMOTES.map((e, k) => {
+      const a = -Math.PI / 2 + (k * Math.PI * 2) / EMOTES.length;
+      const pic = pics.get(e.id);
+      return h('button', {
+        class: 'ew-slot',
+        style: `left:${(50 + 37 * Math.cos(a)).toFixed(1)}%;top:${(50 + 37 * Math.sin(a)).toFixed(1)}%`,
+        onclick: () => { act('emote', { e: e.id }); close(); },
+      }, pic ? h('img', { src: pic, alt: '' }) : null, h('span', { class: 'ew-name' }, e.name));
+    }),
+    h('button', { class: 'ew-center', onclick: close }, '닫기'),
+  );
+  const wheel = h('div', { class: 'emote-wheel', onclick: (ev: Event) => { if (ev.target === wheel) close(); } }, ring);
+  document.body.append(wheel);
 }
 
 // ---------------------------------------------------------------- stats

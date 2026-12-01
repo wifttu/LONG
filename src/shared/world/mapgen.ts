@@ -1,7 +1,7 @@
 // Deterministic archipelago generator. The client and the server both run it
 // with the same seed, so only dynamic state has to travel over the network.
 
-import { CAVE_TOP, MAP_H, MAP_W, TILE } from '../constants';
+import { CAVE_TOP, MAP_H, MAP_W, SURFACE_H, TILE } from '../constants';
 import { Rng, fbm, hash2 } from '../rng';
 
 export enum T {
@@ -927,7 +927,7 @@ function buildWorld(seed: number): WorldMap {
   // Levelling towns and buildings cut into plateaus and left slivers behind: cliff
   // "fins" one or two tiles wide, narrow cracks, and one-tile steps between two
   // cliffs. Anything narrower than 3 tiles goes; a one-tile step drops to the level below.
-  {
+  const tidyTerraces = (keep: (i: number) => boolean) => {
     // (3x3 checks as running sums; only over the boxes round the terraced islands)
     const N = w * h;
     const water = new Uint8Array(N);
@@ -972,7 +972,7 @@ function buildWorld(seed: number): WorldMap {
           }
           inBlocks();
           each((i) => {
-            if (a[i] && !near[i] && !levelled[i]) {
+            if (a[i] && !near[i] && !keep(i)) {
               elev[i] = L - 1;
               changed++;
             }
@@ -984,16 +984,39 @@ function buildWorld(seed: number): WorldMap {
           }
           inBlocks();
           each((i) => {
-            if (!water[i] && elev[i] < L && !near[i] && !levelled[i]) {
+            if (!water[i] && elev[i] < L && !near[i] && !keep(i)) {
               elev[i] = L;
               changed++;
             }
           });
         }
+        // a band at one level, narrower than 3 tiles, between higher ground and
+        // lower ground (a ledge partway down a slope): it drops to the level below
+        for (let L = top; L >= 1; L--) {
+          for (let y = by0; y <= by1; y++) for (let x = bx0; x <= bx1; x++) {
+            const i = y * w + x;
+            a[i] = !water[i] && elev[i] === L ? 1 : 0;
+          }
+          inBlocks();
+          const drop: number[] = [];
+          each((i) => {
+            if (!a[i] || near[i] || keep(i)) return;
+            let hi = false;
+            let lo = false;
+            for (let oy = -2; oy <= 2; oy++) for (let ox = -2; ox <= 2; ox++) {
+              const j = i + oy * w + ox;
+              if (elev[j] > L) hi = true;
+              else if (elev[j] < L && !water[j]) lo = true;
+            }
+            if (hi && lo) drop.push(i);
+          });
+          for (const i of drop) elev[i] = L - 1;
+          changed += drop.length;
+        }
         // a one-tile step with a cliff up on one side and a cliff down on the other
         const step: number[] = [];
         each((i) => {
-          if (water[i] || levelled[i] || !elev[i]) return;
+          if (water[i] || keep(i) || !elev[i]) return;
           let hi = false;
           let lo = false;
           for (let oy = -1; oy <= 1; oy++) for (let ox = -1; ox <= 1; ox++) {
@@ -1007,7 +1030,8 @@ function buildWorld(seed: number): WorldMap {
         if (!changed && !step.length) break;
       }
     }
-  }
+  };
+  tidyTerraces((i) => levelled[i] === 1);
 
   // ---------------------------------------------------------------- even roads
   // A road keeps one level across its width and changes a level at a time
@@ -1023,6 +1047,19 @@ function buildWorld(seed: number): WorldMap {
       for (const [lv, c] of counts) if (c > (counts.get(best) ?? 0)) best = lv;
       return best;
     });
+    // a short stretch up and back down again (or down and up) is levelled off:
+    // the road keeps to the ground around it instead of a hump along a terrace edge
+    for (let pass = 0; pass < 3; pass++) {
+      let i = 0;
+      while (i < L.length) {
+        let j = i;
+        while (j + 1 < L.length && L[j + 1] === L[i]) j++;
+        const before = i > 0 ? L[i - 1] : -1;
+        const after = j + 1 < L.length ? L[j + 1] : -1;
+        if (L[i] >= 0 && before >= 0 && before === after && before !== L[i] && j - i + 1 < 24) for (let k = i; k <= j; k++) L[k] = before;
+        i = j + 1;
+      }
+    }
     for (let i = 1; i < L.length; i++) {
       if (L[i] < 0 || L[i - 1] < 0) continue;
       L[i] = Math.max(L[i - 1] - 1, Math.min(L[i - 1] + 1, L[i]));
@@ -1035,10 +1072,16 @@ function buildWorld(seed: number): WorldMap {
         const j = idx(cx + ox, cy + oy);
         const t = tiles[j];
         if (isWaterTile(t) || t === T.WALL || t === T.CLIFF || t === T.PLANK || levelled[j] === 1) continue;
-        if (t === T.ROAD ? d2 <= 2.5 : Math.abs(elev[j] - L[i]) <= 1) elev[j] = L[i];
+        // the road itself takes the level; the ground beside it is only cut
+        // down to it (raising it would leave a one-tile ledge over lower ground)
+        if (t === T.ROAD ? d2 <= 2.5 : elev[j] === L[i] + 1) elev[j] = L[i];
       }
     });
   }
+
+  // the road shoulders moved some ground: clear the slivers that left beside
+  // the roads too (the roads themselves stay as they are)
+  tidyTerraces((i) => levelled[i] === 1 || tiles[i] === T.ROAD);
 
   // ---------------------------------------------------------------- cliffs and ramps
   for (let i = 0; i < w * h; i++) {
@@ -1148,10 +1191,52 @@ function buildWorld(seed: number): WorldMap {
     }
   }
 
+  // ramps run over three tiles: the edge tile plus up to two tiles of the
+  // lower ground in front of it, so the climb is gentle but the height is
+  // the same. Encoding: direction (1-4) | segment << 3 | length << 5.
+  const lengthenRamps = () => {
+    const starts: number[] = [];
+    for (let i = 0; i < w * h; i++) if (ramp[i] && !(ramp[i] >> 5)) starts.push(i);
+    for (const i of starts) {
+      const d = ramp[i] - 1;
+      const [dx, dy] = DIRS[d];
+      const x = i % w;
+      const y = (i - x) / w;
+      const L = elev[i];
+      const col = [i];
+      for (let k = 1; k <= 2; k++) {
+        const nx = x + dx * k;
+        const ny = y + dy * k;
+        if (!inb(nx, ny)) break;
+        const j = idx(nx, ny);
+        if (!walkT(tiles[j]) || tiles[j] === T.PLANK || elev[j] !== L - 1 || ramp[j]) break;
+        col.push(j);
+      }
+      col.forEach((j, seg) => (ramp[j] = (d + 1) | (seg << 3) | (col.length << 5)));
+    }
+  };
+
   // no traps: low ground ringed by higher ground (levelled towns and buildings
   // cut into plateaus) gets a ramp up out of it; where the wall is two levels
   // high, a notch is cut first so the next round can ramp it
-  for (let round = 0; round < 8; round++) {
+  // (the check is made with the ramps at full length: their middles can't be
+  // stepped onto from the side, so ground beside them can become a pit)
+  // a single tile left standing above the ground on both sides of it (what a
+  // notch leaves at a corner): brought down level with its neighbours
+  const dropNubs = () => {
+    const lowAt = (j: number, L: number) => walkT(tiles[j]) && elev[j] < L;
+    for (let y = 1; y < Math.min(h - 1, SURFACE_H); y++) for (let x = 1; x < w - 1; x++) {
+      const i = idx(x, y);
+      const L = elev[i];
+      if (!L || ramp[i] || levelled[i] || !walkT(tiles[i])) continue;
+      if (ramp[i - 1] || ramp[i + 1] || ramp[i - w] || ramp[i + w]) continue;
+      if (lowAt(i - 1, L) && lowAt(i + 1, L)) elev[i] = Math.max(elev[i - 1], elev[i + 1]);
+      else if (lowAt(i - w, L) && lowAt(i + w, L)) elev[i] = Math.max(elev[i - w], elev[i + w]);
+    }
+  };
+  for (let round = 0; round < 10; round++) {
+    dropNubs();
+    lengthenRamps();
     const traps = trappedAreas({ w, h, tiles, elev, ramp, biome });
     if (!traps.length) break;
     const inTrap = new Uint8Array(w * h);
@@ -1194,30 +1279,7 @@ function buildWorld(seed: number): WorldMap {
     }
   }
 
-  // ramps run over three tiles: the edge tile plus up to two tiles of the
-  // lower ground in front of it, so the climb is gentle but the height is
-  // the same. Encoding: direction (1-4) | segment << 3 | length << 5.
-  {
-    const starts: number[] = [];
-    for (let i = 0; i < w * h; i++) if (ramp[i]) starts.push(i);
-    for (const i of starts) {
-      const d = ramp[i] - 1;
-      const [dx, dy] = DIRS[d];
-      const x = i % w;
-      const y = (i - x) / w;
-      const L = elev[i];
-      const col = [i];
-      for (let k = 1; k <= 2; k++) {
-        const nx = x + dx * k;
-        const ny = y + dy * k;
-        if (!inb(nx, ny)) break;
-        const j = idx(nx, ny);
-        if (!walkT(tiles[j]) || tiles[j] === T.PLANK || elev[j] !== L - 1 || ramp[j]) break;
-        col.push(j);
-      }
-      col.forEach((j, seg) => (ramp[j] = (d + 1) | (seg << 3) | (col.length << 5)));
-    }
-  }
+  lengthenRamps();
 
   // ---------------------------------------------------------------- resource nodes
   const nodes: NodeSpawn[] = [];
@@ -1304,7 +1366,7 @@ function buildWorld(seed: number): WorldMap {
         if (dx * dx + dy * dy > 4 || !inb(x + dx, y + dy)) continue;
         const j = idx(x + dx, y + dy);
         if (solid[j]) return false;
-        if (Math.abs(dx) <= 1 && Math.abs(dy) <= 1 && (ramp[j] || tiles[j] === T.CLIFF || tiles[j] === T.WALL)) return false;
+        if (Math.abs(dx) <= 1 && Math.abs(dy) <= 1 && (ramp[j] || tiles[j] === T.CLIFF || tiles[j] === T.WALL || (elev[j] !== elev[idx(x, y)] && !isWaterTile(tiles[j])))) return false;
       }
     }
     return true;
@@ -1493,6 +1555,8 @@ function buildWorld(seed: number): WorldMap {
  * allowed, climbing only by ramps). Swimming counts; the caves don't (their
  * way out is the exit). Returns the tiles of each trapped area.
  */
+const RAMP_DIRS: [number, number][] = [[0, -1], [1, 0], [0, 1], [-1, 0]];
+
 export function trappedAreas(m: Pick<WorldMap, 'w' | 'h' | 'tiles' | 'elev' | 'ramp' | 'biome'>): number[][] {
   const { w, h, tiles, elev, ramp, biome } = m;
   const N = w * h;
@@ -1513,13 +1577,34 @@ export function trappedAreas(m: Pick<WorldMap, 'w' | 'h' | 'tiles' | 'elev' | 'r
     const rb = find(b);
     if (ra !== rb) par[ra] = rb;
   };
+  // ramps: walked along their length; from the side only onto the top and the
+  // bottom pieces (the middle stands too high above the ground beside it)
+  const along = (i: number, j: number) => {
+    const d = (ramp[i] & 7) - 1;
+    const [dx, dy] = RAMP_DIRS[d];
+    const ox = (j % w) - (i % w);
+    const oy = ((j - (j % w)) / w) - ((i - (i % w)) / w);
+    return (ox === dx && oy === dy) || (ox === -dx && oy === -dy);
+  };
+  const sideOk = (i: number) => {
+    const len = ramp[i] >> 5;
+    const seg = (ramp[i] >> 3) & 3;
+    return len <= 1 || seg === 0 || seg === len - 1;
+  };
+  /** i and j (neighbours) can be walked between both ways */
+  const linked = (i: number, j: number) => {
+    const d = Math.abs(lvl(i) - lvl(j));
+    if (ramp[i] && !along(i, j) && !sideOk(i)) return false;
+    if (ramp[j] && !along(j, i) && !sideOk(j)) return false;
+    if (d === 0) return true;
+    return d === 1 && ((ramp[i] && along(i, j)) || (ramp[j] && along(j, i)));
+  };
   for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
     const i = y * w + x;
     if (!walk(i)) continue;
     for (const j of [x + 1 < w ? i + 1 : -1, y + 1 < h ? i + w : -1]) {
       if (j < 0 || !walk(j)) continue;
-      const d = Math.abs(lvl(i) - lvl(j));
-      if (d === 0 || (d === 1 && (ramp[i] || ramp[j]))) join(i, j);
+      if (linked(i, j)) join(i, j);
     }
   }
   // the way out: the open sea, and the caves (left by their exit)
@@ -1534,7 +1619,13 @@ export function trappedAreas(m: Pick<WorldMap, 'w' | 'h' | 'tiles' | 'elev' | 'r
       if (j < 0 || !walk(j)) continue;
       const a = find(i);
       const b = find(j);
-      if (a === b || lvl(i) === lvl(j)) continue;
+      if (a === b) continue;
+      if (lvl(i) === lvl(j)) {
+        // off the side of a ramp's middle onto the ground beside it
+        if (ramp[i] && !ramp[j]) down.push([a, b]);
+        else if (ramp[j] && !ramp[i]) down.push([b, a]);
+        continue;
+      }
       if (lvl(i) > lvl(j)) down.push([a, b]);
       else down.push([b, a]);
     }

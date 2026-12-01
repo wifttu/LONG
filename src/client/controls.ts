@@ -16,7 +16,6 @@ class Controls {
   private fireMouse = false;
   private tapFireUntil = 0;
   private keys = new Set<string>();
-  runToggle = false;
   enabled = true;
   private lastAim = { x: 1, y: 0 };
   onKey: (key: string) => void = () => {};
@@ -146,7 +145,7 @@ class Controls {
       mx /= len;
       my /= len;
     }
-    const run = this.runToggle || k.has('ShiftLeft') || k.has('ShiftRight') || Math.hypot(this.move.x, this.move.y) > 0.92;
+    const run = k.has('ShiftLeft') || k.has('ShiftRight') || Math.hypot(this.move.x, this.move.y) > 0.92;
     const fire = this.enabled && (this.fireTouch || this.fireMouse || this.fireHold || performance.now() < this.tapFireUntil || k.has('KeyF'));
     let ax = this.aim.x;
     let ay = this.aim.y;
