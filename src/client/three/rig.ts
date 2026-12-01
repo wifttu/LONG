@@ -776,6 +776,16 @@ export function poseEmote(r: Rig, id: string, t: number) {
       set(head.rotation, 0.15, Math.sin(t * 14) * 0.18, 0);
       break;
     }
+    case 'bellylaugh': {
+      // doubled up laughing: bent a little, holding the belly, bouncing; face kept up
+      const s = Math.sin(t * 16);
+      lift = Math.abs(s) * 0.014;
+      set(spine.rotation, 0.08 + s * 0.05, 0, 0);
+      set(head.rotation, -0.06, 0, Math.sin(t * 5) * 0.08);
+      set(armL.rotation, -0.75, 0, -0.45);
+      set(armR.rotation, -0.75, 0, 0.45);
+      break;
+    }
     case 'cry': {
       // hands up at the face, head down, shoulders heaving with sobs
       const s = Math.sin(t * 9);

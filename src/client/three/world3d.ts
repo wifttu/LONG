@@ -1218,7 +1218,7 @@ export class World3D implements SceneApi {
         cam.lookAt(0, 0.5, 0);
       }
       if (def?.face) {
-        face ??= makeFace(rig, SKIN_HUE[skin] ?? 0);
+        face ??= makeFace(rig);
         drawFace(face, def.face, t, 1);
       } else if (face) drawFace(face, 'hearts', 0, 0);
       rig.root.updateMatrixWorld(true);
@@ -1926,7 +1926,7 @@ export class World3D implements SceneApi {
     const def = parts ? EMOTE_BY_ID[parts[1]] : undefined;
     const t = (now - (v.emoteT0 ?? now)) / 1000;
     if (def?.face && v.rig && (e.s ?? '').startsWith('player_')) {
-      v.face ??= makeFace(v.rig, SKIN_HUE[e.s!] ?? 0);
+      v.face ??= makeFace(v.rig);
       const ease = (k: number) => {
         const c = Math.max(0, Math.min(1, k));
         return c * c * (3 - 2 * c);

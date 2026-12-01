@@ -1,83 +1,267 @@
-// Faces for the rare emotes. The character's eyes and mouth are painted into
-// its texture, so a new expression is a thin curved patch laid over the face
-// and fixed to the head bone: a skin-coloured layer that hides the painted
-// face (tinted like the body, so it matches every skin colour) and, in front
-// of it, the drawn expression (hearts, tears...) that keeps its own colours.
+// Faces for the rare emotes. The character's eyes are painted into its
+// texture, so while a rare emote plays the body wears a copy of that texture
+// with the eyes painted out (filled from the skin round them, so the face keeps
+// its own shading), and the new expression (eyes, mouth, tears, blush) is drawn
+// on a thin layer shaped from the face itself, fixed to the head bone.
 
 import * as THREE from 'three';
 import type { Rig } from './rig';
 import { toon } from './toon';
 
-/** Where the face is on the player model (unit height), measured from the mesh:
- * between the hat brim and the collar, fairly flat across, nose sticking out. */
-const FACE = { y: 0.6525, z: 0.219, w: 0.26, h: 0.135, r: 0.29 };
-const CW = 256;
-const CH = 134;
-const SKIN = [247, 179, 129];
-/** eye centres, cheeks and mouth on the drawing (pixels) */
-const EYES = [59, 197];
-const EYE_Y = 50;
-const CHEEK_Y = 84;
-const MOUTH_Y = 114;
+/** The face on the player model (unit height), measured from the mesh: under
+ * the hat brim, above the collar; flat across, the nose sticking out. */
+const WIN = { x0: -0.15, x1: 0.15, y0: 0.575, y1: 0.725 };
+/** the painted eyes: centres (x = ±EYE.x) and radius */
+const EYE = { x: 0.095, y: 0.667, r: 0.03 };
+const PX = 2000; // drawing pixels per unit
+const CW = Math.round((WIN.x1 - WIN.x0) * PX);
+const CH = Math.round((WIN.y1 - WIN.y0) * PX);
+const cx = (x: number) => (x - WIN.x0) * PX;
+const cy = (y: number) => (WIN.y1 - y) * PX;
+/** eyes, cheeks and mouth on the drawing */
+const EYES = [cx(-EYE.x), cx(EYE.x)];
+const EYE_Y = cy(EYE.y);
+const ER = EYE.r * PX;
+const CHEEKS = [cx(-0.112), cx(0.112)];
+const CHEEK_Y = cy(0.622);
+const MID = cx(0);
+const MOUTH_Y = cy(0.607);
+/** the nose, kept clear of the flush */
+const NOSE_Y = cy(0.642);
 
 export type FaceKind = 'hearts' | 'cry' | 'laugh' | 'rage';
 
 export interface Face {
   group: THREE.Group;
-  skin: { cv: HTMLCanvasElement; g: CanvasRenderingContext2D; tex: THREE.CanvasTexture; mat: THREE.MeshToonMaterial };
-  feat: { cv: HTMLCanvasElement; g: CanvasRenderingContext2D; tex: THREE.CanvasTexture; mat: THREE.MeshToonMaterial };
+  cv: HTMLCanvasElement;
+  g: CanvasRenderingContext2D;
+  tex: THREE.CanvasTexture;
+  mat: THREE.MeshToonMaterial;
+  /** the body's material, its usual texture and the one without eyes */
+  body: THREE.MeshToonMaterial;
+  plain: THREE.Texture | null;
+  eyeless: THREE.Texture;
+  /** the body and outline meshes, their usual shape and the flat-eyed one */
+  meshes: THREE.SkinnedMesh[];
+  shape: THREE.BufferGeometry;
+  flat: THREE.BufferGeometry;
   /** when it was last drawn (s), so it is redrawn a few times a second only */
   drawnAt: number;
 }
 
-const layer = (hue: number, rim: number, order: number) => {
+/** Built once per model: the layer's shape, the texture without eyes, and the
+ * model with the raised eye discs pressed flat, for the cartoon outline (or it
+ * would still ring where the eyes were). */
+const shared = new Map<string, { geo: THREE.BufferGeometry; eyeless: THREE.Texture; flat: THREE.BufferGeometry }>();
+
+function flatEyes(src: THREE.BufferGeometry): THREE.BufferGeometry {
+  const geo = src.clone();
+  const pos = geo.attributes.position as THREE.BufferAttribute;
+  const nrm = geo.attributes.normal as THREE.BufferAttribute | undefined;
+  const dist = (i: number) => Math.hypot(Math.abs(pos.getX(i)) - EYE.x, pos.getY(i) - EYE.y);
+  // the face just round each eye sets the depth the disc is pressed back to,
+  // and the way it faces (so it takes the light like the face beside it)
+  let z = 0;
+  let n = 0;
+  const nAvg = [new THREE.Vector3(), new THREE.Vector3()];
+  for (let i = 0; i < pos.count; i++) {
+    const d = dist(i);
+    // (inside the hairline only)
+    if (pos.getZ(i) > 0.15 && Math.abs(pos.getX(i)) < 0.118 && d > EYE.r + 0.022 && d < EYE.r + 0.04) {
+      z += pos.getZ(i);
+      n++;
+      if (nrm) nAvg[pos.getX(i) < 0 ? 0 : 1].add(new THREE.Vector3(nrm.getX(i), nrm.getY(i), nrm.getZ(i)));
+    }
+  }
+  if (!n) return geo;
+  z = z / n - 0.001;
+  for (const v of nAvg) v.normalize();
+  for (let i = 0; i < pos.count; i++) {
+    if (pos.getZ(i) < 0.15 || dist(i) > EYE.r + 0.02) continue;
+    if (pos.getZ(i) > z) pos.setZ(i, z);
+    const v = nAvg[pos.getX(i) < 0 ? 0 : 1];
+    nrm?.setXYZ(i, v.x, v.y, v.z);
+  }
+  pos.needsUpdate = true;
+  if (nrm) nrm.needsUpdate = true;
+  return geo;
+}
+
+function faceShape(src: THREE.BufferGeometry): THREE.BufferGeometry {
+  // the front of the face under each point of a grid, a hair in front of it
+  const pos = src.attributes.position;
+  const cell = new Map<string, number[]>();
+  const key = (x: number, y: number) => Math.round(x * 100) + ',' + Math.round(y * 100);
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i);
+    const y = pos.getY(i);
+    if (x < WIN.x0 - 0.03 || x > WIN.x1 + 0.03 || y < WIN.y0 - 0.03 || y > WIN.y1 + 0.03 || pos.getZ(i) < 0.05) continue;
+    const k = key(x, y);
+    if (!cell.has(k)) cell.set(k, []);
+    cell.get(k)!.push(i);
+  }
+  const geo = new THREE.PlaneGeometry(WIN.x1 - WIN.x0, WIN.y1 - WIN.y0, 48, 24);
+  geo.translate((WIN.x0 + WIN.x1) / 2, (WIN.y0 + WIN.y1) / 2, 0);
+  const p = geo.attributes.position;
+  const nrm = src.attributes.normal;
+  const n = geo.attributes.normal;
+  for (let i = 0; i < p.count; i++) {
+    const x = p.getX(i);
+    const y = p.getY(i);
+    let z = -1;
+    let best = -1;
+    for (let ox = -2; ox <= 2; ox++) for (let oy = -2; oy <= 2; oy++) {
+      for (const j of cell.get(Math.round(x * 100) + ox + ',' + (Math.round(y * 100) + oy)) ?? []) {
+        // (the highest point a little way round, so the face never pokes through between grid points)
+        if (Math.abs(pos.getX(j) - x) < 0.016 && Math.abs(pos.getY(j) - y) < 0.016 && pos.getZ(j) > z) {
+          z = pos.getZ(j);
+          best = j;
+        }
+      }
+    }
+    p.setZ(i, (z < 0 ? 0.15 : z) + 0.005);
+    if (best >= 0 && nrm) n.setXYZ(i, nrm.getX(best), nrm.getY(best), nrm.getZ(best));
+  }
+  if (!nrm) geo.computeVertexNormals();
+  return geo;
+}
+
+function eyelessTexture(src: THREE.BufferGeometry, map: THREE.Texture): THREE.Texture {
+  const img = map.image as CanvasImageSource & { width: number; height: number };
+  const W = img.width;
+  const H = img.height;
+  const cv = document.createElement('canvas');
+  cv.width = W;
+  cv.height = H;
+  const g = cv.getContext('2d', { willReadFrequently: true })!;
+  g.drawImage(img, 0, 0);
+  const data = g.getImageData(0, 0, W, H);
+  const px = data.data;
+  const pos = src.attributes.position;
+  const uv = src.attributes.uv;
+  const index = src.index;
+  const tris = index ? index.count / 3 : pos.count / 3;
+  const fill: number[] = [];
+  const ring: number[] = [];
+  const seen = new Uint8Array(W * H);
+  // texels of the face round each eye: inside the eye go, a ring outside gives the skin colour
+  for (let t = 0; t < tris; t++) {
+    const ids = [0, 1, 2].map((k) => (index ? index.getX(t * 3 + k) : t * 3 + k));
+    const X = ids.map((i) => pos.getX(i));
+    const Y = ids.map((i) => pos.getY(i));
+    const Z = ids.map((i) => pos.getZ(i));
+    const mx = (X[0] + X[1] + X[2]) / 3;
+    const my = (Y[0] + Y[1] + Y[2]) / 3;
+    if ((Z[0] + Z[1] + Z[2]) / 3 < 0.12 || Math.abs(Math.abs(mx) - EYE.x) > EYE.r + 0.06 || Math.abs(my - EYE.y) > EYE.r + 0.06) continue;
+    const U = ids.map((i) => uv.getX(i) * W);
+    const V = ids.map((i) => uv.getY(i) * H);
+    const det = (V[1] - V[2]) * (U[0] - U[2]) + (U[2] - U[1]) * (V[0] - V[2]);
+    if (Math.abs(det) < 1e-9) continue;
+    for (let ty = Math.floor(Math.min(...V)); ty <= Math.ceil(Math.max(...V)); ty++) {
+      for (let tx = Math.floor(Math.min(...U)); tx <= Math.ceil(Math.max(...U)); tx++) {
+        if (tx < 0 || ty < 0 || tx >= W || ty >= H) continue;
+        const a = ((V[1] - V[2]) * (tx + 0.5 - U[2]) + (U[2] - U[1]) * (ty + 0.5 - V[2])) / det;
+        const b = ((V[2] - V[0]) * (tx + 0.5 - U[2]) + (U[0] - U[2]) * (ty + 0.5 - V[2])) / det;
+        const c = 1 - a - b;
+        if (a < -0.02 || b < -0.02 || c < -0.02) continue;
+        const x = X[0] * a + X[1] * b + X[2] * c;
+        const y = Y[0] * a + Y[1] * b + Y[2] * c;
+        const d = Math.hypot(Math.abs(x) - EYE.x, y - EYE.y);
+        const k = ty * W + tx;
+        if (seen[k]) continue;
+        // (the eye's dark rim reaches a little past its radius)
+        if (d < EYE.r + 0.024) {
+          seen[k] = 1;
+          fill.push(k, d);
+        } else if (d < EYE.r + 0.04) {
+          seen[k] = 2;
+          ring.push(k);
+        }
+      }
+    }
+  }
+  if (fill.length && ring.length) {
+    let r = 0, gg = 0, b = 0;
+    // skin only (the ring reaches the hair at the side of the face)
+    let m = 0;
+    for (const k of ring) {
+      const R = px[k * 4], G = px[k * 4 + 1], B = px[k * 4 + 2];
+      if (R < 190 || G < 120 || B < 70 || R - B < 60 || R - B > 160) continue;
+      r += R;
+      gg += G;
+      b += B;
+      m++;
+    }
+    if (!m) m = 1;
+    r /= m;
+    gg /= m;
+    b /= m;
+    for (let i = 0; i < fill.length; i += 2) {
+      const k = fill[i];
+      // fully skin inside the eye; the last bit of the edge blends into what was there
+      const edge = Math.max(0, Math.min(1, (fill[i + 1] - EYE.r - 0.017) / 0.007));
+      px[k * 4] = r * (1 - edge) + px[k * 4] * edge;
+      px[k * 4 + 1] = gg * (1 - edge) + px[k * 4 + 1] * edge;
+      px[k * 4 + 2] = b * (1 - edge) + px[k * 4 + 2] * edge;
+    }
+    g.putImageData(data, 0, 0);
+  }
+  const tex = new THREE.CanvasTexture(cv);
+  tex.flipY = map.flipY;
+  tex.colorSpace = map.colorSpace;
+  tex.wrapS = map.wrapS;
+  tex.wrapT = map.wrapT;
+  return tex;
+}
+
+export function makeFace(rig: Rig): Face {
+  const [, hips, spine, head] = rig.b;
+  const body = rig.body.material as THREE.MeshToonMaterial;
+  const src = rig.body.geometry;
+  let s = shared.get(src.uuid);
+  if (!s) {
+    s = { geo: faceShape(src), eyeless: eyelessTexture(src, body.map!), flat: flatEyes(src) };
+    shared.set(src.uuid, s);
+  }
   const cv = document.createElement('canvas');
   cv.width = CW;
   cv.height = CH;
   const g = cv.getContext('2d')!;
   const tex = new THREE.CanvasTexture(cv);
   tex.colorSpace = THREE.SRGBColorSpace;
-  const mat = toon({ map: tex, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 - order, polygonOffsetUnits: -2 - order }, rim, hue);
-  return { cv, g, tex, mat };
-};
-
-export function makeFace(rig: Rig, hue: number): Face {
-  const [, hips, spine, head] = rig.b;
-  const headY = hips.position.y + spine.position.y + head.position.y;
-  const half = FACE.w / 2 / FACE.r;
-  const geo = new THREE.CylinderGeometry(FACE.r, FACE.r, FACE.h, 18, 1, true, -half, half * 2);
-  const skin = layer(hue, 0.45, 0);
-  const feat = layer(0, 0.15, 1);
+  const mat = toon({ map: tex, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }, 0.45, 0);
+  const mesh = new THREE.Mesh(s.geo, mat);
+  mesh.renderOrder = 5;
   const group = new THREE.Group();
-  const a = new THREE.Mesh(geo, skin.mat);
-  const b = new THREE.Mesh(geo, feat.mat);
-  a.renderOrder = 5;
-  b.renderOrder = 6;
-  group.add(a, b);
-  // the patch's front just off the face; the cylinder's axis behind it
-  group.position.set(0, FACE.y - headY, FACE.z - FACE.r);
+  group.add(mesh);
+  // the layer is shaped in the model's own space; the head bone sits at the neck
+  group.position.set(0, -(hips.position.y + spine.position.y + head.position.y), 0);
   group.visible = false;
   head.add(group);
-  return { group, skin, feat, drawnAt: -1 };
+  // only the cartoon outline takes the flat-eyed shape: the body keeps its own
+  // (and so its own shading); the outline would otherwise ring the eye discs
+  const meshes = rig.root.children.filter((c): c is THREE.SkinnedMesh => (c as THREE.SkinnedMesh).isSkinnedMesh && (c as THREE.SkinnedMesh).geometry === src && (c as THREE.SkinnedMesh).material !== body);
+  return { group, cv, g, tex, mat, body, plain: body.map, eyeless: s.eyeless, meshes, shape: src, flat: s.flat, drawnAt: -1 };
 }
 
 export function disposeFace(f: Face) {
+  f.body.map = f.plain;
+  for (const m of f.meshes) m.geometry = f.shape;
   f.group.parent?.remove(f.group);
-  for (const l of [f.skin, f.feat]) {
-    l.tex.dispose();
-    l.mat.dispose();
-  }
-  (f.group.children[0] as THREE.Mesh).geometry.dispose();
+  f.tex.dispose();
+  f.mat.dispose();
 }
 
-/** Draw the expression at t seconds in; k fades the whole face in and out. */
+/** Draw the expression at t seconds in; k fades it in and out (the painted eyes come back at the end). */
 export function drawFace(f: Face, kind: FaceKind, t: number, k: number) {
-  f.group.visible = k > 0.01;
-  f.skin.mat.opacity = f.feat.mat.opacity = k;
-  if (!f.group.visible || Math.abs(t - f.drawnAt) < 0.06) return;
+  const on = k > 0.02;
+  f.group.visible = on;
+  f.body.map = on ? f.eyeless : f.plain;
+  for (const m of f.meshes) m.geometry = on ? f.flat : f.shape;
+  f.mat.opacity = Math.min(1, k * 1.6);
+  if (!on || Math.abs(t - f.drawnAt) < 0.06) return;
   f.drawnAt = t;
-  paintSkin(f.skin.g, kind === 'rage' ? Math.min(1, t / 1.3) : 0);
-  const g = f.feat.g;
+  const g = f.g;
   g.clearRect(0, 0, CW, CH);
   g.lineCap = 'round';
   g.lineJoin = 'round';
@@ -85,176 +269,175 @@ export function drawFace(f: Face, kind: FaceKind, t: number, k: number) {
   else if (kind === 'cry') faceCry(g, t);
   else if (kind === 'laugh') faceLaugh(g, t);
   else faceRage(g, t);
-  f.skin.tex.needsUpdate = true;
-  f.feat.tex.needsUpdate = true;
+  f.tex.needsUpdate = true;
 }
 
-/** The skin patch, soft at the edges; red: how flushed (0..1). */
-function paintSkin(g: CanvasRenderingContext2D, red: number) {
-  g.clearRect(0, 0, CW, CH);
-  const r = Math.round(SKIN[0] + (232 - SKIN[0]) * red);
-  const gr = Math.round(SKIN[1] + (78 - SKIN[1]) * red);
-  const b = Math.round(SKIN[2] + (62 - SKIN[2]) * red);
+const INK = '#3e1d12';
+
+function softSpot(g: CanvasRenderingContext2D, x: number, y: number, rx: number, ry: number, rgb: string, a: number) {
   g.save();
-  g.translate(CW / 2, CH / 2);
-  g.scale(1, CH / CW);
-  const grad = g.createRadialGradient(0, 0, 0, 0, 0, CW / 2);
-  grad.addColorStop(0, `rgba(${r},${gr},${b},1)`);
-  grad.addColorStop(0.8, `rgba(${r},${gr},${b},1)`);
-  grad.addColorStop(1, `rgba(${r},${gr},${b},0)`);
-  g.fillStyle = grad;
-  g.fillRect(-CW / 2, -CW / 2, CW, CW);
+  g.translate(x, y);
+  g.scale(1, ry / rx);
+  const gr = g.createRadialGradient(0, 0, 0, 0, 0, rx);
+  gr.addColorStop(0, `rgba(${rgb},${a})`);
+  gr.addColorStop(0.6, `rgba(${rgb},${a * 0.8})`);
+  gr.addColorStop(1, `rgba(${rgb},0)`);
+  g.fillStyle = gr;
+  g.beginPath();
+  g.arc(0, 0, rx, 0, Math.PI * 2);
+  g.fill();
   g.restore();
 }
 
-const INK = '#4a2416';
-
 function blush(g: CanvasRenderingContext2D, a = 0.5) {
-  g.fillStyle = `rgba(255, 96, 120, ${a})`;
-  for (const x of [26, 230]) {
-    g.beginPath();
-    g.ellipse(x, CHEEK_Y, 20, 10, 0, 0, Math.PI * 2);
-    g.fill();
-  }
+  for (const x of CHEEKS) softSpot(g, x, CHEEK_Y, 40, 22, '255,95,120', a);
 }
 
-function heart(g: CanvasRenderingContext2D, x: number, y: number, s: number, fill: string, edge: string) {
+function heart(g: CanvasRenderingContext2D, x: number, y: number, s: number) {
   g.beginPath();
-  g.moveTo(x, y + s * 0.45);
-  g.bezierCurveTo(x - s * 0.9, y - s * 0.1, x - s * 0.45, y - s * 0.75, x, y - s * 0.3);
-  g.bezierCurveTo(x + s * 0.45, y - s * 0.75, x + s * 0.9, y - s * 0.1, x, y + s * 0.45);
+  g.moveTo(x, y + s * 0.5);
+  g.bezierCurveTo(x - s * 1.0, y - s * 0.1, x - s * 0.5, y - s * 0.85, x, y - s * 0.32);
+  g.bezierCurveTo(x + s * 0.5, y - s * 0.85, x + s * 1.0, y - s * 0.1, x, y + s * 0.5);
   g.closePath();
-  g.fillStyle = fill;
+  g.fillStyle = '#ff3460';
   g.fill();
-  g.lineWidth = 3;
-  g.strokeStyle = edge;
+  g.lineWidth = 5;
+  g.strokeStyle = '#7d0c2a';
   g.stroke();
+  g.fillStyle = 'rgba(255,255,255,0.9)';
+  g.beginPath();
+  g.ellipse(x - s * 0.3, y - s * 0.22, s * 0.13, s * 0.08, -0.6, 0, Math.PI * 2);
+  g.fill();
 }
 
 function faceHearts(g: CanvasRenderingContext2D, t: number) {
-  blush(g, 0.55);
-  const s = 34 * (1 + 0.13 * Math.sin(t * 9));
-  for (const x of EYES) {
-    heart(g, x, EYE_Y + 4, s, '#ff3d64', '#8a1030');
-    g.fillStyle = 'rgba(255,255,255,0.85)';
-    g.beginPath();
-    g.ellipse(x - s * 0.22, EYE_Y - s * 0.08, s * 0.1, s * 0.07, -0.5, 0, Math.PI * 2);
-    g.fill();
-  }
-  // a small happy mouth
+  blush(g, 0.6);
+  const s = ER * 1.45 * (1 + 0.12 * Math.sin(t * 9));
+  for (const x of EYES) heart(g, x, EYE_Y + 4, s);
+  // a small smile under the nose
   g.strokeStyle = INK;
-  g.lineWidth = 5;
+  g.lineWidth = 8;
   g.beginPath();
-  g.arc(128, MOUTH_Y - 10, 13, Math.PI * 0.15, Math.PI * 0.85);
+  g.arc(MID, MOUTH_Y - 22, 22, Math.PI * 0.2, Math.PI * 0.8);
   g.stroke();
 }
 
 function faceCry(g: CanvasRenderingContext2D, t: number) {
   // eyes squeezed shut: > <
   g.strokeStyle = INK;
-  g.lineWidth = 6;
+  g.lineWidth = 11;
   for (const [x, dir] of [[EYES[0], 1], [EYES[1], -1]] as const) {
     g.beginPath();
-    g.moveTo(x - 13 * dir, EYE_Y - 11);
-    g.lineTo(x + 9 * dir, EYE_Y);
-    g.lineTo(x - 13 * dir, EYE_Y + 11);
+    g.moveTo(x - ER * 0.75 * dir, EYE_Y - ER * 0.6);
+    g.lineTo(x + ER * 0.55 * dir, EYE_Y);
+    g.lineTo(x - ER * 0.75 * dir, EYE_Y + ER * 0.6);
     g.stroke();
   }
-  // streams of tears down the cheeks, with drops running down them
+  // tears welling and running down the cheeks
   for (const x of EYES) {
-    const sx = x + (x < CW / 2 ? 6 : -6);
-    const grad = g.createLinearGradient(0, EYE_Y + 8, 0, CH);
-    grad.addColorStop(0, 'rgba(120, 200, 255, 0.95)');
-    grad.addColorStop(1, 'rgba(120, 200, 255, 0.35)');
+    const top = EYE_Y + ER * 0.55;
+    const grad = g.createLinearGradient(0, top, 0, CH);
+    grad.addColorStop(0, 'rgba(110, 195, 255, 0.95)');
+    grad.addColorStop(1, 'rgba(110, 195, 255, 0.25)');
     g.fillStyle = grad;
     g.beginPath();
-    g.roundRect(sx - 7, EYE_Y + 8, 14, CH - EYE_Y - 8, 7);
+    g.roundRect(x - 11, top, 22, CH - top, 11);
     g.fill();
-    g.fillStyle = 'rgba(225, 245, 255, 0.95)';
+    g.fillStyle = 'rgba(230, 248, 255, 0.95)';
     for (let i = 0; i < 3; i++) {
-      const y = EYE_Y + 14 + ((t * 95 + i * 26) % (CH - EYE_Y - 14));
+      const y = top + 8 + ((t * 160 + i * 50) % (CH - top - 8));
       g.beginPath();
-      g.ellipse(sx, y, 4, 7, 0, 0, Math.PI * 2);
+      g.ellipse(x, y, 6, 11, 0, 0, Math.PI * 2);
       g.fill();
     }
   }
-  // a wide, wobbling, wailing mouth
+  // a wobbling, wailing mouth
   const w = 1 + 0.12 * Math.sin(t * 14);
   g.fillStyle = '#7a1f22';
   g.strokeStyle = INK;
-  g.lineWidth = 4;
+  g.lineWidth = 6;
   g.beginPath();
-  g.moveTo(128 - 22 * w, MOUTH_Y - 4);
-  g.quadraticCurveTo(128 - 11, MOUTH_Y - 14 * w, 128, MOUTH_Y - 6);
-  g.quadraticCurveTo(128 + 11, MOUTH_Y - 14 * w, 128 + 22 * w, MOUTH_Y - 4);
-  g.quadraticCurveTo(128, MOUTH_Y + 20 * w, 128 - 22 * w, MOUTH_Y - 4);
+  g.moveTo(MID - 36 * w, MOUTH_Y - 4);
+  g.quadraticCurveTo(MID - 18, MOUTH_Y - 18 * w, MID, MOUTH_Y - 8);
+  g.quadraticCurveTo(MID + 18, MOUTH_Y - 18 * w, MID + 36 * w, MOUTH_Y - 4);
+  g.quadraticCurveTo(MID, MOUTH_Y + 20 * w, MID - 36 * w, MOUTH_Y - 4);
   g.closePath();
   g.fill();
   g.stroke();
 }
 
 function faceLaugh(g: CanvasRenderingContext2D, t: number) {
-  blush(g, 0.45);
+  blush(g, 0.5);
   // ^ ^ eyes
   g.strokeStyle = INK;
-  g.lineWidth = 7;
+  g.lineWidth = 11;
   for (const x of EYES) {
     g.beginPath();
-    g.arc(x, EYE_Y + 8, 15, Math.PI * 1.1, Math.PI * 1.9);
+    g.arc(x, EYE_Y + ER * 0.45, ER * 0.85, Math.PI * 1.12, Math.PI * 1.88);
     g.stroke();
   }
-  // a big open D mouth, bouncing with the laugh
+  // a big open mouth, bouncing with the laugh
   const o = 1 + 0.15 * Math.abs(Math.sin(t * 16));
+  const top = MOUTH_Y - 16;
   g.fillStyle = '#6e1b1b';
+  g.strokeStyle = INK;
+  g.lineWidth = 6;
   g.beginPath();
-  g.moveTo(128 - 30, MOUTH_Y - 14);
-  g.lineTo(128 + 30, MOUTH_Y - 14);
-  g.quadraticCurveTo(128 + 28, MOUTH_Y + 16 * o, 128, MOUTH_Y + 17 * o);
-  g.quadraticCurveTo(128 - 28, MOUTH_Y + 16 * o, 128 - 30, MOUTH_Y - 14);
+  g.moveTo(MID - 54, top);
+  g.lineTo(MID + 54, top);
+  g.quadraticCurveTo(MID + 50, top + 30 * o, MID, top + 32 * o);
+  g.quadraticCurveTo(MID - 50, top + 30 * o, MID - 54, top);
   g.closePath();
   g.fill();
-  g.lineWidth = 4;
   g.stroke();
   g.fillStyle = '#ff8a9a';
   g.beginPath();
-  g.ellipse(128, MOUTH_Y + 9 * o, 14, 6, 0, 0, Math.PI * 2);
+  g.ellipse(MID, top + 22 * o, 22, 7, 0, 0, Math.PI * 2);
   g.fill();
   g.fillStyle = '#ffffff';
-  g.fillRect(128 - 22, MOUTH_Y - 13, 44, 5);
+  g.fillRect(MID - 42, top + 3, 84, 7);
 }
 
 function faceRage(g: CanvasRenderingContext2D, t: number) {
+  // the face flushes red, from the middle out
+  const red = Math.min(1, t / 1.3);
+  softSpot(g, MID, cy(0.645), CW * 0.52, CH * 0.6, '230,45,40', 0.62 * red);
+  // (not over the nose)
+  g.save();
+  g.globalCompositeOperation = 'destination-out';
+  softSpot(g, MID, NOSE_Y, 70, 70, '0,0,0', 1);
+  g.restore();
   // brows down hard towards the nose, eyes narrowed under them
-  const sh = Math.sin(t * 30) * 1.2;
+  const sh = Math.sin(t * 30) * 2;
   g.strokeStyle = INK;
-  g.lineWidth = 8;
+  g.lineWidth = 13;
   for (const [x, dir] of [[EYES[0], 1], [EYES[1], -1]] as const) {
     g.beginPath();
-    g.moveTo(x - 22 * dir + sh, EYE_Y - 24);
-    g.lineTo(x + 18 * dir + sh, EYE_Y - 8);
+    g.moveTo(x - ER * 1.1 * dir + sh, EYE_Y - ER * 1.15);
+    g.lineTo(x + ER * 0.95 * dir + sh, EYE_Y - ER * 0.35);
     g.stroke();
     g.fillStyle = INK;
     g.beginPath();
-    g.ellipse(x + 2 * dir + sh, EYE_Y + 4, 9, 6, 0, 0, Math.PI * 2);
+    g.ellipse(x + ER * 0.1 * dir + sh, EYE_Y + ER * 0.15, ER * 0.42, ER * 0.3, 0, 0, Math.PI * 2);
     g.fill();
   }
   // gritted teeth
   g.fillStyle = '#ffffff';
   g.strokeStyle = INK;
-  g.lineWidth = 4;
+  g.lineWidth = 6;
   g.beginPath();
-  g.roundRect(128 - 22 + sh, MOUTH_Y - 10, 44, 16, 5);
+  g.roundRect(MID - 36 + sh, MOUTH_Y - 16, 72, 26, 8);
   g.fill();
   g.stroke();
-  g.lineWidth = 2;
-  for (const x of [-11, 0, 11]) {
+  g.lineWidth = 3;
+  for (const x of [-18, 0, 18]) {
     g.beginPath();
-    g.moveTo(128 + x + sh, MOUTH_Y - 10);
-    g.lineTo(128 + x + sh, MOUTH_Y + 6);
+    g.moveTo(MID + x + sh, MOUTH_Y - 16);
+    g.lineTo(MID + x + sh, MOUTH_Y + 10);
     g.stroke();
   }
   g.beginPath();
-  g.moveTo(128 - 22 + sh, MOUTH_Y - 2);
-  g.lineTo(128 + 22 + sh, MOUTH_Y - 2);
+  g.moveTo(MID - 36 + sh, MOUTH_Y - 3);
+  g.lineTo(MID + 36 + sh, MOUTH_Y - 3);
   g.stroke();
 }
