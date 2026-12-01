@@ -428,5 +428,27 @@
    2
   ],
   "prompt": "A 3 columns by 2 rows grid sprite sheet of 6 separate video game inventory item icons, in a cute polished stylized 3D anime-RPG item icon style: soft cel shading, clean bold shapes, gentle highlights, vibrant colors, thin dark outline. Each object is centered alone in its own equal square cell of the 3x2 grid, filling about 75% of the cell, viewed at a slight three-quarter angle, with empty space between cells. Transparent background, no grid lines, no frames, no text, no letters, no numbers, no shadows on the background. Cells in reading order (left to right, top to bottom): 1) a steel shooting target plate on a stand with a red bullseye. 2) a cute round green pineapple-shaped cartoon toy. 3) a bundle of red festival firecracker sticks with a fuse. 4) a big round black cartoon bomb with a sparkling fuse. 5) a grey modeling clay brick with a tiny digital clock and colored wires. 6) a small wooden supply crate."
+ },
+ {
+  "ids": [
+   null,
+   "coal",
+   "quartz",
+   null,
+   "gold_ore",
+   null,
+   "amethyst",
+   null,
+   "fossil",
+   null,
+   "blueberry_pack",
+   null,
+   null,
+   null,
+   null,
+   null
+  ],
+  "prompt": "A 4x4 grid sprite sheet of 16 separate video game inventory item icons, in a cute polished stylized 3D anime-RPG item icon style: soft cel shading, clean bold shapes, gentle highlights, vibrant colors, thin dark outline. Each object is centered alone in its own equal square cell of the 4x4 grid, filling about 75% of the cell, viewed at a slight three-quarter angle, with empty space between cells. Transparent background, no grid lines, no frames, no text, no letters, no numbers, no shadows on the background. Cells in reading order (left to right, top to bottom): 1) a chunky lump of black coal with glossy dark facets. 2) a small pile of three black coal chunks. 3) a cluster of clear white quartz crystal points. 4) a single tall clear quartz crystal point on a small grey rock base. 5) a chunk of grey rock with shiny gold nuggets embedded in it. 6) a small pile of raw yellow gold ore nuggets. 7) a cluster of purple amethyst crystals. 8) a split-open round geode rock full of purple amethyst crystals. 9) an ammonite spiral shell fossil set in a light stone. 10) a flat stone slab with a fossil fish skeleton imprint. 11) a small sealed foil pouch of fishing bait printed with blueberries. 12) a small glass jar of blueberry fishing bait with blueberries on top and a fishing hook on the label. 13) a black coal lump with a faint orange ember glow in the cracks. 14) a clear quartz crystal cluster with a faint icy blue tint. 15) a rough rock with glittering yellow gold veins. 16) a small burlap pouch tied with string, overflowing with fresh blueberries.",
+  "note": "mining-island items; alternates (null) left unused"
  }
 ]

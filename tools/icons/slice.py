@@ -7,7 +7,8 @@
 # usual way to change icons is to replace only those cells:
 #   python3 tools/icons/slice.py --only hatchet,pickaxe
 # which cuts just those ids from their sources and pastes them into the
-# existing atlas (same layout). A full rebuild from the sheets needs --all and
+# existing atlas (same layout). New items are appended with
+#   python3 tools/icons/slice.py --add coal,quartz A full rebuild from the sheets needs --all and
 # will undo any hand fixes.
 import json, os, sys
 from PIL import Image, ImageOps, ImageEnhance
@@ -82,6 +83,7 @@ for k, sh in enumerate(sheets):
     gx, gy = sh.get('grid', [4, 4])
     cw, chh = W // gx, H // gy
     for i, iid in enumerate(sh['ids']):
+        if iid is None: continue  # an alternate picture nobody uses
         cx, cy = (i % gx) * cw, (i // gx) * chh
         put(iid, im.crop((cx, cy, cx + cw, cy + chh)))
 # placeables: rendered from the same models they use in the world
@@ -99,6 +101,31 @@ mask = Image.new('L', m.size, 0)
 ImageDraw.Draw(mask).polygon([(110, 199), (138, 177), (182, 140), (239, 159), (236, 203), (191, 222), (188, 234), (109, 217)], fill=255)
 m.putalpha(Image.composite(m.split()[3], Image.new('L', m.size, 0), mask))
 put('matches', m)
+if '--add' in sys.argv:
+    # new icons go after the last cell of the committed atlas (a row more when it is full)
+    index_path = os.path.join(ROOT, '..', '..', 'src', 'client', 'icon-atlas.json')
+    meta = json.load(open(index_path))
+    atlas = Image.open(os.path.join(OUT, 'icons.webp')).convert('RGBA')
+    add = sys.argv[sys.argv.index('--add') + 1].split(',')
+    for iid in add:
+        if iid in meta['ids'] or iid not in icons:
+            sys.exit(f'already in the atlas or uncut: {iid}')
+    nxt = max(meta['ids'].values()) + 1
+    rows = max(meta['rows'], (nxt + len(add) + meta['cols'] - 1) // meta['cols'])
+    if rows > meta['rows']:
+        grown = Image.new('RGBA', (meta['cols'] * C, rows * C), (0, 0, 0, 0))
+        grown.paste(atlas, (0, 0))
+        atlas = grown
+        meta['rows'] = rows
+    for iid in add:
+        x, y = (nxt % meta['cols']) * C, (nxt // meta['cols']) * C
+        atlas.paste(icons[iid], (x + 4, y + 4))
+        meta['ids'][iid] = nxt
+        nxt += 1
+    atlas.save(os.path.join(OUT, 'icons.webp'), 'WEBP', quality=88, method=6)
+    json.dump(meta, open(index_path, 'w'))
+    print('added', len(add), 'icons; atlas', atlas.size)
+    sys.exit(0)
 ONLY = None
 if '--only' in sys.argv:
     ONLY = sys.argv[sys.argv.index('--only') + 1].split(',')

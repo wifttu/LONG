@@ -698,6 +698,12 @@ describe('placing things', () => {
     };
     expect(walk(low.x, low.y, 4)).toBeGreaterThan(fence.x + 40); // from the top of the stack: over it
     expect(walk(fence.x + 60, low.y, -4)).toBeGreaterThan(fence.x); // from the ground on the far side: stopped by it
+    // the same over a shooting plate (as tall as two benches)
+    w.removeStruct(fence.id);
+    const plate = { ...fence, id: w.newId(), kind: 'shooting_plate' } as Struct;
+    w.addStruct(plate);
+    expect(walk(low.x, low.y, 4)).toBeGreaterThan(plate.x + 40);
+    expect(walk(plate.x + 60, low.y, -4)).toBeGreaterThan(plate.x);
   });
 
   it('a boat is set on the water, boarded, moored again and picked up', () => {
