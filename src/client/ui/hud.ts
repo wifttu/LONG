@@ -734,8 +734,8 @@ function boatMenu(s: Struct, mine: boolean) {
     h(
       'div',
       null,
-      h('div', { class: 'pop-title' }, '🛶 ' + (mine ? '내 보트' : `${s.ownerName}의 보트`)),
-      h('div', { class: 'muted' }, '타고 나서 육지 가까이에서 🛶 버튼을 누르면 내립니다. 보트는 그 자리에 묶여 있어요.'),
+      h('div', { class: 'pop-title' }, mine ? '내 보트' : `${s.ownerName}의 보트`),
+      h('div', { class: 'muted' }, '타고 나서 육지 가까이에서 보트 버튼을 누르면 내립니다. 보트는 그 자리에 묶여 있어요.'),
       h('div', { class: 'row end' },
         mine ? h('button', { class: 'btn ghost', onclick: () => { closePopup(); act('pickup', { id: s.id }); } }, '회수') : null,
         h('button', { class: 'btn', onclick: () => { closePopup(); act('board', { id: s.id }); } }, '타기')),
@@ -838,7 +838,7 @@ function updateOverlays() {
       els.death.append(
         h('div', { class: 'death-title' }, '쓰러졌습니다'),
         h('div', { class: 'muted' }, '가방과 장비는 쓰러진 자리에 떨어졌습니다. 돈(mk)과 도감은 그대로입니다.'),
-        h('div', { class: 'death-list' }, ...me.respawnOptions.map((o) => h('button', { class: 'btn' + (o.id.startsWith('house') ? ' gold' : ''), onclick: () => act('respawn', { choice: o.id }) }, (o.id.startsWith('house') ? '🏠 ' : '⚓ ') + o.name))),
+        h('div', { class: 'death-list' }, ...me.respawnOptions.map((o) => h('button', { class: 'btn' + (o.id.startsWith('house') ? ' gold' : ''), onclick: () => act('respawn', { choice: o.id }) }, o.name))),
       );
       els.death.classList.add('open');
       closeSheet();
@@ -965,7 +965,7 @@ function routeUi(ev: Extract<GameEvent, { k: 'ui' }>) {
 
 function achPopup(name: string, desc: string) {
   sfx('ach');
-  const el = h('div', { class: 'ach-pop' }, h('div', { class: 'ach-pop-icon' }, '🏆'), h('div', null, h('div', { class: 'muted' }, '도전 과제 달성!'), h('b', null, name), h('div', { class: 'muted' }, desc)));
+  const el = h('div', { class: 'ach-pop' }, h('div', { class: 'ach-pop-icon' }, h('span', { class: 'star' }, '★')), h('div', null, h('div', { class: 'muted' }, '도전 과제 달성!'), h('b', null, name), h('div', { class: 'muted' }, desc)));
   document.getElementById('ui')!.append(el);
   setTimeout(() => el.classList.add('out'), 3500);
   setTimeout(() => el.remove(), 4200);

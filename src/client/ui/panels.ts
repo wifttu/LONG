@@ -16,7 +16,7 @@ import { isMuted, setMuted } from '../sound';
 import { state } from '../state';
 import { Biome, T } from '../../shared/world/mapgen';
 import {
-  amountBox, clear, drawArt, iconArt, closePopup, closeSheet, compPct, confirmBox, currentSheet, fmtTime, h, icon, itemName, mk, openSheet, popup,
+  amountBox, art, clear, drawArt, iconArt, closePopup, closeSheet, compPct, confirmBox, currentSheet, fmtTime, h, icon, itemName, mk, openSheet, popup,
   rarityLabel, refreshSheet, sheetOpen, toast,
 } from './core';
 
@@ -37,12 +37,12 @@ export function openInventory(tab?: InvTab) {
       { class: 'tabs' },
       ...(
         [
-          ['bag', '🎒 가방'],
-          ['gear', '🧢 장비'],
-          ['comp', '📖 도감'],
-          ['quest', '📜 퀘스트'],
-          ['ach', '🏆 업적'],
-          ['settings', '⚙️ 설정'],
+          ['bag', '가방'],
+          ['gear', '장비'],
+          ['comp', '도감'],
+          ['quest', '퀘스트'],
+          ['ach', '업적'],
+          ['settings', '설정'],
         ] as [InvTab, string][]
       ).map(([id, label]) => h('button', { class: 'tab' + (invTab === id ? ' on' : ''), onclick: () => { invTab = id; render(); } }, label)),
     );
@@ -74,7 +74,7 @@ function bagTab(me: MeState): HTMLElement {
   const used = me.inv.filter(Boolean).length;
   if (bagSel !== null && !me.inv[bagSel]) bagSel = null;
   const left = pane(
-    h('span', null, '🎒 가방 ', h('span', { class: 'cap' }, `${used}/${me.inv.length}`)),
+    h('span', null, '가방 ', h('span', { class: 'cap' }, `${used}/${me.inv.length}`)),
     h('div', { class: 'tools' }, h('button', { class: 'btn ghost small', onclick: () => act('sort') }, '정리')),
     slotGrid(me.inv, (i) => { bagSel = bagSel === i ? null : i; refreshSheet(); }, { sel: bagSel }),
   );
@@ -84,10 +84,10 @@ function bagTab(me: MeState): HTMLElement {
     h(
       'div',
       { class: 'purse' },
-      h('div', { class: 'purse-row gold' }, h('span', null, '💰 소지금'), h('b', null, mk(me.mk))),
-      h('div', { class: 'purse-row' }, h('span', null, '🟡 탄약'), h('b', null, `${me.ammo} / ${me.ammoMax}`)),
-      h('div', { class: 'purse-row' }, h('span', null, '➶ 화살'), h('b', null, `${me.arrows} / 25`)),
-      me.fuel ? h('div', { class: 'purse-row' }, h('span', null, '⛽ 연료'), h('b', null, `${me.fuel}초`)) : null,
+      h('div', { class: 'purse-row gold' }, h('span', null, art('ui_coin'), '소지금'), h('b', null, mk(me.mk))),
+      h('div', { class: 'purse-row' }, h('span', null, art('ammo_box'), '탄약'), h('b', null, `${me.ammo} / ${me.ammoMax}`)),
+      h('div', { class: 'purse-row' }, h('span', null, art('arrow_box'), '화살'), h('b', null, `${me.arrows} / 25`)),
+      me.fuel ? h('div', { class: 'purse-row' }, h('span', null, art('fuel'), '연료'), h('b', null, `${me.fuel}초`)) : null,
     ),
     h('div', { class: 'hint' }, '아이템을 누르면 여기에 자세한 정보와 사용 버튼이 나옵니다.'),
     h('button', { class: 'btn ghost small', onclick: () => amountBox('mk 버리기', me.mk, (n) => act('dropMk', { n }), 10, 'mk') }, 'mk 버리기'),
@@ -165,8 +165,14 @@ function itemCard(id: string, n: number, buttons: HTMLElement[]): HTMLElement {
     h(
       'div',
       { class: 'item-card-head' },
-      h('div', { class: 'item-card-text' }, h('div', { class: 'item-card-name' }, d.name), h('div', { class: 'item-card-sub' }, `${catLabel(d.cat)} · ${rarityLabel(r) || '일반'}`), h('div', { class: 'stars' }, '★'.repeat(RARITY_STARS[r] ?? 1))),
-      h('div', { class: 'item-card-icon' }, iconArt(id) ?? d.icon ?? '❔', n > 1 ? h('span', { class: 'item-card-n' }, '×' + n) : null),
+      h('div', { class: 'item-card-icon' }, iconArt(id) ?? d.icon ?? '?', n > 1 ? h('span', { class: 'item-card-n' }, '×' + n) : null),
+      h(
+        'div',
+        { class: 'item-card-text' },
+        h('div', { class: 'item-card-name' }, d.name),
+        h('div', { class: 'item-card-sub' }, h('span', { class: 'tag' }, catLabel(d.cat)), h('span', { class: 'tag r-' + r }, rarityLabel(r) || '일반')),
+        h('div', { class: 'stars' }, '★'.repeat(RARITY_STARS[r] ?? 1)),
+      ),
     ),
     h('div', { class: 'item-card-body' }, itemInfo(id)),
     buttons.length ? h('div', { class: 'item-card-btns' }, ...buttons) : null,
@@ -191,7 +197,8 @@ function itemDetail(i: number): HTMLElement {
 
 const EQUIP_LABEL: Record<EquipSlot, string> = { hand: '손', hat: '모자', back: '등', gadget: '장치', belt: '벨트' };
 
-const EQUIP_ICON: Record<EquipSlot, string> = { hand: '✋', hat: '🧢', back: '🎒', gadget: '📡', belt: '🎗️' };
+/** pictures shown faintly in an empty equipment slot */
+const EQUIP_ICON: Record<EquipSlot, string> = { hand: 'ui_hand', hat: 'hat_fishing', back: 'backpack_hike', gadget: 'satcom', belt: 'ammo_pouch' };
 const BUFF_NAMES: Record<string, string> = {
   cold_resist_50: '추위 저항 50%', cold_resist_60: '추위 저항 60%', cold_resist_80: '추위 저항 80%', cold_resist_90: '추위 저항 90%', gun_resist_30: '총기 피해 -30%',
   speed_5: '이동 +5%', speed_15: '이동 +15%', speed_25: '이동 +25%', speed_35: '이동 +35%', fish_luck: '낚시 행운', bait: '블루베리 미끼', regen: '회복',
@@ -202,7 +209,7 @@ function namedTile(id: string | null, opts: { n?: number; unknown?: boolean; sel
   const tile = h(
     'button',
     { class: 'slot' + (id ? ' full' : '') + (opts.unknown ? ' unknown' : '') + (opts.sel ? ' sel' : ''), onclick: () => opts.onTap?.() },
-    id ? icon(id, opts.n, { unknown: opts.unknown }) : h('div', { class: 'icon empty ph' }, opts.ph ?? ''),
+    id ? icon(id, opts.n, { unknown: opts.unknown }) : h('div', { class: 'icon empty ph' }, opts.ph ? art(opts.ph) : ''),
   );
   const name = opts.label ?? (id ? (opts.unknown ? '???' : itemName(id)) : '비어 있음');
   return h('div', { class: 'named' + (opts.unknown ? ' dim' : '') }, tile, h('div', { class: 'tile-name' }, name));
@@ -226,39 +233,40 @@ function gearTab(me: MeState): HTMLElement {
   });
   const buffs = me.buffs.map((b) => h('div', { class: 'buff' }, h('span', null, BUFF_NAMES[b.id] ?? b.id), h('b', null, fmtTime(b.until - now))));
   if (me.fullUntil > now) buffs.push(h('div', { class: 'buff warn' }, h('span', null, '● 소화 중'), h('b', null, fmtTime(me.fullUntil - now))));
-  const stat = (icon: string, k: string, v: string | number) => h('div', { class: 'stat-card' }, h('div', { class: 'stat-ic' }, icon), h('div', { class: 'stat-v' }, String(v)), h('div', { class: 'stat-k' }, k));
+  // pic: a picture from the icon atlas, or a plain symbol
+  const stat = (pic: string, k: string, v: string | number) => h('div', { class: 'stat-card' }, h('div', { class: 'stat-ic' }, /^[a-z_]+$/.test(pic) ? art(pic) : h('span', { class: 'star' }, pic)), h('div', { class: 'stat-v' }, String(v)), h('div', { class: 'stat-k' }, k));
   return dual(
-    pane('🧢 장착 중', h('div', { class: 'tools' }, h('span', { class: 'move-hint' }, '누르면 해제')), h('div', { class: 'eq-grid' }, ...slots),
+    pane('장착 중', h('div', { class: 'tools' }, h('span', { class: 'move-hint' }, '누르면 해제')), h('div', { class: 'eq-grid' }, ...slots),
       h('div', { class: 'sub-title' }, '효과'), buffs.length ? h('div', { class: 'buffs' }, ...buffs) : h('div', { class: 'hint' }, '지금 받고 있는 효과가 없습니다.')),
     pane(
-      '📊 기록',
+      '기록',
       null,
       h(
         'div',
         { class: 'stat-grid' },
-        stat('⭐', '명성', '★'.repeat(me.fame) || '0'), stat('🏠', '집 슬롯', `${me.houseSlots}/${me.houseMax}`), stat('🦌', '탈것', me.hasMount ? '순록' : '없음'),
-        stat('👥', '팀', me.team || '없음'), stat('🐟', '잡은 물고기', st.fish ?? 0), stat('🪓', '벤 나무', st.trees ?? 0),
-        stat('🔨', '제작', st.crafted ?? 0), stat('🪑', '설치', st.placed ?? 0), stat('🌱', '심은 씨앗', st.planted ?? 0),
-        stat('⚔️', '처치', st.kills ?? 0), stat('💀', '사망', st.deaths ?? 0),
+        stat('★', '명성', '★'.repeat(me.fame) || '0'), stat('ui_house', '집 슬롯', `${me.houseSlots}/${me.houseMax}`), stat('ui_mount', '탈것', me.hasMount ? '순록' : '없음'),
+        stat('ui_chat', '팀', me.team || '없음'), stat('cod', '잡은 물고기', st.fish ?? 0), stat('hatchet', '벤 나무', st.trees ?? 0),
+        stat('ui_tools', '제작', st.crafted ?? 0), stat('stool', '설치', st.placed ?? 0), stat('seed_carrot', '심은 씨앗', st.planted ?? 0),
+        stat('machete', '처치', st.kills ?? 0), stat('ui_sad', '사망', st.deaths ?? 0),
       ),
     ),
   );
 }
 
-const COMP_TABS: [CompendiumCat, string, string][] = [
-  ['fish', '🐟 물고기', '50%: 낚시섬 비밀 석호 · 100%: 베르그 상사 거래'],
-  ['trophy', '🪶 깃털·전리품', '50%: 사냥섬 비밀 사냥터 · 100%: 필로 거래'],
-  ['plant', '🌿 식물', '50%: 농사섬 비밀 정원 · 100%: 아넬리 거래'],
-  ['mineral', '⛏️ 광물', '50%: 채굴섬 동굴 깊은 곳 · 100%: 광부 도윤 거래'],
-  ['cooking', '🍲 요리', '100%: 요리사에게 요리 모자 구매'],
-  ['blueprint', '📘 청사진', '배운 청사진마다 새 레시피 해금'],
+const COMP_TABS: [CompendiumCat, string, string, string][] = [
+  ['fish', '물고기', '50%: 낚시섬 비밀 석호 · 100%: 베르그 상사 거래', 'cod'],
+  ['trophy', '깃털·전리품', '50%: 사냥섬 비밀 사냥터 · 100%: 필로 거래', 'hazel_feather'],
+  ['plant', '식물', '50%: 농사섬 비밀 정원 · 100%: 아넬리 거래', 'windflower'],
+  ['mineral', '광물', '50%: 채굴섬 동굴 깊은 곳 · 100%: 광부 도윤 거래', 'pickaxe'],
+  ['cooking', '요리', '100%: 요리사에게 요리 모자 구매', 'fish_soup'],
+  ['blueprint', '청사진', '배운 청사진마다 새 레시피 해금', 'research_bp'],
 ];
 
 function compTabView(me: MeState): HTMLElement {
-  const cats = COMP_TABS.map(([id, label]) => {
+  const cats = COMP_TABS.map(([id, label, , pic]) => {
     const pct = compPct(me, id);
     return h('button', { class: 'side-tab' + (compTab === id ? ' on' : ''), onclick: () => { compTab = id; refreshSheet(); } },
-      h('div', { class: 'side-tab-row' }, h('span', null, label), h('b', null, pct + '%')), prog(pct, pct >= 100 ? 'gold' : ''));
+      h('div', { class: 'side-tab-row' }, h('span', null, art(pic), label), h('b', null, pct + '%')), prog(pct, pct >= 100 ? 'gold' : ''));
   });
   const [, label, note] = COMP_TABS.find((c) => c[0] === compTab)!;
   const all = compendiumItems(compTab);
@@ -271,8 +279,8 @@ function compTabView(me: MeState): HTMLElement {
   return h(
     'div',
     { class: 'dual comp-layout' },
-    pane('📖 도감', null, h('div', { class: 'side-tabs' }, ...cats)),
-    pane(h('span', null, label + ' ', h('span', { class: 'cap' }, `${got}/${all.length}`)), null, h('div', { class: 'reward-note' }, '🎁 ' + note), grid),
+    pane('도감', null, h('div', { class: 'side-tabs' }, ...cats)),
+    pane(h('span', null, label + ' ', h('span', { class: 'cap' }, `${got}/${all.length}`)), null, h('div', { class: 'reward-note' }, h('span', { class: 'tag gold' }, '보상'), note), grid),
   );
 }
 
@@ -282,7 +290,7 @@ export function questTab(me: MeState): HTMLElement {
     'div',
     null,
     h('div', { class: 'quest-head' }, h('span', null, `진행 중 ${me.quests.length}개`), h('span', { class: 'cap' }, `완료 ${me.questsDone.length}개`)),
-    list.length ? h('div', { class: 'quest-grid' }, ...list) : h('div', { class: 'empty-card' }, h('div', { class: 'empty-ic' }, '📜'), h('div', null, '진행 중인 퀘스트가 없습니다.'), h('div', { class: 'hint' }, 'NPC 머리 위의 ❗ 표시를 찾아 말을 걸어보세요.')),
+    list.length ? h('div', { class: 'quest-grid' }, ...list) : h('div', { class: 'empty-card' }, h('div', { class: 'empty-ic' }, art('treasure_map')), h('div', null, '진행 중인 퀘스트가 없습니다.'), h('div', { class: 'hint' }, 'NPC 머리 위의 ! 표시를 찾아 말을 걸어보세요.')),
   );
 }
 
@@ -292,7 +300,7 @@ function questCard(me: MeState, id: string, withButtons: boolean, shop?: { shop:
   const objs = def.objectives.map((o, i) => {
     const v = active ? objectiveValue(null, me, id, i, o, (c) => compPct(me, c)) : { cur: 0, need: 1 };
     const done = active && v.cur >= v.need;
-    return h('li', { class: done ? 'done' : '' }, (done ? '✅ ' : '⬜ ') + objectiveText(o) + (active && v.need > 1 ? ` (${v.cur}/${v.need})` : ''));
+    return h('li', { class: done ? 'done' : '' }, h('span', { class: 'chk' }), objectiveText(o) + (active && v.need > 1 ? ` (${v.cur}/${v.need})` : ''));
   });
   const allDone = active && def.objectives.every((o, i) => {
     const v = objectiveValue(null, me, id, i, o, (c) => compPct(me, c));
@@ -308,7 +316,7 @@ function questCard(me: MeState, id: string, withButtons: boolean, shop?: { shop:
     h('div', { class: 'qcard-desc' }, def.desc),
     active ? prog((doneN / Math.max(1, def.objectives.length)) * 100, allDone ? 'gold' : '') : null,
     h('ul', { class: 'objs' }, ...objs),
-    h('div', { class: 'qcard-reward' }, h('span', null, '🎁 보상'), h('b', null, reward || '특별한 거래')),
+    h('div', { class: 'qcard-reward' }, h('span', { class: 'tag gold' }, '보상'), h('b', null, reward || '특별한 거래')),
     withButtons && shop
       ? h('div', { class: 'row end' }, !active ? h('button', { class: 'btn', onclick: () => act('quest', { op: 'accept', id, ...shop }) }, '수락') : h('button', { class: 'btn' + (allDone ? '' : ' disabled'), onclick: () => act('quest', { op: 'turnin', id, ...shop }) }, allDone ? '완료하기' : '진행 중'))
       : null,
@@ -335,10 +343,10 @@ function achTab(me: MeState): HTMLElement {
   return h(
     'div',
     null,
-    h('div', { class: 'quest-head' }, h('span', null, `🏆 ${got} / ${ACHIEVEMENTS.length} 달성`), prog((got / Math.max(1, ACHIEVEMENTS.length)) * 100, 'gold wide')),
+    h('div', { class: 'quest-head' }, h('span', null, `${got} / ${ACHIEVEMENTS.length} 달성`), prog((got / Math.max(1, ACHIEVEMENTS.length)) * 100, 'gold wide')),
     h('div', { class: 'ach-grid' }, ...ACHIEVEMENTS.map((a) => {
       const on = me.ach.includes(a.id);
-      return h('div', { class: 'ach-card' + (on ? ' on' : '') }, h('div', { class: 'ach-badge' }, on ? '🏆' : '🔒'), h('div', { class: 'ach-text' }, h('div', { class: 'ach-name' }, a.name), h('div', { class: 'ach-desc' }, a.desc)));
+      return h('div', { class: 'ach-card' + (on ? ' on' : '') }, h('div', { class: 'ach-badge' }, on ? h('span', { class: 'star' }, '★') : art('ui_lock')), h('div', { class: 'ach-text' }, h('div', { class: 'ach-name' }, a.name), h('div', { class: 'ach-desc' }, a.desc)));
     })),
   );
 }
@@ -352,28 +360,28 @@ function settingsTab(): HTMLElement {
   const cfg = state.cfg;
   const zoom = h('input', { type: 'range', class: 'range', min: '60', max: '160', value: String(Math.round((ctx.scene?.zoomMul ?? 1) * 100)) }) as HTMLInputElement;
   zoom.addEventListener('input', () => ctx.scene?.setZoomMul(Number(zoom.value) / 100));
-  const row = (ic: string, label: string, ctl: HTMLElement, sub?: string) => h('div', { class: 'set-row' }, h('div', { class: 'set-ic' }, ic), h('div', { class: 'set-text' }, h('div', null, label), sub ? h('div', { class: 'set-sub' }, sub) : null), ctl);
+  const row = (label: string, ctl: HTMLElement, sub?: string) => h('div', { class: 'set-row' }, h('div', { class: 'set-text' }, h('div', null, label), sub ? h('div', { class: 'set-sub' }, sub) : null), ctl);
   return dual(
     pane(
-      '⚙️ 설정',
+      '설정',
       null,
-      row('🔍', '화면 거리', zoom),
-      row('✨', '고품질 그래픽', toggle((ctx.scene?.quality ?? 'high') === 'high', (v) => ctx.scene?.setQuality(v ? 'high' : 'low')), '그림자 · 풀 · 외곽선'),
-      row('🔊', '소리', toggle(!isMuted(), (v) => setMuted(!v))),
+      row('화면 거리', zoom),
+      row('고품질 그래픽', toggle((ctx.scene?.quality ?? 'high') === 'high', (v) => ctx.scene?.setQuality(v ? 'high' : 'low')), '그림자 · 풀 · 외곽선'),
+      row('소리', toggle(!isMuted(), (v) => setMuted(!v))),
       h('div', { class: 'set-btns' },
         h('button', { class: 'btn ghost', onclick: () => location.reload() }, '타이틀로'),
         ctx.conn?.local ? h('button', { class: 'btn danger', onclick: () => confirmBox('저장된 섬을 지우고 처음부터 시작할까요?', () => { (ctx.conn as unknown as { close(): void }).close(); clearLocalSave(); location.reload(); }, '지우기') }, '세이브 삭제') : null),
     ),
     pane(
-      '🏝️ 서버',
+      '서버',
       null,
       h('div', { class: 'server-card' }, h('div', { class: 'server-name' }, String(cfg.ServerName ?? '')), h('div', { class: 'hint' }, String(cfg.ServerMOTD ?? '')),
-        h('div', { class: 'row wrap' }, h('span', { class: 'chip' }, cfg.PVP ? '⚔️ PVP' : '🕊️ PVE'), cfg.Hardcore ? h('span', { class: 'chip' }, '💀 하드코어') : null, h('span', { class: 'chip' }, `집 최대 ${cfg.MaxTents}`), cfg.TentDecay ? h('span', { class: 'chip' }, `텐트 ${cfg.TentUpgradeHours}시간`) : null)),
+        h('div', { class: 'row wrap' }, h('span', { class: 'chip' }, cfg.PVP ? 'PVP' : 'PVE'), cfg.Hardcore ? h('span', { class: 'chip' }, '하드코어') : null, h('span', { class: 'chip' }, `집 최대 ${cfg.MaxTents}`), cfg.TentDecay ? h('span', { class: 'chip' }, `텐트 ${cfg.TentUpgradeHours}시간`) : null)),
       h('div', { class: 'sub-title' }, '조작법'),
       h('div', { class: 'howto' },
         h('div', null, h('b', null, '왼쪽 조이스틱'), ' 이동 (끝까지 밀면 달리기)'),
         h('div', null, h('b', null, '화면 드래그'), ' 시점 회전 · 두 손가락 확대'),
-        h('div', null, h('b', null, '⚔️ 버튼'), ' 공격 · 총은 화면 정면으로'),
+        h('div', null, h('b', null, '공격 버튼'), ' 공격 · 총은 화면 정면으로'),
         h('div', null, h('b', null, '채팅'), ' /kill /roll /team /emote /help')),
     ),
   );
@@ -410,90 +418,122 @@ function renderShop() {
   if (!avail.some((t) => t[0] === shopTab) && avail.length) shopTab = avail[0][0];
   const tabs = h('div', { class: 'tabs' }, ...avail.map(([id, label]) => h('button', { class: 'tab' + (shopTab === id ? ' on' : ''), onclick: () => { shopTab = id; renderShop(); } }, label)));
   const body = h('div');
-  body.append(h('div', { class: 'greet' }, `"${d.greet}"`), h('div', { class: 'statline' }, h('span', { class: 'chip gold' }, '💰 ' + mk(me.mk))));
+  body.append(h('div', { class: 'shop-top' }, h('div', { class: 'greet' }, String(d.greet)), money(me.mk)));
+  const list = h('div', { class: 'plist' });
   if (d.locked && ['buy', 'sell'].includes(shopTab)) {
     const req = d.require as { comp: CompendiumCat; pct: number };
-    body.append(h('div', { class: 'card warn' }, `🔒 ${COMP_TABS.find((c) => c[0] === req.comp)?.[1]} 도감 ${req.pct}%를 채워야 거래할 수 있습니다. (현재 ${compPct(me, req.comp)}%)`));
+    body.append(h('div', { class: 'card warn' }, art('ui_lock'), ` ${COMP_TABS.find((c) => c[0] === req.comp)?.[1]} 도감 ${req.pct}%를 채워야 거래할 수 있습니다. (현재 ${compPct(me, req.comp)}%)`));
   } else if (shopTab === 'buy') {
     for (const l of (d.sells as { id: string; price: number; qty: number; stock: number }[]) ?? []) {
       const def = ITEMS[l.id];
       if (!def) continue;
       const canAfford = me.mk >= l.price;
-      body.append(
-        h(
-          'div',
-          { class: 'line' },
-          h('button', { class: 'line-icon', onclick: () => popup(h('div', null, h('div', { class: 'pop-head' }, icon(l.id), h('div', { class: 'pop-title' }, def.name)), itemInfo(l.id))) }, icon(l.id, l.qty)),
-          h('div', { class: 'line-main' }, h('div', null, def.name + (l.qty > 1 ? ` ×${l.qty}` : '')), h('div', { class: 'muted' }, mk(l.price) + (l.stock >= 0 ? ` · 재고 ${l.stock}` : ''))),
+      list.append(
+        priceRow(itemTile(l.id, l.qty), def.name, l.stock >= 0 ? `재고 ${l.stock}` : '', l.price,
           h('button', { class: 'btn small' + (canAfford ? '' : ' disabled'), onclick: () => act('buy', { ...where, id: l.id, n: 1 }) }, '구매'),
-          h('button', { class: 'btn small ghost', onclick: () => amountBox(`${def.name} 구매 (${mk(l.price)}/개)`, Math.max(1, Math.min(l.stock >= 0 ? l.stock : 99, Math.floor(me.mk / l.price))), (n) => act('buy', { ...where, id: l.id, n })) }, '×N'),
-        ),
+          h('button', { class: 'btn small ghost', onclick: () => amountBox(`${def.name} 구매 (${mk(l.price)}/개)`, Math.max(1, Math.min(l.stock >= 0 ? l.stock : 99, Math.floor(me.mk / l.price))), (n) => act('buy', { ...where, id: l.id, n })) }, '×N')),
       );
     }
-    if (!(d.sells as unknown[])?.length) body.append(h('div', { class: 'muted' }, '지금은 파는 물건이 없습니다.'));
+    if (!(d.sells as unknown[])?.length) body.append(h('div', { class: 'hint' }, '지금은 파는 물건이 없습니다.'));
   } else if (shopTab === 'sell') {
     const prices = new Map((d.buys as { id: string; price: number }[]).map((b) => [b.id, b.price]));
     const buyAll = Number(d.buyAll ?? 0);
     const sellBonus = me.equip.hat?.id === 'hat_merchant' ? 1.15 : 1;
-    const rows: HTMLElement[] = [];
     me.inv.forEach((s, i) => {
       if (!s) return;
       const price = prices.get(s.id) ?? (buyAll ? Math.max(1, Math.floor(ITEMS[s.id].value * buyAll * sellBonus)) : 0);
       if (!price) return;
-      rows.push(
-        h(
-          'div',
-          { class: 'line' },
-          icon(s.id, s.n),
-          h('div', { class: 'line-main' }, h('div', null, ITEMS[s.id].name), h('div', { class: 'muted' }, `개당 ${mk(price)}`)),
+      list.append(
+        priceRow(itemTile(s.id, s.n), ITEMS[s.id].name, `보유 ${s.n}개 · 개당`, price,
           h('button', { class: 'btn small', onclick: () => act('sell', { ...where, slot: i, n: 1 }) }, '1개'),
-          s.n > 1 ? h('button', { class: 'btn small ghost', onclick: () => act('sell', { ...where, slot: i, n: s.n }) }, `모두(${s.n})`) : null,
-        ),
+          s.n > 1 ? h('button', { class: 'btn small ghost', onclick: () => act('sell', { ...where, slot: i, n: s.n }) }, `모두(${s.n})`) : null),
       );
     });
-    if (!rows.length) body.append(h('div', { class: 'muted' }, '이 상점이 사는 물건이 가방에 없습니다.'));
-    else body.append(...rows);
-    if (!buyAll) body.append(h('div', { class: 'muted' }, '매입 품목: ' + (d.buys as { id: string }[]).map((b) => itemName(b.id)).join(', ')));
-    body.append(h('div', { class: 'muted' }, '같은 물건을 많이 팔수록 값이 조금씩 내려가고, 시간이 지나면 회복됩니다.'));
+    if (!list.childElementCount) body.append(h('div', { class: 'hint' }, '이 상점이 사는 물건이 가방에 없습니다.'));
+    if (!buyAll) body.append(h('div', { class: 'hint' }, '매입 품목: ' + (d.buys as { id: string }[]).map((b) => itemName(b.id)).join(', ')));
+    body.append(h('div', { class: 'hint' }, '같은 물건을 많이 팔수록 값이 조금씩 내려가고, 시간이 지나면 회복됩니다.'));
   } else if (shopTab === 'trade') {
     (d.trades as { give: Stack[]; get: Stack[] }[]).forEach((t, idx) => {
       const ok = t.give.every((g) => count(me.inv, g.id) >= g.n);
-      body.append(
+      list.append(
         h(
           'div',
-          { class: 'line' },
-          h('div', { class: 'trade' }, ...t.give.map((g) => icon(g.id, g.n)), h('span', { class: 'arrow' }, '→'), ...t.get.map((g) => icon(g.id, g.n))),
-          h('div', { class: 'line-main' }, h('div', { class: 'muted' }, t.give.map((g) => `${itemName(g.id)} ×${g.n}`).join(' + ') + ' → ' + t.get.map((g) => `${itemName(g.id)} ×${g.n}`).join(', '))),
-          h('button', { class: 'btn small' + (ok ? '' : ' disabled'), onclick: () => act('trade', { ...where, idx }) }, '교환'),
+          { class: 'rrow' + (ok ? '' : ' dim') },
+          h('div', { class: 'rrow-name' }, t.get.map((g) => itemName(g.id)).join(', ')),
+          h('div', { class: 'rrow-eq' }, ...t.give.map((g) => ingTile(g.id, count(me.inv, g.id) >= g.n, `${count(me.inv, g.id)}/${g.n}`)), h('span', { class: 'eq' }, '→'), ...t.get.map((g) => itemTile(g.id, g.n)),
+            h('button', { class: 'btn small rrow-btn' + (ok ? '' : ' disabled'), onclick: () => act('trade', { ...where, idx }) }, '교환')),
         ),
       );
     });
-    if (d.shop === 'hermit' && !(d.trades as unknown[]).length) body.append(h('div', { class: 'muted' }, '은둔자는 아직 당신을 믿지 않습니다. 퀘스트를 먼저 완료하세요.'));
+    if (d.shop === 'hermit' && !(d.trades as unknown[]).length) body.append(h('div', { class: 'hint' }, '은둔자는 아직 당신을 믿지 않습니다. 퀘스트를 먼저 완료하세요.'));
   } else if (shopTab === 'quest') {
     const offers = d.quests as { id: string }[];
-    if (!offers.length) body.append(h('div', { class: 'muted' }, '받을 수 있는 퀘스트가 없습니다.'));
-    for (const q of offers) body.append(questCard(me, q.id, true, where as { shop: string; x: number; y: number }));
+    if (!offers.length) body.append(h('div', { class: 'hint' }, '받을 수 있는 퀘스트가 없습니다.'));
+    for (const q of offers) list.append(questCard(me, q.id, true, where as { shop: string; x: number; y: number }));
   } else if (shopTab === 'dock') {
-    body.append(h('div', { class: 'muted' }, '배를 타고 다른 부두로 이동합니다.' + (me.equip.hat?.id === 'hat_navigator' ? ' (항해사 모자 할인 적용)' : '')));
+    body.append(h('div', { class: 'hint' }, '배를 타고 다른 부두로 이동합니다.' + (me.equip.hat?.id === 'hat_navigator' ? ' (항해사 모자 할인 적용)' : '')));
     for (const dk of d.docks as { id: string; name: string; fare: number }[]) {
-      body.append(h('div', { class: 'line' }, h('div', { class: 'line-icon big' }, '⛴️'), h('div', { class: 'line-main' }, h('div', null, dk.name), h('div', { class: 'muted' }, mk(dk.fare))), h('button', { class: 'btn small' + (me.mk >= dk.fare ? '' : ' disabled'), onclick: () => { act('travel', { dock: dk.id }); closeSheet(); } }, '출발')));
+      list.append(priceRow(picTile('ui_suitcase'), dk.name, '배편', dk.fare, h('button', { class: 'btn small' + (me.mk >= dk.fare ? '' : ' disabled'), onclick: () => { act('travel', { dock: dk.id }); closeSheet(); } }, '출발')));
     }
     const boat = (d.sells as { id: string; price: number }[] | undefined)?.find((s) => s.id === 'boat');
-    if (boat) body.append(h('div', { class: 'line' }, icon('boat'), h('div', { class: 'line-main' }, h('div', null, '노 젓는 보트'), h('div', { class: 'muted' }, mk(boat.price) + ' · 깊은 바다를 직접 건널 수 있습니다')), h('button', { class: 'btn small', onclick: () => act('buy', { ...where, id: 'boat', n: 1 }) }, '구매')));
+    if (boat) list.append(priceRow(itemTile('boat'), '노 젓는 보트', '깊은 바다를 직접 건널 수 있습니다', boat.price, h('button', { class: 'btn small', onclick: () => act('buy', { ...where, id: 'boat', n: 1 }) }, '구매')));
   } else if (shopTab === 'plane') {
     for (const f of d.flights as { id: string; name: string; fare: number }[]) {
-      body.append(h('div', { class: 'line' }, h('div', { class: 'line-icon big' }, '🛩️'), h('div', { class: 'line-main' }, h('div', null, f.name), h('div', { class: 'muted' }, mk(f.fare))), h('button', { class: 'btn small' + (me.mk >= f.fare ? '' : ' disabled'), onclick: () => { act('fly', { to: f.id }); closeSheet(); } }, '탑승')));
+      list.append(priceRow(picTile('ui_suitcase'), f.name, '비행기', f.fare, h('button', { class: 'btn small' + (me.mk >= f.fare ? '' : ' disabled'), onclick: () => { act('fly', { to: f.id }); closeSheet(); } }, '탑승')));
     }
-    body.append(h('div', { class: 'muted' }, '늪섬은 비행기로만 갈 수 있습니다. 유령을 조심하세요!'));
+    body.append(h('div', { class: 'hint' }, '늪섬은 비행기로만 갈 수 있습니다. 유령을 조심하세요!'));
   } else if (shopTab === 'lri') {
     const l = d.lri as { slots: number; nextPrice: number | null; vault: boolean; vaultPrice: number; fame: number; fameNext: number | null };
     body.append(
-      h('div', { class: 'card' }, h('div', { class: 'card-title' }, `🏠 집 슬롯: ${l.slots}개 (서버 최대 ${state.cfg.MaxTents})`), l.nextPrice ? h('button', { class: 'btn' + (me.mk >= l.nextPrice ? '' : ' disabled'), onclick: () => act('lri', { op: 'slot' }) }, `${l.slots + 1}번째 슬롯 구매 · ${mk(l.nextPrice)}`) : h('div', { class: 'muted' }, '모든 슬롯을 구매했습니다.')),
-      h('div', { class: 'card' }, h('div', { class: 'card-title' }, '🔐 공용 금고 (모든 복지센터에서 열 수 있는 24칸 보관함)'), l.vault ? h('button', { class: 'btn', onclick: () => act('open', { kind: 'vault' }) }, '금고 열기') : h('button', { class: 'btn' + (me.mk >= l.vaultPrice ? '' : ' disabled'), onclick: () => act('lri', { op: 'vault' }) }, `해금 · ${mk(l.vaultPrice)}`)),
-      h('div', { class: 'card' }, h('div', { class: 'card-title' }, `⭐ 명성 ${l.fame}단계`), h('div', { class: 'muted' }, '명성을 올리면 이름 옆에 별이 붙고 집 슬롯이 늘어나지만, 돈·가방·집·도감·퀘스트가 모두 초기화됩니다.'), l.fameNext ? h('button', { class: 'btn danger' + (me.mk >= l.fameNext ? '' : ' disabled'), onclick: () => confirmBox(`${mk(l.fameNext!)}을 내고 명성을 올릴까요? 진행도가 초기화됩니다.`, () => act('fame'), '명성 올리기') }, `명성 올리기 · ${mk(l.fameNext)}`) : h('div', { class: 'muted' }, '최고 명성입니다.')),
+      h('div', { class: 'card' }, h('div', { class: 'card-title' }, art('ui_house'), ` 집 슬롯: ${l.slots}개 (서버 최대 ${state.cfg.MaxTents})`), l.nextPrice ? h('button', { class: 'btn' + (me.mk >= l.nextPrice ? '' : ' disabled'), onclick: () => act('lri', { op: 'slot' }) }, `${l.slots + 1}번째 슬롯 구매 · ${mk(l.nextPrice)}`) : h('div', { class: 'muted' }, '모든 슬롯을 구매했습니다.')),
+      h('div', { class: 'card' }, h('div', { class: 'card-title' }, art('ui_lock'), ' 공용 금고 (모든 복지센터에서 열 수 있는 24칸 보관함)'), l.vault ? h('button', { class: 'btn', onclick: () => act('open', { kind: 'vault' }) }, '금고 열기') : h('button', { class: 'btn' + (me.mk >= l.vaultPrice ? '' : ' disabled'), onclick: () => act('lri', { op: 'vault' }) }, `해금 · ${mk(l.vaultPrice)}`)),
+      h('div', { class: 'card' }, h('div', { class: 'card-title' }, h('span', { class: 'star' }, '★'), ` 명성 ${l.fame}단계`), h('div', { class: 'muted' }, '명성을 올리면 이름 옆에 별이 붙고 집 슬롯이 늘어나지만, 돈·가방·집·도감·퀘스트가 모두 초기화됩니다.'), l.fameNext ? h('button', { class: 'btn danger' + (me.mk >= l.fameNext ? '' : ' disabled'), onclick: () => confirmBox(`${mk(l.fameNext!)}을 내고 명성을 올릴까요? 진행도가 초기화됩니다.`, () => act('fame'), '명성 올리기') }, `명성 올리기 · ${mk(l.fameNext)}`) : h('div', { class: 'muted' }, '최고 명성입니다.')),
     );
   }
+  if (list.childElementCount) body.insertBefore(list, body.children[1] ?? null);
   openSheet('shop:' + d.shop, String(d.name), body, { tabs, refresh: renderShop });
+}
+
+/** My money as a little coin chip. */
+function money(n: number): HTMLElement {
+  return h('span', { class: 'chip gold money' }, art('ui_coin'), mk(n));
+}
+
+/** Price tag: the number big, 'mk' small. */
+function priceTag(n: number): HTMLElement {
+  return h('div', { class: 'price' }, h('b', null, Math.floor(n).toLocaleString('ko-KR')), h('small', null, 'mk'));
+}
+
+/** An item on its cream tile; tap shows what it is. */
+function itemTile(id: string, n = 1): HTMLElement {
+  return h('button', { class: 'slot full', onclick: () => popup(itemCard(id, 1, [])) }, icon(id, n));
+}
+
+/** A painted picture (not an item) on a cream tile. */
+function picTile(pic: string): HTMLElement {
+  return h('div', { class: 'slot full pic' }, h('div', { class: 'icon art' }, art(pic, pic, 'ico')));
+}
+
+/** A price-list row: tile, name, small note, price tag, buttons. */
+function priceRow(tile: HTMLElement, name: string, sub: string, price: number | null, ...btns: (HTMLElement | null)[]): HTMLElement {
+  return h(
+    'div',
+    { class: 'prow' },
+    tile,
+    h('div', { class: 'prow-main' }, h('div', { class: 'prow-name' }, name), sub ? h('div', { class: 'prow-sub' }, sub) : null),
+    price !== null ? priceTag(price) : null,
+    h('div', { class: 'prow-btns' }, ...btns),
+  );
+}
+
+/** An ingredient tile with a count underneath (red when there aren't enough). */
+function ingTile(id: string, ok: boolean, label: string, opts: { any?: boolean; title?: string } = {}): HTMLElement {
+  return h(
+    'div',
+    { class: 'ing' + (ok ? '' : ' need'), title: opts.title ?? itemName(id) },
+    h('button', { class: 'slot full', onclick: () => popup(itemCard(id, 1, [])) }, icon(id), opts.any ? h('span', { class: 'any' }, '아무') : null),
+    h('span', { class: 'ing-n' }, label),
+  );
 }
 
 // ================================================================ containers
@@ -514,12 +554,12 @@ function transferView(title: string, slots: Slot[], me: MeState, take: (i: numbe
   const inside = slots.filter(Boolean).length;
   return dual(
     pane(
-      h('span', null, '🎒 내 가방 ', h('span', { class: 'cap' }, `${used}/${me.inv.length}`)),
+      h('span', null, '내 가방 ', h('span', { class: 'cap' }, `${used}/${me.inv.length}`)),
       h('div', { class: 'tools' }, h('span', { class: 'move-hint' }, put ? '눌러서 넣기 ▶' : '넣을 수 없음')),
       slotGrid(me.inv, put ?? (() => {})),
     ),
     pane(
-      h('span', null, '📦 ' + title + ' ', h('span', { class: 'cap' }, `${inside}/${slots.length}`)),
+      h('span', null, title + ' ', h('span', { class: 'cap' }, `${inside}/${slots.length}`)),
       h('div', { class: 'tools' }, h('span', { class: 'move-hint' }, '◀ 눌러서 꺼내기'), takeAll && inside ? h('button', { class: 'btn small', onclick: takeAll }, '모두 가져오기') : null),
       slotGrid(slots, take, { extraFrom: 999 }),
       inside ? null : h('div', { class: 'hint center' }, '비어 있습니다'),
@@ -552,7 +592,7 @@ function ownerTools(s: Struct, isOwner: boolean): HTMLElement | null {
     'div',
     { class: 'head-tools' },
     h('button', { class: 'btn small', onclick: () => { closeSheet(); act('move', { id: s.id }); } }, '↔ 옮기기'),
-    h('button', { class: 'btn ghost small', onclick: () => confirmBox(`${itemName(s.kind)}을(를) 회수할까요? 안에 든 물건도 가방으로 옵니다.`, () => { closeSheet(); act('pickup', { id: s.id }); }, '회수') }, '📦 회수'),
+    h('button', { class: 'btn ghost small', onclick: () => confirmBox(`${itemName(s.kind)}을(를) 회수할까요? 안에 든 물건도 가방으로 옵니다.`, () => { closeSheet(); act('pickup', { id: s.id }); }, '회수') }, '회수'),
   );
 }
 
@@ -563,8 +603,8 @@ function renderStruct() {
   const name = s.house ? (s.house.stage === 'house' ? `${s.ownerName}의 집` : `${s.ownerName}의 텐트`) : s.kind === 'crop' ? '작물' : ITEMS[s.kind]?.name ?? s.kind;
   const body = h('div');
   const tabs: [string, string][] = [];
-  if (s.kind === 'workbench' || s.kind === 'adv_workbench') tabs.push(['craft', '🔨 제작'], ['house', '🏠 집 관리']);
-  if (s.house) tabs.push(['house', '🏠 집 관리']);
+  if (s.kind === 'workbench' || s.kind === 'adv_workbench') tabs.push(['craft', '제작'], ['house', '집 관리']);
+  if (s.house) tabs.push(['house', '집 관리']);
   if (tabs.length && !tabs.some((t) => t[0] === structTab)) structTab = tabs[0][0];
   const tabBar = tabs.length ? h('div', { class: 'tabs' }, ...tabs.map(([id, label]) => h('button', { class: 'tab' + (structTab === id ? ' on' : ''), onclick: () => { structTab = id; renderStruct(); } }, label))) : undefined;
 
@@ -605,9 +645,9 @@ function renderStruct() {
     body.append(h('div', { class: 'muted' }, '분해할 물건을 고르세요. 재료의 일부를 돌려받습니다. 흐린 칸은 분해할 수 없는 아이템입니다.'), grid);
   } else if (s.turret) {
     const off = s.turret.disabledUntil > state.serverTime;
-    body.append(h('div', { class: 'card' }, off ? `⚡ 무력화됨 · ${fmtTime(s.turret.disabledUntil - state.serverTime)} 후 재가동` : s.kind !== 'mini_turret' && !s.powered ? '전력이 부족해 작동하지 않습니다. 집 전력 업그레이드가 필요합니다.' : '작동 중 · 내 구역에 들어온 침입자와 위험한 동물을 공격합니다.'));
+    body.append(h('div', { class: 'card' }, off ? `무력화됨 · ${fmtTime(s.turret.disabledUntil - state.serverTime)} 후 재가동` : s.kind !== 'mini_turret' && !s.powered ? '전력이 부족해 작동하지 않습니다. 집 전력 업그레이드가 필요합니다.' : '작동 중 · 내 구역에 들어온 침입자와 위험한 동물을 공격합니다.'));
   } else if (['lamp_post', 'village_lamp', 'sprinkler', 'elec_well', 'fountain', 'sauna'].includes(s.kind)) {
-    body.append(h('div', { class: 'card' }, s.powered ? '⚡ 전력 공급 중' : '전력이 없습니다. 집 전력 업그레이드(송신기 + 발전 방식)가 필요합니다.'));
+    body.append(h('div', { class: 'card' }, s.powered ? '전력 공급 중' : '전력이 없습니다. 집 전력 업그레이드(송신기 + 발전 방식)가 필요합니다.'));
   } else {
     body.append(h('div', { class: 'muted' }, ITEMS[s.kind]?.desc ?? ''));
   }
@@ -615,7 +655,7 @@ function renderStruct() {
   const foot = h('div', { class: 'row wrap foot' });
   if (d.isOwner && !(s.house?.stage === 'house') && s.kind !== 'crop') foot.append(h('button', { class: 'btn ghost', onclick: () => confirmBox(`${name}을(를) 회수할까요? (맨손이어야 합니다)`, () => { act('pickup', { id: s.id }); closeSheet(); }, '회수') }, '회수'));
   const paintSlot = me.inv.findIndex((x) => x && ITEMS[x.id]?.paint);
-  if (paintSlot >= 0 && !s.house && s.kind !== 'crop') foot.append(h('button', { class: 'btn ghost', onclick: () => act('paint', { id: s.id, slot: paintSlot }) }, `🎨 ${itemName(me.inv[paintSlot]!.id)} 칠하기`));
+  if (paintSlot >= 0 && !s.house && s.kind !== 'crop') foot.append(h('button', { class: 'btn ghost', onclick: () => act('paint', { id: s.id, slot: paintSlot }) }, `${itemName(me.inv[paintSlot]!.id)} 칠하기`));
   if (foot.childNodes.length) body.append(foot);
   const tools = ownerTools(s, d.isOwner);
   const head = tabBar && tools ? h('div', { class: 'head-row' }, tabBar, tools) : tabBar ?? tools ?? undefined;
@@ -673,7 +713,7 @@ function houseView(house: Record<string, unknown> | null): HTMLElement {
   const perWood = 6 * 60;
   const wood = Number(house.wood);
   wrap.append(
-    h('div', { class: 'card' }, h('div', { class: 'card-title' }, `🪵 부패 방지 나무: ${wood}`), h('div', { class: 'muted' }, `약 ${fmtTime(wood * perWood)} 유지 · 0이 되면 집과 안의 물건이 사라집니다.`), h('button', { class: 'btn' + (woodHave ? '' : ' disabled'), onclick: () => act('house', { id, op: 'deposit', n: woodHave }) }, `나무 넣기 (보유 ${woodHave})`)),
+    h('div', { class: 'card' }, h('div', { class: 'card-title' }, `부패 방지 나무: ${wood}`), h('div', { class: 'muted' }, `약 ${fmtTime(wood * perWood)} 유지 · 0이 되면 집과 안의 물건이 사라집니다.`), h('button', { class: 'btn' + (woodHave ? '' : ' disabled'), onclick: () => act('house', { id, op: 'deposit', n: woodHave }) }, `나무 넣기 (보유 ${woodHave})`)),
   );
   // colour & PIN
   const pin = h('input', { class: 'input', inputmode: 'numeric', maxlength: '5', placeholder: '숫자 5자리', value: String(house.pin ?? '') }) as HTMLInputElement;
@@ -681,7 +721,7 @@ function houseView(house: Record<string, unknown> | null): HTMLElement {
     house.colorSet
       ? h('div', { class: 'card' }, h('div', { class: 'card-title' }, '색상'), h('div', { class: 'row' }, h('span', { class: 'swatch on', style: `background:${house.color}` }), h('span', { class: 'muted' }, ' 집 색깔은 한 번 정하면 바꿀 수 없습니다.')))
       : h('div', { class: 'card' }, h('div', { class: 'card-title' }, '색상 (한 번 정하면 바꿀 수 없습니다)'), h('div', { class: 'row' }, ...HOUSE_COLORS.map((c) => h('button', { class: 'swatch' + (house.color === c ? ' on' : ''), style: `background:${c}`, onclick: () => confirmBox('이 색으로 정할까요? 한 번 정하면 바꿀 수 없습니다.', () => act('house', { id, op: 'color', color: c }), '정하기') })))),
-    h('div', { class: 'card' }, h('div', { class: 'card-title' }, '🔑 PIN'), h('div', { class: 'row' }, pin, h('button', { class: 'btn small', onclick: () => act('house', { id, op: 'pin', pin: pin.value }) }, '설정')), h('label', { class: 'row' }, h('input', { type: 'checkbox', checked: !!house.shareTeam, onchange: (e: Event) => act('house', { id, op: 'share', on: (e.target as HTMLInputElement).checked }) }), ' 팀원은 PIN 없이 출입')),
+    h('div', { class: 'card' }, h('div', { class: 'card-title' }, 'PIN'), h('div', { class: 'row' }, pin, h('button', { class: 'btn small', onclick: () => act('house', { id, op: 'pin', pin: pin.value }) }, '설정')), h('label', { class: 'row' }, h('input', { type: 'checkbox', checked: !!house.shareTeam, onchange: (e: Event) => act('house', { id, op: 'share', on: (e.target as HTMLInputElement).checked }) }), ' 팀원은 PIN 없이 출입')),
   );
   // power
   const power = house.power as string;
@@ -690,22 +730,22 @@ function houseView(house: Record<string, unknown> | null): HTMLElement {
     const ok = u.cost.every((c) => count(me.inv, c.id) >= c.n);
     return h('div', { class: 'line' }, h('div', { class: 'line-main' }, h('div', null, u.name), h('div', { class: 'muted' }, u.cost.map((c) => `${itemName(c.id)} ${count(me.inv, c.id)}/${c.n}`).join(' · '))), h('button', { class: 'btn small' + (ok ? '' : ' disabled'), onclick: () => act('house', { id, op: 'upgrade', what }) }, '건설'));
   };
-  const pw = h('div', { class: 'card' }, h('div', { class: 'card-title' }, '⚡ 전력'));
+  const pw = h('div', { class: 'card' }, h('div', { class: 'card-title' }, '전력'));
   if (!house.transmitter) pw.append(up('transmitter'));
   else if (power === 'none') {
     pw.append(h('div', { class: 'muted' }, '전력 방식을 고르세요. 한 번 고르면 바꿀 수 없습니다.'), h('div', { class: 'row' }, h('button', { class: 'btn', onclick: () => act('house', { id, op: 'power', path: 'sustainable' }) }, '지속가능 (풍차 50 + 태양광 25·낮)'), h('button', { class: 'btn', onclick: () => act('house', { id, op: 'power', path: 'fuel' }) }, '연료 (발전기 110)')));
   } else if (power === 'sustainable') {
-    pw.append(h('div', null, `태양광 ${house.solar ? '✅' : '❌'} · 풍차 ${house.windmill ? '✅' : '❌'}`));
+    pw.append(h('div', null, `태양광 ${house.solar ? '완료' : '없음'} · 풍차 ${house.windmill ? '완료' : '없음'}`));
     if (!house.solar) pw.append(up('solar'));
     if (!house.windmill) pw.append(up('windmill'));
   } else {
     const left = Number(house.fuelUntil) - now;
-    pw.append(h('div', null, `대형 발전기 ${house.generator ? '✅' : '❌'}${house.generator ? ` · 연료 ${left > 0 ? fmtTime(left) : '없음'}` : ''}`));
+    pw.append(h('div', null, `대형 발전기 ${house.generator ? '완료' : '없음'}${house.generator ? ` · 연료 ${left > 0 ? fmtTime(left) : '없음'}` : ''}`));
     if (!house.generator) pw.append(up('generator'));
     else pw.append(h('button', { class: 'btn', onclick: () => act('house', { id, op: 'fuel', n: 1 }) }, '연료 1통 넣기 (3시간)'));
   }
   wrap.append(pw);
-  const extra = h('div', { class: 'card' }, h('div', { class: 'card-title' }, '🏗️ 추가 업그레이드'));
+  const extra = h('div', { class: 'card' }, h('div', { class: 'card-title' }, '추가 업그레이드'));
   if (!house.darkFloor) extra.append(up('dark'));
   if (house.floors !== 2) extra.append(up('floor2'));
   if (house.darkFloor && house.floors === 2) extra.append(h('div', { class: 'muted' }, '모든 업그레이드 완료'));
@@ -719,12 +759,12 @@ function craftView(adv: boolean): HTMLElement {
   const me = state.me!;
   const hasBook = me.inv.some((s) => s?.id === 'crafting_book');
   const wrap = h('div');
-  const search = h('input', { class: 'input', placeholder: '🔍 검색', value: craftFilter }) as HTMLInputElement;
+  const search = h('input', { class: 'input', placeholder: '검색', value: craftFilter }) as HTMLInputElement;
   search.addEventListener('input', () => {
     craftFilter = search.value;
     renderList();
   });
-  const list = h('div');
+  const list = h('div', { class: 'rlist' });
   wrap.append(search, list);
   const renderList = () => {
     clear(list);
@@ -737,20 +777,33 @@ function craftView(adv: boolean): HTMLElement {
       const locked = !recipeAvailable(me, r);
       const ok = can(r) && !locked;
       list.append(
-        h(
-          'div',
-          { class: 'line' + (ok ? '' : ' dim') },
-          icon(r.out, r.outN),
-          h('div', { class: 'line-main' }, h('div', null, ITEMS[r.out].name + (locked ? ' 🔒청사진' : '') + (r.station === 'adv_workbench' ? ' (고급)' : '')), h('div', { class: 'muted ingredients' }, ...r.inputs.map((i) => h('span', { class: count(me.inv, i.id!) >= i.n ? 'have' : 'need' }, `${itemName(i.id!)} ${count(me.inv, i.id!)}/${i.n}`)))),
+        recipeRow(r, locked, ok, (i) => ({ ok: count(me.inv, i.id!) >= i.n, label: `${count(me.inv, i.id!)}/${i.n}` }),
           h('button', { class: 'btn small' + (ok ? '' : ' disabled'), onclick: () => act('craft', { recipe: r.id, n: 1 }) }, '제작'),
-          ok ? h('button', { class: 'btn small ghost', onclick: () => act('craft', { recipe: r.id, n: 5 }) }, '×5') : null,
-        ),
+          ok ? h('button', { class: 'btn small ghost', onclick: () => act('craft', { recipe: r.id, n: 5 }) }, '×5') : null),
       );
     }
-    if (!hasBook) list.append(h('div', { class: 'muted' }, '제작 책이 있으면 아직 배우지 못한 청사진 레시피도 볼 수 있습니다.'));
   };
   renderList();
+  if (!hasBook) wrap.append(h('div', { class: 'hint' }, '제작 책이 있으면 아직 배우지 못한 청사진 레시피도 볼 수 있습니다.'));
   return wrap;
+}
+
+/** A recipe as a picture sum: ingredient tiles = result tile, name on top. */
+function recipeRow(r: Recipe, locked: boolean, ok: boolean, have: (i: Recipe['inputs'][number]) => { ok: boolean; label: string }, ...btns: (HTMLElement | null)[]): HTMLElement {
+  const ings = r.inputs.map((i) => {
+    if (i.id) {
+      const v = have(i);
+      return ingTile(i.id, v.ok, v.label);
+    }
+    const tag = i.tag!;
+    return ingTile(TAG_PIC[tag] ?? 'ui_cook', true, '×' + i.n, { any: ANY_TAGS.has(tag), title: TAG_NAMES[tag] ?? tag });
+  });
+  return h(
+    'div',
+    { class: 'rrow' + (ok ? '' : ' dim') },
+    h('div', { class: 'rrow-name' }, ITEMS[r.out].name, locked ? h('span', { class: 'tag lock' }, '청사진 필요') : null, r.station === 'adv_workbench' ? h('span', { class: 'tag' }, '고급') : null),
+    h('div', { class: 'rrow-eq' }, ...ings, h('span', { class: 'eq' }, '='), h('div', { class: 'ing out' }, itemTile(r.out, r.outN)), btns.some(Boolean) ? h('div', { class: 'rrow-btns' }, ...btns) : null),
+  );
 }
 
 // ---------------------------------------------------------------- cooking
@@ -807,13 +860,19 @@ function renderCook() {
   const body = h('div');
   if (me.cooking) {
     const left = me.cooking.until - state.serverTime;
-    body.append(h('div', { class: 'card' }, `🍳 ${itemName(me.cooking.out.id)} 요리 중… ${Math.max(0, left).toFixed(1)}초${me.cooking.left ? ` (남은 반복 ${me.cooking.left})` : ''}`, h('button', { class: 'btn ghost small', onclick: () => act('cancelCook') }, '취소')));
+    body.append(h('div', { class: 'card' }, `${itemName(me.cooking.out.id)} 요리 중… ${Math.max(0, left).toFixed(1)}초${me.cooking.left ? ` (남은 반복 ${me.cooking.left})` : ''}`, h('button', { class: 'btn ghost small', onclick: () => act('cancelCook') }, '취소')));
   }
   body.append(
-    h('div', { class: 'muted' }, '재료를 눌러 요리 칸(최대 5개)에 넣으세요. 생선·고기 하나만 넣으면 그대로 익힙니다.'),
-    h('div', { class: 'cook-slots' }, ...[0, 1, 2, 3, 4].map((k) => h('button', { class: 'slot' + (cookSel[k] !== undefined ? ' full' : ''), onclick: () => { cookSel.splice(k, 1); renderCook(); } }, cookSel[k] !== undefined ? icon(me.inv[cookSel[k]]!.id) : null))),
-    h('div', { class: 'cook-result' }, resultId ? icon(resultId) : null, h('div', null, result ? '결과: ' + result : '재료를 넣어주세요')),
-    h('div', { class: 'row' }, h('span', null, '반복'), h('button', { class: 'btn small ghost', onclick: () => { cookTimes = Math.max(1, cookTimes - 1); renderCook(); } }, '-'), h('b', null, String(cookTimes)), h('button', { class: 'btn small ghost', onclick: () => { cookTimes = Math.min(20, cookTimes + 1); renderCook(); } }, '+'), h('button', { class: 'btn' + (cookSel.length && !me.cooking ? '' : ' disabled'), onclick: () => { act('cook', { station: cookStation, slots: cookSel, times: cookTimes }); } }, '🔥 요리하기')),
+    h('div', { class: 'hint' }, '재료를 눌러 요리 칸(최대 5개)에 넣으세요. 생선·고기 하나만 넣으면 그대로 익힙니다.'),
+    h(
+      'div',
+      { class: 'cook-board' },
+      h('div', { class: 'cook-slots' }, ...[0, 1, 2, 3, 4].map((k) => h('button', { class: 'slot' + (cookSel[k] !== undefined ? ' full' : ''), onclick: () => { cookSel.splice(k, 1); renderCook(); } }, cookSel[k] !== undefined ? icon(me.inv[cookSel[k]]!.id) : null))),
+      h('span', { class: 'eq' }, '='),
+      h('div', { class: 'slot cook-out' + (resultId ? ' full' : '') }, resultId ? icon(resultId) : null),
+      h('div', { class: 'cook-result' }, result || '재료를 넣어주세요'),
+    ),
+    h('div', { class: 'row' }, h('span', null, '반복'), h('button', { class: 'btn small ghost', onclick: () => { cookTimes = Math.max(1, cookTimes - 1); renderCook(); } }, '-'), h('b', null, String(cookTimes)), h('button', { class: 'btn small ghost', onclick: () => { cookTimes = Math.min(20, cookTimes + 1); renderCook(); } }, '+'), h('button', { class: 'btn' + (cookSel.length && !me.cooking ? '' : ' disabled'), onclick: () => { act('cook', { station: cookStation, slots: cookSel, times: cookTimes }); } }, '요리하기')),
   );
   const grid = h('div', { class: 'grid' });
   me.inv.forEach((s, i) => {
@@ -823,8 +882,8 @@ function renderCook() {
     const usedN = cookSel.filter((x) => x === i).length;
     grid.append(h('button', { class: 'slot full' + (usedN ? ' sel' : ''), onclick: () => { if (cookSel.length < 5 && usedN < s.n) { cookSel.push(i); renderCook(); } } }, icon(s.id, s.n - usedN)));
   });
-  body.append(h('h4', null, '재료'), grid.childNodes.length ? grid : h('div', { class: 'muted' }, '요리할 재료가 없습니다.'));
-  body.append(h('button', { class: 'btn ghost', onclick: () => recipeBook('cook') }, hasBook ? '📕 요리 책 보기' : '📕 아는 레시피 보기'));
+  body.append(h('h4', null, '재료'), grid.childNodes.length ? grid : h('div', { class: 'hint' }, '요리할 재료가 없습니다.'));
+  body.append(h('button', { class: 'btn ghost', onclick: () => recipeBook('cook') }, hasBook ? '요리 책 보기' : '아는 레시피 보기'));
   openSheet('cook', '요리 · ' + cookTitle, body, { refresh: renderCook });
 }
 
@@ -832,13 +891,21 @@ export function recipeBook(kind: 'craft' | 'cook') {
   const me = state.me!;
   const hasBook = me.inv.some((s) => s?.id === (kind === 'cook' ? 'cooking_book' : 'crafting_book'));
   const list = RECIPES.filter((r) => (kind === 'cook' ? r.station === 'cook' : r.station !== 'cook')).filter((r) => hasBook || me.known.includes(r.id));
-  const body = h('div', null, hasBook ? null : h('div', { class: 'muted' }, '책이 없어서 직접 만들어 본 레시피만 보입니다.'));
-  for (const r of list) {
-    body.append(h('div', { class: 'line' }, icon(r.out, r.outN), h('div', { class: 'line-main' }, h('div', null, ITEMS[r.out].name + (r.blueprint && !me.blueprints.includes(r.id) ? ' 🔒' : '')), h('div', { class: 'muted' }, r.inputs.map((i) => `${i.id ? itemName(i.id) : TAG_NAMES[i.tag!] ?? i.tag} ×${i.n}`).join(' + ')))));
-  }
-  if (!list.length) body.append(h('div', { class: 'muted' }, '아직 아는 레시피가 없습니다.'));
-  openSheet('book:' + kind, kind === 'cook' ? '요리 레시피' : '제작 레시피', body);
+  const body = h('div', null, hasBook ? null : h('div', { class: 'hint' }, '책이 없어서 직접 만들어 본 레시피만 보입니다.'));
+  const grid = h('div', { class: 'rlist book' });
+  for (const r of list) grid.append(recipeRow(r, !!r.blueprint && !me.blueprints.includes(r.id), true, (i) => ({ ok: true, label: '×' + i.n })));
+  if (list.length) body.append(grid);
+  else body.append(h('div', { class: 'hint' }, '아직 아는 레시피가 없습니다.'));
+  openSheet('book:' + kind, kind === 'cook' ? '요리 레시피' : '제작 레시피', body, { full: true });
 }
+
+/** A picture for an ingredient that can be any of a kind ('아무 생선' shows a cod). */
+const TAG_PIC: Record<string, string> = {
+  fish: 'cod', meat: 'meat', veg: 'carrot', berry: 'blueberry', mushroom: 'chanterelle', spice: 'salt', oil: 'oil', milk: 'milk', water: 'water_bottle', butter: 'butter',
+  flour: 'flour', sugar: 'sugar', bread: 'bread', jam: 'blueberry_jam', croissant: 'croissant', crab: 'cave_crab', potato: 'potato', pumpkin: 'pumpkin', apple: 'apple', cabbage: 'cabbage', carrot: 'carrot',
+  onion: 'onion', chanterelle: 'chanterelle', coffee: 'coffee_beans', tea: 'tea_bag',
+};
+const ANY_TAGS = new Set(['fish', 'meat', 'veg', 'berry', 'jam', 'spice', 'mushroom']);
 
 const TAG_NAMES: Record<string, string> = {
   fish: '아무 생선', meat: '아무 고기', veg: '아무 채소', berry: '아무 베리', mushroom: '버섯', spice: '향신료(소금·후추·칠리)', oil: '식용유', milk: '우유', water: '물병', butter: '버터',
@@ -851,16 +918,16 @@ function vendOwnerView(s: Struct): HTMLElement {
   const me = state.me!;
   const v = s.vend!;
   const wrap = h('div');
-  wrap.append(h('div', { class: 'card' }, `판매 수익: ${mk(s.earned ?? 0)} · 구매 주문 예치금: ${mk(v.escrow)}`, h('button', { class: 'btn small', onclick: () => act('vend', { id: s.id, op: 'collect' }) }, '수익 받기')));
+  wrap.append(h('div', { class: 'card' }, `판매 수익: ${mk(s.earned ?? 0)} · 구매 주문 예치금: ${mk(v.escrow)} `, h('button', { class: 'btn small', onclick: () => act('vend', { id: s.id, op: 'collect' }) }, '수익 받기')));
   wrap.append(h('h4', null, '판매 중'));
-  v.sells.forEach((l, idx) => wrap.append(h('div', { class: 'line' }, icon(l.stack.id, l.stack.n), h('div', { class: 'line-main' }, h('div', null, itemName(l.stack.id)), h('div', { class: 'muted' }, `개당 ${mk(l.price)}`)), h('button', { class: 'btn small ghost', onclick: () => amountBox('새 가격', 999999, (p) => act('vend', { id: s.id, op: 'price', idx, price: p }), l.price, 'mk') }, '가격'))));
-  wrap.append(h('div', { class: 'muted' }, '가방의 물건을 눌러 판매 목록에 올리세요. (올린 물건은 자판기를 회수해야 돌려받습니다)'));
+  wrap.append(h('div', { class: 'plist' }, ...v.sells.map((l, idx) => priceRow(itemTile(l.stack.id, l.stack.n), itemName(l.stack.id), `${l.stack.n}개 · 개당`, l.price, h('button', { class: 'btn small ghost', onclick: () => amountBox('새 가격', 999999, (p) => act('vend', { id: s.id, op: 'price', idx, price: p }), l.price, 'mk') }, '가격')))));
+  wrap.append(h('div', { class: 'hint' }, '가방의 물건을 눌러 판매 목록에 올리세요. (올린 물건은 자판기를 회수해야 돌려받습니다)'));
   wrap.append(slotGrid(me.inv, (i) => {
     const st = me.inv[i]!;
     amountBox(`${itemName(st.id)} 개당 가격`, 999999, (price) => amountBox('몇 개?', st.n, (n) => act('vend', { id: s.id, op: 'list', slot: i, n, price }), st.n), ITEMS[st.id].value, 'mk');
   }));
   wrap.append(h('h4', null, '구매 주문'));
-  v.buys.forEach((b, idx) => wrap.append(h('div', { class: 'line' }, icon(b.id, b.n), h('div', { class: 'line-main' }, h('div', null, itemName(b.id)), h('div', { class: 'muted' }, `${b.n}개 · 개당 ${mk(b.price)}`)), h('button', { class: 'btn small ghost', onclick: () => act('vend', { id: s.id, op: 'cancel', kind: 'order', idx }) }, '취소'))));
+  wrap.append(h('div', { class: 'plist' }, ...v.buys.map((b, idx) => priceRow(itemTile(b.id, b.n), itemName(b.id), `${b.n}개 · 개당`, b.price, h('button', { class: 'btn small ghost', onclick: () => act('vend', { id: s.id, op: 'cancel', kind: 'order', idx }) }, '취소')))));
   const sel = h('select', { class: 'input' }, ...Object.values(ITEMS).filter((d) => d.cat !== 'blueprint').map((d) => h('option', { value: d.id }, d.name))) as HTMLSelectElement;
   wrap.append(h('div', { class: 'row' }, sel, h('button', { class: 'btn small', onclick: () => amountBox('개당 가격', 999999, (price) => amountBox('몇 개?', 999, (n) => act('vend', { id: s.id, op: 'order', item: sel.value, n, price })), ITEMS[sel.value].value, 'mk') }, '주문 추가')));
   if (s.inv?.some(Boolean)) wrap.append(h('h4', null, '주문으로 받은 물건'), slotGrid(s.inv, (i) => act('take', { src: 'struct:' + s.id, i })));
@@ -869,12 +936,14 @@ function vendOwnerView(s: Struct): HTMLElement {
 
 export function showVend(d: { id: number; owner: string; sells: { stack: Stack; price: number }[]; buys: { id: string; n: number; price: number }[] }) {
   const me = state.me!;
-  const body = h('div', null, h('div', { class: 'statline' }, h('span', { class: 'chip gold' }, '💰 ' + mk(me.mk))), h('h4', null, '판매 중'));
-  if (!d.sells.length) body.append(h('div', { class: 'muted' }, '판매 중인 물건이 없습니다.'));
-  d.sells.forEach((l, idx) => body.append(h('div', { class: 'line' }, icon(l.stack.id, l.stack.n), h('div', { class: 'line-main' }, h('div', null, itemName(l.stack.id)), h('div', { class: 'muted' }, `개당 ${mk(l.price)} · ${l.stack.n}개`)), h('button', { class: 'btn small', onclick: () => amountBox(`${itemName(l.stack.id)} 구매`, Math.max(1, Math.min(l.stack.n, Math.floor(me.mk / l.price))), (n) => act('vend', { id: d.id, op: 'buy', idx, n })) }, '구매'))));
+  const body = h('div', null, h('div', { class: 'shop-top' }, h('div', { class: 'greet' }, `${d.owner}의 자판기입니다.`), money(me.mk)), h('h4', null, '판매 중'));
+  if (!d.sells.length) body.append(h('div', { class: 'hint' }, '판매 중인 물건이 없습니다.'));
+  body.append(h('div', { class: 'plist' }, ...d.sells.map((l, idx) => priceRow(itemTile(l.stack.id, l.stack.n), itemName(l.stack.id), `${l.stack.n}개 남음`, l.price,
+    h('button', { class: 'btn small' + (me.mk >= l.price ? '' : ' disabled'), onclick: () => amountBox(`${itemName(l.stack.id)} 구매`, Math.max(1, Math.min(l.stack.n, Math.floor(me.mk / l.price))), (n) => act('vend', { id: d.id, op: 'buy', idx, n })) }, '구매')))));
   body.append(h('h4', null, '삽니다'));
-  if (!d.buys.length) body.append(h('div', { class: 'muted' }, '구매 주문이 없습니다.'));
-  d.buys.forEach((b, idx) => body.append(h('div', { class: 'line' }, icon(b.id, b.n), h('div', { class: 'line-main' }, h('div', null, itemName(b.id)), h('div', { class: 'muted' }, `개당 ${mk(b.price)} · ${b.n}개 필요 · 보유 ${count(me.inv, b.id)}`)), h('button', { class: 'btn small' + (count(me.inv, b.id) ? '' : ' disabled'), onclick: () => act('vend', { id: d.id, op: 'fill', idx, n: count(me.inv, b.id) }) }, '팔기'))));
+  if (!d.buys.length) body.append(h('div', { class: 'hint' }, '구매 주문이 없습니다.'));
+  body.append(h('div', { class: 'plist' }, ...d.buys.map((b, idx) => priceRow(itemTile(b.id, b.n), itemName(b.id), `${b.n}개 필요 · 보유 ${count(me.inv, b.id)}`, b.price,
+    h('button', { class: 'btn small' + (count(me.inv, b.id) ? '' : ' disabled'), onclick: () => act('vend', { id: d.id, op: 'fill', idx, n: count(me.inv, b.id) }) }, '팔기')))));
   openSheet('vend:' + d.id, `${d.owner}의 자판기`, body);
 }
 
@@ -884,7 +953,7 @@ export function pinDialog(data: { id: number; owner: string; door?: number }) {
   const disp = h('div', { class: 'pin-disp' }, '_____');
   const upd = () => (disp.textContent = pin.padEnd(5, '_').replace(/\d/g, '●'));
   const key = (k: string) => h('button', { class: 'btn ghost key', onclick: () => { if (k === '⌫') pin = pin.slice(0, -1); else if (pin.length < 5) pin += k; upd(); if (pin.length === 5) { act('pin', { id: data.id, pin, door: data.door ?? 0 }); closePopup(); } } }, k);
-  popup(h('div', null, h('div', { class: 'pop-title' }, data.door ? `🔒 ${data.owner}의 잠긴 문` : `🔒 ${data.owner}의 집`), h('div', { class: 'muted' }, 'PIN 5자리를 입력하세요.'), disp, h('div', { class: 'keypad' }, ...['1', '2', '3', '4', '5', '6', '7', '8', '9', '⌫', '0'].map(key))));
+  popup(h('div', null, h('div', { class: 'pop-title' }, data.door ? `${data.owner}의 잠긴 문` : `${data.owner}의 집`), h('div', { class: 'muted' }, 'PIN 5자리를 입력하세요.'), disp, h('div', { class: 'keypad' }, ...['1', '2', '3', '4', '5', '6', '7', '8', '9', '⌫', '0'].map(key))));
 }
 
 export function houseSetupDialog(id: number) {
@@ -896,7 +965,7 @@ export function houseSetupDialog(id: number) {
     for (const c of HOUSE_COLORS) sw.append(h('button', { class: 'swatch' + (c === color ? ' on' : ''), style: `background:${c}`, onclick: () => { color = c; draw(); } }));
   };
   draw();
-  popup(h('div', null, h('div', { class: 'pop-title' }, '🏠 집이 완성되었습니다!'), h('div', { class: 'muted' }, '색상을 고르고 PIN을 정하세요. 색상은 한 번 정하면 바꿀 수 없습니다. PIN을 아는 사람은 집에 들어올 수 있습니다.'), sw, pin, h('div', { class: 'row end' }, h('button', { class: 'btn', onclick: () => { act('house', { id, op: 'color', color }); if (/^\d{5}$/.test(pin.value)) act('house', { id, op: 'pin', pin: pin.value }); closePopup(); } }, '완료'))));
+  popup(h('div', null, h('div', { class: 'pop-title' }, '집이 완성되었습니다!'), h('div', { class: 'muted' }, '색상을 고르고 PIN을 정하세요. 색상은 한 번 정하면 바꿀 수 없습니다. PIN을 아는 사람은 집에 들어올 수 있습니다.'), sw, pin, h('div', { class: 'row end' }, h('button', { class: 'btn', onclick: () => { act('house', { id, op: 'color', color }); if (/^\d{5}$/.test(pin.value)) act('house', { id, op: 'pin', pin: pin.value }); closePopup(); } }, '완료'))));
 }
 
 // ================================================================ full map
@@ -906,7 +975,7 @@ export function openMap() {
   const body = h('div', { class: 'map-wrap' });
   const cv = h('canvas', { class: 'map-canvas' }) as HTMLCanvasElement;
   body.append(cv);
-  openSheet('map', hasMap ? '🗺️ 지도' : '🗺️ 지도 (지명은 지도 아이템이 있어야 보입니다)', body, { wide: true });
+  openSheet('map', '지도', body, { wide: true, tabs: hasMap ? undefined : h('div', { class: 'head-note' }, '지명은 지도 아이템이 있어야 보입니다') });
   requestAnimationFrame(() => drawFullMap(cv, hasMap));
 }
 
@@ -1045,13 +1114,25 @@ function drawFullMap(cv: HTMLCanvasElement, names: boolean) {
   }
   for (const mkr of state.markers.values()) {
     if (mkr.until < state.serverTime) continue;
-    g.font = `${Math.round(16 * dpr)}px sans-serif`;
-    g.fillText(mkr.id.startsWith('treasure') ? '❌' : mkr.id === 'heli' ? '🚁' : '📦', mkr.x * sc, mkr.y * sc + 6 * dpr);
+    const r = 9 * dpr;
+    const x = mkr.x * sc;
+    const y = mkr.y * sc;
+    if (mkr.id.startsWith('treasure')) {
+      // a red cross where the treasure is
+      g.strokeStyle = '#d93025';
+      g.lineWidth = 4 * dpr;
+      g.lineCap = 'round';
+      g.beginPath();
+      g.moveTo(x - r * 0.7, y - r * 0.7);
+      g.lineTo(x + r * 0.7, y + r * 0.7);
+      g.moveTo(x + r * 0.7, y - r * 0.7);
+      g.lineTo(x - r * 0.7, y + r * 0.7);
+      g.stroke();
+    } else drawArt(g, mkr.id === 'heli' ? 'ui_warning' : 'ui_crate', x - r, y - r, r * 2);
   }
   for (const s of state.structs.values()) {
     if (s.house && s.owner === state.me?.pid) {
-      g.font = `${Math.round(14 * dpr)}px sans-serif`;
-      g.fillText('🏠', s.x * sc, s.y * sc + 5 * dpr);
+      drawArt(g, 'ui_house', s.x * sc - 8 * dpr, s.y * sc - 8 * dpr, 16 * dpr);
     }
   }
   const me = state.myEnt();

@@ -81,12 +81,12 @@ function showMenu() {
   const soloOpts = h(
     'div',
     { class: 'opts' },
-    optRow('⚔️ PVP (플레이어 공격 허용)', check('pvp')),
-    optRow('💀 하드코어 (사망 시 돈 30% 드롭)', check('hardcore')),
-    optRow('⛺ 텐트 소멸 (24시간 안에 집으로)', check('tentDecay')),
-    optRow('⚡ 이벤트 자주 (보급·헬기)', check('fastEvents')),
-    optRow('🤖 봇 연구원 수', num('bots', 0, 16)),
-    optRow('☀️ 하루 길이(분)', num('day', 6, 120)),
+    optRow('PVP (플레이어 공격 허용)', check('pvp')),
+    optRow('하드코어 (사망 시 돈 30% 드롭)', check('hardcore')),
+    optRow('텐트 소멸 (24시간 안에 집으로)', check('tentDecay')),
+    optRow('이벤트 자주 (보급·헬기)', check('fastEvents')),
+    optRow('봇 연구원 수', num('bots', 0, 16)),
+    optRow('하루 길이(분)', num('day', 6, 120)),
   );
   const serverInput = h('input', { class: 'input', value: prefs.server, placeholder: 'ws://주소:8787' }) as HTMLInputElement;
   const pwInput = h('input', { class: 'input', type: 'password', placeholder: '서버 비밀번호 (없으면 비움)' }) as HTMLInputElement;
@@ -140,7 +140,7 @@ function showMenu() {
         h('button', { class: 'btn big', onclick: () => (saved ? confirmNew() : startSolo(true)) }, saved ? '새 섬에서 시작' : '▶ 새 섬에서 시작'),
         h('details', null, h('summary', null, '월드 설정'), soloOpts),
       ),
-      h('div', { class: 'menu-sec' }, h('div', { class: 'sec-title' }, '멀티플레이'), serverInput, pwInput, h('button', { class: 'btn big ghost', onclick: startOnline }, '🌐 서버 접속')),
+      h('div', { class: 'menu-sec' }, h('div', { class: 'sec-title' }, '멀티플레이'), serverInput, pwInput, h('button', { class: 'btn big ghost', onclick: startOnline }, '서버 접속')),
       h('div', { class: 'credit' }, '캐릭터 이미지: Higgsfield로 생성 · 게임 시스템: Longvinter에서 영감'),
     ),
   );
@@ -207,7 +207,7 @@ async function boot() {
   initHud(ui);
   controls.attach(ui, host);
   window.addEventListener('orientationchange', () => setTimeout(() => world?.onResize(), 200));
-  toast('화면 드래그: 시점 회전 · 두 손가락: 확대 · ⚔️: 공격');
+  toast('화면 드래그: 시점 회전 · 두 손가락: 확대 · 빨간 버튼: 공격');
   // ping for latency display / keepalive
   setInterval(() => ctx.send({ t: 'ping', at: Date.now() }), 5000);
 }
@@ -218,7 +218,7 @@ document.addEventListener('pointerdown', () => unlockAudio(), { once: true });
 {
   const lock = document.createElement('div');
   lock.className = 'rotate-lock';
-  lock.innerHTML = '<div class="phone">📱</div><div>휴대폰을 가로로 돌려 주세요</div><div style="font-size:14px;opacity:.75">노르빅 섬은 가로 화면 전용입니다</div>';
+  lock.innerHTML = '<div class="phone"></div><div>휴대폰을 가로로 돌려 주세요</div><div style="font-size:14px;opacity:.75">노르빅 섬은 가로 화면 전용입니다</div>';
   document.body.append(lock);
   const tryLock = async () => {
     try {
