@@ -996,3 +996,5 @@ li.done .chk::after { content: '✓'; position: absolute; inset: -3px 0 0 1px; c
 .drag-ghost { position: fixed; left: 0; top: 0; width: 58px; height: 58px; z-index: 90; pointer-events: none; border-radius: 13px; background: var(--c-paper); box-shadow: 0 0 0 2px var(--c-orange), 0 6px 16px rgba(0,0,0,.3); display: flex; align-items: center; justify-content: center; }
 .drag-ghost .icon { position: relative; inset: auto; width: 52px; height: 52px; }
 .move-hint.drag { display: none; }
+button.greet { font: inherit; text-align: left; cursor: pointer; border: 0; }
+.greet.more::after { content: '▸'; margin-left: 6px; color: var(--c-teal); }

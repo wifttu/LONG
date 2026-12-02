@@ -7,6 +7,7 @@ import { ITEMS, compendiumItems, type CompendiumCat, type EquipSlot } from '../.
 import { ACHIEVEMENTS, FAME_COST, QUESTS } from '../../shared/data/progress';
 import { RECIPES, matchCooking, storeWorth, type Recipe } from '../../shared/data/recipes';
 import { SHOPS } from '../../shared/data/shops';
+import { talkLine } from '../../shared/data/dialogue';
 import { HOUSE_COLORS, HOUSE_UPGRADES, canDisassemble, objectiveValue, recipeAvailable } from '../../shared/sim/actions';
 import { count } from '../../shared/sim/inventory';
 import type { MeState, Slot, Stack, Struct } from '../../shared/sim/types';
@@ -462,8 +463,13 @@ function settingsTab(): HTMLElement {
 let shopTab = 'buy';
 let lastShop: Record<string, unknown> | null = null;
 
+/** which line each person is on (a new one each time you come back) */
+const talkSeen = new Map<string, number>();
+
 export function showShop(data: Record<string, unknown>) {
-  const isNew = !lastShop || lastShop.shop !== data.shop;
+  const isNew = !lastShop || lastShop.shop !== data.shop || !sheetOpen('shop');
+  if (isNew && talkSeen.has(String(data.shop))) talkSeen.set(String(data.shop), talkSeen.get(String(data.shop))! + 1);
+  else if (isNew) talkSeen.set(String(data.shop), 0);
   lastShop = data;
   if (isNew) {
     const sp = data.special as string;
@@ -489,7 +495,11 @@ function renderShop() {
   if (!avail.some((t) => t[0] === shopTab) && avail.length) shopTab = avail[0][0];
   const tabs = h('div', { class: 'tabs' }, ...avail.map(([id, label]) => h('button', { class: 'tab' + (shopTab === id ? ' on' : ''), onclick: () => { shopTab = id; renderShop(); } }, label)));
   const body = h('div');
-  body.append(h('div', { class: 'shop-top' }, h('div', { class: 'greet' }, String(d.greet)), money(me.mk)));
+  // what they say: the greeting first, then a new line each visit or tap
+  const shopId = String(d.shop);
+  const line = talkLine(shopId, String(d.greet), talkSeen.get(shopId) ?? 0);
+  const bubble = h('button', { class: 'greet' + (line.more ? ' more' : ''), onclick: () => { talkSeen.set(shopId, (talkSeen.get(shopId) ?? 0) + 1); renderShop(); } }, line.text);
+  body.append(h('div', { class: 'shop-top' }, bubble, money(me.mk)));
   const list = h('div', { class: 'plist' });
   if (d.locked && ['buy', 'sell'].includes(shopTab)) {
     const req = d.require as { comp: CompendiumCat; pct: number };

@@ -1369,3 +1369,15 @@ describe('bag slots', () => {
     expect(p.inv[0]).toEqual({ id: 'apple', n: 2 });
   });
 });
+
+describe('dialogue', () => {
+  it('every shop and person has lines, starting with their greeting', async () => {
+    const { TALK } = await import('../src/shared/data/dialogue');
+    const { SHOPS } = await import('../src/shared/data/shops');
+    for (const def of Object.values(SHOPS)) {
+      const lines = TALK[def.id];
+      expect(lines, def.id).toBeTruthy();
+      expect(lines[0], def.id).toBe(def.greet);
+    }
+  });
+});
