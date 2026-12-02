@@ -197,13 +197,28 @@ const KIND_SCALE: Partial<Record<RigKind, number>> = { quad: 0.85, hop: 0.75, bi
 /** Hue rotation (radians) from the orange base model to each player skin. */
 /** Small drawn pictures for emote effects: a heart, a puff of steam. */
 const fxTex = new Map<string, THREE.Texture>();
-function fxTexture(kind: 'heart' | 'puff'): THREE.Texture {
+function fxTexture(kind: 'heart' | 'puff' | 'anger'): THREE.Texture {
   let t = fxTex.get(kind);
   if (t) return t;
   const c = document.createElement('canvas');
   c.width = c.height = 64;
   const g = c.getContext('2d')!;
-  if (kind === 'heart') {
+  if (kind === 'anger') {
+    // the cartoon anger mark: four bent strokes round a cross
+    g.strokeStyle = '#e8243a';
+    g.lineWidth = 7;
+    g.lineCap = 'round';
+    for (let k = 0; k < 4; k++) {
+      g.save();
+      g.translate(32, 32);
+      g.rotate((k * Math.PI) / 2);
+      g.beginPath();
+      g.moveTo(6, -22);
+      g.quadraticCurveTo(7, -7, 22, -6);
+      g.stroke();
+      g.restore();
+    }
+  } else if (kind === 'heart') {
     g.beginPath();
     g.moveTo(32, 54);
     g.bezierCurveTo(2, 34, 10, 6, 32, 20);
@@ -313,6 +328,8 @@ interface EntView {
   /** the face a rare emote puts on, and the hearts / steam rising from it */
   face?: Face;
   fx?: { s: THREE.Sprite; t0: number; vx: number; vz: number; life: number }[];
+  /** the red anger mark popping beside an angry head */
+  angerMark?: THREE.Sprite;
   fxNext?: number;
   /** an overhead strike in progress (axe, pickaxe): start time and length (ms) */
   strikeT0?: number;
@@ -1943,6 +1960,20 @@ export class World3D implements SceneApi {
         (v.fx ??= []).push({ s, t0: now, vx: side * 0.25, vz: (Math.random() - 0.5) * 0.2, life: def.face === 'hearts' ? 1300 : 900 });
       }
     } else if (v.face?.group.visible) drawFace(v.face, 'hearts', 0, 0);
+    // anger: a red mark pops beside the hat
+    const angry = def?.face === 'rage' && t > 0.25 && t < def.dur - 0.25;
+    if (angry && !v.angerMark) {
+      v.angerMark = new THREE.Sprite(new THREE.SpriteMaterial({ map: fxTexture('anger'), transparent: true, depthWrite: false }));
+      this.scene.add(v.angerMark);
+    }
+    if (v.angerMark) {
+      v.angerMark.visible = angry;
+      if (angry) {
+        const pop = 1 + 0.18 * Math.abs(Math.sin(t * 7));
+        v.angerMark.position.set(x + 0.32 * Math.cos(this.camYaw), y + v.size * 0.98, z - 0.32 * Math.sin(this.camYaw));
+        v.angerMark.scale.setScalar(0.22 * pop);
+      }
+    }
     if (v.fx?.length) {
       const dt = 1 / 60;
       v.fx = v.fx.filter((p) => {
@@ -1964,6 +1995,7 @@ export class World3D implements SceneApi {
 
   private disposeEnt(v: EntView) {
     if (v.face) disposeFace(v.face);
+    if (v.angerMark) this.scene.remove(v.angerMark);
     for (const p of v.fx ?? []) this.scene.remove(p.s);
     for (const m of v.mats) this.billboardMats.delete(m as THREE.MeshBasicMaterial);
     v.root.traverse((o) => this.billboards.delete(o as THREE.Mesh));

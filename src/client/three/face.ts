@@ -399,45 +399,39 @@ function faceLaugh(g: CanvasRenderingContext2D, t: number) {
 }
 
 function faceRage(g: CanvasRenderingContext2D, t: number) {
-  // the face flushes red, from the middle out
-  const red = Math.min(1, t / 1.3);
-  softSpot(g, MID, cy(0.645), CW * 0.52, CH * 0.6, '230,45,40', 0.62 * red);
-  // (not over the nose)
-  g.save();
-  g.globalCompositeOperation = 'destination-out';
-  softSpot(g, MID, NOSE_Y, 70, 70, '0,0,0', 1);
-  g.restore();
-  // brows down hard towards the nose, eyes narrowed under them
-  const sh = Math.sin(t * 30) * 2;
-  g.strokeStyle = INK;
-  g.lineWidth = 13;
+  // cross and cute rather than grim: round eyes under short brows tipped down,
+  // cheeks puffing up red, a little pout
+  const hot = Math.min(1, t / 1.1);
+  for (const x of CHEEKS) softSpot(g, x, CHEEK_Y - 4, 48 + 10 * hot, 26 + 6 * hot, '255,50,60', 0.55 + 0.4 * hot);
+  const sh = Math.sin(t * 26) * 1.5 * hot;
   for (const [x, dir] of [[EYES[0], 1], [EYES[1], -1]] as const) {
+    // eye: a dark oval with a shine, its top cut flat by the brow
+    g.save();
     g.beginPath();
-    g.moveTo(x - ER * 1.1 * dir + sh, EYE_Y - ER * 1.15);
-    g.lineTo(x + ER * 0.95 * dir + sh, EYE_Y - ER * 0.35);
-    g.stroke();
+    g.rect(x - ER * 1.2 + sh, EYE_Y - ER * 0.35, ER * 2.4, ER * 2);
+    g.clip();
     g.fillStyle = INK;
     g.beginPath();
-    g.ellipse(x + ER * 0.1 * dir + sh, EYE_Y + ER * 0.15, ER * 0.42, ER * 0.3, 0, 0, Math.PI * 2);
+    g.ellipse(x + sh, EYE_Y + ER * 0.1, ER * 0.62, ER * 0.72, 0, 0, Math.PI * 2);
     g.fill();
-  }
-  // gritted teeth
-  g.fillStyle = '#ffffff';
-  g.strokeStyle = INK;
-  g.lineWidth = 6;
-  g.beginPath();
-  g.roundRect(MID - 36 + sh, MOUTH_Y - 16, 72, 26, 8);
-  g.fill();
-  g.stroke();
-  g.lineWidth = 3;
-  for (const x of [-18, 0, 18]) {
+    g.restore();
+    g.fillStyle = 'rgba(255,255,255,0.95)';
     g.beginPath();
-    g.moveTo(MID + x + sh, MOUTH_Y - 16);
-    g.lineTo(MID + x + sh, MOUTH_Y + 10);
+    g.arc(x - ER * 0.2 * dir + sh, EYE_Y + ER * 0.05, ER * 0.17, 0, Math.PI * 2);
+    g.fill();
+    // brow: short and thick, tipped down towards the nose
+    g.strokeStyle = INK;
+    g.lineWidth = 12;
+    g.beginPath();
+    g.moveTo(x - ER * 0.85 * dir + sh, EYE_Y - ER * 1.0);
+    g.lineTo(x + ER * 0.7 * dir + sh, EYE_Y - ER * 0.45);
     g.stroke();
   }
+  // a little pout
+  g.strokeStyle = INK;
+  g.lineWidth = 8;
   g.beginPath();
-  g.moveTo(MID - 36 + sh, MOUTH_Y - 3);
-  g.lineTo(MID + 36 + sh, MOUTH_Y - 3);
+  g.moveTo(MID - 20 + sh, MOUTH_Y - 2);
+  g.quadraticCurveTo(MID + sh, MOUTH_Y - 16, MID + 20 + sh, MOUTH_Y - 2);
   g.stroke();
 }

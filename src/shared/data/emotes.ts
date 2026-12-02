@@ -31,7 +31,7 @@ export const EMOTES: EmoteDef[] = [
   { id: 'r_heart', name: '하트 눈 포옥', dur: 3.2, rare: true, pose: 'heart', face: 'hearts', price: 300 },
   { id: 'r_cry', name: '엉엉 울기', dur: 3.2, rare: true, pose: 'cry', face: 'cry', price: 300 },
   { id: 'r_laugh', name: '폭소 눈웃음', dur: 3.2, rare: true, pose: 'bellylaugh', face: 'laugh', price: 300 },
-  { id: 'r_rage', name: '얼굴 빨개지는 분노', dur: 3.2, rare: true, pose: 'angry', face: 'rage', price: 300 },
+  { id: 'r_rage', name: '얼굴 빨개지는 분노', dur: 3.2, rare: true, pose: 'rage', face: 'rage', price: 300 },
 ];
 
 export const EMOTE_BY_ID: Record<string, EmoteDef> = Object.fromEntries(EMOTES.map((e) => [e.id, e]));
