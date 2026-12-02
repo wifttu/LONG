@@ -10,7 +10,7 @@ import { RECIPES, matchCooking, recipe as getRecipe, storeWorth, type Recipe } f
 import { LRI_HOUSE_SLOT_PRICES, LRI_VAULT_PRICE, SHOPS, type ShopDef } from '../data/shops';
 import { Biome, FISH_TABLES, NODE_KINDS, T, fruitPicks, isWaterTile } from '../world/mapgen';
 import { STRUCT_HP, throwAimed } from './combat';
-import { addItem, count, emptySlots, hasAll, removeItem, room } from './inventory';
+import { addItem, count, emptySlots, hasAll, moveSlot, removeItem, room, splitSlot } from './inventory';
 import type { ActionMsg, ClientMsg, Equip, Slot, Struct } from './types';
 import { COOK_STATIONS, HEAT_SOURCES, doorDir, doorOutside, roomRect, structShape, type Player, type World, structTop } from './world';
 import { INSIDE_HOUSE, NEAR_TENT, placeProblem, stackOnto, type PlaceCtx } from './placement';
@@ -80,6 +80,15 @@ const ACTIONS: Record<string, Handler> = {
     for (const s of items) addItem(merged, s.id, s.n);
     p.inv = merged;
     p.dirty = true;
+  },
+  /** drag a stack onto another bag slot (move, merge or swap) */
+  slotMove: (w, p, m) => {
+    if (moveSlot(p.inv, num(m.from, -1), num(m.to, -1))) p.dirty = true;
+  },
+  /** split some off a stack into an empty slot */
+  split: (w, p, m) => {
+    if (splitSlot(p.inv, num(m.slot, -1), Math.floor(num(m.n, 0)))) p.dirty = true;
+    else if (!p.inv.some((x) => !x)) w.notice(p, '나눌 빈칸이 없습니다.', 'bad');
   },
   open: (w, p, m) => openTarget(w, p, str(m.kind), m),
   enter: (w, p, m) => enterRoom(w, p, num(m.id)),

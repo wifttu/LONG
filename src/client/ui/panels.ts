@@ -77,8 +77,8 @@ function bagTab(me: MeState): HTMLElement {
   if (bagSel !== null && !me.inv[bagSel]) bagSel = null;
   const left = pane(
     h('span', null, '가방 ', h('span', { class: 'cap' }, `${used}/${me.inv.length}`)),
-    h('div', { class: 'tools' }, h('button', { class: 'btn ghost small', onclick: () => act('sort') }, '정리')),
-    slotGrid(me.inv, (i) => { bagSel = bagSel === i ? null : i; refreshSheet(); }, { sel: bagSel }),
+    h('div', { class: 'tools' }, h('span', { class: 'move-hint' }, '끌어서 옮기기'), h('button', { class: 'btn ghost small', onclick: () => act('sort') }, '정리')),
+    slotGrid(me.inv, (i) => { bagSel = bagSel === i ? null : i; refreshSheet(); }, { sel: bagSel, onDrop: (a, b) => { if (bagSel === a) bagSel = b; act('slotMove', { from: a, to: b }); } }),
   );
   const right = bagSel !== null ? itemDetail(bagSel) : pane(
     '소지품',
@@ -97,18 +97,72 @@ function bagTab(me: MeState): HTMLElement {
   return dual(left, right);
 }
 
-export function slotGrid(slots: Slot[], onTap: (i: number) => void, opts: { extraFrom?: number; sel?: number | null } = {}): HTMLElement {
-  const grid = h('div', { class: 'grid' });
+export function slotGrid(slots: Slot[], onTap: (i: number) => void, opts: { extraFrom?: number; sel?: number | null; onDrop?: (a: number, b: number) => void } = {}): HTMLElement {
+  const grid = h('div', { class: 'grid' + (opts.onDrop ? ' draggable' : '') });
   slots.forEach((s, i) => {
     const extra = opts.extraFrom !== undefined ? i >= opts.extraFrom : i >= BASE_SLOTS;
     const cell = h(
       'button',
-      { class: 'slot' + (extra ? ' extra' : '') + (s ? ' full' : '') + (opts.sel === i ? ' sel' : ''), onclick: () => { if (!s) return; cell.classList.add('tap'); onTap(i); } },
+      { class: 'slot' + (extra ? ' extra' : '') + (s ? ' full' : '') + (opts.sel === i ? ' sel' : ''), 'data-i': String(i), onclick: () => {
+        if (grid.dataset.dragged) return void delete grid.dataset.dragged;
+        if (!s) return;
+        cell.classList.add('tap');
+        onTap(i);
+      } },
       s ? icon(s.id, s.n) : null,
     );
     grid.append(cell);
   });
+  if (opts.onDrop) dragSlots(grid, opts.onDrop);
   return grid;
+}
+
+/** Drag a filled slot onto another slot of the bag (move, merge or swap). The
+ * panel may redraw mid-drag, so the drag follows the window, not this grid. */
+function dragSlots(grid: HTMLElement, onDrop: (a: number, b: number) => void) {
+  grid.addEventListener('pointerdown', (e) => {
+    const cell = (e.target as HTMLElement).closest('.slot.full[data-i]') as HTMLElement | null;
+    if (!cell) return;
+    const from = Number(cell.dataset.i);
+    const sx = e.clientX;
+    const sy = e.clientY;
+    const pid = e.pointerId;
+    const art = (cell.querySelector('.icon') as HTMLElement | null)?.cloneNode(true) as HTMLElement | undefined;
+    let ghost: HTMLElement | null = null;
+    const targetAt = (x: number, y: number) => document.elementFromPoint(x, y)?.closest('.grid.draggable .slot[data-i]') as HTMLElement | null;
+    const clearHover = () => document.querySelectorAll('.drop-hover').forEach((el) => el.classList.remove('drop-hover'));
+    const move = (ev: PointerEvent) => {
+      if (ev.pointerId !== pid) return;
+      if (!ghost) {
+        if (Math.hypot(ev.clientX - sx, ev.clientY - sy) < 10 || !art) return;
+        ghost = h('div', { class: 'drag-ghost' }, art);
+        document.body.append(ghost);
+        document.querySelector(`.grid.draggable .slot[data-i="${from}"]`)?.classList.add('dragging');
+      }
+      ghost.style.transform = `translate(${ev.clientX - 29}px, ${ev.clientY - 29}px)`;
+      clearHover();
+      targetAt(ev.clientX, ev.clientY)?.classList.add('drop-hover');
+    };
+    const end = (ev: PointerEvent) => {
+      if (ev.pointerId !== pid) return;
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', end);
+      window.removeEventListener('pointercancel', end);
+      if (!ghost) return;
+      ghost.remove();
+      clearHover();
+      document.querySelector('.slot.dragging')?.classList.remove('dragging');
+      // the click that follows a drag is not a tap
+      document.querySelectorAll('.grid.draggable').forEach((g) => ((g as HTMLElement).dataset.dragged = '1'));
+      setTimeout(() => document.querySelectorAll('.grid.draggable').forEach((g) => delete (g as HTMLElement).dataset.dragged), 60);
+      const t = targetAt(ev.clientX, ev.clientY);
+      const to = t ? Number(t.dataset.i) : -1;
+      if (to >= 0 && to !== from) onDrop(from, to);
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', end);
+    window.addEventListener('pointercancel', end);
+  });
 }
 
 export function itemInfo(id: string): HTMLElement {
@@ -151,6 +205,7 @@ function itemButtons(i: number, after: () => void = () => {}): HTMLElement[] {
     });
   }
   if (s.id === 'empty_bottle') b('물 채우기', () => act('use', { slot: i }));
+  if (s.n > 1) b('나누기', () => amountBox(`${d.name} 나누기 (몇 개를 뗄까요?)`, s.n - 1, (n) => act('split', { slot: i, n }), Math.floor(s.n / 2)), 'btn ghost');
   b('버리기', () => (s.n > 1 ? amountBox(`${d.name} 버리기`, s.n, (n) => act('drop', { slot: i, n }), s.n) : act('drop', { slot: i, n: 1 })), 'btn ghost');
   return btns;
 }

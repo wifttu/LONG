@@ -988,3 +988,11 @@ li.done .chk::after { content: '✓'; position: absolute; inset: -3px 0 0 1px; c
 .ew-center { background: var(--c-cream); color: var(--c-ink); border: 2px solid var(--c-teal-dd); }
 .ew-slot.rare { background: radial-gradient(circle, #f3ebff, #e3d4ff); border-color: #a77ff0; box-shadow: 0 0 10px rgba(167, 127, 240, .5); }
 .ew-rare, .store-grade, .tag, .ew-name { white-space: nowrap; }
+
+/* dragging items between bag slots */
+.grid.draggable .slot.full { touch-action: none; }
+.slot.dragging { opacity: .35; }
+.slot.drop-hover { outline: 3px dashed var(--c-orange); outline-offset: 1px; }
+.drag-ghost { position: fixed; left: 0; top: 0; width: 58px; height: 58px; z-index: 90; pointer-events: none; border-radius: 13px; background: var(--c-paper); box-shadow: 0 0 0 2px var(--c-orange), 0 6px 16px rgba(0,0,0,.3); display: flex; align-items: center; justify-content: center; }
+.drag-ghost .icon { position: relative; inset: auto; width: 52px; height: 52px; }
+.move-hint.drag { display: none; }

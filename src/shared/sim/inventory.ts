@@ -89,3 +89,36 @@ export function isFull(slots: Slot[]): boolean {
 export function compact(slots: Slot[]): Stack[] {
   return slots.filter((s): s is Stack => !!s).map((s) => ({ ...s }));
 }
+
+/** Move slot a onto slot b: into an empty slot, onto the same item (as much as
+ * fits), or swap places. */
+export function moveSlot(slots: Slot[], a: number, b: number): boolean {
+  if (a === b || a < 0 || b < 0 || a >= slots.length || b >= slots.length) return false;
+  const sa = slots[a];
+  if (!sa) return false;
+  const sb = slots[b];
+  if (!sb) {
+    slots[b] = sa;
+    slots[a] = null;
+  } else if (sb.id === sa.id && sb.n < stackMax(sb.id)) {
+    const k = Math.min(sa.n, stackMax(sb.id) - sb.n);
+    sb.n += k;
+    sa.n -= k;
+    if (sa.n <= 0) slots[a] = null;
+  } else {
+    slots[a] = sb;
+    slots[b] = sa;
+  }
+  return true;
+}
+
+/** Take n off a stack into the first empty slot. */
+export function splitSlot(slots: Slot[], i: number, n: number): boolean {
+  const s = slots[i];
+  if (!s || n < 1 || n >= s.n) return false;
+  const j = slots.findIndex((x) => !x);
+  if (j < 0) return false;
+  s.n -= n;
+  slots[j] = { id: s.id, n };
+  return true;
+}

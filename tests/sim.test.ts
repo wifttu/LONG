@@ -1337,3 +1337,35 @@ describe('wearing', () => {
     expect(w.snapshotFor(p).ents.find((e) => e.id === p.id)!.w).toBeUndefined();
   });
 });
+
+describe('bag slots', () => {
+  it('moves, merges, swaps and splits stacks', async () => {
+    const { moveSlot, splitSlot } = await import('../src/shared/sim/inventory');
+    const inv = [{ id: 'wood', n: 30 }, null, { id: 'wood', n: 90 }, { id: 'stone', n: 5 }] as ({ id: string; n: number } | null)[];
+    expect(moveSlot(inv, 0, 1)).toBe(true); // into an empty slot
+    expect(inv[0]).toBeNull();
+    expect(inv[1]).toEqual({ id: 'wood', n: 30 });
+    moveSlot(inv, 1, 2); // merge up to the stack limit (100)
+    expect(inv[2]!.n).toBe(100);
+    expect(inv[1]).toEqual({ id: 'wood', n: 20 });
+    moveSlot(inv, 3, 1); // different items swap
+    expect(inv[1]!.id).toBe('stone');
+    expect(inv[3]!.id).toBe('wood');
+    expect(splitSlot(inv, 2, 40)).toBe(true);
+    expect(inv[2]!.n).toBe(60);
+    expect(inv[0]).toEqual({ id: 'wood', n: 40 });
+    expect(splitSlot(inv, 2, 60)).toBe(false); // can't take the whole stack
+  });
+
+  it('moves and splits through player actions', async () => {
+    const { handleAction } = await import('../src/shared/sim/actions');
+    const { w, p } = setup();
+    p.inv = p.inv.map(() => null);
+    w.give(p, 'apple', 6, false);
+    handleAction(w, p, { t: 'act', a: 'slotMove', from: 0, to: 5 } as never);
+    expect(p.inv[5]).toEqual({ id: 'apple', n: 6 });
+    handleAction(w, p, { t: 'act', a: 'split', slot: 5, n: 2 } as never);
+    expect(p.inv[5]!.n).toBe(4);
+    expect(p.inv[0]).toEqual({ id: 'apple', n: 2 });
+  });
+});
