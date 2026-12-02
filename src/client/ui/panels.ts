@@ -19,6 +19,7 @@ import {
   amountBox, art, clear, drawArt, iconArt, closePopup, closeSheet, compPct, confirmBox, currentSheet, fmtTime, h, icon, itemName, mk, openSheet, popup,
   rarityLabel, refreshSheet, sheetOpen, toast,
 } from './core';
+import { drawNpcPin, drawQuestPin, questTargets } from './questnav';
 
 const act = (a: string, extra: Record<string, unknown> = {}) => ctx.act(a, extra);
 
@@ -1096,6 +1097,8 @@ function drawFullMap(cv: HTMLCanvasElement, names: boolean) {
     g.fillStyle = '#ffd54f';
     g.fillRect(d.x * sc - 2 * dpr, d.y * sc - 2 * dpr, 4 * dpr, 4 * dpr);
   }
+  // people you can talk or trade with
+  for (const n of state.map.npcs) if (n.kind === 'npc' && n.y < SURFACE_H * 32) drawNpcPin(g, n.x * sc, n.y * sc, 5.5 * dpr);
   // cave mouths
   for (const c of state.map.caves) {
     const r = 9 * dpr;
@@ -1134,6 +1137,19 @@ function drawFullMap(cv: HTMLCanvasElement, names: boolean) {
     if (s.house && s.owner === state.me?.pid) {
       drawArt(g, 'ui_house', s.x * sc - 8 * dpr, s.y * sc - 8 * dpr, 16 * dpr);
     }
+  }
+  // where my quests send me
+  for (const q of questTargets(state.me)) {
+    const x = q.x * sc;
+    const y = q.y * sc;
+    drawQuestPin(g, x, y, 8 * dpr, q.turnIn);
+    g.font = `${Math.round(11 * dpr)}px Jua, sans-serif`;
+    g.textAlign = 'center';
+    g.fillStyle = '#fff';
+    g.strokeStyle = 'rgba(0,0,0,.8)';
+    g.lineWidth = 3 * dpr;
+    g.strokeText(q.label, x, y + 20 * dpr);
+    g.fillText(q.label, x, y + 20 * dpr);
   }
   const me = state.myEnt();
   if (me) {

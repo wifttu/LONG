@@ -17,6 +17,7 @@ import { sfx } from '../sound';
 import { state } from '../state';
 import { art, closePopup, closeSheet, currentSheet, drawArt, h, icon, iconArt, initPopups, initSheets, initToasts, itemName, mk, openSheet, popup, rarityLabel, sheetOpen, toast } from './core';
 import { houseSetupDialog, mapImage, openCook, openInventory, openMap, pinDialog, recipeBook, refreshOpenPanels, showContainer, showShop, showStruct, showVend } from './panels';
+import { drawQuestPin, questTargets } from './questnav';
 
 const act = (a: string, extra: Record<string, unknown> = {}) => ctx.act(a, extra);
 
@@ -1052,6 +1053,31 @@ function drawMinimap() {
     g.arc(mx, my, r * 0.95, 0, Math.PI * 2);
     g.fill();
     drawArt(g, inCave ? 'ui_door' : 'ui_cave', mx - r * 0.85, my - r * 0.85, r * 1.7);
+  }
+  // quest destinations, pinned to the edge (with an arrow) when off the minimap
+  if (!inCave) {
+    for (const q of questTargets(state.me)) {
+      let mx = toX(q.x);
+      let my = toY(q.y);
+      const r = 7 * dpr;
+      if (!(mx > r && my > r && mx < cv.width - r && my < cv.height - r)) {
+        const cx = cv.width / 2;
+        const cy = cv.height / 2;
+        const a = Math.atan2(my - cy, mx - cx);
+        const lim = cv.width / 2 - r - 3 * dpr;
+        const k = lim / Math.max(Math.abs(Math.cos(a)), Math.abs(Math.sin(a)));
+        mx = cx + Math.cos(a) * k;
+        my = cy + Math.sin(a) * k;
+        g.fillStyle = q.turnIn ? '#3c9f66' : '#f6b73c';
+        g.beginPath();
+        g.moveTo(mx + Math.cos(a) * r * 1.6, my + Math.sin(a) * r * 1.6);
+        g.lineTo(mx + Math.cos(a + 2.3) * r, my + Math.sin(a + 2.3) * r);
+        g.lineTo(mx + Math.cos(a - 2.3) * r, my + Math.sin(a - 2.3) * r);
+        g.closePath();
+        g.fill();
+      }
+      drawQuestPin(g, mx, my, r, q.turnIn);
+    }
   }
   g.fillStyle = '#ff1744';
   g.beginPath();
