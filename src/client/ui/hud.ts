@@ -15,7 +15,7 @@ import { controls } from '../controls';
 import { ctx } from '../ctx';
 import { sfx } from '../sound';
 import { state } from '../state';
-import { art, closePopup, closeSheet, currentSheet, h, icon, iconArt, initPopups, initSheets, initToasts, itemName, mk, openSheet, popup, rarityLabel, sheetOpen, toast } from './core';
+import { art, closePopup, closeSheet, currentSheet, drawArt, h, icon, iconArt, initPopups, initSheets, initToasts, itemName, mk, openSheet, popup, rarityLabel, sheetOpen, toast } from './core';
 import { houseSetupDialog, mapImage, openCook, openInventory, openMap, pinDialog, recipeBook, refreshOpenPanels, showContainer, showShop, showStruct, showVend } from './panels';
 
 const act = (a: string, extra: Record<string, unknown> = {}) => ctx.act(a, extra);
@@ -1020,6 +1020,38 @@ function drawMinimap() {
     g.beginPath();
     g.arc(Math.max(4, Math.min(cv.width - 4, toX(m.x))), Math.max(4, Math.min(cv.height - 4, toY(m.y))), 4 * dpr, 0, Math.PI * 2);
     g.fill();
+  }
+  // caves: the way out when inside one (pinned to the edge, pointing, when it's
+  // off the map); the mouth when it's in view up above
+  const inCave = state.me?.climate === Biome.CAVE;
+  for (const c of state.map.caves) {
+    const at = inCave ? c.in : c.out;
+    let mx = toX(at.x);
+    let my = toY(at.y);
+    const r = 10 * dpr;
+    const inView = mx > r && my > r && mx < cv.width - r && my < cv.height - r;
+    if (!inView) {
+      if (!inCave) continue;
+      const cx = cv.width / 2;
+      const cy = cv.height / 2;
+      const a = Math.atan2(my - cy, mx - cx);
+      const lim = cv.width / 2 - r - 2 * dpr;
+      const k = lim / Math.max(Math.abs(Math.cos(a)), Math.abs(Math.sin(a)));
+      mx = cx + Math.cos(a) * k;
+      my = cy + Math.sin(a) * k;
+      g.fillStyle = '#ffd54f';
+      g.beginPath();
+      g.moveTo(mx + Math.cos(a) * r * 1.25, my + Math.sin(a) * r * 1.25);
+      g.lineTo(mx + Math.cos(a + 2.4) * r * 0.9, my + Math.sin(a + 2.4) * r * 0.9);
+      g.lineTo(mx + Math.cos(a - 2.4) * r * 0.9, my + Math.sin(a - 2.4) * r * 0.9);
+      g.closePath();
+      g.fill();
+    }
+    g.fillStyle = 'rgba(255, 230, 150, 0.85)';
+    g.beginPath();
+    g.arc(mx, my, r * 0.95, 0, Math.PI * 2);
+    g.fill();
+    drawArt(g, inCave ? 'ui_door' : 'ui_cave', mx - r * 0.85, my - r * 0.85, r * 1.7);
   }
   g.fillStyle = '#ff1744';
   g.beginPath();

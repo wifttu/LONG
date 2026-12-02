@@ -14,8 +14,9 @@ import { ctx } from '../ctx';
 import { clearLocalSave } from '../net';
 import { isMuted, setMuted } from '../sound';
 import { state } from '../state';
+import { Biome, T } from '../../shared/world/mapgen';
 import {
-  amountBox, clear, iconArt, closePopup, closeSheet, compPct, confirmBox, currentSheet, fmtTime, h, icon, itemName, mk, openSheet, popup,
+  amountBox, clear, drawArt, iconArt, closePopup, closeSheet, compPct, confirmBox, currentSheet, fmtTime, h, icon, itemName, mk, openSheet, popup,
   rarityLabel, refreshSheet, sheetOpen, toast,
 } from './core';
 
@@ -935,7 +936,66 @@ export function mapImage(): HTMLCanvasElement {
   return c;
 }
 
+/** The cave's own map (opened inside the cave): its tunnels, the way out and me. */
+let caveBox: { x0: number; y0: number; x1: number; y1: number } | null = null;
+function drawCaveMap(cv: HTMLCanvasElement) {
+  const m = state.map;
+  if (!caveBox) {
+    let x0 = m.w, x1 = 0, y0 = m.h, y1 = 0;
+    for (let y = SURFACE_H; y < m.h; y++) for (let x = 0; x < m.w; x++) {
+      if (m.tiles[y * m.w + x] !== T.CAVE) continue;
+      x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y);
+    }
+    caveBox = { x0: x0 - 4, y0: y0 - 4, x1: x1 + 5, y1: y1 + 5 };
+  }
+  const b = caveBox;
+  const W = b.x1 - b.x0;
+  const H = b.y1 - b.y0;
+  const rect = cv.getBoundingClientRect();
+  const dpr = Math.min(2, window.devicePixelRatio || 1);
+  const width = rect.width;
+  cv.width = width * dpr;
+  cv.height = (width * H) / W * dpr;
+  cv.style.height = (width * H) / W + 'px';
+  const g = cv.getContext('2d')!;
+  g.imageSmoothingEnabled = false;
+  g.fillStyle = '#2b241e';
+  g.fillRect(0, 0, cv.width, cv.height);
+  g.drawImage(mapImage(), b.x0, b.y0, W, H, 0, 0, cv.width, cv.height);
+  const sc = cv.width / W;
+  const toX = (px: number) => (px / 32 - b.x0) * sc;
+  const toY = (py: number) => (py / 32 - b.y0) * sc;
+  g.font = `${Math.round(13 * dpr)}px Jua, sans-serif`;
+  g.textAlign = 'center';
+  for (const c of m.caves) {
+    const x = toX(c.in.x);
+    const y = toY(c.in.y);
+    const r = 13 * dpr;
+    g.fillStyle = 'rgba(255, 230, 150, 0.9)';
+    g.beginPath();
+    g.arc(x, y, r, 0, Math.PI * 2);
+    g.fill();
+    drawArt(g, 'ui_door', x - r * 0.85, y - r * 0.85, r * 1.7);
+    g.fillStyle = '#fff';
+    g.strokeStyle = '#000';
+    g.lineWidth = 3 * dpr;
+    g.strokeText('출구', x, y - r - 4 * dpr);
+    g.fillText('출구', x, y - r - 4 * dpr);
+  }
+  const me = state.myEnt();
+  if (me) {
+    g.fillStyle = '#ff1744';
+    g.beginPath();
+    g.arc(toX(me.rx), toY(me.ry), 5 * dpr, 0, Math.PI * 2);
+    g.fill();
+    g.strokeStyle = '#fff';
+    g.lineWidth = 2 * dpr;
+    g.stroke();
+  }
+}
+
 function drawFullMap(cv: HTMLCanvasElement, names: boolean) {
+  if (state.me?.climate === Biome.CAVE) return drawCaveMap(cv);
   const rect = cv.getBoundingClientRect();
   const size = Math.min(rect.width, rect.height || rect.width);
   const dpr = Math.min(2, window.devicePixelRatio || 1);
@@ -966,6 +1026,22 @@ function drawFullMap(cv: HTMLCanvasElement, names: boolean) {
   for (const d of state.map.docks) {
     g.fillStyle = '#ffd54f';
     g.fillRect(d.x * sc - 2 * dpr, d.y * sc - 2 * dpr, 4 * dpr, 4 * dpr);
+  }
+  // cave mouths
+  for (const c of state.map.caves) {
+    const r = 9 * dpr;
+    g.fillStyle = 'rgba(255, 230, 150, 0.9)';
+    g.beginPath();
+    g.arc(c.out.x * sc, c.out.y * sc, r, 0, Math.PI * 2);
+    g.fill();
+    drawArt(g, 'ui_cave', c.out.x * sc - r * 0.85, c.out.y * sc - r * 0.85, r * 1.7);
+    if (names) {
+      g.fillStyle = '#fff';
+      g.strokeStyle = '#000';
+      g.lineWidth = 3 * dpr;
+      g.strokeText('동굴 입구', c.out.x * sc, c.out.y * sc - r - 3 * dpr);
+      g.fillText('동굴 입구', c.out.x * sc, c.out.y * sc - r - 3 * dpr);
+    }
   }
   for (const mkr of state.markers.values()) {
     if (mkr.until < state.serverTime) continue;

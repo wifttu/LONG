@@ -62,6 +62,20 @@ export function iconArt(id: string, cls = 'ico'): HTMLElement | null {
   });
 }
 
+/** Draw an atlas picture onto a canvas (skipped until the atlas has loaded). */
+let atlasImg: HTMLImageElement | null = null;
+export function drawArt(g: CanvasRenderingContext2D, id: string, x: number, y: number, size: number) {
+  const k = (ATLAS.ids as Record<string, number>)[id];
+  if (k === undefined) return;
+  if (!atlasImg) {
+    atlasImg = new Image();
+    atlasImg.src = 'assets/icons.webp';
+  }
+  if (!atlasImg.complete || !atlasImg.naturalWidth) return;
+  const cell = ATLAS.cell;
+  g.drawImage(atlasImg, (k % ATLAS.cols) * cell, Math.floor(k / ATLAS.cols) * cell, cell, cell, x, y, size, size);
+}
+
 /** A painted picture from the atlas (items and screen icons: 'ui_bag', 'ui_coin'...),
  * falling back to another picture when there is none for `id`. */
 export function art(id: string, fallback = 'ui_hand', cls = 'ui-art'): HTMLElement {

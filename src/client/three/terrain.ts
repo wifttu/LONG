@@ -4,7 +4,7 @@
 import * as THREE from 'three';
 import { toon } from './toon';
 import { Biome, T, isWaterTile, type WorldMap } from '../../shared/world/mapgen';
-import { SEABED_Y, WATER_Y, tileCorners } from '../../shared/world/height';
+import { LEVEL_H, SEABED_Y, WATER_Y, baseHeight, tileCorners } from '../../shared/world/height';
 import { hash2, fbm } from '../../shared/rng';
 
 export const CHUNK = 16;
@@ -75,6 +75,75 @@ function noiseTexture(): THREE.Texture {
   return t;
 }
 
+/** Rock for cave walls: blotchy, with faint strata and cracks (tiles seamlessly). */
+function rockTexture(): THREE.Texture {
+  const S = 128;
+  const c = document.createElement('canvas');
+  c.width = S;
+  c.height = S;
+  const g = c.getContext('2d')!;
+  const img = g.createImageData(S, S);
+  const waves: [number, number, number, number][] = [];
+  for (let k = 0; k < 9; k++) waves.push([1 + Math.floor(hash2(k, 1, 91) * 4), Math.floor(hash2(k, 2, 91) * 5) - 2, hash2(k, 3, 91) * 6.28, 0.05 / (1 + k * 0.25)]);
+  for (let y = 0; y < S; y++) {
+    for (let x = 0; x < S; x++) {
+      let n = 0.84 + (hash2(x, y, 93) - 0.5) * 0.1;
+      for (const [fx, fy, ph, a] of waves) n += Math.sin(((fx * x + fy * y) / S) * Math.PI * 2 + ph) * a;
+      // strata
+      n += Math.sin((y / S) * Math.PI * 2 * 6 + Math.sin((x / S) * Math.PI * 2 * 2) * 1.4) * 0.035;
+      const v = Math.max(0, Math.min(255, Math.round(n * 255)));
+      const i = (y * S + x) * 4;
+      img.data[i] = v;
+      img.data[i + 1] = v;
+      img.data[i + 2] = v;
+      img.data[i + 3] = 255;
+    }
+  }
+  g.putImageData(img, 0, 0);
+  // cracks (drawn wrapped so the texture still tiles)
+  g.strokeStyle = 'rgba(0,0,0,0.32)';
+  g.lineWidth = 1.2;
+  for (let k = 0; k < 7; k++) {
+    let x = hash2(k, 5, 95) * S;
+    let y = hash2(k, 6, 95) * S;
+    let a = hash2(k, 7, 95) * 6.28;
+    const pts: [number, number][] = [[x, y]];
+    for (let j = 0; j < 7; j++) {
+      a += (hash2(k, j, 96) - 0.5) * 1.6;
+      x += Math.cos(a) * 5;
+      y += Math.sin(a) * 5;
+      pts.push([x, y]);
+    }
+    for (const ox of [-S, 0, S]) for (const oy of [-S, 0, S]) {
+      g.beginPath();
+      pts.forEach(([px, py], j) => (j ? g.lineTo(px + ox, py + oy) : g.moveTo(px + ox, py + oy)));
+      g.stroke();
+    }
+  }
+  const t = new THREE.CanvasTexture(c);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+
+// Cave walls stand two terraces high on the cave floor. They are built in
+// rows at fixed heights and bent by a noise that depends only on the world
+// position, so neighbouring faces still meet without cracks; the bend fades
+// to nothing at the floor and at the top edge.
+const CAVE_FLOOR_Y = baseHeight(T.CAVE);
+const CAVE_WALL_Y = CAVE_FLOOR_Y + 2 * LEVEL_H;
+const CAVE_ROWS = [1, 2, 3].map((k) => CAVE_FLOOR_Y + (k * (CAVE_WALL_Y - CAVE_FLOOR_Y)) / 4);
+const CAVE_COLS = 3;
+
+function caveBend(x: number, y: number, z: number, out: THREE.Vector3): THREE.Vector3 {
+  const t = y <= CAVE_FLOOR_Y + 0.001 || y >= CAVE_WALL_Y - 0.001 ? 0 : Math.sin((Math.PI * (y - CAVE_FLOOR_Y)) / (CAVE_WALL_Y - CAVE_FLOOR_Y));
+  const k = Math.pow(t, 0.6);
+  const n1 = fbm(x * 0.8 + y * 0.35, z * 0.8 - y * 0.2, 41, 3) - 0.5;
+  const n2 = fbm(x * 0.8 - y * 0.3, z * 0.8 + y * 0.25, 57, 3) - 0.5;
+  const n3 = fbm(x * 0.6 + z * 0.4, y * 0.9, 63, 2) - 0.5;
+  return out.set(x + n1 * 0.95 * k, y + n3 * 0.5 * k, z + n2 * 0.95 * k);
+}
+
 interface Buf {
   pos: number[];
   nor: number[];
@@ -98,6 +167,7 @@ export class Terrain {
   chunks = new Map<string, THREE.Group>();
   topMat: THREE.Material;
   sideMat: THREE.Material;
+  caveMat: THREE.Material;
   water: THREE.Mesh;
   waterMat: THREE.ShaderMaterial;
   private tmpC = new THREE.Color();
@@ -105,6 +175,7 @@ export class Terrain {
   constructor(private map: WorldMap) {
     this.topMat = toon({ vertexColors: true, map: noiseTexture() }, 0);
     this.sideMat = toon({ vertexColors: true, map: stripeTexture(), side: THREE.DoubleSide }, 0.1);
+    this.caveMat = toon({ vertexColors: true, map: rockTexture(), side: THREE.DoubleSide }, 0.05);
     this.waterMat = makeWaterMaterial(map);
     const wg = new THREE.PlaneGeometry(map.w + 200, map.h + 200, 1, 1);
     wg.rotateX(-Math.PI / 2);
@@ -176,6 +247,7 @@ export class Terrain {
     const m = this.map;
     const top = newBuf();
     const side = newBuf();
+    const rock = newBuf();
     const x0 = cx * CHUNK;
     const z0 = cz * CHUNK;
     const col = this.tmpC;
@@ -211,15 +283,18 @@ export class Terrain {
         tri(tx, nw, ty, cNW, tx + 1, se, ty + 1, cSE, tx + 1, ne, ty, cNE);
         // ---- sides towards lower neighbours
         const sideColor = this.sideColor(t, i);
+        // cave walls are rough rock; everything else keeps clean terraces
+        const cave = t === T.CLIFF && m.biome[i] === Biome.CAVE;
+        const face = cave ? this.rockSide.bind(this, rock) : this.side.bind(this, side);
         // north edge: ours nw-ne, neighbour's sw-se
         const n = this.corners(tx, ty - 1);
-        this.side(side, sideColor, tx, ty, nw, n[3], tx + 1, ty, ne, n[2], 0, 0, -1);
+        face(sideColor, tx, ty, nw, n[3], tx + 1, ty, ne, n[2], 0, 0, -1);
         const s = this.corners(tx, ty + 1);
-        this.side(side, sideColor, tx + 1, ty + 1, se, s[1], tx, ty + 1, sw, s[0], 0, 0, 1);
+        face(sideColor, tx + 1, ty + 1, se, s[1], tx, ty + 1, sw, s[0], 0, 0, 1);
         const e = this.corners(tx + 1, ty);
-        this.side(side, sideColor, tx + 1, ty, ne, e[0], tx + 1, ty + 1, se, e[3], 1, 0, 0);
+        face(sideColor, tx + 1, ty, ne, e[0], tx + 1, ty + 1, se, e[3], 1, 0, 0);
         const wv = this.corners(tx - 1, ty);
-        this.side(side, sideColor, tx, ty + 1, sw, wv[2], tx, ty, nw, wv[1], -1, 0, 0);
+        face(sideColor, tx, ty + 1, sw, wv[2], tx, ty, nw, wv[1], -1, 0, 0);
       }
     }
     const g = new THREE.Group();
@@ -235,6 +310,11 @@ export class Terrain {
       mesh.castShadow = true;
       g.add(mesh);
     }
+    if (rock.pos.length) {
+      const mesh = new THREE.Mesh(toGeometry(rock), this.caveMat);
+      mesh.receiveShadow = true;
+      g.add(mesh);
+    }
     return g;
   }
 
@@ -244,9 +324,11 @@ export class Terrain {
     const i = ty * m.w + tx;
     const t = m.tiles[i];
     out.set(TOP[t] ?? '#ff00ff');
+    if (t === T.CLIFF && m.biome[i] === Biome.CAVE) return out.set('#3e3630');
     let k = 1;
     if (t === T.GRASS || t === T.FOREST || t === T.AUTUMN || t === T.SNOW) k = 0.96 + (fbm(tx / 9, ty / 9, 5, 2) - 0.5) * 0.18 + (fbm(tx / 3.1, ty / 3.1, 6, 2) - 0.5) * 0.05;
     else if (t === T.ROAD || t === T.SAND) k = 0.98 + (fbm(tx / 5, ty / 5, 8, 2) - 0.5) * 0.08;
+    else if (t === T.CAVE) k = 0.94 + (fbm(tx / 4, ty / 4, 9, 2) - 0.5) * 0.34 + (hash2(tx, ty, 10) - 0.5) * 0.06;
     if (m.ramp[i]) k *= 0.94;
     return out.multiplyScalar(k);
   }
@@ -286,9 +368,65 @@ export class Terrain {
     if (t === T.WALL) return c.set('#ece3d3');
     if (t === T.PLANK) return c.set('#7a4b28');
     if (t === T.SAND) return c.set('#d9c48b');
+    if (t === T.CLIFF && this.map.biome[i] === Biome.CAVE) {
+      // cave walls: dark rock (its patches come from the wall builder)
+      return c.set('#64584c');
+    }
     if (t === T.CLIFF) return c.set('#958c80');
     return c.set(SIDE_BY_BIOME[this.map.biome[i]] ?? '#b98a5f');
   }
+
+  private bendA = new THREE.Vector3();
+  private bendGrid: THREE.Vector3[] = [];
+
+  /** A cave wall face: a bent grid of rock instead of one flat quad. */
+  private rockSide(b: Buf, color: THREE.Color, ax: number, az: number, aTop: number, aBot: number, bx: number, bz: number, bTop: number, bBot: number, nx: number, ny: number, nz: number) {
+    if (aTop <= aBot + 0.001 && bTop <= bBot + 0.001) return;
+    if (Math.abs(aTop - bTop) > 0.001 || Math.abs(aBot - bBot) > 0.001) {
+      this.side(b, color, ax, az, aTop, aBot, bx, bz, bTop, bBot, nx, ny, nz);
+      return;
+    }
+    const ys = [aTop, ...CAVE_ROWS.filter((y) => y < aTop - 0.01 && y > aBot + 0.01).reverse(), aBot];
+    const R = ys.length;
+    const C = CAVE_COLS + 1;
+    const grid = this.bendGrid;
+    while (grid.length < R * C) grid.push(new THREE.Vector3());
+    for (let r = 0; r < R; r++) for (let c = 0; c < C; c++) {
+      const k = c / CAVE_COLS;
+      caveBend(ax + (bx - ax) * k, ys[r], az + (bz - az) * k, grid[r * C + c]);
+    }
+    const len = Math.hypot(bx - ax, bz - az);
+    const u0 = ax + az;
+    const tmp = this.bendA;
+    const put = (r: number, c: number, fx: number, fy: number, fz: number) => {
+      const p = grid[r * C + c];
+      b.pos.push(p.x, p.y, p.z);
+      b.nor.push(fx, fy, fz);
+      // bulges catch the light, hollows and the foot of the wall stay dark
+      const k = c / CAVE_COLS;
+      const out = (p.x - (ax + (bx - ax) * k)) * nx + (p.z - (az + (bz - az) * k)) * nz;
+      const patch = 0.9 + (fbm(p.x * 0.45 + p.y * 0.2, p.z * 0.45 - p.y * 0.3, 71, 2) - 0.5) * 0.5;
+      const foot = 0.72 + 0.28 * Math.min(1, Math.max(0, (p.y - CAVE_FLOOR_Y) / 1.6));
+      const v = Math.max(0.5, Math.min(1.2, (0.92 + out * 0.9) * patch * foot));
+      b.col.push(color.r * v, color.g * v, color.b * v);
+      b.uv.push((u0 + len * k) * 0.5, p.y * 0.5);
+    };
+    const tri = (r0: number, c0: number, r1: number, c1: number, r2: number, c2: number) => {
+      const p0 = grid[r0 * C + c0];
+      const p1 = grid[r1 * C + c1];
+      const p2 = grid[r2 * C + c2];
+      tmp.set(p1.x - p0.x, p1.y - p0.y, p1.z - p0.z).cross(this.bendB.set(p2.x - p0.x, p2.y - p0.y, p2.z - p0.z)).normalize();
+      if (tmp.x * nx + tmp.z * nz < 0) tmp.negate();
+      put(r0, c0, tmp.x, tmp.y, tmp.z);
+      put(r1, c1, tmp.x, tmp.y, tmp.z);
+      put(r2, c2, tmp.x, tmp.y, tmp.z);
+    };
+    for (let r = 0; r + 1 < R; r++) for (let c = 0; c < CAVE_COLS; c++) {
+      tri(r, c, r + 1, c, r + 1, c + 1);
+      tri(r, c, r + 1, c + 1, r, c + 1);
+    }
+  }
+  private bendB = new THREE.Vector3();
 
   /** Vertical face between two corner pairs when ours is higher. */
   private side(b: Buf, color: THREE.Color, ax: number, az: number, aTop: number, aBot: number, bx: number, bz: number, bTop: number, bBot: number, nx: number, ny: number, nz: number) {
