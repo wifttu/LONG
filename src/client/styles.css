@@ -936,3 +936,11 @@ li.done .chk::after { content: '✓'; position: absolute; inset: -3px 0 0 1px; c
 .rlist { grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); }
 .btn.store-open { background: linear-gradient(90deg, #7b45e0, #b06cff); box-shadow: 0 3px 0 #5a2fb0; }
 .map-canvas { width: min(88vw, calc(92vh - 96px), 820px); }
+
+/* control sizes from the settings */
+.stick-base { width: calc(112px * var(--stick-k, 1)); height: calc(112px * var(--stick-k, 1)); margin: calc(-56px * var(--stick-k, 1)) 0 0 calc(-56px * var(--stick-k, 1)); }
+.stick-knob { width: calc(52px * var(--stick-k, 1)); height: calc(52px * var(--stick-k, 1)); }
+.tps-attack, .act-btn, .eq-slot { scale: var(--btn-k, 1); }
+.tps-attack, .act-btn { transform-origin: 100% 100%; }
+.eq-slot { transform-origin: 100% 100%; }
+.set-row .range { width: 42%; flex: none; }

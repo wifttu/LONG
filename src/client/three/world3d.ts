@@ -25,6 +25,7 @@ import { getModel, hasAsset, loadModelManifest, type Model } from './models';
 import { STRIKE_HIT, animateRig, makeRig, reachFor, slashHold, toolGrip, type Rig, type RigKind } from './rig';
 import { fadeUniforms, inkUniforms, outlineMat, toon } from './toon';
 import { wear, type Worn } from './wear';
+import { buzz, settings } from '../settings';
 import { hasGunModel, hasHeldModel, makeHeld } from './guns';
 import { EMOTE_BY_ID } from '../../shared/data/emotes';
 import { disposeFace, drawFace, makeFace, type Face } from './face';
@@ -1092,8 +1093,8 @@ export class World3D implements SceneApi {
         clearTimeout(holdTimer);
       }
       if (pts.size === 1 && p.drag) {
-        this.camYaw -= (e.clientX - p.x) * 0.0065;
-        this.camPitch = Math.max(-0.15, Math.min(1.2, this.camPitch + (e.clientY - p.y) * 0.0045));
+        this.camYaw -= (e.clientX - p.x) * 0.0065 * settings.camSens;
+        this.camPitch = Math.max(-0.15, Math.min(1.2, this.camPitch + (e.clientY - p.y) * 0.0045 * settings.camSens));
       } else if (pts.size === 2) {
         p.x = e.clientX;
         p.y = e.clientY;
@@ -2324,7 +2325,10 @@ export class World3D implements SceneApi {
       }
       v.shadow.visible = !swim && !v.glb;
       // hurt flash
-      if (st & EntFlags.HURT) v.hurtUntil = now + 120;
+      if (st & EntFlags.HURT) {
+        if (id === state.myId && now > v.hurtUntil + 250) buzz(35);
+        v.hurtUntil = now + 120;
+      }
       const hurt = now < v.hurtUntil;
       for (const mt of v.mats) {
         const mm = mt as THREE.MeshLambertMaterial | THREE.MeshBasicMaterial;
@@ -2909,7 +2913,7 @@ export class World3D implements SceneApi {
         break;
       case 'bite':
         sfx('bite', 1);
-        if (navigator.vibrate) navigator.vibrate(60);
+        buzz(60);
         break;
       case 'splash':
         this.burst(x, WATER_Y + 0.1, z, 0x9fd3ff, 10);
@@ -3049,6 +3053,8 @@ export class World3D implements SceneApi {
   private frame() {
     if (!state.ready) return;
     const now = performance.now();
+    // battery saver: draw at most 30 times a second
+    if (settings.battery && now - this.lastFrame < 31) return;
     const dt = Math.min(0.1, (now - this.lastFrame) / 1000);
     this.lastFrame = now;
     // every part runs on its own: one failing thing never stops the rest of the

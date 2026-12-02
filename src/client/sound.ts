@@ -1,6 +1,10 @@
-// Tiny WebAudio synth for game sounds (no audio files needed).
+// Tiny WebAudio synth for game sounds (no audio files needed). Sounds go
+// through three volume buses (effects, music, ambience) set in the settings.
+
+import { onSettings, settings } from './settings';
 
 let ctx: AudioContext | null = null;
+let buses: { master: GainNode; sfx: GainNode; music: GainNode; ambient: GainNode } | null = null;
 let muted = false;
 try {
   muted = localStorage.getItem('nordvik-muted') === '1';
@@ -10,6 +14,7 @@ try {
 
 export function setMuted(m: boolean) {
   muted = m;
+  applyVolumes();
   try {
     localStorage.setItem('nordvik-muted', m ? '1' : '0');
   } catch {
@@ -28,7 +33,29 @@ export function unlockAudio() {
       ctx = null;
     }
   }
+  if (ctx && !buses) {
+    const mk = () => ctx!.createGain();
+    buses = { master: mk(), sfx: mk(), music: mk(), ambient: mk() };
+    buses.master.connect(ctx.destination);
+    for (const b of [buses.sfx, buses.music, buses.ambient]) b.connect(buses.master);
+    applyVolumes();
+  }
   if (ctx?.state === 'suspended') void ctx.resume();
+}
+
+function applyVolumes() {
+  if (!buses) return;
+  buses.master.gain.value = muted ? 0 : 1;
+  buses.sfx.gain.value = settings.sfx;
+  buses.music.gain.value = settings.music;
+  buses.ambient.gain.value = settings.ambient;
+}
+onSettings(() => applyVolumes());
+
+/** The audio context and a bus to play into (null until the first tap unlocks sound). */
+export function audio(bus: 'sfx' | 'music' | 'ambient'): { ctx: AudioContext; out: GainNode } | null {
+  if (!ctx || !buses) return null;
+  return { ctx, out: buses[bus] };
 }
 
 function tone(freq: number, dur: number, type: OscillatorType, vol: number, slide = 0) {
@@ -41,7 +68,7 @@ function tone(freq: number, dur: number, type: OscillatorType, vol: number, slid
   if (slide) o.frequency.exponentialRampToValueAtTime(Math.max(30, freq + slide), t + dur);
   g.gain.setValueAtTime(vol * 0.25, t);
   g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
-  o.connect(g).connect(ctx.destination);
+  o.connect(g).connect(buses?.sfx ?? ctx.destination);
   o.start(t);
   o.stop(t + dur);
 }
@@ -59,7 +86,7 @@ function noise(dur: number, vol: number, hp = 800) {
   f.frequency.value = hp;
   const g = ctx.createGain();
   g.gain.value = vol * 0.3;
-  src.connect(f).connect(g).connect(ctx.destination);
+  src.connect(f).connect(g).connect(buses?.sfx ?? ctx.destination);
   src.start();
 }
 

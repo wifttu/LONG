@@ -13,6 +13,7 @@ import type { MeState, Slot, Stack, Struct } from '../../shared/sim/types';
 import { ctx } from '../ctx';
 import { clearLocalSave } from '../net';
 import { isMuted, setMuted } from '../sound';
+import { buzz, setSetting, settings } from '../settings';
 import { state } from '../state';
 import { Biome, T } from '../../shared/world/mapgen';
 import {
@@ -359,23 +360,37 @@ function toggle(on: boolean, change: (v: boolean) => void): HTMLElement {
 
 function settingsTab(): HTMLElement {
   const cfg = state.cfg;
-  const zoom = h('input', { type: 'range', class: 'range', min: '60', max: '160', value: String(Math.round((ctx.scene?.zoomMul ?? 1) * 100)) }) as HTMLInputElement;
-  zoom.addEventListener('input', () => ctx.scene?.setZoomMul(Number(zoom.value) / 100));
+  const range = (min: number, max: number, step: number, value: number, change: (v: number) => void) => {
+    const el = h('input', { type: 'range', class: 'range', min: String(min), max: String(max), step: String(step), value: String(value) }) as HTMLInputElement;
+    el.addEventListener('input', () => change(Number(el.value)));
+    return el;
+  };
+  const zoom = range(60, 160, 1, Math.round((ctx.scene?.zoomMul ?? 1) * 100), (v) => ctx.scene?.setZoomMul(v / 100));
   const row = (label: string, ctl: HTMLElement, sub?: string) => h('div', { class: 'set-row' }, h('div', { class: 'set-text' }, h('div', null, label), sub ? h('div', { class: 'set-sub' }, sub) : null), ctl);
+  const vol = (k: 'music' | 'sfx' | 'ambient') => range(0, 100, 5, Math.round(settings[k] * 100), (v) => setSetting(k, v / 100));
   return dual(
     pane(
-      '설정',
+      '화면 · 조작',
       null,
       row('화면 거리', zoom),
       row('고품질 그래픽', toggle((ctx.scene?.quality ?? 'high') === 'high', (v) => ctx.scene?.setQuality(v ? 'high' : 'low')), '그림자 · 풀 · 외곽선'),
-      row('소리', toggle(!isMuted(), (v) => setMuted(!v))),
+      row('배터리 절약', toggle(settings.battery, (v) => setSetting('battery', v)), '초당 30번만 그려서 발열과 배터리를 줄여요'),
+      row('카메라 회전 감도', range(50, 200, 10, Math.round(settings.camSens * 100), (v) => setSetting('camSens', v / 100))),
+      row('조이스틱 크기', range(80, 140, 5, Math.round(settings.stickScale * 100), (v) => setSetting('stickScale', v / 100))),
+      row('버튼 크기', range(80, 140, 5, Math.round(settings.btnScale * 100), (v) => setSetting('btnScale', v / 100)), '공격 · 행동 · 손에 든 물건 버튼'),
+      row('진동', toggle(settings.vibrate, (v) => { setSetting('vibrate', v); if (v) buzz(40); }), '입질 · 맞았을 때'),
       h('div', { class: 'set-btns' },
         h('button', { class: 'btn ghost', onclick: () => location.reload() }, '타이틀로'),
         ctx.conn?.local ? h('button', { class: 'btn danger', onclick: () => confirmBox('저장된 섬을 지우고 처음부터 시작할까요?', () => { (ctx.conn as unknown as { close(): void }).close(); clearLocalSave(); location.reload(); }, '지우기') }, '세이브 삭제') : null),
     ),
     pane(
-      '서버',
+      '소리',
       null,
+      row('소리 켜기', toggle(!isMuted(), (v) => setMuted(!v))),
+      row('배경 음악', vol('music')),
+      row('효과음', vol('sfx')),
+      row('환경음', vol('ambient'), '파도 · 바람 · 새 · 빗소리'),
+      h('div', { class: 'sub-title' }, '서버'),
       h('div', { class: 'server-card' }, h('div', { class: 'server-name' }, String(cfg.ServerName ?? '')), h('div', { class: 'hint' }, String(cfg.ServerMOTD ?? '')),
         h('div', { class: 'row wrap' }, h('span', { class: 'chip' }, cfg.PVP ? 'PVP' : 'PVE'), cfg.Hardcore ? h('span', { class: 'chip' }, '하드코어') : null, h('span', { class: 'chip' }, `집 최대 ${cfg.MaxTents}`), cfg.TentDecay ? h('span', { class: 'chip' }, `텐트 ${cfg.TentUpgradeHours}시간`) : null)),
       h('div', { class: 'sub-title' }, '조작법'),

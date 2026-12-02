@@ -10,6 +10,8 @@ import { LocalConnection, WsConnection, clearLocalSave, loadLocalSave, playerId,
 import { unlockAudio } from './sound';
 import { state } from './state';
 import { h, iconArt, toast } from './ui/core';
+import { applyCss } from './settings';
+applyCss();
 import { initHud } from './ui/hud';
 import { World3D } from './three/world3d';
 

@@ -1,5 +1,7 @@
 // Touch joysticks (left: move, right: aim/attack) plus keyboard and mouse.
 
+import { settings } from './settings';
+
 export interface ControlState {
   mx: number;
   my: number;
@@ -85,7 +87,7 @@ class Controls {
     let cy = 0;
     let startT = 0;
     let maxLen = 0;
-    const R = 52;
+    let R = 52;
     const home = () => {
       base.style.left = '';
       base.style.top = '';
@@ -104,6 +106,7 @@ class Controls {
       base.classList.add('active');
       startT = performance.now();
       maxLen = 0;
+      R = 52 * settings.stickScale;
       cb(0, 0, true);
       e.preventDefault();
     });
