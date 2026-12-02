@@ -1324,3 +1324,16 @@ describe('homes', () => {
     expect(w.structs.has(s.id)).toBe(true);
   });
 });
+
+describe('wearing', () => {
+  it('tells everyone which hat and backpack a player wears', () => {
+    const { w, p } = setup();
+    p.equip.hat = { id: 'hat_fishing', n: 1 };
+    p.equip.back = { id: 'backpack_hike', n: 1 };
+    const me = w.snapshotFor(p).ents.find((e) => e.id === p.id)!;
+    expect(me.w).toBe('hat_fishing|backpack_hike');
+    p.equip.hat = null;
+    p.equip.back = null;
+    expect(w.snapshotFor(p).ents.find((e) => e.id === p.id)!.w).toBeUndefined();
+  });
+});

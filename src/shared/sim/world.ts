@@ -1402,7 +1402,7 @@ export class World {
       ents.push({
         id: o.id, k: 'p', x: Math.round(o.x), y: Math.round(o.y), s: o.skin, nm: o.name, f: Math.round(o.face * 100),
         h: Math.round(o.energy), st, e: (o.emoteUntil > now ? `emote:${o.emote}:${o.emoteSeq}` : '') || (o.equip.hand?.id ?? ''),
-        n: o.fame, tm: o.team || undefined,
+        n: o.fame, tm: o.team || undefined, w: o.equip.hat || o.equip.back ? `${o.equip.hat?.id ?? ''}|${o.equip.back?.id ?? ''}` : undefined,
       });
     }
     for (const c of this.creatures.values()) {

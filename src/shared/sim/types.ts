@@ -184,6 +184,7 @@ export interface EntSnap {
   vx?: number;  // projectile velocity
   vy?: number;
   tm?: string;  // team
+  w?: string;   // worn: 'hat id|back id' (players)
 }
 
 export const EntFlags = {

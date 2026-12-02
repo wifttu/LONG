@@ -24,6 +24,7 @@ import { GrassField } from './grass';
 import { getModel, hasAsset, loadModelManifest, type Model } from './models';
 import { STRIKE_HIT, animateRig, makeRig, reachFor, slashHold, toolGrip, type Rig, type RigKind } from './rig';
 import { fadeUniforms, inkUniforms, outlineMat, toon } from './toon';
+import { wear, type Worn } from './wear';
 import { hasGunModel, hasHeldModel, makeHeld } from './guns';
 import { EMOTE_BY_ID } from '../../shared/data/emotes';
 import { disposeFace, drawFace, makeFace, type Face } from './face';
@@ -328,6 +329,8 @@ interface EntView {
   /** the face a rare emote puts on, and the hearts / steam rising from it */
   face?: Face;
   fx?: { s: THREE.Sprite; t0: number; vx: number; vz: number; life: number }[];
+  /** hat and backpack on the rig */
+  worn?: Worn;
   /** the red anger mark popping beside an angry head */
   angerMark?: THREE.Sprite;
   fxNext?: number;
@@ -2286,6 +2289,8 @@ export class World3D implements SceneApi {
         }
         if (!(st & EntFlags.THROW_AIM)) v.aimSeen0 = undefined;
         else if (v.tossT0 !== undefined && now - v.tossT0 < 480) throwK = 1 + (now - v.tossT0) / 480;
+        // what they wear
+        if (e.k === 'p' && (v.worn?.key ?? '') !== (e.w ?? '')) v.worn = wear(v.rig, e.w ?? '', v.worn);
         // an emote: 'emote:<id>:<seq>' in place of the held item
         const em = (e.e ?? '').startsWith('emote:') ? (e.e as string).split(':') : null;
         if (em && v.emoteKey !== em[1] + ':' + em[2]) {
