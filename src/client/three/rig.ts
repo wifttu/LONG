@@ -6,7 +6,7 @@
 import * as THREE from 'three';
 import { getModel } from './models';
 
-import { outlineMat, toon } from './toon';
+import { inkMat, outlineMat, toon } from './toon';
 import { EMOTE_BY_ID } from '../../shared/data/emotes';
 export { outlineMat, toon } from './toon';
 
@@ -253,6 +253,79 @@ function birdLayout(pos: THREE.BufferAttribute): Layout {
 // ---------------------------------------------------------------- skinning
 const skinned = new Map<string, { geo: THREE.BufferGeometry; layout: Layout }>();
 
+/**
+ * Normals for the ink outline: welded across texture seams (so the hull does
+ * not split there) and smoothed over neighbours (the generated models are
+ * bumpy, and their own normals drew a doubled, broken line).
+ */
+function outlineNormals(geo: THREE.BufferGeometry): THREE.BufferAttribute {
+  const pos = geo.attributes.position as THREE.BufferAttribute;
+  const n = pos.count;
+  const keyOf = new Map<string, number>();
+  const weld = new Int32Array(n);
+  let W = 0;
+  for (let i = 0; i < n; i++) {
+    const k = Math.round(pos.getX(i) * 2e4) + ',' + Math.round(pos.getY(i) * 2e4) + ',' + Math.round(pos.getZ(i) * 2e4);
+    let w = keyOf.get(k);
+    if (w === undefined) {
+      w = W++;
+      keyOf.set(k, w);
+    }
+    weld[i] = w;
+  }
+  const index = geo.index;
+  const tris = (index ? index.count : n) / 3;
+  const corner = (t: number, c: number) => weld[index ? index.getX(t * 3 + c) : t * 3 + c];
+  // area-weighted face normals, summed per welded point
+  let N = new Float32Array(W * 3);
+  const a = new THREE.Vector3();
+  const b = new THREE.Vector3();
+  const c = new THREE.Vector3();
+  for (let t = 0; t < tris; t++) {
+    const i0 = index ? index.getX(t * 3) : t * 3;
+    const i1 = index ? index.getX(t * 3 + 1) : t * 3 + 1;
+    const i2 = index ? index.getX(t * 3 + 2) : t * 3 + 2;
+    a.fromBufferAttribute(pos, i0);
+    b.fromBufferAttribute(pos, i1).sub(a);
+    c.fromBufferAttribute(pos, i2).sub(a);
+    b.cross(c);
+    for (const w of [weld[i0], weld[i1], weld[i2]]) {
+      N[w * 3] += b.x;
+      N[w * 3 + 1] += b.y;
+      N[w * 3 + 2] += b.z;
+    }
+  }
+  const norm = (A: Float32Array) => {
+    for (let w = 0; w < W; w++) {
+      const l = Math.hypot(A[w * 3], A[w * 3 + 1], A[w * 3 + 2]) || 1;
+      A[w * 3] /= l;
+      A[w * 3 + 1] /= l;
+      A[w * 3 + 2] /= l;
+    }
+  };
+  norm(N);
+  // a few rounds of averaging with the neighbours along the triangle edges
+  for (let round = 0; round < 3; round++) {
+    const M = N.slice();
+    for (let t = 0; t < tris; t++) {
+      const p = [corner(t, 0), corner(t, 1), corner(t, 2)];
+      for (let j = 0; j < 3; j++) {
+        const to = p[j] * 3;
+        for (const o of [p[(j + 1) % 3], p[(j + 2) % 3]]) {
+          M[to] += N[o * 3] * 0.5;
+          M[to + 1] += N[o * 3 + 1] * 0.5;
+          M[to + 2] += N[o * 3 + 2] * 0.5;
+        }
+      }
+    }
+    norm(M);
+    N = M;
+  }
+  const out = new Float32Array(n * 3);
+  for (let i = 0; i < n; i++) out.set(N.subarray(weld[i] * 3, weld[i] * 3 + 3), i * 3);
+  return new THREE.BufferAttribute(out, 3);
+}
+
 function skinnedGeometry(key: string, kind: RigKind) {
   const id = key + ':' + kind;
   const hit = skinned.get(id);
@@ -282,6 +355,7 @@ function skinnedGeometry(key: string, kind: RigKind) {
   }
   geo.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(skinIndex, 4));
   geo.setAttribute('skinWeight', new THREE.Float32BufferAttribute(skinWeight, 4));
+  geo.setAttribute('olNormal', outlineNormals(geo));
   geo.computeBoundingSphere();
   // animated limbs stay well inside a slightly larger sphere, so culling is safe
   geo.boundingSphere!.radius *= 1.35;
@@ -322,7 +396,7 @@ export function makeRig(key: string, height: number, hue = 0, withOutline = true
   const group = new THREE.Group();
   group.add(body);
   if (withOutline) {
-    if (!outline) outline = outlineMat(0.0085);
+    if (!outline) outline = inkMat();
     const ol = new THREE.SkinnedMesh(geo, outline);
     ol.bind(skeleton, body.bindMatrix);
     group.add(ol);

@@ -23,7 +23,7 @@ import { Terrain } from './terrain';
 import { GrassField } from './grass';
 import { getModel, hasAsset, loadModelManifest, type Model } from './models';
 import { STRIKE_HIT, animateRig, makeRig, reachFor, slashHold, toolGrip, type Rig, type RigKind } from './rig';
-import { fadeUniforms, outlineMat, toon } from './toon';
+import { fadeUniforms, inkUniforms, outlineMat, toon } from './toon';
 import { hasGunModel, hasHeldModel, makeHeld } from './guns';
 import { EMOTE_BY_ID } from '../../shared/data/emotes';
 import { disposeFace, drawFace, makeFace, type Face } from './face';
@@ -601,8 +601,15 @@ export class World3D implements SceneApi {
     this.renderer.setSize(w, h);
     this.viewW = w;
     this.viewH = h;
+    this.inkSize();
     this.applyZoom();
   };
+
+  /** Character ink lines: the same width on screen at any resolution. */
+  private inkSize() {
+    this.renderer.getDrawingBufferSize(inkUniforms.uInkRes.value);
+    inkUniforms.uInkPx.value = 1.35 * this.renderer.getPixelRatio();
+  }
   private applyZoom() {
     const aspect = this.viewW / Math.max(1, this.viewH);
     this.camera.aspect = aspect;
@@ -620,6 +627,7 @@ export class World3D implements SceneApi {
     }
     const mobile = matchMedia('(pointer:coarse)').matches;
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, q === 'low' ? 1 : mobile ? 2.25 : 2.5));
+    this.inkSize();
     this.renderer.shadowMap.enabled = q === 'high';
     this.sun.castShadow = q === 'high';
     this.scene.traverse((o) => {
@@ -1316,6 +1324,10 @@ export class World3D implements SceneApi {
     cv.width = cv.height = size;
     const g = cv.getContext('2d')!;
     const r = this.renderer;
+    // the ink lines are sized for the screen; these pictures are small
+    const ink = { res: inkUniforms.uInkRes.value.clone(), px: inkUniforms.uInkPx.value };
+    inkUniforms.uInkRes.value.set(size, size);
+    inkUniforms.uInkPx.value = size / 110;
     const clear = r.getClearColor(new THREE.Color());
     const alpha = r.getClearAlpha();
     let face: Face | undefined;
@@ -1353,6 +1365,8 @@ export class World3D implements SceneApi {
     }
     r.setRenderTarget(null);
     r.setClearColor(clear, alpha);
+    inkUniforms.uInkRes.value.copy(ink.res);
+    inkUniforms.uInkPx.value = ink.px;
     rt.dispose();
     for (const m of rig.mats) m.dispose();
     if (face) disposeFace(face);

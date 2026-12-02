@@ -69,6 +69,45 @@ export function toon(opts: THREE.MeshToonMaterialParameters, rim = 0.35, hue = 0
   return m;
 }
 
+/** Screen size (drawing-buffer pixels) and line width for the character ink. */
+export const inkUniforms = {
+  uInkRes: { value: new THREE.Vector2(1280, 720) },
+  uInkPx: { value: 3 },
+};
+
+/**
+ * Ink outline for rigged characters: an inverted hull pushed out along the
+ * smoothed `olNormal` (the model's own normals are bumpy, which drew doubled,
+ * broken lines), a set width on screen, and set back a touch from the camera
+ * so only the edges show, not scribbles over small bumps inside.
+ */
+export function inkMat(color = 0x2a2230): THREE.MeshBasicMaterial {
+  const m = new THREE.MeshBasicMaterial({ color, side: THREE.BackSide });
+  m.onBeforeCompile = (sh) => {
+    sh.uniforms.uInkRes = inkUniforms.uInkRes;
+    sh.uniforms.uInkPx = inkUniforms.uInkPx;
+    sh.vertexShader =
+      'attribute vec3 olNormal;\nuniform vec2 uInkRes;\nuniform float uInkPx;\n' +
+      sh.vertexShader.replace('#include <beginnormal_vertex>', 'vec3 objectNormal = vec3( olNormal );').replace(
+        '#include <project_vertex>',
+        `#include <project_vertex>
+        #ifdef USE_SKINNING
+        {
+          vec3 nv = normalize(normalMatrix * objectNormal);
+          mvPosition.xyz += normalize(mvPosition.xyz) * 0.03;
+          gl_Position = projectionMatrix * mvPosition;
+          vec2 dir = (projectionMatrix * vec4(nv, 0.0)).xy * uInkRes;
+          dir = length(dir) > 1e-6 ? normalize(dir) : vec2(0.0);
+          float px = uInkPx * clamp(4.6 / gl_Position.w, 0.5, 1.2);
+          gl_Position.xy += dir * px * 2.0 / uInkRes * gl_Position.w;
+        }
+        #endif`,
+      );
+  };
+  m.customProgramCacheKey = () => 'ink';
+  return m;
+}
+
 /** Inverted-hull outline (works for skinned meshes). */
 export function outlineMat(thick: number, color = 0x2a2230): THREE.MeshBasicMaterial {
   const m = new THREE.MeshBasicMaterial({ color, side: THREE.BackSide });
