@@ -998,3 +998,18 @@ li.done .chk::after { content: '✓'; position: absolute; inset: -3px 0 0 1px; c
 .move-hint.drag { display: none; }
 button.greet { font: inherit; text-align: left; cursor: pointer; border: 0; }
 .greet.more::after { content: '▸'; margin-left: 6px; color: var(--c-teal); }
+
+/* daily tasks */
+.daily { background: var(--c-paper); border-radius: 14px; box-shadow: inset 0 0 0 2px #edd27e; padding: 8px 12px 10px; margin-bottom: 12px; }
+.daily-head { display: flex; align-items: center; gap: 8px; margin-bottom: 4px; }
+.daily-head b { font-weight: normal; font-size: 15.5px; color: var(--c-ink); }
+.streak { margin-left: auto; display: flex; gap: 3px; }
+.sdot { width: 20px; height: 20px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 11px; background: #efe0bd; color: var(--c-ink2); }
+.sdot.on { background: var(--c-gold); color: #5a3d00; }
+.daily-row { display: flex; align-items: center; gap: 8px; padding: 5px 0; border-top: 2px dashed var(--c-edge); }
+.daily-row:first-of-type { border-top: 0; }
+.daily-main { flex: 1; min-width: 0; color: var(--c-ink); font-size: 14px; }
+.daily-main .prog { margin: 4px 0 0; }
+.daily-row.done .chk { background: var(--c-green); border-color: var(--c-green); }
+.daily-row.done .chk::after { content: '✓'; position: absolute; inset: -3px 0 0 1px; color: #fff; font-size: 11px; }
+.daily-row.done .daily-main > div:first-child { color: var(--c-green); }

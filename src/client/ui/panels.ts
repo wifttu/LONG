@@ -8,6 +8,7 @@ import { ACHIEVEMENTS, FAME_COST, QUESTS } from '../../shared/data/progress';
 import { RECIPES, matchCooking, storeWorth, type Recipe } from '../../shared/data/recipes';
 import { SHOPS } from '../../shared/data/shops';
 import { talkLine } from '../../shared/data/dialogue';
+import { LOGIN_REWARD, taskLabel } from '../../shared/sim/daily';
 import { HOUSE_COLORS, HOUSE_UPGRADES, canDisassemble, objectiveValue, recipeAvailable } from '../../shared/sim/actions';
 import { count } from '../../shared/sim/inventory';
 import type { MeState, Slot, Stack, Struct } from '../../shared/sim/types';
@@ -342,11 +343,35 @@ function compTabView(me: MeState): HTMLElement {
   );
 }
 
+/** Today's three tasks, their progress and the login streak. */
+function dailyCard(me: MeState): HTMLElement | null {
+  const d = me.daily;
+  if (!d) return null;
+  const rows = d.tasks.map((t) => {
+    const cur = Math.max(0, Math.min(t.need, (me.stats[t.kind] ?? 0) - t.base));
+    return h(
+      'div',
+      { class: 'daily-row' + (t.done ? ' done' : '') },
+      h('span', { class: 'chk' }),
+      h('div', { class: 'daily-main' }, h('div', null, taskLabel(t), h('span', { class: 'cap' }, ` ${t.kind === 'soldMk' ? cur.toLocaleString('ko-KR') : cur}/${t.kind === 'soldMk' ? t.need.toLocaleString('ko-KR') : t.need}`)), prog((cur / t.need) * 100, t.done ? 'gold' : '')),
+      h('span', { class: 'tag gold' }, `+${t.reward}mk`),
+    );
+  });
+  const dots = h('div', { class: 'streak' }, ...LOGIN_REWARD.map((mkN, i) => h('span', { class: 'sdot' + (i < d.streak ? ' on' : ''), title: `${i + 1}일째 ${mkN}mk` }, String(i + 1))));
+  return h(
+    'div',
+    { class: 'daily' },
+    h('div', { class: 'daily-head' }, h('b', null, '오늘의 과제'), h('span', { class: 'cap' }, `출석 ${d.streak}일째 · 자정에 새 과제`), dots),
+    ...rows,
+  );
+}
+
 export function questTab(me: MeState): HTMLElement {
   const list = me.quests.map((q) => questCard(me, q.id, false));
   return h(
     'div',
     null,
+    dailyCard(me),
     h('div', { class: 'quest-head' }, h('span', null, `진행 중 ${me.quests.length}개`), h('span', { class: 'cap' }, `완료 ${me.questsDone.length}개`)),
     list.length ? h('div', { class: 'quest-grid' }, ...list) : h('div', { class: 'empty-card' }, h('div', { class: 'empty-ic' }, art('treasure_map')), h('div', null, '진행 중인 퀘스트가 없습니다.'), h('div', { class: 'hint' }, 'NPC 머리 위의 ! 표시를 찾아 말을 걸어보세요.')),
   );

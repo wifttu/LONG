@@ -142,6 +142,7 @@ export interface PlayerSave {
   treasure: { x: number; y: number }[];
   team: string;
   unlocks: string[];
+  daily?: DailyState;
   dead: boolean;
 }
 
@@ -247,6 +248,7 @@ export interface MeState {
   region: string;
   stats: Record<string, number>;
   unlocks: string[];
+  daily?: DailyState;
   inside: number;
 }
 
@@ -266,3 +268,18 @@ export type GameEvent =
   | { k: 'ach'; id: string }
   | { k: 'catch'; fish: string }
   | { k: 'time'; time: number };
+
+export interface DailyTask {
+  /** the stat it counts ('fish', 'trees', 'soldMk'...) */
+  kind: string;
+  need: number;
+  /** the stat when the task was given */
+  base: number;
+  reward: number;
+  done: boolean;
+}
+export interface DailyState {
+  day: string;
+  streak: number;
+  tasks: DailyTask[];
+}

@@ -721,6 +721,7 @@ function sell(w: World, p: Player, m: ActionMsg) {
   s.n -= n;
   if (s.n <= 0) p.inv[i] = null;
   p.mk += total;
+  p.stats.soldMk = (p.stats.soldMk ?? 0) + total;
   if (def.special === 'general') {
     const g = w.general.find((x) => x.id === s.id);
     if (g) {

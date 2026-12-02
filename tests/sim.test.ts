@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_CONFIG } from '../src/shared/config';
+import { dayKey, rollTasks, updateDaily } from '../src/shared/sim/daily';
 import { createWorld } from '../src/shared/sim';
 import { TICK_DT } from '../src/shared/constants';
 import { ITEMS } from '../src/shared/data/items';
@@ -17,6 +18,8 @@ import { Biome, NODE_KINDS, T as TT, fruitPicks, generateWorld, isWaterTile, tra
 function setup(bots = 0) {
   const w = createWorld({ ...DEFAULT_CONFIG, Bots: bots }, undefined, { bots });
   const p = w.addPlayer({ name: '테스터', skin: 'player_orange', pid: 'test-1' });
+  // today's login reward already taken, so money checks stay exact
+  p.daily = { day: dayKey(), streak: 1, tasks: [] };
   return { w, p };
 }
 
@@ -131,6 +134,7 @@ describe('world', () => {
   it('kills a player in PvP, drops a bag, keeps mk, and respawns', () => {
     const { w, p } = setup();
     const q = w.addPlayer({ name: '상대', skin: 'player_blue', pid: 'test-2' });
+    q.daily = { day: dayKey(), streak: 1, tasks: [] };
     q.x = p.x + 30; q.y = p.y;
     // move both out of town
     const far = w.randomLandPoint();
@@ -1379,5 +1383,34 @@ describe('dialogue', () => {
       expect(lines, def.id).toBeTruthy();
       expect(lines[0], def.id).toBe(def.greet);
     }
+  });
+});
+
+describe('daily', () => {
+  it('gives a login reward and three tasks a day, pays finished tasks, builds a streak', () => {
+    const notes: string[] = [];
+    const host = { notice: (_p: unknown, t: string) => notes.push(t) };
+    const p = { pid: 'x', mk: 0, stats: {} as Record<string, number>, daily: undefined as ReturnType<typeof Object> };
+    expect(updateDaily(host, p as never, '2026-12-01')).toBe(true);
+    expect(p.mk).toBe(100);
+    const d = (p as { daily: { tasks: { kind: string; need: number; reward: number; done: boolean }[]; streak: number } }).daily;
+    expect(d.tasks.length).toBe(3);
+    expect(new Set(d.tasks.map((t) => t.kind)).size).toBe(3);
+    // do the first task
+    const t = d.tasks[0];
+    p.stats[t.kind] = t.need;
+    updateDaily(host, p as never, '2026-12-01');
+    expect(t.done).toBe(true);
+    expect(p.mk).toBe(100 + t.reward);
+    // the next day: streak 2, a bigger login reward
+    const before = p.mk;
+    updateDaily(host, p as never, '2026-12-02');
+    expect((p as { daily: { streak: number } }).daily.streak).toBe(2);
+    expect(p.mk).toBe(before + 150);
+    // a day missed: back to 1
+    updateDaily(host, p as never, '2026-12-05');
+    expect((p as { daily: { streak: number } }).daily.streak).toBe(1);
+    // the same player and day always get the same tasks
+    expect(rollTasks('x', '2026-12-09', {})).toEqual(rollTasks('x', '2026-12-09', {}));
   });
 });

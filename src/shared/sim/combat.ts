@@ -306,7 +306,7 @@ function meleeHit(w: World, p: Player, wpn: WeaponDef) {
       if (kind.tool === 'axe') {
         p.stats.trees = (p.stats.trees ?? 0) + 1;
         if (p.stats.trees >= 100) w.unlockAch(p, 'deforest');
-      }
+      } else p.stats.mined = (p.stats.mined ?? 0) + 1;
     } else {
       w.nodeHp.set(best, hp);
     }

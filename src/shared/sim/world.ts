@@ -21,7 +21,8 @@ import type {
   Buff, ClientMsg, CookJob, CrateState, EntSnap, Equip, FishingState, GameEvent, MeState, PlayerSave,
   QuestProgress, Slot, Stack, Struct,
 } from './types';
-import { EntFlags } from './types';
+import { EntFlags, type DailyState } from './types';
+import { updateDaily } from './daily';
 import type { BotBrain } from './ai';
 
 export interface Creature {
@@ -183,6 +184,7 @@ export class Player {
   visited: string[] = [];
   treasure: { x: number; y: number }[] = [];
   unlocks: string[] = [];
+  daily?: DailyState;
   lastAttack = -10;
   burstLeft = 0;
   nextBurst = 0;
@@ -446,7 +448,7 @@ export class World {
       ammo: p.ammo, arrows: p.arrows, fuel: p.fuel, comp: clone(p.comp), quests: clone(p.quests), questsDone: [...p.questsDone],
       ach: [...p.ach], stats: { ...p.stats }, blueprints: [...p.blueprints], known: [...p.known], fame: p.fame, houseSlots: p.houseSlots,
       vaultUnlocked: p.vaultUnlocked, vault: clone(p.vault), pins: [...p.pins], visited: [...p.visited], hasMount: p.hasMount,
-      treasure: clone(p.treasure), team: p.team, unlocks: [...p.unlocks], dead: p.dead, inside: p.inside, inBoat: p.inBoat || undefined,
+      treasure: clone(p.treasure), team: p.team, unlocks: [...p.unlocks], daily: p.daily ? clone(p.daily) : undefined, dead: p.dead, inside: p.inside, inBoat: p.inBoat || undefined,
     };
   }
 
@@ -481,6 +483,7 @@ export class World {
     p.treasure = s.treasure ?? [];
     p.team = s.team ?? '';
     p.unlocks = s.unlocks ?? [];
+    p.daily = s.daily;
     p.dead = s.dead;
     if (p.dead) p.deadAt = this.time;
     while (p.inv.length < p.slotCount()) p.inv.push(null);
@@ -830,6 +833,8 @@ export class World {
       }
     }
 
+    // a new day: daily tasks and the login reward; finished tasks pay out
+    if (!p.bot && this.tick % 20 === p.id % 20 && updateDaily(this, p)) p.dirty = true;
     // region tracking (visit objectives, achievements)
     if (this.tick % 10 === p.id % 10) {
       let reg = '';
@@ -1082,6 +1087,7 @@ export class World {
   finishCook(p: Player) {
     const job = p.cooking!;
     this.give(p, job.out.id, job.out.n);
+    if (job.out.id !== 'burnt_food') p.stats.cooked = (p.stats.cooked ?? 0) + job.out.n;
     this.emitTo(p, { k: 'fx', fx: 'cooked', x: p.x, y: p.y });
     if (job.left > 0) {
       // repeat if ingredients are still there
@@ -1460,7 +1466,7 @@ export class World {
       houseSlots: p.houseSlots, houseMax: this.houseMax(p), vaultUnlocked: p.vaultUnlocked, vault: p.vault, pins: p.pins,
       hasMount: p.hasMount, riding: p.riding, inBoat: p.inBoat, treasure: p.treasure, team: p.team, dead: p.dead,
       respawnOptions: p.dead ? this.respawnOptions(p) : [], aggro: p.aggroUntil > this.time ? Math.ceil(p.aggroUntil - this.time) : 0,
-      admin: p.admin, inside: p.inside, climate: p.climate, region: p.region, stats: p.stats, unlocks: p.unlocks,
+      admin: p.admin, inside: p.inside, climate: p.climate, region: p.region, stats: p.stats, unlocks: p.unlocks, daily: p.daily,
     };
   }
 
