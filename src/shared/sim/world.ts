@@ -420,6 +420,7 @@ export class World {
     if (!p.ach.includes('welcome')) this.unlockAch(p, 'welcome');
     if (!p.bot) this.noticeAll(`${p.name} 님이 섬에 도착했습니다.`, 'info');
     this.emitTo(p, { k: 'notice', text: this.cfg.ServerMOTD, kind: 'info' });
+    if (!p.bot) this.remindDecay(p);
     p.dirty = true;
     return p;
   }
@@ -1198,8 +1199,10 @@ export class World {
     if (s.house) {
       const h = s.house;
       if (h.stage === 'tent') {
-        if (this.cfg.TentDecay && now - h.placedAt > this.cfg.TentUpgradeHours * 3600) {
-          this.destroyHouse(s, '텐트를 제때 집으로 업그레이드하지 않아 사라졌습니다.');
+        if (this.cfg.TentDecay) {
+          const left = this.cfg.TentUpgradeHours * 3600 - (now - h.placedAt);
+          if (left <= 0) this.destroyHouse(s, '텐트를 제때 집으로 업그레이드하지 않아 사라졌습니다.');
+          else this.decayWarning(s, left);
         }
       } else {
         const perWood = this.cfg.HouseDecayMinutesPerWood * 60;
@@ -1212,13 +1215,47 @@ export class World {
           if (h.wood <= 0) {
             this.misc.delete(key);
             this.destroyHouse(s, '집에 나무가 떨어져 집이 부패해 사라졌습니다.');
+            return;
           }
         } else this.misc.set(key, acc);
+        this.decayWarning(s, (h.wood - (this.misc.get(key) ?? 0)) * perWood);
       }
     }
     if (s.gh && s.gh.auto && s.gh.seed && s.gh.stored < 33 && now >= s.gh.next) {
       s.gh.stored++;
       s.gh.next = now + 90;
+    }
+  }
+
+  /** Time left before a home vanishes, at which the owner is warned (seconds). */
+  static readonly DECAY_WARN = [3600, 1200, 300];
+
+  /** Tell the owner (once per step) when their tent or house is running out of time. */
+  decayWarning(s: Struct, left: number) {
+    const key = 'warn:' + s.id;
+    const steps = World.DECAY_WARN;
+    let step = -1;
+    for (let i = 0; i < steps.length; i++) if (left <= steps[i]) step = i;
+    const was = this.misc.get(key) ?? -1;
+    if (step < 0) {
+      if (was >= 0) this.misc.delete(key); // topped up again
+      return;
+    }
+    if (step <= was) return;
+    this.misc.set(key, step);
+    const owner = [...this.players.values()].find((p) => p.pid === s.owner && !p.bot);
+    if (owner) this.notice(owner, homeWarning(s, left), 'event');
+  }
+
+  /** On joining: remind the player of any home of theirs that is close to vanishing. */
+  remindDecay(p: Player) {
+    const now = this.time;
+    for (const s of this.structs.values()) {
+      if (s.owner !== p.pid || !s.house) continue;
+      const left = s.house.stage === 'tent'
+        ? (this.cfg.TentDecay ? this.cfg.TentUpgradeHours * 3600 - (now - s.house.placedAt) : Infinity)
+        : s.house.wood * this.cfg.HouseDecayMinutesPerWood * 60;
+      if (left <= World.DECAY_WARN[0]) this.notice(p, homeWarning(s, left), 'event');
     }
   }
 
@@ -1697,3 +1734,11 @@ function removeAll(slots: Slot[], id: string, n: number) {
 }
 
 export { room };
+
+function homeWarning(s: Struct, left: number): string {
+  const m = Math.max(1, Math.round(left / 60));
+  const when = m >= 60 ? `약 ${Math.round(m / 60)}시간` : `약 ${m}분`;
+  return s.house?.stage === 'tent'
+    ? `텐트가 ${when} 뒤 사라집니다! 작업대에서 나무 100개로 집으로 업그레이드하세요.`
+    : `집에 나무가 떨어져 가요! ${when} 뒤 집과 안의 물건이 사라집니다. 작업대에서 나무를 넣어 주세요.`;
+}

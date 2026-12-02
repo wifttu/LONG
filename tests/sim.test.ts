@@ -1304,3 +1304,23 @@ describe('economy', () => {
     expect(got).toBeLessThan(10 * 40);
   });
 });
+
+describe('homes', () => {
+  it('warns the owner before a house runs out of wood, once per step', () => {
+    const { w, p } = setup();
+    const s = { id: w.newId(), kind: 'tent', x: p.x + 300, y: p.y, rot: 0, owner: p.pid, ownerName: p.name, team: '', hp: 100, maxHp: 100,
+      house: { stage: 'house', wood: 12, placedAt: 0 } } as unknown as Struct;
+    w.addStruct(s);
+    w.drainEvents(p);
+    const warnings = () => w.drainEvents(p).filter((e) => e.k === 'notice' && String((e as { text: string }).text).includes('나무가 떨어져 가요'));
+    let seen = 0;
+    // 12 wood at 6 min each: warned at 10 wood (1 h), 3 wood (20 min) and 0.x (5 min)
+    for (let t = 0; t < 12 * 6 * 60 * 20 - 40; t++) {
+      w.step(TICK_DT);
+      if (t % 200 === 0) seen += warnings().length;
+    }
+    seen += warnings().length;
+    expect(seen).toBe(3);
+    expect(w.structs.has(s.id)).toBe(true);
+  });
+});
