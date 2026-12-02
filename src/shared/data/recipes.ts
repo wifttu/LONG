@@ -209,3 +209,26 @@ function assign(units: string[], reqs: Ingredient[]): boolean {
   };
   return rec(0);
 }
+
+/**
+ * What the general store will pay against for an item: its listed value, but
+ * for things made at a workbench never more than a little over what their
+ * materials are worth (otherwise crafting furniture from wood and selling it
+ * was an endless money machine). Uses the cheapest workbench recipe.
+ */
+const worthMemo = new Map<string, number>();
+export function storeWorth(id: string, depth = 0): number {
+  const hit = worthMemo.get(id);
+  if (hit !== undefined) return hit;
+  const base = ITEMS[id]?.value ?? 0;
+  let best = base;
+  if (depth < 6) {
+    for (const r of RECIPES) {
+      if (r.out !== id || r.station === 'cook' || r.inputs.some((i) => !i.id)) continue;
+      const mats = r.inputs.reduce((s, i) => s + storeWorth(i.id!, depth + 1) * i.n, 0) / Math.max(1, r.outN);
+      best = Math.min(best, Math.ceil(mats * 1.25));
+    }
+  }
+  if (depth === 0) worthMemo.set(id, best);
+  return best;
+}

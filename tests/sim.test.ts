@@ -1277,3 +1277,30 @@ describe('mining cave', () => {
     expect(w.compPct(p, 'mineral')).toBeGreaterThan(0);
   });
 });
+
+describe('economy', () => {
+  it('pays no more for crafted things than a little over their materials', async () => {
+    const { RECIPES, storeWorth } = await import('../src/shared/data/recipes');
+    for (const r of RECIPES) {
+      if (r.station === 'cook' || r.inputs.some((i) => !i.id)) continue;
+      const mats = r.inputs.reduce((s, i) => s + storeWorth(i.id!) * i.n, 0) / r.outN;
+      expect(storeWorth(r.out)).toBeLessThanOrEqual(Math.ceil(mats * 1.25));
+    }
+  });
+
+  it('selling crafted planters at the general store is not a money machine', async () => {
+    const { handleAction } = await import('../src/shared/sim/actions');
+    const { w, p } = setup();
+    const clerk = w.map.npcs.find((n) => n.shop === 'clerk')!;
+    p.x = clerk.x + 30;
+    p.y = clerk.y;
+    w.give(p, 'slab_planter', 10, false);
+    const before = p.mk;
+    const slot = p.inv.findIndex((s) => s?.id === 'slab_planter');
+    handleAction(w, p, { t: 'act', a: 'sell', shop: 'clerk', x: clerk.x, y: clerk.y, slot, n: 10 } as never);
+    const got = p.mk - before;
+    expect(got).toBeGreaterThan(0);
+    // 20 planks (80 wood) and 10 tarps (40mk each at the shop) went in
+    expect(got).toBeLessThan(10 * 40);
+  });
+});

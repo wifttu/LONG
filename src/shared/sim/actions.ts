@@ -6,7 +6,7 @@ import { CREATURES } from '../data/creatures';
 import { EMOTES, EMOTE_BY_ID, EMOTE_LOOP_MAX } from '../data/emotes';
 import { FISH, ITEMS, compendiumItems, type CompendiumCat, type EquipSlot, type Rarity } from '../data/items';
 import { ACHIEVEMENTS, FAME_COST, FAME_MAX, QUESTS, type Objective } from '../data/progress';
-import { RECIPES, matchCooking, recipe as getRecipe, type Recipe } from '../data/recipes';
+import { RECIPES, matchCooking, recipe as getRecipe, storeWorth, type Recipe } from '../data/recipes';
 import { LRI_HOUSE_SLOT_PRICES, LRI_VAULT_PRICE, SHOPS, type ShopDef } from '../data/shops';
 import { Biome, FISH_TABLES, NODE_KINDS, T, fruitPicks, isWaterTile } from '../world/mapgen';
 import { STRUCT_HP, throwAimed } from './combat';
@@ -596,7 +596,7 @@ function demandKey(shop: string, id: string) {
 
 function sellPrice(w: World, p: Player, def: ShopDef, id: string): number {
   const line = def.buys?.find((b) => b.id === id);
-  let base = line ? line.price : def.buyAll ? Math.max(1, Math.floor(ITEMS[id].value * def.buyAll)) : 0;
+  let base = line ? line.price : def.buyAll ? Math.max(1, Math.floor(storeWorth(id) * def.buyAll)) : 0;
   if (!base) return 0;
   const shopKey = def.special === 'general' ? 'general' : def.id;
   base *= w.demand.get(demandKey(shopKey, id)) ?? 1;
@@ -606,7 +606,7 @@ function sellPrice(w: World, p: Player, def: ShopDef, id: string): number {
 
 function shopLines(w: World, p: Player, def: ShopDef) {
   let sells = (def.sells ?? []).map((l) => ({ id: l.id, price: l.price, qty: l.qty ?? 1, stock: -1 }));
-  if (def.special === 'general') sells = w.general.map((g) => ({ id: g.id, price: Math.ceil(ITEMS[g.id].value * 1.15), qty: 1, stock: g.n }));
+  if (def.special === 'general') sells = w.general.map((g) => ({ id: g.id, price: Math.ceil(storeWorth(g.id) * 1.15), qty: 1, stock: g.n }));
   if (def.special === 'mystery') sells = w.mystery.map((m) => ({ id: m.id, price: m.price, qty: 1, stock: m.n }));
   if (def.special === 'traveler' && w.traveler) sells = w.traveler.stock.map((m) => ({ id: m.id, price: m.price, qty: 1, stock: 1 }));
   const buys = (def.buys ?? []).map((b) => ({ id: b.id, price: sellPrice(w, p, def, b.id) }));

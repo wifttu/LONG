@@ -5,7 +5,7 @@ import { BASE_SLOTS, SURFACE_H } from '../../shared/constants';
 import { CREATURES } from '../../shared/data/creatures';
 import { ITEMS, compendiumItems, type CompendiumCat, type EquipSlot } from '../../shared/data/items';
 import { ACHIEVEMENTS, FAME_COST, QUESTS } from '../../shared/data/progress';
-import { RECIPES, matchCooking, type Recipe } from '../../shared/data/recipes';
+import { RECIPES, matchCooking, storeWorth, type Recipe } from '../../shared/data/recipes';
 import { SHOPS } from '../../shared/data/shops';
 import { HOUSE_COLORS, HOUSE_UPGRADES, canDisassemble, objectiveValue, recipeAvailable } from '../../shared/sim/actions';
 import { count } from '../../shared/sim/inventory';
@@ -441,7 +441,7 @@ function renderShop() {
     const sellBonus = me.equip.hat?.id === 'hat_merchant' ? 1.15 : 1;
     me.inv.forEach((s, i) => {
       if (!s) return;
-      const price = prices.get(s.id) ?? (buyAll ? Math.max(1, Math.floor(ITEMS[s.id].value * buyAll * sellBonus)) : 0);
+      const price = prices.get(s.id) ?? (buyAll ? Math.max(1, Math.floor(storeWorth(s.id) * buyAll * sellBonus)) : 0);
       if (!price) return;
       list.append(
         priceRow(itemTile(s.id, s.n), ITEMS[s.id].name, `보유 ${s.n}개 · 개당`, price,
