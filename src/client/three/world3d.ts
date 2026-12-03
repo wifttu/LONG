@@ -26,6 +26,7 @@ import { STRIKE_HIT, animateRig, makeRig, reachFor, slashHold, toolGrip, type Ri
 import { fadeUniforms, inkUniforms, outlineMat, toon } from './toon';
 import { wear, type Worn } from './wear';
 import { WeatherFx, type Fall } from './weather';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { footstep, updateSoundscape } from '../ambience';
 import { buzz, settings } from '../settings';
 import { hasGunModel, hasHeldModel, makeHeld } from './guns';
@@ -453,6 +454,7 @@ export class World3D implements SceneApi {
   private structs = new Map<number, StructView>();
   private crates = new Map<number, { obj: THREE.Object3D; key: string; label?: Label }>();
   private fishSpots = new Map<number, THREE.Object3D>();
+  private fishGroup = new THREE.Group();
   private npcLabels: { shop: string; name: Label; marker: Label; x: number; y: number; z: number }[] = [];
   private staticLights: LightSrc[] = [];
   /** the rock roof over the caves (its height, for keeping the camera under it) */
@@ -902,10 +904,13 @@ export class World3D implements SceneApi {
     }
     for (const b of m.buildings) this.addRoof(b);
     this.addPierPosts();
+    // fishing spots live in one group (a house interior hides it in one go);
+    // each is drawn only when near, since far ones are lost in the fog anyway
+    this.scene.add(this.fishGroup);
     for (const f of m.fishSpots) {
       const g = makeFishSpot();
       g.position.set(px2w(f.x), WATER_Y + 0.02, px2w(f.y));
-      this.scene.add(g);
+      this.fishGroup.add(g);
       this.fishSpots.set(f.id, g);
       this.refreshFishSpot(f.id);
     }
@@ -1005,7 +1010,18 @@ export class World3D implements SceneApi {
 
   private refreshFishSpot(id: number) {
     const g = this.fishSpots.get(id);
-    if (g && !this.interior) g.visible = (state.fishLeft.get(id) ?? 6) > 0;
+    if (g) g.userData.has = (state.fishLeft.get(id) ?? 6) > 0;
+  }
+
+  /** Only fishing spots with fish, and near enough to see, are drawn. */
+  private cullFishSpots() {
+    const tx = this.camTarget.x;
+    const tz = this.camTarget.z;
+    for (const g of this.fishSpots.values()) {
+      const dx = g.position.x - tx;
+      const dz = g.position.z - tz;
+      g.visible = !!g.userData.has && dx * dx + dz * dz < 46 * 46;
+    }
   }
 
   // ---------------------------------------------------------------- resource nodes (streamed)
@@ -3297,6 +3313,7 @@ export class World3D implements SceneApi {
     }
     });
     this.guard('lighting', () => this.updateLighting(now));
+    this.guard('fish spots', () => this.cullFishSpots());
     this.guard('ghost', () => this.updateGhost());
     this.guard('throw', () => this.updateThrowAim());
     this.guard('input', () => this.sendInput());
@@ -3823,22 +3840,37 @@ export function makeVending(color: string): THREE.Group {
   return g;
 }
 
+// one ring and one shoal of four fish shadows, shared by every fishing spot
+let fishSpotParts: { ringGeo: THREE.BufferGeometry; ringMat: THREE.Material; fishGeo: THREE.BufferGeometry; fishMat: THREE.Material } | null = null;
+function fishSpotShapes() {
+  if (fishSpotParts) return fishSpotParts;
+  const ringGeo = new THREE.RingGeometry(0.62, 0.7, 32);
+  ringGeo.rotateX(-Math.PI / 2);
+  const one = new THREE.SphereGeometry(0.13, 8, 6);
+  one.scale(1.6, 0.4, 0.7);
+  const four: THREE.BufferGeometry[] = [];
+  for (let i = 0; i < 4; i++) {
+    const a = (i / 4) * Math.PI * 2;
+    const f = one.clone();
+    f.rotateY(-a);
+    f.translate(Math.cos(a) * 0.45, -0.02, Math.sin(a) * 0.45);
+    four.push(f);
+  }
+  fishSpotParts = {
+    ringGeo,
+    ringMat: new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.55, depthWrite: false }),
+    fishGeo: mergeGeometries(four, false)!,
+    fishMat: new THREE.MeshBasicMaterial({ color: 0x1b3550, transparent: true, opacity: 0.7, depthWrite: false }),
+  };
+  return fishSpotParts;
+}
+
 function makeFishSpot(): THREE.Group {
   const g = new THREE.Group();
-  const ring = new THREE.Mesh(new THREE.RingGeometry(0.62, 0.7, 32), new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.55, depthWrite: false }));
-  ring.rotation.x = -Math.PI / 2;
+  const parts = fishSpotShapes();
+  const ring = new THREE.Mesh(parts.ringGeo, parts.ringMat);
   g.add(ring);
-  const fishGeo = new THREE.SphereGeometry(0.13, 8, 6);
-  fishGeo.scale(1.6, 0.4, 0.7);
-  const fm = new THREE.MeshBasicMaterial({ color: 0x1b3550, transparent: true, opacity: 0.7, depthWrite: false });
-  const swim = new THREE.Group();
-  for (let i = 0; i < 4; i++) {
-    const f = new THREE.Mesh(fishGeo, fm);
-    const a = (i / 4) * Math.PI * 2;
-    f.position.set(Math.cos(a) * 0.45, -0.02, Math.sin(a) * 0.45);
-    f.rotation.y = -a;
-    swim.add(f);
-  }
+  const swim = new THREE.Mesh(parts.fishGeo, parts.fishMat);
   g.add(swim);
   g.onBeforeRender = () => {
     swim.rotation.y = performance.now() / 1400;
