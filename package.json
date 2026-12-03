@@ -6,11 +6,12 @@
   "description": "노르빅 섬 - 모바일 오픈월드 생존·PvP 샌드박스",
   "scripts": {
     "dev": "vite --host",
-    "build": "tsc --noEmit && vite build",
+    "build": "tsx tools/bakemap.ts && tsc --noEmit && vite build",
     "preview": "vite preview --host",
     "server": "tsx server/index.ts",
     "test": "vitest run",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "bakemap": "tsx tools/bakemap.ts"
   },
   "dependencies": {
     "@fontsource/jua": "^5.2.5",

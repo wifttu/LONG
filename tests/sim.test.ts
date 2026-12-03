@@ -1566,3 +1566,21 @@ describe('teams and trading', () => {
     expect(n(q, 'wood')).toBe(10);
   });
 });
+
+describe('baked map', () => {
+  it('a packed map unpacks to exactly the generated one, and only for the same map code', async () => {
+    const { packMap, unpackMap } = await import('../src/shared/world/mapfile');
+    const m = generateWorld(DEFAULT_CONFIG.Seed);
+    const bytes = packMap(m, 'v1');
+    const back = unpackMap(bytes, 'v1')!;
+    expect(back).not.toBeNull();
+    expect(back.tiles).toEqual(m.tiles);
+    expect(back.ramp).toEqual(m.ramp);
+    for (const k of Object.keys(m) as (keyof typeof m)[]) {
+      if (m[k] instanceof Uint8Array) continue;
+      expect(JSON.stringify(back[k]), k).toBe(JSON.stringify(m[k]));
+    }
+    expect(Object.keys(back).sort()).toEqual(Object.keys(m).sort());
+    expect(unpackMap(bytes, 'v2')).toBeNull();
+  }, 60000);
+});

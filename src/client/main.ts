@@ -11,6 +11,7 @@ import { unlockAudio } from './sound';
 import { state } from './state';
 import { h, iconArt, toast } from './ui/core';
 import { applyCss } from './settings';
+import { loadBakedMap } from './mapload';
 applyCss();
 import { initHud } from './ui/hud';
 import { World3D } from './three/world3d';
@@ -93,7 +94,7 @@ function showMenu() {
   const serverInput = h('input', { class: 'input', value: prefs.server, placeholder: 'ws://주소:8787' }) as HTMLInputElement;
   const pwInput = h('input', { class: 'input', type: 'password', placeholder: '서버 비밀번호 (없으면 비움)' }) as HTMLInputElement;
 
-  const startSolo = (fresh: boolean) => {
+  const startSolo = async (fresh: boolean) => {
     prefs.name = getName();
     savePrefs(prefs);
     unlockAudio();
@@ -114,15 +115,20 @@ function showMenu() {
       cfg = saved.cfg;
       save = saved.save;
     } else clearLocalSave();
+    // the islands come from the prebuilt map file when there is one (much quicker than making them)
+    showLoading('섬 지도를 펼치는 중…');
+    await loadBakedMap(cfg.Seed);
     const conn = new LocalConnection(cfg, save);
     startGame(conn);
     conn.join(prefs.name, prefs.skin, playerId(), ownedItems());
   };
-  const startOnline = () => {
+  const startOnline = async () => {
     prefs.name = getName();
     prefs.server = serverInput.value.trim() || defaultServer();
     savePrefs(prefs);
     unlockAudio();
+    showLoading('섬 지도를 펼치는 중…');
+    await loadBakedMap(DEFAULT_CONFIG.Seed);
     const conn = new WsConnection(prefs.server, { name: prefs.name, skin: prefs.skin, pid: playerId(), password: pwInput.value, cos: ownedItems() });
     startGame(conn);
   };
@@ -236,3 +242,8 @@ document.addEventListener('pointerdown', () => unlockAudio(), { once: true });
 // debug handle for the preview/test scripts in tools/preview
 (window as unknown as { __nordvik: unknown }).__nordvik = { state, ctx, world: () => world, ITEMS };
 showMenu();
+
+function showLoading(text: string) {
+  const menu = document.getElementById('menu');
+  if (menu) menu.innerHTML = `<div class="loading">${text}</div>`;
+}

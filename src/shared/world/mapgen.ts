@@ -282,6 +282,11 @@ export function generateWorld(seed: number): WorldMap {
   return map;
 }
 
+/** Use a map loaded from a baked file (it's the one this seed would make). */
+export function primeWorld(map: WorldMap) {
+  lastMap = { seed: map.seed, map };
+}
+
 function buildWorld(seed: number): WorldMap {
   const w = MAP_W;
   const h = MAP_H;
