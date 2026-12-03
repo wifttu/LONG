@@ -2,7 +2,7 @@
 
 import { AGGRO_TIME, CLAIM_RADIUS, ENERGY_CHOP, ENERGY_SHOT, TICK_DT, TILE, TOWN_TURRET_RANGE, TURRET_DISABLE_TIME, TURRET_STUN_DMG } from '../constants';
 import { CREATURES } from '../data/creatures';
-import { ITEMS, type WeaponDef } from '../data/items';
+import { ITEMS, POWER_TOOLS, type WeaponDef } from '../data/items';
 import { NODE_KINDS, T } from '../world/mapgen';
 import { MAX_STEP, groundAt } from '../world/height';
 import { hash2 } from '../rng';
@@ -43,7 +43,8 @@ export function playerAttack(w: World, p: Player) {
   if (now - p.lastAttack < 1 / wpn.rate) return;
   p.lastAttack = now;
   p.attackWantUntil = 0;
-  p.attackUntil = now + 0.25;
+  // a power tool shows as running only while the button is held (see the snapshot), so its tail is short
+  p.attackUntil = now + (POWER_TOOLS.has(p.equip.hand?.id ?? '') ? 0.1 : 0.25);
   if (p.riding) p.riding = false;
   const ax = p.input.ax;
   const ay = p.input.ay;

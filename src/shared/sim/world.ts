@@ -9,7 +9,7 @@ import {
 } from '../constants';
 import type { ServerConfig } from '../config';
 import { CREATURES } from '../data/creatures';
-import { ITEMS, compendiumItems, type CompendiumCat } from '../data/items';
+import { ITEMS, compendiumItems, type CompendiumCat, POWER_TOOLS } from '../data/items';
 import { LOOT, fameHouseBonus } from '../data/progress';
 import { MYSTERY_POOL, TRAVELER_POOL, VAULT_SLOTS } from '../data/shops';
 import { Rng } from '../rng';
@@ -1477,7 +1477,9 @@ export class World {
       if (o.input.run && (o.vx || o.vy)) st |= EntFlags.RUN;
       if (o.hurtUntil > now) st |= EntFlags.HURT;
       if (this.time - o.jumpAt < 0.55) st |= EntFlags.JUMP;
-      if (o.attackUntil > now) st |= EntFlags.ATTACK;
+      // a power tool runs for as long as the button is held, and stops when it's let go
+      const running = o.input.fire && !o.typing && !o.inBoat && POWER_TOOLS.has(o.equip.hand?.id ?? '');
+      if (o.attackUntil > now || running) st |= EntFlags.ATTACK;
       if (o.throwAimUntil > now) st |= EntFlags.THROW_AIM;
       ents.push({
         id: o.id, k: 'p', x: Math.round(o.x), y: Math.round(o.y), s: o.skin, nm: o.name, f: Math.round(o.face * 100),

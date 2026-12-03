@@ -450,3 +450,6 @@ export function item(id: string): ItemDef {
 export function compendiumItems(cat: CompendiumCat): string[] {
   return Object.values(ITEMS).filter((d) => d.comp === cat).map((d) => d.id);
 }
+
+/** Power tools: held in front with both hands while running, carried in one hand otherwise. */
+export const POWER_TOOLS = new Set(['chainsaw', 'e_pickaxe']);

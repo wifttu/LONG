@@ -546,8 +546,9 @@ export interface AnimInput {
   recoil?: number;
   /** one sideways slash (machete, hatchet): 0..1 through wind-up to the right, sweep across, recovery */
   slash?: number;
-  /** a power tool held out in front with both hands; use: running it; jack: a hammer drill (bobs) rather than a saw (sways) */
-  power?: { use: boolean; jack: boolean };
+  /** a power tool: carried in the right hand, or (k -> 1) held out in front with both hands;
+   * use: running it; jack: a hammer drill (thrusts) rather than a saw (sways) */
+  power?: { use: boolean; jack: boolean; k?: number };
   /** an emote being acted out, and seconds since it started */
   emote?: string;
   emoteT?: number;
@@ -754,14 +755,19 @@ function animateBiped(r: Rig, a: AnimInput, dt: number) {
   let twist = 0;
   let slashTw = 0;
   if (a.power && !a.dead && !a.swim && !a.sit) {
-    // right hand on the rear grip, left hand forward on the front handle; leaning in while it runs
+    // carried: the right arm hangs a little out from the body with the weight and swings
+    // less; working: right hand on the rear grip, left hand on the front handle, leaning in
     const u = a.power.use ? 1 : 0;
+    const k = a.power.k ?? u;
     const buzz = u * (a.power.jack ? Math.abs(Math.sin(t * 26)) * 0.12 : Math.sin(t * 30) * 0.05);
-    armR.rotation.x = damp(armR.rotation.x, -0.72 - u * 0.25, 14, dt) - buzz;
-    armR.rotation.z = damp(armR.rotation.z, 0.22, 14, dt);
-    armL.rotation.x = damp(armL.rotation.x, -1.18 - u * 0.2, 14, dt) - buzz;
-    armL.rotation.z = damp(armL.rotation.z, -0.62, 14, dt);
-    strikeLean = u * 0.2; // the body stays steady; only the tool and hands shake
+    const carryX = armR.rotation.x * 0.45 - 0.08;
+    armR.rotation.x = carryX + (-0.97 - carryX) * k - buzz * k;
+    armR.rotation.z = 0.16 + (0.22 - 0.16) * k;
+    if (k > 0.02) {
+      armL.rotation.x = armL.rotation.x + (-1.38 - armL.rotation.x) * k - buzz * k;
+      armL.rotation.z = armL.rotation.z + (-0.62 - armL.rotation.z) * k;
+    }
+    strikeLean = k * (a.power.jack ? 0.12 : 0.22); // the body stays steady; only the tool and hands shake
     twist = u && !a.power.jack ? Math.sin(t * 6) * 0.12 : 0;
   }
   if (a.slash !== undefined && a.slash >= 0 && a.slash <= 1 && !a.dead && !a.swim && !a.sit) {

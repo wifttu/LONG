@@ -1584,3 +1584,26 @@ describe('baked map', () => {
     expect(unpackMap(bytes, 'v2')).toBeNull();
   }, 60000);
 });
+
+describe('power tools', () => {
+  it('run while the button is held and stop right after it is let go', async () => {
+    const { EntFlags } = await import('../src/shared/sim/types');
+    const { w, p } = setup();
+    w.creatures.clear();
+    p.equip.hand = { id: 'chainsaw', n: 1 };
+    const attacking = () => !!((w.snapshotFor(p).ents.find((e) => e.id === p.id)!.st ?? 0) & EntFlags.ATTACK);
+    p.input.fire = true;
+    for (let i = 0; i < 20; i++) {
+      w.step(TICK_DT);
+      expect(attacking()).toBe(true); // steady between blows, not flickering
+    }
+    p.input.fire = false;
+    let off = -1;
+    for (let i = 0; i < 20 && off < 0; i++) {
+      w.step(TICK_DT);
+      if (!attacking()) off = i * TICK_DT;
+    }
+    expect(off).toBeGreaterThanOrEqual(0);
+    expect(off).toBeLessThan(0.15);
+  });
+});

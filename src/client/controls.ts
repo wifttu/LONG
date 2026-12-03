@@ -26,6 +26,10 @@ class Controls {
   /** third-person mode: the view handles camera drag and taps; aim comes from the camera */
   tps = false;
   private fireHold = false;
+  /** Is the attack button (or key, or mouse) held right now? */
+  firing(): boolean {
+    return this.enabled && (this.fireTouch || this.fireMouse || this.fireHold || this.keys.has('KeyF'));
+  }
   setFireHold(on: boolean) {
     this.fireHold = on;
   }

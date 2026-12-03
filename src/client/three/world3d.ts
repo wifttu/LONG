@@ -327,6 +327,9 @@ interface EntView {
   aimUntil?: number;
   /** a power tool counts as running until then (ms) */
   powerUntil?: number;
+  /** a power tool running now, and how far into the two-handed work stance (0..1) */
+  powerOn?: boolean;
+  powerK?: number;
   /** the emote being acted out ('id:seq') and when it started (ms) */
   emoteKey?: string;
   emoteT0?: number;
@@ -2309,8 +2312,12 @@ export class World3D implements SceneApi {
         v.body.rotation.x = 0;
         const hid = e.k === 'p' ? e.e ?? '' : '';
         const front = FRONT_TOOLS.has(hid);
-        // a power tool stays "running" between blows, so the pose (and head) hold steady
-        if (front && st & EntFlags.ATTACK) v.powerUntil = now + 450;
+        // a power tool runs while the button is held: mine straight from the button,
+        // others from their snapshots (with a short hold to bridge between them)
+        if (front && st & EntFlags.ATTACK) v.powerUntil = now + 150;
+        v.powerOn = front && (id === state.myId ? controls.firing() && !state.me?.fishing : now < (v.powerUntil ?? 0));
+        // 0 carried in one hand .. 1 held to work with both
+        v.powerK = (v.powerK ?? 0) + ((v.powerOn ? 1 : 0) - (v.powerK ?? 0)) * Math.min(1, dt * 14);
         const gunKind = front ? 0 : hasGunModel(hid) ? (hid === 'pistol' || hid === 'auto_pistol' ? 1 : 2) : 0;
         if (gunKind && !front && st & EntFlags.ATTACK) v.aimUntil = now + 1400;
         const strikeK = v.strikeT0 !== undefined && STRIKE_TOOLS.has(hid) ? (now - v.strikeT0) / (v.strikeDur ?? 700) : -1;
@@ -2347,7 +2354,7 @@ export class World3D implements SceneApi {
           recoil: v.shotT0 !== undefined ? Math.max(0, 1 - (now - v.shotT0) / (110 + 60 * (v.kickAmp ?? 1))) * (v.kickAmp ?? 1) : 0,
           strikeLow: hid === 'pickaxe' || hid === 'e_pickaxe',
           gun: boat ? 0 : gunKind, aim: gunKind > 0 && now < (v.aimUntil ?? 0),
-          power: front && !boat ? { use: now < (v.powerUntil ?? 0), jack: hid === 'e_pickaxe' } : undefined,
+          power: front && !boat ? { use: !!v.powerOn, k: v.powerK ?? 0, jack: hid === 'e_pickaxe' } : undefined,
           row: boat ? v.rowT ?? 0 : undefined, rowing: boat && v.speed > 0.3,
         }, dt);
       } else {
@@ -2455,33 +2462,44 @@ export class World3D implements SceneApi {
         v.body.worldToLocal(hand);
         v.gun.position.copy(hand);
         if (v.gun.userData.front) {
-          // power tools: the rear grip is where the right hand reaches with the arm out
-          // forward and down; the tool points ahead and the left hand takes the front handle
-          const using = now < (v.powerUntil ?? 0);
+          // power tools: carried in the right hand at the side; while running, held
+          // out in front with both hands (chainsaw at the right hip, bar down a
+          // little; the hammer drill at the belly, thrusting forward)
+          const using = !!v.powerOn;
+          const wk = v.powerK ?? 0;
+          const saw = heldId === 'chainsaw';
           const sh = v.rig.b[7].getWorldPosition(this.tmpV2);
           v.body.worldToLocal(sh);
           const reach = v.rig.hand.length() * 0.97;
-          const dy = using ? -0.5 : -0.75;
+          // the work stance
+          const dy = saw ? -0.62 : -0.42;
           const dl = Math.hypot(dy, 1);
-          v.gun.position.set(sh.x * 0.6, sh.y + (dy / dl) * reach, sh.z + reach / dl);
+          const wx = sh.x * (saw ? 0.78 : 0.6);
+          const wy = sh.y + (dy / dl) * reach;
+          const wz = sh.z + (reach / dl) * (saw ? 1 : 1.05);
+          const wPitch = Math.PI / 2 + (saw ? 0.32 : 0.06);
+          // carried: the rear grip in the fist, the tool pointing ahead and down
+          const cPitch = Math.PI / 2 + (saw ? 0.28 : 0.85) + v.rig.b[7].rotation.x * 0.6;
           const k = Math.min(1, (now - (v.gunT ?? now)) / 80);
           v.gunT = now;
-          const tx = Math.PI / 2 + (using ? 0.1 : 0.14);
+          v.gun.position.set(hand.x + (wx - hand.x) * wk, hand.y + (wy - hand.y) * wk, hand.z + (wz - hand.z) * wk);
+          const tx = cPitch + (wPitch - cPitch) * wk;
           // the chainsaw is turned over so its top handle is on top
-          v.gun.rotation.set(v.gun.rotation.x + (tx - v.gun.rotation.x) * k, heldId === 'chainsaw' ? Math.PI : 0, 0);
+          v.gun.rotation.set(v.gun.rotation.x + (tx - v.gun.rotation.x) * k, saw ? Math.PI : 0, 0);
           if (using) {
-            const buzz = heldId === 'chainsaw' ? 0.012 : 0;
-            const thrust = heldId === 'e_pickaxe' ? Math.abs(Math.sin(now / 38)) * 0.06 : 0;
+            const buzz = saw ? 0.012 : 0;
+            const thrust = !saw ? Math.abs(Math.sin(now / 38)) * 0.06 : 0;
             v.gun.position.x += (Math.random() - 0.5) * buzz * 2;
-            v.gun.position.y += (Math.random() - 0.5) * buzz * 2 - thrust * 0.5;
+            v.gun.position.y += (Math.random() - 0.5) * buzz * 2 - thrust * 0.3;
             v.gun.position.z += thrust;
           }
-          // hands go where the handles are (and so follow the tool as it shakes)
+          // hands go where the handles are (and so follow the tool as it shakes);
+          // carried, only the right hand holds it and the left arm swings free
           const grips = POWER_GRIPS[heldId];
-          if (grips) {
+          if (grips && wk > 0.05) {
             v.gun.updateMatrixWorld(true);
             reachFor(v.rig, 7, v.gun.localToWorld(this.tmpV.copy(grips.r)));
-            reachFor(v.rig, 6, v.gun.localToWorld(this.tmpV.copy(grips.l)));
+            if (wk > 0.5) reachFor(v.rig, 6, v.gun.localToWorld(this.tmpV.copy(grips.l)));
           }
         } else if (v.gun.userData.tool) {
           // tools ride the forearm: the handle runs on from the fist, so swings chop
