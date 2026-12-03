@@ -1275,3 +1275,109 @@ export function refreshOpenPanels() {
 }
 
 export { toast };
+
+// ================================================================ people: team and trading
+interface PeopleData {
+  team: string;
+  members: { id: number; name: string; me: boolean }[];
+  players: { id: number; name: string; team: string; near: boolean }[];
+  invite: { team: string; from: string } | null;
+  request: { from: string; id: number } | null;
+}
+let lastPeople: PeopleData | null = null;
+
+let peopleWanted = false;
+
+/** Open the people window (asks the server for the latest). */
+export function openPeople() {
+  peopleWanted = true;
+  act('team', { op: 'view' });
+}
+
+/** Updates come when things change; they only show when the window is open or was just asked for. */
+export function showPeople(d: PeopleData) {
+  lastPeople = d;
+  if (!peopleWanted && !sheetOpen('people')) return;
+  peopleWanted = false;
+  renderPeople();
+}
+
+function renderPeople() {
+  const d = lastPeople;
+  if (!d) return;
+  const asks: HTMLElement[] = [];
+  if (d.request) {
+    asks.push(h('div', { class: 'card ask' }, h('div', { class: 'card-title' }, `${d.request.from} 님이 거래를 원해요`),
+      h('div', { class: 'row' }, h('button', { class: 'btn', onclick: () => act('ptrade', { op: 'accept' }) }, '거래하기'), h('button', { class: 'btn ghost', onclick: () => act('ptrade', { op: 'decline' }) }, '거절'))));
+  }
+  if (d.invite) {
+    asks.push(h('div', { class: 'card ask' }, h('div', { class: 'card-title' }, `${d.invite.from} 님이 팀 "${d.invite.team}"에 초대했어요`),
+      h('div', { class: 'row' }, h('button', { class: 'btn', onclick: () => act('team', { op: 'accept' }) }, '수락'), h('button', { class: 'btn ghost', onclick: () => act('team', { op: 'decline' }) }, '거절'))));
+  }
+  let teamBody: HTMLElement;
+  if (d.team) {
+    teamBody = h('div', null,
+      h('div', { class: 'members' }, ...d.members.map((m) => h('span', { class: 'chip' + (m.me ? ' gold' : '') }, m.name + (m.me ? ' (나)' : '')))),
+      h('div', { class: 'hint' }, '팀원끼리는 서로의 집과 물건을 공유하고, 팀 채팅을 쓸 수 있어요.'),
+      h('button', { class: 'btn ghost small', onclick: () => confirmBox('팀을 떠날까요?', () => act('team', { op: 'leave' }), '떠나기') }, '팀 나가기'));
+  } else {
+    const name = h('input', { class: 'input', maxlength: '12', placeholder: '팀 이름' }) as HTMLInputElement;
+    teamBody = h('div', null, h('div', { class: 'hint' }, '팀을 만들고 다른 연구원을 초대해 보세요.'), h('div', { class: 'row' }, name, h('button', { class: 'btn', onclick: () => act('team', { op: 'create', arg: name.value }) }, '팀 만들기')));
+  }
+  const rows = d.players.map((o) => h(
+    'div',
+    { class: 'prow' },
+    h('div', { class: 'prow-main' }, h('div', { class: 'prow-name' }, o.name), h('div', { class: 'prow-sub' }, (o.team ? `팀 ${o.team}` : '팀 없음') + (o.near ? ' · 가까이 있음' : ''))),
+    h('div', { class: 'prow-btns' },
+      d.team && o.team !== d.team ? h('button', { class: 'btn small ghost', onclick: () => act('team', { op: 'invite', arg: String(o.id) }) }, '팀 초대') : null,
+      h('button', { class: 'btn small' + (o.near ? '' : ' disabled'), onclick: () => (o.near ? act('ptrade', { op: 'request', id: o.id }) : toast('가까이 가야 거래할 수 있어요.', 'bad')) }, '거래')),
+  ));
+  openSheet('people', '사람들', dual(
+    pane(d.team ? h('span', null, '팀 ', h('span', { class: 'cap' }, d.team)) : '팀', null, ...asks, teamBody),
+    pane(h('span', null, '섬에 있는 연구원 ', h('span', { class: 'cap' }, `${d.players.length}명`)), null,
+      rows.length ? h('div', { class: 'plist' }, ...rows) : h('div', { class: 'hint' }, '지금 섬에 다른 연구원이 없어요. 멀티플레이 서버에서 친구와 같이 놀 수 있어요.')),
+  ), { refresh: renderPeople, full: true });
+}
+
+interface TradeSide { items: Stack[]; mk: number; ok: boolean }
+let lastTrade: { id: number; with: string; mine: TradeSide; theirs: TradeSide } | null = null;
+
+export function showTrade(d: typeof lastTrade) {
+  if (!d) {
+    lastTrade = null;
+    if (sheetOpen('ptrade')) closeSheet();
+    return;
+  }
+  lastTrade = d;
+  renderTrade();
+}
+
+function renderTrade() {
+  const d = lastTrade;
+  const me = state.me;
+  if (!d || !me) return;
+  const side = (s: TradeSide, mine: boolean) => h(
+    'div',
+    { class: 'tside' + (s.ok ? ' ok' : '') },
+    h('div', { class: 'tside-head' }, h('b', null, mine ? '내가 줄 것' : `${d.with} 님이 줄 것`), h('span', { class: 'tag' + (s.ok ? ' gold' : '') }, s.ok ? '확인함' : '고르는 중')),
+    s.items.length
+      ? h('div', { class: 'grid' }, ...s.items.map((it, i) => h('button', { class: 'slot full', onclick: () => (mine ? act('ptrade', { op: 'back', i }) : popup(itemCard(it.id, it.n, []))) }, icon(it.id, it.n))))
+      : h('div', { class: 'hint' }, mine ? '왼쪽 가방에서 물건을 눌러 올리세요.' : '아직 아무것도 없어요.'),
+    h('div', { class: 'tmk' }, money(s.mk), mine ? h('button', { class: 'btn small ghost', onclick: () => amountBox('올릴 돈', me.mk + s.mk, (n) => act('ptrade', { op: 'mk', n }), s.mk || 100, 'mk') }, '돈 올리기') : null),
+  );
+  const bag = pane(h('span', null, '내 가방 ', h('span', { class: 'cap' }, '눌러서 올리기')), null,
+    slotGrid(me.inv, (i) => {
+      const s = me.inv[i]!;
+      if (s.n > 1) amountBox(`${itemName(s.id)} 몇 개 올릴까요?`, s.n, (n) => act('ptrade', { op: 'offer', slot: i, n }), s.n);
+      else act('ptrade', { op: 'offer', slot: i, n: 1 });
+    }));
+  const table = pane('거래', null,
+    side(d.mine, true),
+    side(d.theirs, false),
+    h('div', { class: 'hint' }, '어느 쪽이든 바뀌면 확인이 풀려요. 둘 다 확인하면 바로 교환돼요.'),
+    h('div', { class: 'row' },
+      h('button', { class: 'btn' + (d.mine.ok ? ' gold' : ''), onclick: () => act('ptrade', { op: 'ok' }) }, d.mine.ok ? '확인 취소' : '확인'),
+      h('button', { class: 'btn ghost', onclick: () => act('ptrade', { op: 'cancel' }) }, '거래 취소')),
+  );
+  openSheet('ptrade', `${d.with} 님과 거래`, dual(bag, table), { refresh: renderTrade, full: true, onClose: () => lastTrade && act('ptrade', { op: 'cancel' }) });
+}

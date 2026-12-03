@@ -1488,3 +1488,81 @@ describe('weather', () => {
     expect(wet).toBeLessThan(dry * 0.85);
   });
 });
+
+describe('teams and trading', () => {
+  const two = () => {
+    const { w, p } = setup();
+    const q = w.addPlayer({ name: '친구', skin: 'player_blue', pid: 'test-2' });
+    q.daily = { day: dayKey(), streak: 1, tasks: [] };
+    q.x = p.x + 40;
+    q.y = p.y;
+    return { w, p, q };
+  };
+  const act = async (w: ReturnType<typeof setup>['w'], who: { id: number }, a: string, extra: Record<string, unknown>) => {
+    const { handleAction } = await import('../src/shared/sim/actions');
+    handleAction(w, who as never, { t: 'act', a, ...extra } as never);
+  };
+
+  it('makes a team, invites, accepts and leaves', async () => {
+    const { w, p, q } = two();
+    await act(w, p, 'team', { op: 'create', arg: '낚시단' });
+    expect(p.team).toBe('낚시단');
+    await act(w, p, 'team', { op: 'invite', arg: String(q.id) });
+    expect(q.team).toBe('');
+    await act(w, q, 'team', { op: 'accept' });
+    expect(q.team).toBe('낚시단');
+    await act(w, q, 'team', { op: 'leave' });
+    expect(q.team).toBe('');
+  });
+
+  it('swaps offers only when both confirm, and cancelling hands everything back', async () => {
+    const { w, p, q } = two();
+    p.inv = p.inv.map(() => null);
+    q.inv = q.inv.map(() => null);
+    w.give(p, 'apple', 5, false);
+    w.give(q, 'wood', 20, false);
+    p.mk = 300;
+    q.mk = 0;
+    await act(w, p, 'ptrade', { op: 'request', id: q.id });
+    await act(w, q, 'ptrade', { op: 'accept' });
+    expect(p.ptrade).toBeGreaterThan(0);
+    await act(w, p, 'ptrade', { op: 'offer', slot: 0, n: 3 });
+    await act(w, p, 'ptrade', { op: 'mk', n: 100 });
+    await act(w, q, 'ptrade', { op: 'offer', slot: 0, n: 20 });
+    // what's offered is held by the trade
+    expect(p.inv[0]!.n).toBe(2);
+    expect(p.mk).toBe(200);
+    expect(q.inv[0]).toBeNull();
+    // one confirms, the other changes their offer: both confirmations clear
+    await act(w, p, 'ptrade', { op: 'ok' });
+    await act(w, q, 'ptrade', { op: 'back', i: 0 });
+    await act(w, q, 'ptrade', { op: 'offer', slot: 0, n: 10 });
+    await act(w, q, 'ptrade', { op: 'ok' });
+    expect(p.ptrade).toBeGreaterThan(0); // p's confirmation was cleared
+    await act(w, p, 'ptrade', { op: 'ok' });
+    expect(p.ptrade).toBe(0);
+    const n = (pl: typeof p, id: string) => pl.inv.reduce((s, x) => s + (x?.id === id ? x.n : 0), 0);
+    expect(n(p, 'wood')).toBe(10);
+    expect(n(p, 'apple')).toBe(2);
+    expect(n(q, 'apple')).toBe(3);
+    expect(n(q, 'wood')).toBe(10);
+    expect(q.mk).toBe(100);
+    expect(p.mk).toBe(200);
+    // a second trade, cancelled: everything goes back
+    await act(w, q, 'ptrade', { op: 'request', id: p.id });
+    await act(w, p, 'ptrade', { op: 'accept' });
+    await act(w, q, 'ptrade', { op: 'offer', slot: q.inv.findIndex((x) => x?.id === 'apple'), n: 3 });
+    await act(w, q, 'ptrade', { op: 'mk', n: 50 });
+    await act(w, p, 'ptrade', { op: 'cancel' });
+    expect(n(q, 'apple')).toBe(3);
+    expect(q.mk).toBe(100);
+    // walking apart ends a trade too
+    await act(w, q, 'ptrade', { op: 'request', id: p.id });
+    await act(w, p, 'ptrade', { op: 'accept' });
+    await act(w, q, 'ptrade', { op: 'offer', slot: q.inv.findIndex((x) => x?.id === 'wood'), n: 5 });
+    q.x += 2000;
+    for (let i = 0; i < 20; i++) w.step(TICK_DT);
+    expect(q.ptrade).toBe(0);
+    expect(n(q, 'wood')).toBe(10);
+  });
+});

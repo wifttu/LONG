@@ -24,6 +24,7 @@ import type {
 import { EntFlags, type DailyState, type Weather } from './types';
 import { updateDaily } from './daily';
 import { FIGHT } from './fishing';
+import { checkTrades, endTrade, type PTrade } from './social';
 import type { BotBrain } from './ai';
 
 export interface Creature {
@@ -186,6 +187,8 @@ export class Player {
   treasure: { x: number; y: number }[] = [];
   unlocks: string[] = [];
   daily?: DailyState;
+  /** the trade with another player I'm in (0: none) */
+  ptrade = 0;
   lastAttack = -10;
   burstLeft = 0;
   nextBurst = 0;
@@ -438,14 +441,25 @@ export class World {
   removePlayer(id: number) {
     const p = this.players.get(id);
     if (!p) return;
+    // a trade in progress hands everything back first
+    const t = p.ptrade ? this.ptrades.get(p.ptrade) : undefined;
+    if (t) endTrade(this, t, '상대가 떠나서 거래가 취소됐어요.');
     this.saves.set(p.pid, this.savePlayer(p));
     this.players.delete(id);
     if (!p.bot) this.noticeAll(`${p.name} 님이 섬을 떠났습니다.`, 'info');
   }
 
   savePlayer(p: Player): PlayerSave {
+    // what's on a trade table still belongs to the player
+    const inv = clone(p.inv);
+    let mk = p.mk;
+    const t = p.ptrade ? this.ptrades.get(p.ptrade) : undefined;
+    if (t) {
+      for (const s of t.offer[p.id].items) addItem(inv, s.id, s.n);
+      mk += t.offer[p.id].mk;
+    }
     return {
-      pid: p.pid, name: p.name, skin: p.skin, x: p.x, y: p.y, energy: p.energy, mk: p.mk, inv: clone(p.inv), equip: clone(p.equip),
+      pid: p.pid, name: p.name, skin: p.skin, x: p.x, y: p.y, energy: p.energy, mk, inv, equip: clone(p.equip),
       ammo: p.ammo, arrows: p.arrows, fuel: p.fuel, comp: clone(p.comp), quests: clone(p.quests), questsDone: [...p.questsDone],
       ach: [...p.ach], stats: { ...p.stats }, blueprints: [...p.blueprints], known: [...p.known], fame: p.fame, houseSlots: p.houseSlots,
       vaultUnlocked: p.vaultUnlocked, vault: clone(p.vault), pins: [...p.pins], visited: [...p.visited], hasMount: p.hasMount,
@@ -1169,9 +1183,13 @@ export class World {
     }
   }
 
+  /** trades between players in progress */
+  ptrades = new Map<number, PTrade>();
+
   slowUpdate() {
     const now = this.time;
     this.updateWeather();
+    checkTrades(this);
     // drops expire
     for (const d of this.drops.values()) if (d.expires < now) this.drops.delete(d.id);
     // nodes regrow

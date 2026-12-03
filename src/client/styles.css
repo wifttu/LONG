@@ -1026,3 +1026,13 @@ button.greet { font: inherit; text-align: left; cursor: pointer; border: 0; }
 @keyframes tug { from { transform: translateX(-2px); } to { transform: translateX(2px); } }
 .l3d.bite-mark { font-weight: bold; }
 .fish-title.warn { color: var(--c-red); }
+
+/* people and trading */
+.members { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 6px; }
+.card.ask { box-shadow: inset 0 0 0 2px #edd27e; background: #fff6d8; }
+.tside { background: var(--c-paper); border-radius: 14px; padding: 8px 10px; margin-bottom: 8px; box-shadow: inset 0 0 0 2px var(--c-edge); }
+.tside.ok { box-shadow: inset 0 0 0 2px var(--c-green); }
+.tside-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; color: var(--c-ink); }
+.tside-head b { font-weight: normal; }
+.tmk { display: flex; align-items: center; gap: 8px; margin-top: 6px; }
+.row .btn { white-space: nowrap; flex: none; }

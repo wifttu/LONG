@@ -16,7 +16,7 @@ import { ctx } from '../ctx';
 import { sfx } from '../sound';
 import { state } from '../state';
 import { art, closePopup, closeSheet, currentSheet, drawArt, h, icon, iconArt, initPopups, initSheets, initToasts, itemName, mk, openSheet, popup, rarityLabel, sheetOpen, toast } from './core';
-import { houseSetupDialog, mapImage, openCook, openInventory, openMap, pinDialog, recipeBook, refreshOpenPanels, showContainer, showShop, showStruct, showVend } from './panels';
+import { houseSetupDialog, mapImage, openCook, openInventory, openMap, pinDialog, recipeBook, refreshOpenPanels, openPeople, showContainer, showPeople, showShop, showStruct, showTrade, showVend } from './panels';
 import { drawQuestPin, questTargets } from './questnav';
 
 const act = (a: string, extra: Record<string, unknown> = {}) => ctx.act(a, extra);
@@ -139,6 +139,7 @@ export function initHud(root: HTMLElement) {
     h('button', { class: 'round', id: 'btn-mount', onclick: () => act('mount'), title: '탈것' }, art('ui_mount')),
     h('button', { class: 'round', id: 'btn-boat', onclick: () => act('boat'), title: '보트에서 내리기' }, art('boat')),
     h('button', { class: 'round cheat-btn', onclick: () => cheatMenu(), title: '치트 (테스트용)' }, art('ui_tools')),
+    h('button', { class: 'round', id: 'btn-people', onclick: () => (sheetOpen('people') ? closeSheet() : openPeople()), title: '사람들 (팀·거래)' }, art('ui_wave')),
     h('button', { class: 'round', id: 'btn-full', onclick: () => toggleFullscreen(), title: '전체 화면' }, art('ui_fullscreen')),
   );
   const quick = h('div', { class: 'quickbar', id: 'quickbar' });
@@ -966,6 +967,8 @@ function routeUi(ev: Extract<GameEvent, { k: 'ui' }>) {
     case 'map': return openMap();
     case 'recipesCraft': return recipeBook('craft');
     case 'recipesCook': return recipeBook('cook');
+    case 'people': return showPeople(data as never);
+    case 'ptrade': return showTrade((ev.data ?? null) as never);
   }
 }
 

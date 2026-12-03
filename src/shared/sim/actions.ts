@@ -12,6 +12,7 @@ import { Biome, FISH_TABLES, NODE_KINDS, T, fruitPicks, isWaterTile } from '../w
 import { STRUCT_HP, throwAimed } from './combat';
 import { addItem, count, emptySlots, hasAll, moveSlot, removeItem, room, splitSlot } from './inventory';
 import { FIGHT, FISH_FIGHT } from './fishing';
+import { teamChat, teamOp, tradeOp } from './social';
 import type { ActionMsg, ClientMsg, Equip, Slot, Struct } from './types';
 import { COOK_STATIONS, HEAT_SOURCES, doorDir, doorOutside, roomRect, structShape, type Player, type World, structTop } from './world';
 import { INSIDE_HOUSE, NEAR_TENT, placeProblem, stackOnto, type PlaceCtx } from './placement';
@@ -82,6 +83,8 @@ const ACTIONS: Record<string, Handler> = {
     p.inv = merged;
     p.dirty = true;
   },
+  team: (w, p, m) => teamOp(w, p, str(m.op), str(m.arg)),
+  ptrade: (w, p, m) => tradeOp(w, p, str(m.op), m as { id?: number; slot?: number; n?: number; i?: number }),
   /** drag a stack onto another bag slot (move, merge or swap) */
   slotMove: (w, p, m) => {
     if (moveSlot(p.inv, num(m.from, -1), num(m.to, -1))) p.dirty = true;
@@ -1761,7 +1764,6 @@ function chat(w: World, p: Player, raw: string, ch: string) {
   } else w.emitNear(p.x, p.y, ev, 520);
 }
 
-const teamInvites = new Map<string, string>(); // pid -> team
 
 function command(w: World, p: Player, text: string) {
   const [cmd, ...args] = text.slice(1).split(/\s+/);
@@ -1782,33 +1784,8 @@ function command(w: World, p: Player, text: string) {
     case 'emote':
       startEmote(w, p, args[0] ?? 'wave');
       return;
-    case 'team': {
-      const sub = (args[0] ?? '').toLowerCase();
-      if (sub === 'create' && args[1]) {
-        p.team = args[1].slice(0, 12);
-        say(`팀 "${p.team}"을(를) 만들었습니다.`);
-      } else if (sub === 'invite' && args[1]) {
-        const o = [...w.players.values()].find((x) => x.name === args[1]);
-        if (!o || !p.team) return say('대상이 없거나 팀이 없습니다.');
-        teamInvites.set(o.pid, p.team);
-        w.emitTo(o, { k: 'chat', from: '', text: `${p.name} 님이 팀 "${p.team}"에 초대했습니다. /team join ${p.team}`, ch: 'system' });
-        say('초대를 보냈습니다.');
-      } else if (sub === 'join' && args[1]) {
-        if (teamInvites.get(p.pid) !== args[1] && !w.cfg.CoopPlay) return say('초대받지 않은 팀입니다.');
-        p.team = args[1];
-        teamInvites.delete(p.pid);
-        say(`팀 "${p.team}"에 들어갔습니다.`);
-      } else if (sub === 'leave') {
-        p.team = '';
-        say('팀을 떠났습니다.');
-      } else say(p.team ? `현재 팀: ${p.team}` : '팀이 없습니다.');
-      for (const s of w.structs.values()) if (s.owner === p.pid && s.team !== p.team) {
-        s.team = p.team;
-        w.updateStruct(s);
-      }
-      p.dirty = true;
-      return;
-    }
+    case 'team':
+      return teamChat(w, p, args);
   }
   if (!p.admin) return say('알 수 없는 명령어입니다. /help');
   switch (cmd.toLowerCase()) {
