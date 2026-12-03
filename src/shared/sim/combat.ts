@@ -10,17 +10,13 @@ import { QUESTS } from '../data/progress';
 import { addItem, removeItem } from './inventory';
 import { SHOT_Z, bodyCovers, feetZ, rayBlock, shotClear } from './los';
 import type { Struct } from './types';
+import { STRUCT_HP } from './structhp';
 import { STRUCT_TOP, roomRect, structShape, structTop, type Creature, type Player, type Proj, type World } from './world';
 
 /** Trees and rocks show 25 HP per hit they can take (a 4-hit oak: 100). */
 export const NODE_HP_UNIT = 25;
 
-export const STRUCT_HP: Record<string, number> = {
-  // anything not listed has 100
-  fence: 300, fence_mint: 300, fence_blush: 300, gate: 300, lock_door: 500, stone_wall: 800, shooting_plate: 99999,
-  container: 100, cabinet: 200, workbench: 250, adv_workbench: 350, mini_turret: 200, auto_defender: 260, marksman: 220,
-  planter: 120, slab_planter: 120, sign: 60, matches: 30, bonfire: 80, boat: 150, tent: 200, house: 1500,
-};
+export { STRUCT_HP } from './structhp';
 
 export const POWER_USE: Record<string, number> = {
   lamp_post: 5, village_lamp: 10, marksman: 50, auto_defender: 20, sprinkler: 10, elec_well: 10, fountain: 5, greenhouse: 30, sauna: 20,

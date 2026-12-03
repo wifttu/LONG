@@ -842,6 +842,20 @@ describe('placing things', () => {
     expect(chests[0].inv!.filter(Boolean).map((x) => x!.id)).toEqual(['wood', 'apple']);
   });
 
+  it('things placed before a balance change load with the current max HP', () => {
+    const { w } = setup();
+    const save = w.serialize();
+    save.structs.push({ id: 999998, kind: 'fence', x: 3000, y: 3000, rot: 0, owner: 'test-1', ownerName: '테스터', team: '', hp: 40, maxHp: 60 } as Struct);
+    save.structs.push({ id: 999997, kind: 'crop', x: 3100, y: 3000, rot: 0, owner: 'test-1', ownerName: '테스터', team: '', hp: 10, maxHp: 10 } as Struct);
+    const w2 = createWorld({ ...DEFAULT_CONFIG, Bots: 0 }, undefined, { bots: 0 });
+    w2.load(save);
+    const f = w2.structs.get(999998)!;
+    expect(f.maxHp).toBe(STRUCT_HP.fence);
+    expect(STRUCT_HP.fence).toBe(500);
+    expect(f.hp).toBe(Math.round(500 * (40 / 60))); // just as damaged as before
+    expect(w2.structs.get(999997)!.maxHp).toBe(10); // kinds without a listed HP are left alone
+  });
+
   it('a second floor makes the room bigger, so more furniture fits', () => {
     const { w, p } = setup();
     const h = { id: w.newId(), kind: 'tent', x: p.x + 600, y: p.y + 600, rot: 0, owner: p.pid, ownerName: p.name, team: '', hp: 1500, maxHp: 1500,

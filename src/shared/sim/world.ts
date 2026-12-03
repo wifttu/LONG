@@ -25,6 +25,7 @@ import { EntFlags, type DailyState, type Weather } from './types';
 import { updateDaily } from './daily';
 import { FIGHT } from './fishing';
 import { checkTrades, endTrade, type PTrade } from './social';
+import { syncStructHp } from './structhp';
 import type { BotBrain } from './ai';
 
 export interface Creature {
@@ -1593,6 +1594,7 @@ export class World {
     this.nextId = Math.max(this.nextId, s.nextId);
     for (const p of s.players) this.saves.set(p.pid, p);
     for (const st of s.structs) {
+      syncStructHp(st);
       this.structs.set(st.id, st);
       this.structGrid[this.cellOf(st.x, st.y)].push(st.id);
     }
