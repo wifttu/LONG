@@ -11,6 +11,7 @@ import { LRI_HOUSE_SLOT_PRICES, LRI_VAULT_PRICE, SHOPS, type ShopDef } from '../
 import { Biome, FISH_TABLES, NODE_KINDS, T, fruitPicks, isWaterTile } from '../world/mapgen';
 import { STRUCT_HP, throwAimed } from './combat';
 import { addItem, count, emptySlots, hasAll, moveSlot, removeItem, room, splitSlot } from './inventory';
+import { FIGHT, FISH_FIGHT } from './fishing';
 import type { ActionMsg, ClientMsg, Equip, Slot, Struct } from './types';
 import { COOK_STATIONS, HEAT_SOURCES, doorDir, doorOutside, roomRect, structShape, type Player, type World, structTop } from './world';
 import { INSIDE_HOUSE, NEAR_TENT, placeProblem, stackOnto, type PlaceCtx } from './placement';
@@ -1389,9 +1390,12 @@ function fishCast(w: World, p: Player, spotId: number) {
   );
   const rarity = FISH.find((f) => f.id === fish)!.rarity;
   const speed = rod.rod.speed * p.hatFx('fishSpeed', 1);
+  const fight = FISH_FIGHT[rarity];
   p.fishing = {
     spot: spot.id, phase: 'wait', t: w.time + w.rng.range(3, 8) / speed, progress: 0, fish,
-    decay: { common: 10, rare: 14, epic: 19, legendary: 25 }[rarity],
+    // fighters lose less on their own: the pulling is the hard part
+    decay: { common: 10, rare: 14, epic: 19, legendary: 25 }[rarity] * (fight ? FIGHT.decayK : 1),
+    fight,
   };
   p.face = Math.atan2(spot.y - p.y, spot.x - p.x);
   p.dirty = true;
@@ -1406,12 +1410,29 @@ function reel(w: World, p: Player) {
   if (f.phase === 'bite') {
     f.phase = 'reel';
     f.progress = 30;
-    f.t = w.time + 10;
+    f.t = w.time + (f.fight ? FIGHT.time : 10);
+    if (f.fight) {
+      f.tension = 30;
+      f.nextSurge = w.time + w.rng.range(1.2, 2.2);
+    }
     p.dirty = true;
     return;
   }
   const speed = (rod?.rod?.speed ?? 1) * p.hatFx('fishSpeed', 1);
-  f.progress += 9 * speed;
+  if (f.fight) {
+    // reeling a fighter pulls the line tight; reeling while it pulls, even more so
+    const pulling = (f.surge ?? 0) > w.time;
+    f.tension = (f.tension ?? 0) + (pulling ? FIGHT.tapPulling : FIGHT.tap);
+    if (f.tension >= 100) {
+      p.fishing = null;
+      p.dirty = true;
+      w.notice(p, '줄이 끊어졌어요! 물고기가 당길 때는 잠깐 멈추세요.', 'bad');
+      w.emitNear(p.x, p.y, { k: 'fx', fx: 'snap', x: p.x, y: p.y, id: p.id });
+      return;
+    }
+    const inZone = f.tension >= FIGHT.zone[0] && f.tension <= FIGHT.zone[1];
+    f.progress += (pulling ? FIGHT.gainPulling : inZone ? FIGHT.gain : FIGHT.gainOut) * speed;
+  } else f.progress += 9 * speed;
   w.changeEnergy(p, -0.04, 'drain');
   if (f.progress >= 100) {
     const spot = w.map.fishSpots.find((s) => s.id === f.spot);

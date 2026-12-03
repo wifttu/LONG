@@ -821,7 +821,10 @@ function updateOverlays() {
       reel.classList.remove('dim');
       reel.classList.add('pulse');
     } else {
-      title.textContent = '공격 버튼을 연타해서 끌어올리세요!';
+      const pulling = !!f.fight && (f.surge ?? 0) > state.serverTime;
+      const tight = !!f.fight && (f.tension ?? 0) > 80;
+      title.textContent = pulling ? '물고기가 당겨요! 잠깐 멈추세요!' : tight ? '줄이 팽팽해요! 천천히…' : f.fight ? '힘센 물고기! 줄이 끊어지지 않게 감으세요' : '공격 버튼을 연타해서 끌어올리세요!';
+      title.classList.toggle('warn', pulling || tight);
       fill.style.width = Math.min(100, f.progress) + '%';
       reel.classList.remove('dim', 'pulse');
     }

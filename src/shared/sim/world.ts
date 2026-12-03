@@ -23,6 +23,7 @@ import type {
 } from './types';
 import { EntFlags, type DailyState } from './types';
 import { updateDaily } from './daily';
+import { FIGHT } from './fishing';
 import type { BotBrain } from './ai';
 
 export interface Creature {
@@ -1075,6 +1076,20 @@ export class World {
       p.dirty = true;
     } else if (f.phase === 'reel') {
       f.progress = Math.max(0, f.progress - f.decay * TICK_DT);
+      if (f.fight) {
+        // the fish pulls now and then; between pulls the line slackens
+        if (now >= (f.nextSurge ?? Infinity)) {
+          f.surge = now + this.rng.range(0.8, 1.3);
+          f.nextSurge = f.surge + this.rng.range(FIGHT.gap[0], FIGHT.gap[1]) / Math.sqrt(f.fight);
+          p.dirty = true;
+        }
+        // a pull tightens the line (it only snaps if you reel into it) and takes line out
+        const pulling = (f.surge ?? 0) > now;
+        const t0 = f.tension ?? 0;
+        f.tension = pulling ? Math.max(t0, Math.min(FIGHT.pullCap, t0 + FIGHT.pull * f.fight * TICK_DT)) : Math.max(0, t0 - FIGHT.relax * TICK_DT);
+        if (pulling) f.progress = Math.max(0, f.progress - FIGHT.pullDrain * f.fight * TICK_DT);
+        if (f.tension <= 0) f.progress = Math.max(0, f.progress - FIGHT.slackDrain * TICK_DT);
+      }
       if (now >= f.t || f.progress <= 0) {
         p.fishing = null;
         this.notice(p, '줄이 풀려 물고기를 놓쳤습니다.', 'bad');

@@ -1414,3 +1414,38 @@ describe('daily', () => {
     expect(rollTasks('x', '2026-12-09', {})).toEqual(rollTasks('x', '2026-12-09', {}));
   });
 });
+
+describe('fighting fish', () => {
+  // play a whole reel: tap 'rate' times a second; a careful player holds off
+  // while the fish pulls or the line is tight
+  const play = async (rarity: 'common' | 'rare' | 'epic' | 'legendary', rate: number, careful: boolean) => {
+    const { handleAction } = await import('../src/shared/sim/actions');
+    const { FISH_FIGHT } = await import('../src/shared/sim/fishing');
+    const { w, p } = setup();
+    w.creatures.clear();
+    const fight = FISH_FIGHT[rarity];
+    const { FIGHT } = await import('../src/shared/sim/fishing');
+    const decay = { common: 10, rare: 14, epic: 19, legendary: 25 }[rarity] * (fight ? FIGHT.decayK : 1);
+    p.fishing = { spot: -1, phase: 'bite', t: w.time + 5, progress: 0, fish: 'trout', decay, fight };
+    handleAction(w, p, { t: 'act', a: 'reel' } as never);
+    const every = Math.round(20 / rate);
+    for (let k = 0; k < 20 * 30 && p.fishing; k++) {
+      w.step(TICK_DT);
+      const f = p.fishing as { surge?: number; tension?: number } | null;
+      if (!f || k % every) continue;
+      if (careful && ((f.surge ?? 0) > w.time || (f.tension ?? 0) > 70)) continue;
+      handleAction(w, p, { t: 'act', a: 'reel' } as never);
+    }
+    return p.inv.some((s) => s?.id === 'trout');
+  };
+
+  it('a careful player lands every kind of fish', async () => {
+    for (const r of ['common', 'rare', 'epic', 'legendary'] as const) expect(await play(r, 4, true), r).toBe(true);
+  });
+
+  it('mashing the button snaps the line on strong fish', async () => {
+    for (const r of ['epic', 'legendary'] as const) expect(await play(r, 10, false), r).toBe(false);
+    // common fish don't fight: mashing just works
+    expect(await play('common', 10, false)).toBe(true);
+  });
+});

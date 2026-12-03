@@ -107,6 +107,7 @@ export function sfx(name: string, vol = 1) {
     case 'saw': noise(0.15, vol * 0.5, 600); tone(110, 0.15, 'sawtooth', vol * 0.25); break;
     case 'boom': noise(0.5, vol * 1.2, 80); tone(60, 0.4, 'sine', vol, -30); break;
     case 'cast': tone(700, 0.15, 'sine', vol * 0.4, -500); break;
+    case 'snap': tone(1400, 0.12, 'triangle', vol * 0.5, -1100); noise(0.08, vol * 0.4, 2500); break;
     case 'bite': tone(880, 0.08, 'square', 0.6); setTimeout(() => tone(1100, 0.1, 'square', 0.6), 90); break;
     case 'splash': noise(0.25, vol * 0.6, 1200); break;
     case 'coin': tone(988, 0.07, 'square', 0.35); setTimeout(() => tone(1319, 0.12, 'square', 0.35), 70); break;

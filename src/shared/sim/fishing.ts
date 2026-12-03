@@ -1,0 +1,21 @@
+// Fighting fish: rare and better fish pull back while you reel them in.
+// Each tap tightens the line (more while the fish is pulling); between pulls
+// the line slackens. Keep the tension in the zone: past 100 the line snaps,
+// slack lets the fish slip away.
+
+import type { Rarity } from '../data/items';
+
+/** How hard each kind of fish fights back (common fish just come in). */
+export const FISH_FIGHT: Record<Rarity, number> = { common: 0, rare: 1, epic: 1.3, legendary: 1.6 };
+
+/** Line tension: added per tap (more while it pulls), the good zone, and per
+ * second: relaxing, the fish's pull, and progress lost to slack or pulling. */
+export const FIGHT = {
+  tap: 12, tapPulling: 22, zone: [25, 85] as [number, number], relax: 45, pull: 30, pullCap: 92, slackDrain: 8, pullDrain: 4,
+  /** seconds between pulls (divided by the square root of the fight) */
+  gap: [2.2, 3.8] as [number, number],
+  /** progress per tap: in the zone, outside it, while it pulls */
+  gain: 7, gainOut: 3.5, gainPulling: 1.5,
+  /** fighters lose less on their own (the pulling is the hard part), and you get longer */
+  decayK: 0.35, time: 25,
+};

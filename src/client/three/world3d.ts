@@ -459,6 +459,7 @@ export class World3D implements SceneApi {
   private ferries: THREE.Object3D[] = [];
   private biteMark: Label | null = null;
   private reelGauge: Label | null = null;
+  private wasPulling = false;
   private billboardMats = new Set<THREE.MeshBasicMaterial>();
   private billboards = new Set<THREE.Mesh>();
   /** NPCs and the traveler: rigged, idle, turning to face a player who comes close */
@@ -2911,6 +2912,10 @@ export class World3D implements SceneApi {
       case 'cast':
         sfx('cast', vol);
         break;
+      case 'snap':
+        sfx('snap', vol);
+        if (ev.id === state.myId) buzz(120);
+        break;
       case 'bite':
         sfx('bite', 1);
         buzz(60);
@@ -3186,13 +3191,24 @@ export class World3D implements SceneApi {
       this.bobber.visible = true;
       const dunk = f.phase === 'bite' ? -0.08 + Math.abs(Math.sin(now / 90)) * -0.06 : 0.04;
       this.bobber.position.set(bx, WATER_Y + dunk, bz);
-      if (!this.biteMark) this.biteMark = this.labels.add('bite-mark', '❗');
-      if (!this.reelGauge) this.reelGauge = this.labels.add('reel-gauge', '<i></i>');
+      if (!this.biteMark) this.biteMark = this.labels.add('bite-mark', '!');
+      if (!this.reelGauge) this.reelGauge = this.labels.add('reel-gauge', '<span><i></i></span><b><u></u></b>');
       this.biteMark.visible = f.phase === 'bite';
       this.biteMark.pos.set(bx, WATER_Y + 1.5, bz);
       this.reelGauge.visible = f.phase === 'reel';
       this.reelGauge.pos.set(bx, WATER_Y + 1.3, bz);
-      (this.reelGauge.el.firstChild as HTMLElement).style.width = Math.min(100, f.progress) + '%';
+      (this.reelGauge.el.querySelector('i') as HTMLElement).style.width = Math.min(100, f.progress) + '%';
+      // a fighting fish: the line's tension under the progress bar
+      const tb = this.reelGauge.el.querySelector('b') as HTMLElement;
+      tb.style.display = f.fight ? '' : 'none';
+      if (f.fight) {
+        const pulling = (f.surge ?? 0) > state.serverTime;
+        (tb.firstChild as HTMLElement).style.left = Math.min(100, f.tension ?? 0) + '%';
+        this.reelGauge.el.classList.toggle('pull', pulling);
+        this.reelGauge.el.classList.toggle('tight', (f.tension ?? 0) > 85);
+        if (pulling && !this.wasPulling) buzz([30, 40, 30]);
+        this.wasPulling = pulling;
+      }
     } else {
       for (const d of (myView?.gun?.userData.dangle ?? []) as THREE.Object3D[]) d.visible = true;
       this.fishLine.visible = false;

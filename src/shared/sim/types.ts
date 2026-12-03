@@ -28,6 +28,14 @@ export interface FishingState {
   progress: number;   // 0..100 while reeling
   fish: string;
   decay: number;      // progress lost per second while reeling
+  /** how hard the fish fights (0: it doesn't; rare and better fish do) */
+  fight?: number;
+  /** line tension 0..100 while reeling a fighter: 100 snaps the line */
+  tension?: number;
+  /** the fish is pulling until then (world time) */
+  surge?: number;
+  /** when it pulls next */
+  nextSurge?: number;
 }
 
 export interface CookJob {

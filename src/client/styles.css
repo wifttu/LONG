@@ -1013,3 +1013,16 @@ button.greet { font: inherit; text-align: left; cursor: pointer; border: 0; }
 .daily-row.done .chk { background: var(--c-green); border-color: var(--c-green); }
 .daily-row.done .chk::after { content: '✓'; position: absolute; inset: -3px 0 0 1px; color: #fff; font-size: 11px; }
 .daily-row.done .daily-main > div:first-child { color: var(--c-green); }
+
+/* reeling: progress, and for a fighting fish the line's tension (green zone, red where it snaps) */
+.l3d.reel-gauge { width: 112px; height: auto; background: none; border: 0; overflow: visible; display: flex; flex-direction: column; gap: 4px; }
+.l3d.reel-gauge span { display: block; height: 11px; border-radius: 6px; background: rgba(0,0,0,.55); overflow: hidden; border: 2px solid rgba(255,255,255,.9); }
+.l3d.reel-gauge span i { display: block; height: 100%; width: 0; background: linear-gradient(90deg, #6fcf97, #f2c94c); transition: width .1s; }
+.l3d.reel-gauge b { position: relative; display: block; height: 9px; border-radius: 5px; border: 2px solid rgba(255,255,255,.9);
+  background: linear-gradient(90deg, #8fb7d6 0 25%, #6fcf97 25% 85%, #ff6b5a 85% 100%); }
+.l3d.reel-gauge b u { position: absolute; top: -4px; width: 4px; height: 13px; margin-left: -2px; border-radius: 2px; background: #fff; box-shadow: 0 0 0 1.5px #3b2a1a; transition: left .08s linear; }
+.l3d.reel-gauge.pull b { animation: tug .18s ease-in-out infinite alternate; }
+.l3d.reel-gauge.tight b u { background: #ff3b2f; }
+@keyframes tug { from { transform: translateX(-2px); } to { transform: translateX(2px); } }
+.l3d.bite-mark { font-weight: bold; }
+.fish-title.warn { color: var(--c-red); }
