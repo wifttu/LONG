@@ -21,7 +21,7 @@ import type {
   Buff, ClientMsg, CookJob, CrateState, EntSnap, Equip, FishingState, GameEvent, MeState, PlayerSave,
   QuestProgress, Slot, Stack, Struct,
 } from './types';
-import { EntFlags, type DailyState } from './types';
+import { EntFlags, type DailyState, type Weather } from './types';
 import { updateDaily } from './daily';
 import { FIGHT } from './fishing';
 import type { BotBrain } from './ai';
@@ -1129,8 +1129,49 @@ export class World {
   }
 
   // ---------------------------------------------------------------- slow update (every 0.5s)
+  // ---------------------------------------------------------------- weather
+  weather: Weather = 'clear';
+  weatherUntil = 0;
+
+  /** Change the weather when its time is up (or now, for the test cheat). */
+  updateWeather(force?: Weather) {
+    if (!force && this.time < this.weatherUntil) return;
+    if (!this.weatherUntil && !force) {
+      // a fresh world starts with a clear spell
+      this.weatherUntil = this.time + this.rng.range(300, 600);
+      return;
+    }
+    const next: Weather = force ?? this.rng.weighted<Weather>([
+      { w: 55, v: 'clear' },
+      { w: this.weather === 'rain' ? 8 : 30, v: 'rain' },
+      { w: this.weather === 'fog' ? 5 : 15, v: 'fog' },
+    ]);
+    const span = next === 'clear' ? this.rng.range(360, 900) : next === 'rain' ? this.rng.range(240, 480) : this.rng.range(180, 360);
+    this.weather = next;
+    this.weatherUntil = this.time + span;
+    if (next === 'rain') this.rainOnCrops(span);
+    this.emitAll({ k: 'weather', w: next, until: this.weatherUntil });
+  }
+
+  /** Rain waters every outdoor planter and field: crops still growing gain a third of the shower's length. */
+  rainOnCrops(span: number) {
+    for (const s of this.structs.values()) {
+      if (!s.plots || s.room || this.biomeAt(s.x, s.y) === Biome.CAVE) continue;
+      let changed = false;
+      for (const pl of s.plots) {
+        if (!pl) continue;
+        const left = pl.grow - (this.time - pl.plantedAt);
+        if (left <= 0) continue;
+        pl.plantedAt -= Math.min(left, span / 3);
+        changed = true;
+      }
+      if (changed) this.updateStruct(s);
+    }
+  }
+
   slowUpdate() {
     const now = this.time;
+    this.updateWeather();
     // drops expire
     for (const d of this.drops.values()) if (d.expires < now) this.drops.delete(d.id);
     // nodes regrow
@@ -1497,6 +1538,8 @@ export class World {
       pid: p.pid,
       seed: this.cfg.Seed,
       time: this.time,
+      weather: this.weather,
+      weatherUntil: this.weatherUntil,
       cfg: {
         ServerName: this.cfg.ServerName, ServerMOTD: this.cfg.ServerMOTD, PVP: this.cfg.PVP, Hardcore: this.cfg.Hardcore,
         DayLengthMinutes: this.cfg.DayLengthMinutes, MaxTents: this.cfg.MaxTents, TentDecay: this.cfg.TentDecay,

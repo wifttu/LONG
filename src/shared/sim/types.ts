@@ -275,7 +275,8 @@ export type GameEvent =
   | { k: 'marker'; id: string; x: number; y: number; label: string; until: number }
   | { k: 'ach'; id: string }
   | { k: 'catch'; fish: string }
-  | { k: 'time'; time: number };
+  | { k: 'time'; time: number }
+  | { k: 'weather'; w: Weather; until: number };
 
 export interface DailyTask {
   /** the stat it counts ('fish', 'trees', 'soldMk'...) */
@@ -291,3 +292,6 @@ export interface DailyState {
   streak: number;
   tasks: DailyTask[];
 }
+
+/** Weather over the islands (rain falls as snow on the cold island, nothing falls in caves). */
+export type Weather = 'clear' | 'rain' | 'fog';

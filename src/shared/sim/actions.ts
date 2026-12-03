@@ -1392,7 +1392,8 @@ function fishCast(w: World, p: Player, spotId: number) {
   const speed = rod.rod.speed * p.hatFx('fishSpeed', 1);
   const fight = FISH_FIGHT[rarity];
   p.fishing = {
-    spot: spot.id, phase: 'wait', t: w.time + w.rng.range(3, 8) / speed, progress: 0, fish,
+    // fish bite sooner in the rain
+    spot: spot.id, phase: 'wait', t: w.time + (w.rng.range(3, 8) / speed) * (w.weather === 'rain' ? 0.65 : 1), progress: 0, fish,
     // fighters lose less on their own: the pulling is the hard part
     decay: { common: 10, rare: 14, epic: 19, legendary: 25 }[rarity] * (fight ? FIGHT.decayK : 1),
     fight,
@@ -1925,6 +1926,12 @@ function cheat(w: World, p: Player, op: string, tx = 0, ty = 0, id = '', n = 1) 
       p.cheatSpeed = p.cheatSpeed > 1 ? 1 : 2.2;
       say(p.cheatSpeed > 1 ? '빠른 이동 켜짐' : '빠른 이동 꺼짐');
       break;
+    case 'weather': {
+      const order = ['clear', 'rain', 'fog'] as const;
+      const next = order[(order.indexOf(w.weather) + 1) % order.length];
+      w.updateWeather(next);
+      return say(`날씨: ${{ clear: '맑음', rain: '비', fog: '안개' }[next]}`);
+    }
     case 'day':
     case 'night': {
       const len = w.cfg.DayLengthMinutes * 60;

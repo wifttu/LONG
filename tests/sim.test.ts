@@ -1449,3 +1449,42 @@ describe('fighting fish', () => {
     expect(await play('common', 10, false)).toBe(true);
   });
 });
+
+describe('weather', () => {
+  it('changes over time, and rain waters outdoor crops and brings bites sooner', async () => {
+    const { w, p } = setup();
+    // it starts clear, then changes when its time is up
+    w.updateWeather();
+    expect(w.weather).toBe('clear');
+    expect(w.weatherUntil).toBeGreaterThan(w.time);
+    // a field outside, half grown
+    const s = { id: w.newId(), kind: 'planter', x: p.x + 200, y: p.y, rot: 0, owner: p.pid, ownerName: p.name, team: '', hp: 100, maxHp: 100,
+      plots: [{ seed: 'seed_carrot', plantedAt: w.time - 300, grow: 600 }] } as unknown as Struct;
+    w.addStruct(s);
+    w.drainEvents(p);
+    w.updateWeather('rain');
+    expect(w.weather).toBe('rain');
+    const left = s.plots![0]!.grow - (w.time - s.plots![0]!.plantedAt);
+    expect(left).toBeLessThan(300);
+    expect(w.drainEvents(p).some((e) => e.k === 'weather')).toBe(true);
+    // fish bite sooner: the average wait over many casts is shorter in the rain
+    const { handleAction } = await import('../src/shared/sim/actions');
+    const spot = w.map.fishSpots[0];
+    const waitAvg = () => {
+      let sum = 0;
+      for (let i = 0; i < 40; i++) {
+        p.x = spot.x - 40;
+        p.y = spot.y;
+        p.fishing = null;
+        p.equip.hand = { id: 'rod', n: 1 };
+        handleAction(w, p, { t: 'act', a: 'fishCast', spot: spot.id } as never);
+        sum += ((p.fishing as { t: number } | null)?.t ?? w.time) - w.time;
+      }
+      return sum / 40;
+    };
+    const wet = waitAvg();
+    w.updateWeather('clear');
+    const dry = waitAvg();
+    expect(wet).toBeLessThan(dry * 0.85);
+  });
+});

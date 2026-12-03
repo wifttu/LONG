@@ -2,7 +2,7 @@
 // snapshots and events. The renderer and the UI both read from here.
 
 import { fruitPicks, generateWorld, type WorldMap } from '../shared/world/mapgen';
-import type { EntSnap, GameEvent, MeState, Struct } from '../shared/sim/types';
+import type { EntSnap, GameEvent, MeState, Struct, Weather } from '../shared/sim/types';
 import type { TravelerState } from '../shared/sim/world';
 
 export interface EntView {
@@ -74,11 +74,17 @@ export class ClientState {
     this.listeners.get(ev)?.forEach((f) => f(data));
   }
 
-  welcome(msg: { you: number; seed: number; time: number; cfg: Record<string, unknown>; structs: Struct[]; nodesDown: number[]; fruit?: [number, number][]; fishLeft: [number, number][]; crates: CrateView[]; markers: GameEvent[] }) {
+  /** the weather over the islands and until when (world time) */
+  weather: Weather = 'clear';
+  weatherUntil = 0;
+
+  welcome(msg: { you: number; seed: number; time: number; weather?: Weather; weatherUntil?: number; cfg: Record<string, unknown>; structs: Struct[]; nodesDown: number[]; fruit?: [number, number][]; fishLeft: [number, number][]; crates: CrateView[]; markers: GameEvent[] }) {
     this.myId = msg.you;
     this.map = generateWorld(msg.seed);
     this.time = msg.time;
     this.serverTime = msg.time;
+    this.weather = msg.weather ?? 'clear';
+    this.weatherUntil = msg.weatherUntil ?? 0;
     this.cfg = msg.cfg;
     for (const s of msg.structs) this.structs.set(s.id, s);
     for (const id of msg.nodesDown) this.nodesDown.add(id);
@@ -177,6 +183,11 @@ export class ClientState {
         break;
       case 'time':
         this.serverTime = ev.time;
+        break;
+      case 'weather':
+        this.weather = ev.w;
+        this.weatherUntil = ev.until;
+        this.emit('weather', ev);
         break;
       default:
         this.emit(ev.k, ev);

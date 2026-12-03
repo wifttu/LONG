@@ -25,6 +25,7 @@ import { getModel, hasAsset, loadModelManifest, type Model } from './models';
 import { STRIKE_HIT, animateRig, makeRig, reachFor, slashHold, toolGrip, type Rig, type RigKind } from './rig';
 import { fadeUniforms, inkUniforms, outlineMat, toon } from './toon';
 import { wear, type Worn } from './wear';
+import { WeatherFx, type Fall } from './weather';
 import { buzz, settings } from '../settings';
 import { hasGunModel, hasHeldModel, makeHeld } from './guns';
 import { EMOTE_BY_ID } from '../../shared/data/emotes';
@@ -459,6 +460,11 @@ export class World3D implements SceneApi {
   private ferries: THREE.Object3D[] = [];
   private biteMark: Label | null = null;
   private reelGauge: Label | null = null;
+  private weatherFx = new WeatherFx();
+  private tmpGrey = new THREE.Color();
+  /** how foggy it is (0..1, eased) and when the weather was last stepped */
+  private fogK = 0;
+  private weatherT = 0;
   private wasPulling = false;
   private billboardMats = new Set<THREE.MeshBasicMaterial>();
   private billboards = new Set<THREE.Mesh>();
@@ -503,6 +509,7 @@ export class World3D implements SceneApi {
     this.camera = new THREE.PerspectiveCamera(60, 1, 0.05, 400);
     this.labels = new LabelLayer(host);
     this.scene.fog = new THREE.Fog(HORIZON.clone(), FOG_NEAR, FOG_FAR);
+    this.scene.add(this.weatherFx.group);
     this.buildSky();
 
     this.hemi = new THREE.HemisphereLight(0xd8ecff, 0x5a7d3c, 1.15);
@@ -2996,10 +3003,25 @@ export class World3D implements SceneApi {
       fog.far = cave ? 30 : FOG_FAR;
       this.scene.background = cave ? new THREE.Color(0x120f0c) : null;
     }
-    const k = cave ? 0.45 : 1;
+    // weather: rain (snow on the cold island) and fog darken the day and close in
+    const wdt = Math.min(0.1, this.weatherT ? (now - this.weatherT) / 1000 : 0);
+    this.weatherT = now;
+    const outside = !cave && !this.interior;
+    const fall: Fall = !outside || state.weather !== 'rain' ? 'none' : me?.climate === Biome.COLD ? 'snow' : 'rain';
+    this.weatherFx.setScale(this.renderer.domElement.height / (2 * Math.tan((this.camera.fov * Math.PI) / 360)));
+    this.weatherFx.update(wdt, this.camTarget, fall, now / 1000);
+    this.fogK += ((outside && state.weather === 'fog' ? 1 : 0) - this.fogK) * Math.min(1, wdt * 0.5);
+    const wet = outside ? this.weatherFx.rainK + (fall === 'snow' ? 0.4 : 0) * (state.weather === 'rain' ? 1 : 0) : 0;
+    const gloom = 1 - 0.38 * Math.min(1, wet) - 0.22 * this.fogK;
+    if (outside) {
+      const fog = this.scene.fog as THREE.Fog;
+      fog.near = FOG_NEAR * (1 - 0.35 * Math.min(1, wet) - 0.72 * this.fogK);
+      fog.far = FOG_FAR * (1 - 0.22 * Math.min(1, wet) - 0.42 * this.fogK);
+    }
+    const k = (cave ? 0.45 : 1) * gloom;
     this.sun.intensity = (0.7 + 1.5 * day) * k;
     this.sun.color.setRGB(0.72 + 0.28 * day, 0.8 + 0.15 * day, 1 - 0.14 * day);
-    this.hemi.intensity = (0.85 + 0.45 * day) * k;
+    this.hemi.intensity = (0.85 + 0.45 * day) * (cave ? 0.45 : 1) * (1 - (1 - gloom) * 0.45);
     this.hemi.color.setRGB(0.7 + 0.17 * day, 0.76 + 0.16 * day, 0.95 + 0.05 * day);
     this.terrain.setLight((0.68 + 0.32 * day) * (cave ? 0.6 : 1), now / 1000);
     // unlit billboards follow the scene brightness
@@ -3009,10 +3031,14 @@ export class World3D implements SceneApi {
       for (const m of this.billboardMats) m.color.setScalar(bk);
     }
     // sky and fog dim with the day; caves are dark
-    const sk = (0.42 + 0.58 * day) * (cave ? 0.45 : 1);
+    const sk = (0.42 + 0.58 * day) * (cave ? 0.45 : 1) * (1 - (1 - gloom) * 0.8);
     (this.sky.material as THREE.ShaderMaterial).uniforms.k.value = sk;
     if (cave) (this.scene.fog as THREE.Fog).color.setHex(0x120f0c);
-    else (this.scene.fog as THREE.Fog).color.copy(HORIZON).multiplyScalar(sk);
+    else {
+      // grey, misty air in rain and fog
+      const fc = (this.scene.fog as THREE.Fog).color.copy(HORIZON).multiplyScalar(sk);
+      fc.lerp(this.tmpGrey.setRGB(0.62, 0.66, 0.7).multiplyScalar(0.55 + 0.45 * day), Math.min(0.85, Math.min(1, wet) * 0.45 + this.fogK * 0.8));
+    }
     this.grass.uniforms.uFogColor.value.copy((this.scene.fog as THREE.Fog).color);
     this.grass.uniforms.uLight.value = (0.7 + 0.3 * day) * (cave ? 0.6 : 1);
     for (const c of this.clouds.children) ((c as THREE.Sprite).material as THREE.SpriteMaterial).color.setScalar(0.3 + 0.7 * day);

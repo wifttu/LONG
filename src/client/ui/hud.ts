@@ -376,7 +376,7 @@ function cheatMenu() {
   const ops: [string, string][] = [
     ['mk', '💰 +10,000mk'], ['energy', '⚡ 에너지 가득'], ['tools', '🪓 도구·무기 세트'], ['mats', '🪵 재료 세트'],
     ['god', '🛡️ 무적 켜기/끄기'], ['speed', '🏃 빠른 이동 켜기/끄기'], ['ghost', '👻 유령 모드 켜기/끄기'], ['day', '☀️ 낮으로'], ['night', '🌙 밤으로'],
-    ['town', '📍 다음 마을로 이동'], ['airdrop', '📦 공중 보급 부르기'],
+    ['town', '📍 다음 마을로 이동'], ['weather', '날씨 바꾸기'], ['airdrop', '📦 공중 보급 부르기'],
   ];
   const tpBtn = h('button', { class: 'btn', onclick: () => cheatTeleportMap() }, '🗺️ 지도에서 골라 순간이동');
   const itemsBtn = h('button', { class: 'btn gold', onclick: () => { closePopup(); cheatItems(); } }, '📦 모든 아이템 꺼내기');
@@ -521,8 +521,10 @@ function updateStats() {
   const phase = t >= 0.25 && t < 0.79 ? '낮' : t >= 0.79 && t < 0.86 ? '저녁' : t >= 0.2 && t < 0.25 ? '새벽' : '밤';
   const dIcon = phase === '낮' ? 'ui_sun' : phase === '저녁' || phase === '새벽' ? 'ui_dusk' : 'ui_moon';
   const toMorning = Math.ceil((((0.25 - t + 1) % 1) * dayLen));
-  setIcon(els.clock, dIcon);
-  setText(els.clock, `${phase} ${String(hh).padStart(2, '0')}:${String(Math.floor(mm / 10) * 10).padStart(2, '0')}${phase === '밤' || phase === '저녁' ? ` · 아침까지 ${toMorning}분` : ''}`);
+  // weather: what falls depends on where you are (snow on the cold island, nothing in caves)
+  const wx = state.weather === 'clear' || me.climate === Biome.CAVE ? '' : state.weather === 'fog' ? '안개' : me.climate === Biome.COLD ? '눈' : '비';
+  setIcon(els.clock, wx === '안개' ? 'ui_fog' : wx === '눈' ? 'ui_snow' : dIcon);
+  setText(els.clock, `${phase} ${String(hh).padStart(2, '0')}:${String(Math.floor(mm / 10) * 10).padStart(2, '0')}${wx ? ' · ' + wx : ''}${phase === '밤' || phase === '저녁' ? ` · 아침까지 ${toMorning}분` : ''}`);
   els.clock.classList.toggle('night', phase === '밤' || phase === '저녁');
   els.mount.style.display = me.hasMount ? '' : 'none';
   els.mount.classList.toggle('on', me.riding);
