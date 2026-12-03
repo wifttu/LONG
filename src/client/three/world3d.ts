@@ -26,6 +26,7 @@ import { STRIKE_HIT, animateRig, makeRig, reachFor, slashHold, toolGrip, type Ri
 import { fadeUniforms, inkUniforms, outlineMat, toon } from './toon';
 import { wear, type Worn } from './wear';
 import { WeatherFx, type Fall } from './weather';
+import { footstep, updateSoundscape } from '../ambience';
 import { buzz, settings } from '../settings';
 import { hasGunModel, hasHeldModel, makeHeld } from './guns';
 import { EMOTE_BY_ID } from '../../shared/data/emotes';
@@ -331,6 +332,8 @@ interface EntView {
   /** the face a rare emote puts on, and the hearts / steam rising from it */
   face?: Face;
   fx?: { s: THREE.Sprite; t0: number; vx: number; vz: number; life: number }[];
+  /** distance walked since the last footstep (tiles) */
+  stepAcc?: number;
   /** hat and backpack on the rig */
   worn?: Worn;
   /** the red anger mark popping beside an angry head */
@@ -2269,6 +2272,14 @@ export class World3D implements SceneApi {
         v.lastX = x;
         v.lastZ = z;
         v.speed = (v.speed ?? 0) + (Math.min(sp, 12) - (v.speed ?? 0)) * Math.min(1, dt * 10);
+        // my footsteps: one per stride, by what's underfoot
+        if (id === state.myId && !boat && !mount && !dead && v.speed > 0.8) {
+          v.stepAcc = (v.stepAcc ?? 0) + v.speed * dt;
+          if (v.stepAcc > 0.85) {
+            v.stepAcc = 0;
+            footstep(this.interior ? 'wood' : swim ? 'water' : groundKind(e.x, e.y), Math.min(1, v.speed / 4));
+          }
+        }
         if (st & EntFlags.JUMP && v.jumpT === undefined) v.jumpT = 0;
         let hop = 0;
         if (v.jumpT !== undefined) {
@@ -2983,6 +2994,27 @@ export class World3D implements SceneApi {
   }
 
   // ---------------------------------------------------------------- lighting
+  private waterK = 0;
+  private waterAt = 0;
+  /** How close water is to me (0..1), checked a few times a second. */
+  private waterNear(): number {
+    const now = performance.now();
+    if (now - this.waterAt < 400) return this.waterK;
+    this.waterAt = now;
+    const m = state.map;
+    const cx = Math.floor(this.myX);
+    const cz = Math.floor(this.myZ);
+    let best = 99;
+    for (let dz = -10; dz <= 10; dz += 2) for (let dx = -10; dx <= 10; dx += 2) {
+      const x = cx + dx;
+      const z = cz + dz;
+      if (x < 0 || z < 0 || x >= m.w || z >= m.h) continue;
+      if (isWaterTile(m.tiles[z * m.w + x])) best = Math.min(best, Math.hypot(dx, dz));
+    }
+    this.waterK = best > 12 ? 0 : 1 - best / 12;
+    return this.waterK;
+  }
+
   private updateLighting(now: number) {
     const me = state.me;
     const t = state.dayTime();
@@ -3013,6 +3045,8 @@ export class World3D implements SceneApi {
     this.fogK += ((outside && state.weather === 'fog' ? 1 : 0) - this.fogK) * Math.min(1, wdt * 0.5);
     const wet = outside ? this.weatherFx.rainK + (fall === 'snow' ? 0.4 : 0) * (state.weather === 'rain' ? 1 : 0) : 0;
     const gloom = 1 - 0.38 * Math.min(1, wet) - 0.22 * this.fogK;
+    // the soundscape follows where I am
+    updateSoundscape({ day, cave, indoors: !!this.interior, cold: me?.climate === Biome.COLD, water: this.waterNear(), rain: state.weather === 'rain' && !cave ? Math.max(this.weatherFx.rainK, fall === 'snow' ? 1 : 0) : 0, snow: fall === 'snow' });
     if (outside) {
       const fog = this.scene.fog as THREE.Fog;
       fog.near = FOG_NEAR * (1 - 0.35 * Math.min(1, wet) - 0.72 * this.fogK);
@@ -4223,4 +4257,18 @@ function angleDiff(a: number, b: number): number {
   while (d > Math.PI) d -= Math.PI * 2;
   while (d < -Math.PI) d += Math.PI * 2;
   return d;
+}
+
+/** What's underfoot at a point (sim pixels), for footsteps. */
+function groundKind(px: number, py: number): string {
+  const m = state.map;
+  const tx = Math.floor(px / TILE);
+  const ty = Math.floor(py / TILE);
+  const t = m.tiles[ty * m.w + tx];
+  if (t === T.SAND) return 'sand';
+  if (t === T.SNOW || t === T.ICE) return 'snow';
+  if (t === T.PLANK || t === T.FLOOR) return 'wood';
+  if (t === T.GRASS || t === T.FOREST || t === T.AUTUMN || t === T.SWAMP) return 'grass';
+  if (isWaterTile(t)) return 'water';
+  return 'stone';
 }
