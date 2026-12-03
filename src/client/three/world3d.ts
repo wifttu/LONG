@@ -474,6 +474,8 @@ export class World3D implements SceneApi {
   private fogK = 0;
   private weatherT = 0;
   private wasPulling = false;
+  private tmpBox = new THREE.Box3();
+  private tmpV3 = new THREE.Vector3();
   private billboardMats = new Set<THREE.MeshBasicMaterial>();
   private billboards = new Set<THREE.Mesh>();
   /** NPCs and the traveler: rigged, idle, turning to face a player who comes close */
@@ -2479,7 +2481,7 @@ export class World3D implements SceneApi {
           const wz = sh.z + (reach / dl) * (saw ? 1 : 1.05);
           const wPitch = Math.PI / 2 + (saw ? 0.32 : 0.06);
           // carried: the rear grip in the fist, the tool pointing ahead and down
-          const cPitch = Math.PI / 2 + (saw ? 0.28 : 0.85) + v.rig.b[7].rotation.x * 0.6;
+          const cPitch = Math.PI / 2 + (saw ? 0.1 : 0.22) + v.rig.b[7].rotation.x * 0.4;
           const k = Math.min(1, (now - (v.gunT ?? now)) / 80);
           v.gunT = now;
           v.gun.position.set(hand.x + (wx - hand.x) * wk, hand.y + (wy - hand.y) * wk, hand.z + (wz - hand.z) * wk);
@@ -2493,11 +2495,19 @@ export class World3D implements SceneApi {
             v.gun.position.y += (Math.random() - 0.5) * buzz * 2 - thrust * 0.3;
             v.gun.position.z += thrust;
           }
-          // hands go where the handles are (and so follow the tool as it shakes);
+          // never into the ground: if the tool's lowest point dips below the feet
+          // (these are short arms and long tools), lift it clear
+          v.gun.updateMatrixWorld(true);
+          const low = this.tmpBox.setFromObject(v.gun).min.y;
+          const floor = v.root.getWorldPosition(this.tmpV3).y + 0.05;
+          if (low < floor) {
+            v.gun.position.y += (floor - low) / v.body.getWorldScale(this.tmpV3).y;
+            v.gun.updateMatrixWorld(true);
+          }
+          // hands go where the handles are (and so follow the tool as it shakes and lifts);
           // carried, only the right hand holds it and the left arm swings free
           const grips = POWER_GRIPS[heldId];
-          if (grips && wk > 0.05) {
-            v.gun.updateMatrixWorld(true);
+          if (grips) {
             reachFor(v.rig, 7, v.gun.localToWorld(this.tmpV.copy(grips.r)));
             if (wk > 0.5) reachFor(v.rig, 6, v.gun.localToWorld(this.tmpV.copy(grips.l)));
           }
