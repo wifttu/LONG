@@ -57,6 +57,80 @@ function bounds(pos: THREE.BufferAttribute) {
   return { min, max };
 }
 
+/**
+ * The sleeves, measured: in thin horizontal slices between hip and shoulder
+ * a sleeve shows up as its own small loop of vertices at the side. Their
+ * inner edge is where arm meets body; where the run of loops stops is the
+ * shoulder. Null when the loops can't be followed far enough.
+ */
+function findSleeves(pos: THREE.BufferAttribute, crotch: number): { armX: number; shoulder: number } | null {
+  const n = pos.count;
+  const slices: { y: number; cx: number; inner: number }[] = [];
+  for (let y = crotch + 0.03; y < 0.62; y += 0.015) {
+    const pts: [number, number][] = [];
+    for (let i = 0; i < n; i++) if (pos.getX(i) > 0 && Math.abs(pos.getY(i) - y) < 0.014) pts.push([pos.getX(i), pos.getZ(i)]);
+    // group the slice's points into loops (points closer than 3cm join up)
+    const lab = new Int32Array(pts.length).fill(-1);
+    let best: { cx: number; inner: number } | null = null;
+    for (let i = 0, c = 0; i < pts.length; i++, c++) {
+      if (lab[i] >= 0) continue;
+      lab[i] = c;
+      const st = [i];
+      const members: number[] = [];
+      while (st.length) {
+        const a = st.pop()!;
+        members.push(a);
+        for (let j = 0; j < pts.length; j++) {
+          if (lab[j] >= 0) continue;
+          const dx = pts[a][0] - pts[j][0];
+          const dz = pts[a][1] - pts[j][1];
+          if (dx * dx + dz * dz < 0.0009) {
+            lab[j] = c;
+            st.push(j);
+          }
+        }
+      }
+      if (members.length < 5) continue;
+      let lo = Infinity;
+      let hi = -Infinity;
+      let sx = 0;
+      for (const m of members) {
+        lo = Math.min(lo, pts[m][0]);
+        hi = Math.max(hi, pts[m][0]);
+        sx += pts[m][0];
+      }
+      if (lo < 0.1 || hi - lo > 0.16) continue;
+      const cx = sx / members.length;
+      if (!best || cx > best.cx) best = { cx, inner: lo };
+    }
+    if (best) slices.push({ y, ...best });
+  }
+  const median = (a: number[]) => {
+    const s = [...a].sort((p, q) => p - q);
+    return s[Math.floor(s.length / 2)];
+  };
+  const mid = slices.filter((s) => s.y >= crotch + 0.1 && s.y <= crotch + 0.25);
+  if (mid.length < 3) return null;
+  const mcx = median(mid.map((s) => s.cx));
+  // the longest run of slices that keep to the sleeve (one missing slice allowed)
+  let run: typeof slices = [];
+  let cur: typeof slices = [];
+  for (const s of slices) {
+    if (Math.abs(s.cx - mcx) >= 0.045 || s.inner <= 0.14) continue;
+    if (cur.length && s.y - cur[cur.length - 1].y > 0.031) {
+      if (cur.length > run.length) run = cur;
+      cur = [];
+    }
+    cur.push(s);
+  }
+  if (cur.length > run.length) run = cur;
+  if (run.length < 5) return null;
+  return {
+    armX: Math.min(0.26, Math.max(0.17, median(run.map((s) => s.inner)) - 0.01)),
+    shoulder: Math.min(0.5, Math.max(0.38, run[run.length - 1].y - 0.02)),
+  };
+}
+
 function bipedLayout(pos: THREE.BufferAttribute): Layout {
   const n = pos.count;
   const X = (i: number) => pos.getX(i);
@@ -93,6 +167,15 @@ function bipedLayout(pos: THREE.BufferAttribute): Layout {
   let shoulder = crotch + 0.2;
   for (let i = 0; i < n; i++) if (Math.abs(X(i)) > armX + 0.02 && Y(i) < 0.62 && Y(i) > shoulder) shoulder = Y(i);
   shoulder = Math.min(0.58, shoulder) - 0.02;
+  // where that guess clearly failed (the arm line inside the jacket, or the
+  // shoulder up at the head), measure the sleeves themselves instead
+  if (armX < 0.16 || shoulder >= 0.55) {
+    const sl = findSleeves(pos, crotch);
+    if (sl) {
+      armX = sl.armX;
+      shoulder = sl.shoulder;
+    }
+  }
   // neck: narrowest torso slice just above the shoulders
   let neck = shoulder + 0.04;
   let minW = Infinity;
