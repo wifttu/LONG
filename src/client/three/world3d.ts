@@ -1689,7 +1689,7 @@ export class World3D implements SceneApi {
     const FENCES = ['fence', 'fence_mint', 'fence_blush', 'gate', 'lock_door', 'stone_wall', 'shooting_plate'];
     if (s.house) {
       if (s.house.stage === 'house') {
-        const h = makeHouse(s.house.color, s.house.darkFloor, s.house.floors === 2, s.house.broken);
+        const h = makeHouse(s.house.color, s.house.darkFloor, s.house.floors === 2);
         g.add(h.body);
         view.roof = h.roof;
         h.roof.position.copy(g.position);
@@ -1700,7 +1700,7 @@ export class World3D implements SceneApi {
         add('tent', 0, undefined, 0, 0.6);
       }
       if (!ghost) {
-        view.label = this.labels.add('name owner', `${escapeHtml(s.ownerName)}의 ${s.house.stage === 'house' ? '집' : '텐트'}${s.house.broken ? ' (문 부서짐)' : ''}`);
+        view.label = this.labels.add('name owner', `${escapeHtml(s.ownerName)}의 ${s.house.stage === 'house' ? '집' : '텐트'}`);
         view.label.pos.set(x, gy + (s.house.stage === 'house' ? 3.6 : 2), z);
       }
     } else if (FENCES.includes(k)) {
@@ -3654,7 +3654,7 @@ export class World3D implements SceneApi {
     if (key !== this.ghostKind) {
       if (this.ghost) this.scene.remove(this.ghost);
       const fake: Struct = { id: -1, kind: this.placing.kind, x: 0, y: 0, rot: this.placing.rot, owner: '', ownerName: '', team: '', hp: 1, maxHp: 1 };
-      if (this.placing.kind === 'tent') fake.house = { stage: 'tent', placedAt: 0, woodIn: 0, wood: 0, color: '', pin: '', shareTeam: false, power: 'none', transmitter: false, solar: false, windmill: false, generator: false, fuelUntil: 0, darkFloor: false, floors: 1, broken: false };
+      if (this.placing.kind === 'tent') fake.house = { stage: 'tent', placedAt: 0, woodIn: 0, wood: 0, color: '', pin: '', shareTeam: false, power: 'none', transmitter: false, solar: false, windmill: false, generator: false, fuelUntil: 0, darkFloor: false, floors: 1 };
       if (this.placing.kind === 'planter' || this.placing.kind === 'slab_planter') fake.plots = [];
       const v = this.buildStruct(fake, true);
       // plain see-through copies: never dithered away like things between the camera and the player
@@ -4213,7 +4213,7 @@ export function makeBarrier(kind: string, yaw: number, color?: string, open = fa
   return g;
 }
 
-function makeHouse(color: string, dark: boolean, twoFloors: boolean, broken: boolean): { body: THREE.Group; roof: THREE.Group } {
+function makeHouse(color: string, dark: boolean, twoFloors: boolean): { body: THREE.Group; roof: THREE.Group } {
   // footprint 5 x 4 tiles, door gap at the south wall (matches the simulation)
   const body = new THREE.Group();
   const wallMat = new THREE.MeshLambertMaterial({ color: '#efe4d2' });
@@ -4239,12 +4239,10 @@ function makeHouse(color: string, dark: boolean, twoFloors: boolean, broken: boo
   const doorW = 1.25;
   wall((W - doorW) / 2, th, -(W + doorW) / 4, D / 2 - th / 2);
   wall((W - doorW) / 2, th, (W + doorW) / 4, D / 2 - th / 2);
-  if (!broken) {
-    const door = new THREE.Mesh(new THREE.BoxGeometry(doorW, H * 0.8, 0.08), trim);
-    door.position.set(0, H * 0.4, D / 2 - 0.05);
-    door.castShadow = true;
-    body.add(door);
-  }
+  const door = new THREE.Mesh(new THREE.BoxGeometry(doorW, H * 0.8, 0.08), trim);
+  door.position.set(0, H * 0.4, D / 2 - 0.05);
+  door.castShadow = true;
+  body.add(door);
   for (const dx of [-1.6, 1.6]) {
     const win = new THREE.Mesh(new THREE.BoxGeometry(0.8, 0.6, 0.05), new THREE.MeshLambertMaterial({ color: '#a9dcf5', emissive: '#203040', emissiveIntensity: 0.4 }));
     win.position.set(dx, H * 0.55, D / 2 + 0.01);
@@ -4309,7 +4307,7 @@ function ripe(pl: { plantedAt: number; grow: number }): boolean {
 function structKey(s: Struct): string {
   const plots = s.plots?.map((p) => (p ? p.seed + (ripe(p) ? 'R' : 'G') : '-')).join(',') ?? '';
   const h = s.house;
-  return [s.kind, s.rot, s.lift ?? 0, s.color, s.text, s.powered, s.open, s.turret && s.turret.disabledUntil > state.serverTime, h?.stage, h?.color, h?.broken, h?.darkFloor, h?.floors, h?.windmill, h?.solar, plots, s.ownerName].join('|');
+  return [s.kind, s.rot, s.lift ?? 0, s.color, s.text, s.powered, s.open, s.turret && s.turret.disabledUntil > state.serverTime, h?.stage, h?.color, h?.darkFloor, h?.floors, h?.windmill, h?.solar, plots, s.ownerName].join('|');
 }
 
 function angleDiff(a: number, b: number): number {

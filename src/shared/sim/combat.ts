@@ -1,6 +1,6 @@
 // Attacks, projectiles, explosions, turrets and power.
 
-import { AGGRO_TIME, CLAIM_RADIUS, ENERGY_CHOP, ENERGY_SHOT, TICK_DT, TILE, TOWN_TURRET_RANGE, TURRET_DISABLE_TIME, TURRET_STUN_DMG } from '../constants';
+import { AGGRO_TIME, CLAIM_RADIUS, ENERGY_CHOP, ENERGY_SHOT, TICK_DT, TICK_RATE, TILE, TOWN_TURRET_RANGE, TURRET_DISABLE_TIME, TURRET_STUN_DMG } from '../constants';
 import { CREATURES } from '../data/creatures';
 import { ITEMS, POWER_TOOLS, type WeaponDef } from '../data/items';
 import { NODE_KINDS, T } from '../world/mapgen';
@@ -314,6 +314,7 @@ function meleeHit(w: World, p: Player, wpn: WeaponDef) {
     // knocking down your own things: the weapon's own damage
     const hit = Math.max(1, Math.round(wpn.dmg));
     s.hp = Math.max(0, s.hp - hit);
+    s.hitAt = w.time;
     w.emitNear(s.x, s.y, { k: 'fx', fx: 'shit', x: s.x, y: s.y, id: s.id, v: hit, on: 'struct', h: s.hp, mx: s.maxHp });
     if (s.hp <= 0) {
       const drop = (st: { id: string; n: number }) => {
@@ -417,6 +418,25 @@ function setTimeout0(f: () => void, w: World, delay: number) {
 
 const INVINCIBLE = new Set(['vending', 'greenhouse', 'sauna']);
 
+/** A damaged thing left alone this long heals back to full. */
+export const STRUCT_HEAL_DELAY = 300; // s
+
+/** Things not hit for 5 minutes are whole again (turrets: their stun count resets). */
+export function healStructs(w: World) {
+  const now = w.time;
+  for (const s of w.structs.values()) {
+    if (s.kind === 'crop' || s.house) continue;
+    const hurt = s.turret ? s.turret.dmgTaken > 0 : s.hp < s.maxHp;
+    if (!hurt) continue;
+    // saved before this rule: no hit time, so it counts as long ago
+    if (s.hitAt !== undefined && now - s.hitAt < STRUCT_HEAL_DELAY) continue;
+    if (s.turret) s.turret.dmgTaken = 0;
+    else s.hp = s.maxHp;
+    delete s.hitAt;
+    w.updateStruct(s);
+  }
+}
+
 export function damageStruct(w: World, s: Struct, dmg: number, attacker: Player | null) {
   if (s.kind === 'shooting_plate') return;
   if (attacker && s.owner && s.owner !== attacker.pid) {
@@ -429,6 +449,7 @@ export function damageStruct(w: World, s: Struct, dmg: number, attacker: Player 
     // turrets are never destroyed: every 100 damage stuns them for 3 minutes
     if (s.turret.disabledUntil > w.time) return;
     s.turret.dmgTaken += dmg;
+    s.hitAt = w.time;
     const left = Math.max(0, TURRET_STUN_DMG - s.turret.dmgTaken);
     w.emitNear(s.x, s.y, { k: 'fx', fx: 'shit', x: s.x, y: s.y, id: s.id, v: Math.round(dmg), on: 'struct', h: Math.round(left), mx: TURRET_STUN_DMG });
     if (left <= 0) {
@@ -441,6 +462,7 @@ export function damageStruct(w: World, s: Struct, dmg: number, attacker: Player 
     return;
   }
   s.hp -= dmg;
+  s.hitAt = w.time;
   w.emitNear(s.x, s.y, { k: 'fx', fx: 'shit', x: s.x, y: s.y, id: s.id, v: Math.round(dmg), on: 'struct', h: Math.max(0, Math.round(s.hp)), mx: s.maxHp });
   if (s.hp <= 0) {
     // spill contents
@@ -465,6 +487,7 @@ export function updateCombat(w: World, dt: number) {
       pendingRemovals.splice(i, 1);
     }
   }
+  if (w.tick % TICK_RATE === 0) healStructs(w);
   // player triggers
   for (const p of w.players.values()) {
     if (p.dead) continue;

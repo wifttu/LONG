@@ -62,7 +62,7 @@ export interface HouseData {
   fuelUntil: number;
   darkFloor: boolean;
   floors: 1 | 2;
-  broken: boolean;    // (old saves) door destroyed by explosives; houses can no longer be broken
+  broken?: boolean;   // old saves only (doors used to break); houses can't be broken, cleared on load
   colorSet?: boolean; // the house colour is chosen once and then fixed
 }
 
@@ -94,6 +94,7 @@ export interface Struct {
   room?: number;       // placed inside this tent/house's room
   face?: number;       // moored boats: heading
   breakHits?: number;  // hits taken while its owner knocks it down
+  hitAt?: number;      // world time of the last hit (it heals itself 5 minutes later)
   turret?: { disabledUntil: number; dmgTaken: number; lastShot: number };
   vend?: { sells: { stack: Stack; price: number }[]; buys: { id: string; n: number; price: number }[]; escrow: number };
   text?: string;

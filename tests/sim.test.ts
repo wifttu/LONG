@@ -836,10 +836,41 @@ describe('placing things', () => {
     w2.load(save);
     const h = w2.structs.get(999999)!;
     expect(h.inv).toBeUndefined();
-    expect(h.house!.broken).toBe(false);
+    expect(h.house!.broken).toBeFalsy();
     const chests = [...w2.structs.values()].filter((s) => s.kind === 'container' && s.room === 999999);
     expect(chests.length).toBe(1);
     expect(chests[0].inv!.filter(Boolean).map((x) => x!.id)).toEqual(['wood', 'apple']);
+  });
+
+  it('a damaged fence heals back to full 5 minutes after the last hit', () => {
+    const { w, p } = setup();
+    const f = { id: w.newId(), kind: 'fence', x: p.x + 300, y: p.y, rot: 0, owner: 'other', ownerName: '남', team: '', hp: 500, maxHp: 500 } as Struct;
+    w.addStruct(f);
+    combat.damageStruct(w, f, 120, null);
+    expect(f.hp).toBe(380);
+    w.time += 200;
+    combat.healStructs(w);
+    expect(f.hp).toBe(380); // not yet
+    combat.damageStruct(w, f, 30, null); // hit again: the 5 minutes start over
+    w.time += 200;
+    combat.healStructs(w);
+    expect(f.hp).toBe(350);
+    w.time += 101;
+    combat.healStructs(w);
+    expect(f.hp).toBe(500);
+    expect(STRUCT_HP.gate).toBe(500);
+  });
+
+  it('things dropped on the ground disappear after 30 minutes', () => {
+    const { w, p } = setup();
+    const d = w.dropItem(p.x + 200, p.y, { id: 'wood', n: 3 });
+    for (let k = 0; k < 20; k++) w.step(TICK_DT);
+    w.time += 29 * 60;
+    for (let k = 0; k < 20; k++) w.step(TICK_DT);
+    expect(w.drops.has(d.id)).toBe(true);
+    w.time += 61;
+    for (let k = 0; k < 20 * 6; k++) w.step(TICK_DT);
+    expect(w.drops.has(d.id)).toBe(false);
   });
 
   it('things placed before a balance change load with the current max HP', () => {

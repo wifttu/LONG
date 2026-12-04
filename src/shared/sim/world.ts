@@ -1603,7 +1603,7 @@ export class World {
     // chests standing where the built-in one was.
     for (const st of [...this.structs.values()]) {
       if (!st.house) continue;
-      st.house.broken = false;
+      delete st.house.broken;
       const items = (st.inv ?? []).filter((x): x is NonNullable<typeof x> => !!x);
       delete st.inv;
       const R = roomRect(st);

@@ -5,7 +5,7 @@ import type { Struct } from './types';
 
 export const STRUCT_HP: Record<string, number> = {
   // anything not listed has 100
-  fence: 500, fence_mint: 500, fence_blush: 500, gate: 300, lock_door: 500, stone_wall: 800, shooting_plate: 99999,
+  fence: 500, fence_mint: 500, fence_blush: 500, gate: 500, lock_door: 500, stone_wall: 800, shooting_plate: 99999,
   container: 100, cabinet: 200, workbench: 250, adv_workbench: 350, mini_turret: 200, auto_defender: 260, marksman: 220,
   planter: 120, slab_planter: 120, sign: 60, matches: 30, bonfire: 80, boat: 150, tent: 200, house: 1500,
 };

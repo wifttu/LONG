@@ -46,7 +46,7 @@ export const ENERGY_HEAT_REGEN = 0.9;
 export const ENERGY_CHOP = 0.45;      // per swing
 export const ENERGY_SHOT = 0.12;      // per shot
 
-export const DROP_DESPAWN = 600;      // s, dropped items/bags
+export const DROP_DESPAWN = 1800;     // s, dropped items/bags (30 min)
 export const CAMPFIRE_LIFETIME = 600; // s
 export const FISH_SPOT_MAX = 6;       // catches before depletion
 export const FISH_SPOT_REGEN = 60;    // s per catch regenerated

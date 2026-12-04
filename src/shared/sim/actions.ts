@@ -944,7 +944,7 @@ function place(w: World, p: Player, i: number, x: number, y: number, rot: number
   if (kind === 'tent') {
     st.house = {
       stage: 'tent', placedAt: w.time, woodIn: 0, wood: 0, color: '#e9c46a', pin: '', shareTeam: true, power: 'none', transmitter: false,
-      solar: false, windmill: false, generator: false, fuelUntil: 0, darkFloor: false, floors: 1, broken: false,
+      solar: false, windmill: false, generator: false, fuelUntil: 0, darkFloor: false, floors: 1,
     };
     // no built-in storage: chests are placed inside like any other furniture
   }
@@ -1005,7 +1005,6 @@ const UPGRADES: Record<string, { name: string; cost: { id: string; n: number }[]
   generator: { name: '대형 발전기', cost: [{ id: 'metal_parts', n: 20 }, { id: 'titanium_ingot', n: 5 }, { id: 'fuel', n: 2 }], needs: 'fuel' },
   dark: { name: '어두운 바닥 인테리어', cost: [{ id: 'wood', n: 90 }, { id: 'metal_sheet', n: 30 }] },
   floor2: { name: '2층 (방이 넓어져 가구를 더 놓을 수 있음)', cost: [{ id: 'plank', n: 70 }, { id: 'bulb', n: 10 }] },
-  repair: { name: '문 수리', cost: [{ id: 'wood', n: 20 }] },
 };
 export const HOUSE_UPGRADES = UPGRADES;
 export const HOUSE_COLORS = ['#c0392b', '#2f6fb5', '#8fd3c1', '#e8a0b4', '#f1c40f'];
@@ -1075,7 +1074,7 @@ function houseOp(w: World, p: Player, id: number, op: string, m: ActionMsg) {
       const u = UPGRADES[what];
       if (!u || hd.stage !== 'house') return;
       if (u.needs && hd.power !== u.needs) return w.notice(p, u.needs === 'fuel' ? '연료 방식 전력을 선택해야 합니다.' : '지속가능 방식 전력을 선택해야 합니다.', 'bad');
-      const flags: Record<string, boolean> = { transmitter: hd.transmitter, solar: hd.solar, windmill: hd.windmill, generator: hd.generator, dark: hd.darkFloor, floor2: hd.floors === 2, repair: !hd.broken };
+      const flags: Record<string, boolean> = { transmitter: hd.transmitter, solar: hd.solar, windmill: hd.windmill, generator: hd.generator, dark: hd.darkFloor, floor2: hd.floors === 2 };
       if (flags[what]) return w.notice(p, '이미 완료된 업그레이드입니다.', 'bad');
       if (!hasAll(p.inv, u.cost)) return w.notice(p, '재료가 부족합니다.', 'bad');
       for (const c of u.cost) removeItem(p.inv, c.id, c.n);
@@ -1086,10 +1085,6 @@ function houseOp(w: World, p: Player, id: number, op: string, m: ActionMsg) {
       if (what === 'dark') hd.darkFloor = true;
       if (what === 'floor2') {
         hd.floors = 2;
-      }
-      if (what === 'repair') {
-        hd.broken = false;
-        h.hp = h.maxHp;
       }
       w.notice(p, what === 'floor2' ? '2층 완료! 집 안이 넓어졌습니다.' : `${u.name} 완료!`, 'good');
       break;
