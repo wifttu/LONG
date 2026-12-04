@@ -1821,7 +1821,7 @@ describe('swimming at sea', () => {
     expect(w.blocked(s.x, s.y, p.radius, p)).toBe(false);
   });
 
-  it('the deep sea tires a swimmer faster than shallow water, with warnings as the energy runs low', async () => {
+  it('the deep sea tires a swimmer faster than shallow water, without warning notices', async () => {
     const { ENERGY_DRAIN_SWIM, ENERGY_DRAIN_SWIM_DEEP } = await import('../src/shared/constants');
     const { w, p } = setup();
     w.creatures.clear();
@@ -1833,17 +1833,11 @@ describe('swimming at sea', () => {
     const used = 50 - p.energy;
     expect(used).toBeGreaterThan(ENERGY_DRAIN_SWIM_DEEP * 5 * 0.95);
     expect(used).toBeGreaterThan(ENERGY_DRAIN_SWIM * 5 * 1.3);
-    // down past 35 and then 15: one warning each
+    // running low at sea shows no warning pop-ups
     p.energy = 36;
     p.events = [];
     for (let i = 0; i < 20 * 18; i++) w.step(TICK_DT);
-    const warns = p.events.filter((e) => e.k === 'notice' && e.kind === 'bad');
-    expect(warns.map((e) => (e as { text: string }).text)).toEqual(['기력이 얼마 남지 않았어요. 가까운 땅으로 헤엄치세요!', '곧 가라앉아요! 서둘러 물 밖으로 나가세요!']);
-    // back on land the warnings are reset for the next swim
-    const town = w.map.towns.find((t) => t.id === 'hq')!;
-    p.x = town.x;
-    p.y = town.y + 40;
-    w.step(TICK_DT);
-    expect(p.swimWarned).toBe(0);
+    expect(p.dead).toBe(false);
+    expect(p.events.filter((e) => e.k === 'notice')).toEqual([]);
   });
 });

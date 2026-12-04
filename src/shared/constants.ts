@@ -41,8 +41,6 @@ export const ENERGY_DRAIN_IDLE = 0.035;
 export const ENERGY_DRAIN_RUN = 0.22;
 export const ENERGY_DRAIN_SWIM = 0.9;
 export const ENERGY_DRAIN_SWIM_DEEP = 1.3; // the open sea: about 160 tiles on a full bar
-/** energy left at which a swimmer is warned (once each, until back on land) */
-export const SWIM_WARN = [35, 15];
 export const ENERGY_DRAIN_COLD = 0.75;
 export const ENERGY_FLOOR_NORMAL = 10; // plains: passive drain stops here
 export const ENERGY_HEAT_REGEN = 0.9;
