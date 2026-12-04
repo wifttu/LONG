@@ -1841,3 +1841,26 @@ describe('swimming at sea', () => {
     expect(p.events.filter((e) => e.k === 'notice')).toEqual([]);
   });
 });
+
+describe('player characters', () => {
+  it('players get a free character, bots wear any', async () => {
+    const { FREE_SKINS } = await import('../src/shared/data/skins');
+    const { w } = setup(4);
+    expect(FREE_SKINS).toEqual(['player_orange', 'player_pink']);
+    expect(w.addPlayer({ name: 'a', skin: 'player_pink', pid: 'sk-a' }).skin).toBe('player_pink');
+    expect(w.addPlayer({ name: 'b', skin: 'player_blue', pid: 'sk-b' }).skin).toBe('player_orange');
+    expect(w.addPlayer({ name: 'c', skin: '', pid: 'sk-c' }).skin).toBe('player_orange');
+    const bots = [...w.players.values()].filter((p) => p.bot);
+    expect(bots.length).toBeGreaterThan(2);
+    expect(bots.some((p) => !FREE_SKINS.includes(p.skin))).toBe(true);
+  });
+
+  it('a saved player in a store character comes back in the default one', () => {
+    const { w, p } = setup();
+    p.skin = 'player_red';
+    const save = JSON.parse(JSON.stringify(w.serialize()));
+    const w2 = createWorld({ ...DEFAULT_CONFIG, Bots: 0 }, save, { bots: 0 });
+    const p2 = w2.addPlayer({ name: '테스터', skin: 'player_red', pid: 'test-1' });
+    expect(p2.skin).toBe('player_orange');
+  });
+});

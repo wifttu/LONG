@@ -9,7 +9,7 @@ import { ctx } from './ctx';
 import { LocalConnection, WsConnection, clearLocalSave, loadLocalSave, playerId, type Connection, type ServerMsg } from './net';
 import { unlockAudio } from './sound';
 import { state } from './state';
-import { h, iconArt, toast } from './ui/core';
+import { confirmBox, h, iconArt, initPopups, toast } from './ui/core';
 import { applyCss } from './settings';
 import { loadBakedMap } from './mapload';
 applyCss();
@@ -18,7 +18,7 @@ import { World3D } from './three/world3d';
 
 import { openStore } from './ui/storeui';
 import { ownedItems } from './store';
-const SKINS = ['player_orange', 'player_green', 'player_blue', 'player_purple', 'player_red', 'player_yellow', 'player_grey', 'player_pink'];
+import { FREE_SKINS, playerSkin } from '../shared/data/skins';
 const PREF_KEY = 'nordvik-prefs';
 
 interface Prefs {
@@ -34,9 +34,12 @@ interface Prefs {
 }
 
 function loadPrefs(): Prefs {
-  const def: Prefs = { name: '', skin: SKINS[0], server: defaultServer(), pvp: true, hardcore: false, bots: 6, day: 24, fastEvents: true, tentDecay: true };
+  const def: Prefs = { name: '', skin: FREE_SKINS[0], server: defaultServer(), pvp: true, hardcore: false, bots: 6, day: 24, fastEvents: true, tentDecay: true };
   try {
-    return { ...def, ...JSON.parse(localStorage.getItem(PREF_KEY) ?? '{}') };
+    const p: Prefs = { ...def, ...JSON.parse(localStorage.getItem(PREF_KEY) ?? '{}') };
+    // a character that has gone to the store falls back to the default one
+    p.skin = playerSkin(p.skin);
+    return p;
   } catch {
     return def;
   }
@@ -65,7 +68,7 @@ function showMenu() {
   const skinGrid = h('div', { class: 'skins' });
   const drawSkins = () => {
     skinGrid.innerHTML = '';
-    for (const s of SKINS) skinGrid.append(h('button', { class: 'skin' + (prefs.skin === s ? ' on' : ''), onclick: () => { prefs.skin = s; drawSkins(); } }, h('img', { src: `assets/chars/${s}.webp`, alt: '' })));
+    for (const s of FREE_SKINS) skinGrid.append(h('button', { class: 'skin' + (prefs.skin === s ? ' on' : ''), onclick: () => { prefs.skin = s; drawSkins(); } }, h('img', { src: `assets/chars/${s}.webp`, alt: '' })));
   };
   drawSkins();
   const getName = () => nameInput.value.trim() || '연구원' + Math.floor(Math.random() * 900 + 100);
@@ -152,9 +155,9 @@ function showMenu() {
       h('div', { class: 'credit' }, '캐릭터 이미지: Higgsfield로 생성 · 게임 시스템: Longvinter에서 영감'),
     ),
   );
-  const confirmNew = () => {
-    if (window.confirm('저장된 섬이 지워집니다. 새로 시작할까요?')) startSolo(true);
-  };
+  // an in-game box: the browser's own confirm() is blocked inside the play-test page
+  const confirmNew = () => confirmBox('저장된 섬이 지워집니다. 새로 시작할까요?', () => void startSolo(true), '새로 시작');
+  initPopups(menu);
   menu.classList.add('open');
 }
 

@@ -1,6 +1,7 @@
 // The authoritative game simulation. Runs in the browser (offline mode with
 // bots) and on the Node server (multiplayer) unchanged.
 
+import { FREE_SKINS, playerSkin } from '../data/skins';
 import {
   AMMO_MAX, ARROW_MAX, BASE_SLOTS, BOAT_SPEED, CLAIM_RADIUS, DROP_DESPAWN, ENERGY_DRAIN_COLD, ENERGY_DRAIN_IDLE,
   ENERGY_DRAIN_RUN, ENERGY_DRAIN_SWIM, ENERGY_DRAIN_SWIM_DEEP, ENERGY_FLOOR_NORMAL, ENERGY_HEAT_REGEN, FISH_SPOT_MAX, FISH_SPOT_REGEN,
@@ -414,14 +415,16 @@ export class World {
       existing.cosmetics = new Set(cos);
       return existing;
     }
-    const p = new Player(this.newId(), join.pid, sanitizeName(join.name), join.skin || 'player_orange');
+    // players pick from the free characters; bots wear any of them
+    const skin = opts.bot ? join.skin || FREE_SKINS[0] : playerSkin(join.skin);
+    const p = new Player(this.newId(), join.pid, sanitizeName(join.name), skin);
     p.cosmetics = new Set(cos);
     p.bot = opts.bot ?? null;
     p.admin = !!opts.admin || this.cfg.AdminIDs.split(/\s+/).includes(join.pid);
     const save = this.saves.get(join.pid);
     if (save) {
       this.applySave(p, save);
-      p.skin = join.skin || p.skin;
+      p.skin = skin;
     } else {
       const spawn = this.startSpawn();
       p.x = spawn.x;
