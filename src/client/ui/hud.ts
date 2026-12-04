@@ -218,7 +218,7 @@ export function initHud(root: HTMLElement) {
   attackBtn.addEventListener('pointercancel', releaseAttack);
 
   const fishing = h('div', { class: 'fishing', id: 'fishing' }, h('div', { class: 'fish-title' }, ''), h('div', { class: 'bar big' }, h('div', { class: 'fill' })), h('button', { class: 'reel-btn', onclick: () => act('reel') }, '릴 감기!'), h('button', { class: 'btn small ghost', onclick: () => act('fishStop') }, '그만두기'));
-  const placeBar = h('div', { class: 'place-bar', id: 'place-bar' }, h('button', { class: 'btn ghost', onclick: () => { if (ctx.scene?.placing) ctx.scene.placing.rot = (ctx.scene.placing.rot + 1) % 4; } }, '↻ 회전'), h('button', { class: 'btn', id: 'place-ok', onclick: () => confirmPlace() }, '✔ 설치'), h('button', { class: 'btn ghost', onclick: () => stopPlacing() }, '✕ 취소'), h('div', { class: 'place-why', id: 'place-why' }));
+  const placeBar = h('div', { class: 'place-bar', id: 'place-bar' }, h('button', { class: 'btn ghost', onclick: () => { if (ctx.scene?.placing) ctx.scene.placing.rot = (ctx.scene.placing.rot + 1) % 4; } }, '↻ 회전'), h('button', { class: 'btn', id: 'place-ok', onclick: () => confirmPlace() }, '✔ 설치'), h('button', { class: 'btn ghost', onclick: () => stopPlacing() }, '✕ 취소'), h('button', { class: 'btn ghost hidden', id: 'place-flip', title: '다음 울타리를 반대쪽으로', onclick: () => ctx.scene?.flipChain() }, '⇄ 반대쪽'), h('div', { class: 'place-why', id: 'place-why' }));
   const death = h('div', { class: 'death', id: 'death' });
   const cookBar = h('div', { class: 'cookbar', id: 'cookbar' });
   root.append(
@@ -331,6 +331,9 @@ function addChat(ev: Extract<GameEvent, { k: 'chat' }>) {
   els.chatLog.append(line);
   while (els.chatLog.children.length > 7) els.chatLog.firstElementChild?.remove();
   setTimeout(() => line.classList.add('old'), 9000);
+  // after a while it fades out of the way (the 7 newest stay until then)
+  setTimeout(() => line.classList.add('gone'), 45000);
+  setTimeout(() => line.remove(), 46500);
 }
 
 async function toggleFullscreen() {
@@ -853,6 +856,7 @@ function updateOverlays() {
   } else els.death.classList.remove('open');
   // placement bar
   els.placeBar.classList.toggle('open', placing);
+  document.getElementById('place-flip')?.classList.toggle('hidden', !placing || !ctx.scene?.chainActive);
 }
 
 // ---------------------------------------------------------------- placement
@@ -874,8 +878,9 @@ function confirmPlace() {
   act('place', { slot: sc.placing.slot, x: t.x, y: t.y, rot: sc.placing.rot });
   const me = state.me;
   const s = me?.inv[sc.placing.slot];
-  // keep placing fences while we still have them
+  // keep placing fences while we still have them; the next fence waits at the end of this one
   if (!(s && s.n > 1 && ['fence', 'fence_mint', 'fence_blush', 'stone_wall', 'garden_tile', 'garden_tile2'].includes(s.id))) stopPlacing();
+  else sc.notePlaced(t.x, t.y, sc.placing.rot);
 }
 
 // ---------------------------------------------------------------- attack button shows what's in hand

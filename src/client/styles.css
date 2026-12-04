@@ -976,6 +976,16 @@ li.done .chk::after { content: '✓'; position: absolute; inset: -3px 0 0 1px; c
 .fishing, .place-bar, .cookbar { background: rgba(252, 242, 217, .95); color: var(--c-ink); border: 2px solid var(--c-teal-d); }
 .chat-input-wrap { background: rgba(252, 242, 217, .96); }
 .chat-input { background: var(--c-paper); border: 2px solid var(--c-edge); color: var(--c-ink); }
+/* chat and system lines over the world: cream chips, readable on grass, sand or snow */
+.chat-log { gap: 4px; align-items: flex-start; }
+.chat-line { background: rgba(252, 242, 217, .93); color: var(--c-ink); text-shadow: none; font-size: 14px; padding: 3px 10px 3px 12px; border-radius: 10px;
+  box-shadow: inset 3px 0 0 var(--c-teal), 0 2px 6px rgba(0,0,0,.22); transition: opacity 1s; }
+.chat-line b { color: var(--c-teal-d); font-weight: normal; }
+.chat-line.global b { color: #2f5fa8; }
+.chat-line.team b { color: #2c7a4d; }
+.chat-line.system { color: #6b4400; background: rgba(253, 240, 198, .95); box-shadow: inset 3px 0 0 var(--c-orange), 0 2px 6px rgba(0,0,0,.22); }
+.chat-line.old { opacity: .6; }
+.chat-line.gone { opacity: 0; }
 .throw-hint, .gain-text { background: rgba(252, 242, 217, .94); color: var(--c-ink); }
 .throw-cancel { background: rgba(74, 54, 38, .7); }
 

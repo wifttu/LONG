@@ -55,6 +55,20 @@ function overlaps(a: ReturnType<typeof footprint>, b: ReturnType<typeof footprin
   return a.x0 < b.x1 - e && a.x1 > b.x0 + e && a.y0 < b.y1 - e && a.y1 > b.y0 + e;
 }
 
+/** Thin wall pieces that sit on the grid lines. */
+const WALLS = new Set(['fence', 'fence_mint', 'fence_blush', 'stone_wall', 'gate', 'lock_door', 'shooting_plate']);
+
+/**
+ * Two wall pieces at right angles may share their joint: an L corner or a T.
+ * (Their thin footprints overlap a little there; a full cross still counts as overlapping.)
+ */
+function wallJoint(kind: string, rot: number, a: ReturnType<typeof footprint>, o: Struct, b: ReturnType<typeof footprint>): boolean {
+  if (!WALLS.has(kind) || !WALLS.has(o.kind) || rot % 2 === (o.rot ?? 0) % 2) return false;
+  const ox = Math.min(a.x1, b.x1) - Math.max(a.x0, b.x0);
+  const oy = Math.min(a.y1, b.y1) - Math.max(a.y0, b.y0);
+  return Math.min(ox, oy) <= 6.5;
+}
+
 function claimOf(c: PlaceCtx, x: number, y: number, own: boolean): Struct | null {
   for (const s of c.structs) {
     if (!s.house || s.room) continue;
@@ -158,7 +172,7 @@ export function placeProblem(c: PlaceCtx, kind: string, x: number, y: number, ro
     if (Math.abs(o.x - x) > 200 || Math.abs(o.y - y) > 200) continue;
     const ofp = footprint(o);
     if (fp.floor !== ofp.floor) continue; // a rug may lie under a sofa
-    if (overlaps(fp, ofp)) return '다른 물건과 겹칩니다.';
+    if (overlaps(fp, ofp) && !wallJoint(kind, rot, fp, o, ofp)) return '다른 물건과 겹칩니다.';
   }
   return null;
 }

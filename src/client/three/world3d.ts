@@ -403,6 +403,10 @@ export interface SceneApi {
   startPlacing(slot: number, kind: string): void;
   stopPlacing(): void;
   ghostTarget(): { x: number; y: number };
+  /** fence chains: the next piece waits at the end of the last one */
+  readonly chainActive: boolean;
+  notePlaced(x: number, y: number, rot: number): void;
+  flipChain(): void;
   /** Aiming a throwable: show where it lands while held; on release (thrown=true) play the throw. */
   setThrowAim(on: boolean, thrown?: boolean): void;
   readonly throwAiming: boolean;
@@ -3566,17 +3570,77 @@ export class World3D implements SceneApi {
   placeProblem: string | null = null;
   startPlacing(slot: number, kind: string) {
     this.placing = { slot, kind, rot: 0 };
+    this.chain = null;
     this.showClaimRings(kind);
   }
   stopPlacing() {
     this.placing = null;
+    this.chain = null;
     this.showClaimRings('');
     if (this.ghost) this.scene.remove(this.ghost);
     this.ghost = null;
     this.ghostKind = '';
   }
+  /**
+   * Fence chain: after a fence piece goes down, the next one waits at its end
+   * (turning the corner when rotated), so a long fence is just ✔ ✔ ✔ while
+   * walking beside it. `end` is the grid point at the open end, `dir` which
+   * way the line runs along `axis` (0: x, 1: y), `turn` which way a corner goes.
+   */
+  private chain: { kind: string; end: { x: number; y: number }; axis: number; dir: number; turn: number; placed: { x: number; y: number }; check: number } | null = null;
+  get chainActive() {
+    return !!this.chain && this.chain.kind === this.placing?.kind;
+  }
+  /** Called right after a fence piece is sent to be placed. */
+  notePlaced(x: number, y: number, rot: number) {
+    if (!this.placing || !CHAIN_KINDS.has(this.placing.kind)) return;
+    const axis = rot % 2;
+    const c = this.chain && this.chain.kind === this.placing.kind ? this.chain : null;
+    // which way the line runs: on from the last piece, else the way the camera looks along it
+    const dir = c && this.sameSpot(this.chainNext(c, rot), { x, y }) ? this.chainDir(c, axis) : this.lookDir(axis);
+    const end = axis === 0 ? { x: x + dir * 16, y } : { x, y: y + dir * 16 };
+    this.chain = { kind: this.placing.kind, end, axis, dir, turn: 0, placed: { x, y }, check: performance.now() + 1500 };
+  }
+  /** +1 or -1: the way the camera looks along an axis. */
+  private lookDir(axis: number) {
+    return (axis === 0 ? -Math.sin(this.camYaw) : -Math.cos(this.camYaw)) < 0 ? -1 : 1;
+  }
+  private chainDir(c: NonNullable<typeof this.chain>, axis: number) {
+    return axis === c.axis ? c.dir : c.turn || this.lookDir(axis);
+  }
+  /** Run the next piece the other way (from the other end of the last one, or the other way round a corner). */
+  flipChain() {
+    const c = this.chain;
+    if (!c || !this.placing) return;
+    if (this.placing.rot % 2 === c.axis) {
+      if (c.axis === 0) c.end.x -= c.dir * 32;
+      else c.end.y -= c.dir * 32;
+      c.dir = -c.dir;
+    } else c.turn = -this.chainDir(c, 1 - c.axis);
+  }
+  private chainNext(c: NonNullable<typeof this.chain>, rot: number) {
+    const axis = rot % 2;
+    const d = this.chainDir(c, axis);
+    return axis === 0 ? { x: c.end.x + d * 16, y: c.end.y } : { x: c.end.x, y: c.end.y + d * 16 };
+  }
+  private sameSpot(a: { x: number; y: number }, b: { x: number; y: number }) {
+    return Math.abs(a.x - b.x) < 1 && Math.abs(a.y - b.y) < 1;
+  }
   private ghostPos(): { x: number; y: number } {
     const me = state.myEnt();
+    const c = this.chain;
+    if (c && this.placing && c.kind === this.placing.kind && me) {
+      // the last piece didn't go down (blocked, out of reach): back to free placing
+      if (c.check && performance.now() > c.check) {
+        let found = false;
+        for (const st of state.structs.values()) if (st.kind === c.kind && this.sameSpot(st, c.placed)) { found = true; break; }
+        if (found) c.check = 0;
+        else this.chain = null;
+      }
+      // walked off: back to free placing
+      if (this.chain && Math.hypot(me.rx - c.end.x, me.ry - c.end.y) > 256) this.chain = null;
+      if (this.chain) return this.chainNext(this.chain, this.placing.rot);
+    }
     // ahead of the player in the direction the camera looks, so it is in view
     const fx = -Math.sin(this.camYaw);
     const fy = -Math.cos(this.camYaw);
@@ -3585,8 +3649,8 @@ export class World3D implements SceneApi {
     const by = (me?.ry ?? 0) + fy * d;
     const fenceLike = this.placing && ['fence', 'fence_mint', 'fence_blush', 'stone_wall', 'gate', 'lock_door', 'shooting_plate'].includes(this.placing.kind);
     if (fenceLike) {
-      const rot = this.placing!.rot;
-      return { x: Math.round(bx / 32) * 32 + (rot ? 0 : 16), y: Math.round(by / 32) * 32 + (rot ? 16 : 0) };
+      const across = this.placing!.rot % 2;
+      return { x: Math.round(bx / 32) * 32 + (across ? 0 : 16), y: Math.round(by / 32) * 32 + (across ? 16 : 0) };
     }
     return { x: Math.round(bx), y: Math.round(by) };
   }
@@ -4212,6 +4276,9 @@ export function makeBarrier(kind: string, yaw: number, color?: string, open = fa
   g.rotation.y = yaw;
   return g;
 }
+
+/** Pieces that line up into a chain when placed one after another. */
+const CHAIN_KINDS = new Set(['fence', 'fence_mint', 'fence_blush', 'stone_wall']);
 
 function makeHouse(color: string, dark: boolean, twoFloors: boolean): { body: THREE.Group; roof: THREE.Group } {
   // footprint 5 x 4 tiles, door gap at the south wall (matches the simulation)

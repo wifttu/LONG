@@ -690,6 +690,34 @@ describe('placing things', () => {
     expect(said.filter((t) => t.includes('집마다 하나만')).length).toBe(2);
   });
 
+  it('fence pieces join at corners and T joints, but not across each other', () => {
+    const { w, p } = setup();
+    const offs = [[0, 0], [64, 0], [-64, 0], [0, 64], [0, -64], [64, 64]];
+    let spot = { x: 0, y: 0 };
+    for (const n of w.map.nodes) {
+      if (n.kind !== 'oak') continue;
+      const x = Math.round((n.x + 200) / 32) * 32, y = Math.round(n.y / 32) * 32;
+      if (!w.townAt(x, y) && w.map.towns.every((t) => Math.hypot(t.x - x, t.y - y) > t.r + 300) && w.map.crates.every((c) => Math.hypot(c.x - x, c.y - y) > 15 * 32) &&
+        offs.every(([dx, dy]) => w.tileAt(x + dx, y + dy) === 3 && !w.blocked(x + dx, y + dy, 40, p) && Math.abs(standHeight(w.map, x + dx, y + dy) - standHeight(w.map, x, y)) < 0.05)) { spot = { x, y }; break; }
+    }
+    p.x = spot.x - 50; p.y = spot.y + 50;
+    w.give(p, 'fence', 6);
+    const slot = () => p.inv.findIndex((s) => s?.id === 'fence');
+    const place = (x: number, y: number, rot: number) => w.handle(p.id, { t: 'act', a: 'place', slot: slot(), x, y, rot });
+    const fences = () => [...w.structs.values()].filter((s) => s.kind === 'fence').length;
+    // a straight run of two, then an L corner at its end (grid point spot.x + 32, spot.y)
+    place(spot.x - 16, spot.y, 0);
+    place(spot.x + 16, spot.y, 0);
+    place(spot.x + 32, spot.y + 16, 1);
+    expect(fences()).toBe(3);
+    // a T: a piece going up from the middle joint of the run
+    place(spot.x, spot.y - 16, 1);
+    expect(fences()).toBe(4);
+    // a piece right across the middle of another is still in the way
+    place(spot.x - 16, spot.y, 1);
+    expect(fences()).toBe(4);
+  });
+
   it('benches stack two high and make steps; vending machines never stack', () => {
     const { w, p } = setup();
     const offs = [[0, 0], [0, 60], [80, 0], [-80, 0], [0, -60]];
