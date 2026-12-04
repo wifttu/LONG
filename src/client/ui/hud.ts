@@ -40,6 +40,15 @@ interface Interactable {
 let els: Record<string, HTMLElement> = {};
 let current: Interactable | null = null;
 let chatOpen = false;
+/** chat lines over the world, switched on and off with the button under them (remembered) */
+const CHAT_KEY = 'nordvik-chat-shown';
+let chatShown = (() => {
+  try {
+    return localStorage.getItem(CHAT_KEY) !== '0';
+  } catch {
+    return true;
+  }
+})();
 let chatCh: 'local' | 'global' | 'team' = 'local';
 let placing = false;
 
@@ -99,6 +108,8 @@ export function initHud(root: HTMLElement) {
     h('div', { class: 'hud-right' }, h('canvas', { id: 'minimap', width: 128, height: 128 }), h('div', { class: 'chip clock', id: 'hud-clock' }, h('span', { class: 'i' }), h('span', { class: 'v' }))),
   );
   const chatLog = h('div', { class: 'chat-log', id: 'chat-log' });
+  const chatToggle = h('button', { class: 'chat-toggle', onclick: () => setChatShown(!chatShown) }, h('span', { class: 'ct-ic' }, art('ui_chat')), h('span', { class: 'v' }), h('i', { class: 'dot' }));
+  const chatDock = h('div', { class: 'chat-dock' }, chatLog, chatToggle);
   const chatInput = h('input', { class: 'chat-input', maxlength: '140', placeholder: '메시지 입력 (/help)', enterkeyhint: 'send' }) as HTMLInputElement;
   const chChip = h('button', { class: 'chip ch', onclick: () => { chatCh = chatCh === 'local' ? 'global' : chatCh === 'global' ? 'team' : 'local'; chChip.textContent = CH_LABEL[chatCh]; } }, CH_LABEL.local);
   const chatWrap = h('div', { class: 'chat-input-wrap' }, chChip, chatInput, h('button', { class: 'btn small', onclick: () => sendChat() }, '보내기'), h('button', { class: 'btn small ghost', onclick: () => toggleChat(false) }, '✕'));
@@ -224,7 +235,7 @@ export function initHud(root: HTMLElement) {
   const cookBar = h('div', { class: 'cookbar', id: 'cookbar' });
   root.append(
     top,
-    chatLog,
+    chatDock,
     chatWrap,
     h('div', { class: 'stick-zone', id: 'stick-move' }, h('div', { class: 'stick-base' }, h('div', { class: 'stick-knob' }))),
     h('div', { class: 'stick-zone right', id: 'stick-aim' }, h('div', { class: 'stick-base aim' }, h('div', { class: 'stick-knob' }))),
@@ -257,6 +268,8 @@ export function initHud(root: HTMLElement) {
     coords: top.querySelector('#hud-coords') as HTMLElement,
     clock: top.querySelector('#hud-clock') as HTMLElement,
     chatLog,
+    chatDock,
+    chatToggle,
     chatWrap,
     chatInput,
     actionBtn,
@@ -271,6 +284,7 @@ export function initHud(root: HTMLElement) {
     boat: side.querySelector('#btn-boat') as HTMLElement,
   };
   (top.querySelector('#minimap') as HTMLElement).addEventListener('click', () => openMap());
+  setChatShown(chatShown);
 
   controls.onKey = (code) => {
     if (code === 'Enter') toggleChat(!chatOpen);
@@ -320,9 +334,35 @@ export function initHud(root: HTMLElement) {
 const CH_LABEL = { local: '근처', global: '전체', team: '팀' };
 const BOLT_SVG = '<svg viewBox="0 0 12 20" aria-hidden="true"><path d="M7.6 0.6 1.2 11.4h4.5L4 19.4l6.8-11.2H6.3L8.2 0.6z"/></svg>';
 
+/** Chat lines over the world on or off. Speech bubbles show either way. */
+function setChatShown(on: boolean) {
+  chatShown = on;
+  try {
+    localStorage.setItem(CHAT_KEY, on ? '1' : '0');
+  } catch {
+    /* storage unavailable */
+  }
+  els.chatDock.classList.toggle('muted', !on);
+  els.chatDock.classList.remove('unread');
+  (els.chatToggle.querySelector('.v') as HTMLElement).textContent = on ? '채팅 켬' : '채팅 끔';
+  els.chatToggle.title = on ? '눌러서 채팅 숨기기' : '눌러서 채팅 보기';
+  // lines kept while hidden may be long stale: start fresh
+  if (on) els.chatLog.replaceChildren();
+}
+
+function chatLine(from: string, text: string, ch: string): HTMLElement {
+  return h('div', { class: 'chat-line ' + ch }, from ? h('b', null, `${ch === 'global' ? '[전체] ' : ch === 'team' ? '[팀] ' : ''}${from}: `) : null, text);
+}
+
 function toggleChat(open: boolean) {
   chatOpen = open;
   els.chatWrap.classList.toggle('open', open);
+  // typing with the chat hidden: the recent lines show while the box is open
+  els.chatDock.classList.toggle('peek', open);
+  if (open && !chatShown) {
+    els.chatDock.classList.remove('unread');
+    els.chatLog.replaceChildren(...state.chat.slice(-7).map((c) => chatLine(c.from, c.text, c.ch)));
+  }
   ctx.send({ t: 'typing', on: open });
   controls.enabled = !open;
   if (open) setTimeout(() => (els.chatInput as HTMLInputElement).focus(), 30);
@@ -330,8 +370,11 @@ function toggleChat(open: boolean) {
 }
 
 function addChat(ev: Extract<GameEvent, { k: 'chat' }>) {
-  const line = h('div', { class: 'chat-line ' + ev.ch }, ev.from ? h('b', null, `${ev.ch === 'global' ? '[전체] ' : ev.ch === 'team' ? '[팀] ' : ''}${ev.from}: `) : null, ev.text);
+  // bots' chatter stays in their speech bubbles
+  if (ev.bot) return;
+  const line = chatLine(ev.from, ev.text, ev.ch);
   els.chatLog.append(line);
+  if (!chatShown && !chatOpen) els.chatDock.classList.add('unread');
   while (els.chatLog.children.length > 7) els.chatLog.firstElementChild?.remove();
   setTimeout(() => line.classList.add('old'), 9000);
   // after a while it fades out of the way (the 7 newest stay until then)

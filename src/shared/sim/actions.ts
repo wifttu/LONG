@@ -1776,7 +1776,7 @@ function chat(w: World, p: Player, raw: string, ch: string) {
     w.notice(p, '전체·팀 채팅은 위성 통신기를 장착해야 합니다. 근처 채팅으로 보냅니다.', 'bad');
     ch = 'local';
   }
-  const ev = { k: 'chat' as const, from: p.name, text: clean, ch, id: p.id };
+  const ev = { k: 'chat' as const, from: p.name, text: clean, ch, id: p.id, ...(p.bot ? { bot: true } : {}) };
   if (ch === 'global') w.emitAll(ev);
   else if (ch === 'team') {
     if (!p.team) return w.notice(p, '팀이 없습니다. /team create 이름', 'bad');

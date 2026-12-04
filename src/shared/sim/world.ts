@@ -958,7 +958,9 @@ export class World {
       if (k >= 10) this.unlockAch(killer, 'kill10');
       if (k >= 100) this.unlockAch(killer, 'kill100');
     }
-    this.emitNear(p.x, p.y, { k: 'chat', from: '', text: msg, ch: 'system' }, 2000);
+    // a bot falling to the island (not to a person) is background noise
+    const quiet = !!p.bot && (!killer || !!killer.bot);
+    this.emitNear(p.x, p.y, { k: 'chat', from: '', text: msg, ch: 'system', ...(quiet ? { bot: true } : {}) }, 2000);
     this.emitNear(p.x, p.y, { k: 'fx', fx: 'death', x: p.x, y: p.y, id: p.id });
     p.dirty = true;
   }

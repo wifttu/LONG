@@ -118,7 +118,18 @@ h4 { margin: 12px 0 6px; font-weight: normal; color: var(--gold); }
 .qslot { border: 1px solid rgba(255,255,255,.18); background: rgba(10,16,22,.66); border-radius: 10px; padding: 3px; }
 .qslot.held { border-color: var(--gold); }
 
-.chat-log { position: absolute; left: calc(8px + var(--sal)); bottom: calc(230px + var(--sab)); max-width: min(62vw, 420px); pointer-events: none !important; display: flex; flex-direction: column; gap: 2px; z-index: 2; }
+.chat-dock { position: absolute; left: calc(8px + var(--sal)); bottom: calc(196px + var(--sab)); max-width: min(62vw, 420px); display: flex; flex-direction: column; align-items: flex-start; gap: 6px; z-index: 2; pointer-events: none; }
+.chat-log { max-height: calc(100vh - 330px - var(--sat) - var(--sab)); overflow: hidden; pointer-events: none !important; display: flex; flex-direction: column; justify-content: flex-end; gap: 2px; }
+.chat-dock.muted .chat-log { display: none; }
+.chat-dock.muted.peek .chat-log { display: flex; }
+.chat-toggle { pointer-events: auto; display: inline-flex; align-items: center; gap: 5px; height: 30px; padding: 0 11px 0 6px; border-radius: 15px; position: relative;
+  background: rgba(252, 242, 217, .88); color: var(--c-ink); border: 2px solid var(--c-teal-d); font: inherit; font-size: 13px; box-shadow: 0 2px 6px rgba(0,0,0,.2); }
+.chat-toggle .ct-ic { position: relative; width: 22px; height: 22px; display: inline-flex; }
+.chat-toggle .ct-ic .ui-art { width: 22px; height: 22px; }
+.chat-dock.muted .chat-toggle { opacity: .8; border-color: #b49c7c; color: var(--c-ink2); }
+.chat-dock.muted .chat-toggle .ct-ic::after { content: ''; position: absolute; left: -2px; right: -2px; top: 50%; height: 3px; margin-top: -1.5px; background: #c0392b; border-radius: 2px; transform: rotate(-40deg); }
+.chat-toggle .dot { display: none; position: absolute; top: -3px; right: -3px; width: 11px; height: 11px; border-radius: 50%; background: #e0452e; border: 2px solid #fff; }
+.chat-dock.unread .chat-toggle .dot { display: block; }
 .chat-line { font-size: 13px; text-shadow: 0 1px 2px #000, 0 0 3px #000; transition: opacity 1s; line-height: 1.3; }
 .chat-line b { color: var(--gold); font-weight: normal; }
 .chat-line.global b { color: var(--blue); }
@@ -248,7 +259,8 @@ summary { cursor: pointer; padding: 6px 0; }
 @media (orientation: landscape) and (max-height: 500px) {
   .stick-zone { height: 62%; }
   .act-btn { bottom: calc(150px + var(--sab)); }
-  .chat-log { bottom: calc(160px + var(--sab)); }
+  .chat-dock { bottom: calc(160px + var(--sab)); }
+  .chat-log { max-height: calc(100vh - 290px - var(--sat) - var(--sab)); }
   .side-btns { top: calc(140px + var(--sat)); flex-direction: column; }
   .sheet { max-height: 94vh; }
   #minimap { width: 96px; height: 96px; }
@@ -1093,3 +1105,44 @@ button.greet { font: inherit; text-align: left; cursor: pointer; border: 0; }
 .cb-gap { text-align: center; color: var(--c-ink2); line-height: 1; }
 .cb-prize { display: flex; justify-content: space-between; gap: 10px; padding: 4px 2px; border-top: 2px dashed var(--c-edge); font-size: 14px; }
 .cb-prize:nth-of-type(3) { margin-top: 4px; }
+
+/* equipment window: my character between the slots, status beside it */
+.gear-stage { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: stretch; gap: 6px; height: 100%; min-height: 200px; }
+.gear-col { display: flex; flex-direction: column; justify-content: center; gap: 7px; }
+.gs-slot { display: flex; flex-direction: column; align-items: center; gap: 1px; }
+.gs-slot .eq-kind { font-size: 12px; line-height: 1.1; }
+.gs-slot .named { width: 62px; gap: 1px; }
+.gs-slot .named .slot { width: clamp(42px, 11vh, 56px); }
+.gs-slot .tile-name { min-height: 0; -webkit-line-clamp: 1; font-size: 11px; width: 62px; }
+.gear-fig { position: relative; min-height: 0; border-radius: 14px; background: radial-gradient(ellipse 60% 55% at 50% 62%, #fff6e2 0%, rgba(255, 246, 226, 0) 100%); display: flex; align-items: center; justify-content: center; overflow: hidden; }
+.gear-canvas { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; cursor: grab; }
+.gear-canvas:active { cursor: grabbing; }
+.gear-img { max-width: 100%; max-height: 100%; object-fit: contain; }
+.gs-energy { display: flex; align-items: center; gap: 8px; padding: 6px 10px; border-radius: 12px; background: var(--c-paper); box-shadow: inset 0 0 0 2px var(--c-edge); }
+.gs-energy .gs-k { color: var(--c-ink2); font-size: 13px; }
+.gs-energy b { font-weight: normal; color: var(--c-ink); font-size: 14px; margin-left: auto; }
+.gs-bolts { display: flex; gap: 3px; flex: 1; max-width: 190px; }
+.gs-bolts i { flex: 1; height: 12px; border-radius: 4px; background: rgba(74, 54, 38, .15); }
+.gs-bolts i.on { background: #f2c94c; box-shadow: inset 0 -2px 0 rgba(0,0,0,.12); }
+.gs-bolts.low i.on { background: #eb6a4a; }
+.gs-chips { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; margin-top: 8px; }
+.gs-chips .stat-card { padding: 4px 3px 3px; }
+.gs-chips .stat-ic { font-size: 15px; line-height: 1; }
+.gs-chips .stat-ic .ui-art { width: 18px; height: 18px; }
+.gs-chips .stat-v { font-size: 13px; margin-top: 1px; }
+.gs-chips .stat-k { font-size: 11px; }
+.gs-fx { display: flex; flex-wrap: wrap; gap: 5px; }
+.gs-fx div { padding: 3px 10px; border-radius: 13px; background: #e6f0fa; box-shadow: inset 0 0 0 2px #c3d8ef; color: var(--c-ink); font-size: 13px; }
+.gs-lines { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; margin-top: 8px; }
+.gs-line { display: flex; flex-direction: column; align-items: center; padding: 4px 2px; border-radius: 10px; background: var(--c-paper); box-shadow: inset 0 0 0 2px var(--c-edge); }
+.gs-line span { font-size: 11px; color: var(--c-ink2); }
+.gs-line b { font-weight: normal; font-size: 14px; color: var(--c-ink); }
+.gear-pick-title { font-size: 16px; margin-bottom: 8px; color: var(--c-ink); }
+.gear-pick-list { display: flex; flex-direction: column; gap: 6px; margin-bottom: 10px; }
+.gear-pick-item { display: flex; align-items: center; gap: 10px; text-align: left; padding: 6px 8px; border: 0; border-radius: 12px; background: var(--c-paper); box-shadow: inset 0 0 0 2px var(--c-edge); color: var(--c-ink); font: inherit; }
+.gear-pick-item:active { box-shadow: inset 0 0 0 2px var(--c-orange); }
+.gp-text { display: flex; flex-direction: column; min-width: 0; }
+.gp-text b { font-weight: normal; font-size: 14px; }
+.gp-text small { font-size: 12px; color: var(--c-ink2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ach-stats { grid-template-columns: repeat(auto-fill, minmax(84px, 1fr)); margin-bottom: 4px; }
+.ach-stats .stat-card { padding: 5px 4px 4px; }

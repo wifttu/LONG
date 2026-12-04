@@ -1864,3 +1864,22 @@ describe('player characters', () => {
     expect(p2.skin).toBe('player_orange');
   });
 });
+
+describe('chat from bots', () => {
+  it("bots' chatter and their falls are marked so screens keep them to speech bubbles", () => {
+    const { w, p } = setup(2);
+    const bot = [...w.players.values()].find((x) => x.bot)!;
+    bot.x = p.x + 30;
+    bot.y = p.y;
+    p.events = [];
+    bot.lastChat = -9;
+    w.hooks.handleAction(w, bot, { t: 'chat', text: '안녕', ch: 'local' });
+    p.lastChat = -9;
+    w.hooks.handleAction(w, p, { t: 'chat', text: '반가워요', ch: 'local' });
+    w.killPlayer(bot, 'turret', null);
+    const chats = p.events.filter((e) => e.k === 'chat') as { text: string; bot?: boolean }[];
+    expect(chats.find((c) => c.text === '안녕')?.bot).toBe(true);
+    expect(chats.find((c) => c.text === '반가워요')?.bot).toBeUndefined();
+    expect(chats.find((c) => c.text.includes('쓰러졌습니다'))?.bot).toBe(true);
+  });
+});

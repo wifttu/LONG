@@ -10,6 +10,11 @@ export interface Label {
   kind: string;
   /** part of the outside world: hidden while the viewer is in a room */
   outdoor?: boolean;
+  /** fixed world text kept from overlapping: where two meet, the higher number moves up */
+  avoid?: number;
+  /** measured size (px), for `avoid` labels */
+  w?: number;
+  h?: number;
 }
 
 export class LabelLayer {
@@ -52,6 +57,7 @@ export class LabelLayer {
   }
 
   update(camera: THREE.Camera, w: number, h: number) {
+    const fixed: { l: Label; x: number; y: number }[] = [];
     for (const l of this.labels) {
       if (!l.visible || (this.indoor && l.outdoor)) {
         if (l.el.style.display !== 'none') l.el.style.display = 'none';
@@ -66,7 +72,35 @@ export class LabelLayer {
       l.el.style.display = '';
       const x = (this.v.x * 0.5 + 0.5) * w;
       const y = (-this.v.y * 0.5 + 0.5) * h;
+      if (l.avoid !== undefined) {
+        fixed.push({ l, x, y });
+        continue;
+      }
       l.el.style.transform = `translate3d(${x.toFixed(1)}px, ${y.toFixed(1)}px, 0) translate(-50%, -100%)`;
+    }
+    this.spread(fixed);
+  }
+
+  /** Town names, signs and gate notes: one that would cover another moves up above it. */
+  private spread(list: { l: Label; x: number; y: number }[]) {
+    list.sort((a, b) => a.l.avoid! - b.l.avoid! || b.y - a.y);
+    const placed: { x0: number; x1: number; y0: number; y1: number }[] = [];
+    for (const it of list) {
+      const l = it.l;
+      if (!l.w) {
+        l.w = l.el.offsetWidth;
+        l.h = l.el.offsetHeight;
+      }
+      const hw = l.w / 2 + 4;
+      let y = it.y;
+      // a few passes: moving up past one label can meet the next
+      for (let k = 0; k < 4; k++) {
+        const hit = placed.find((r) => it.x - hw < r.x1 && it.x + hw > r.x0 && y - l.h! < r.y1 && y > r.y0);
+        if (!hit) break;
+        y = hit.y0 - 3;
+      }
+      placed.push({ x0: it.x - hw, x1: it.x + hw, y0: y - l.h!, y1: y });
+      l.el.style.transform = `translate3d(${it.x.toFixed(1)}px, ${y.toFixed(1)}px, 0) translate(-50%, -100%)`;
     }
   }
 }

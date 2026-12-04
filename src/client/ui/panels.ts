@@ -1,7 +1,7 @@
 // Bottom-sheet panels: inventory & progress, shops, containers, structures,
 // crafting, cooking and small dialogs.
 
-import { BASE_SLOTS, SURFACE_H } from '../../shared/constants';
+import { ARROW_MAX, BASE_SLOTS, SURFACE_H } from '../../shared/constants';
 import { CREATURES } from '../../shared/data/creatures';
 import { ITEMS, compendiumItems, type CompendiumCat, type EquipSlot } from '../../shared/data/items';
 import { ACHIEVEMENTS, FAME_COST, QUESTS } from '../../shared/data/progress';
@@ -280,36 +280,90 @@ function prog(pct: number, cls = ''): HTMLElement {
   return h('div', { class: 'prog ' + cls }, h('i', { style: `width:${Math.max(0, Math.min(100, pct))}%` }));
 }
 
+/** A record or status number on a small card. pic: a picture from the icon atlas, or a plain symbol. */
+function statCard(pic: string, k: string, v: string | number): HTMLElement {
+  return h('div', { class: 'stat-card' }, h('div', { class: 'stat-ic' }, /^[a-z_]+$/.test(pic) ? art(pic) : h('span', { class: 'star' }, pic)), h('div', { class: 'stat-v' }, String(v)), h('div', { class: 'stat-k' }, k));
+}
+
+/** What my equipment does, as short lines. */
+function gearEffects(me: MeState): string[] {
+  const out: string[] = [];
+  const pct = (v: number) => `${v > 0 ? '+' : ''}${Math.round(v * 100)}%`;
+  const hat = me.equip.hat ? ITEMS[me.equip.hat.id]?.hat : undefined;
+  for (const [k, v] of Object.entries(hat ?? {}) as [string, number][]) {
+    const line: Record<string, string> = {
+      spread: `탄퍼짐 ${pct(v - 1)}`, dmgDealt: `주는 피해 ${pct(v - 1)}`, dmgTaken: `받는 피해 ${pct(v - 1)}`, fishSpeed: `낚시 속도 ${pct(v - 1)}`,
+      showFish: '낚시터의 어종이 보임', harvest: `수확 2배 확률 ${Math.round(v * 100)}%`, regen: `기력 서서히 회복`, speed: `이동 속도 ${pct(v - 1)}`,
+      sellBonus: `판매 가격 ${pct(v - 1)}`, fareDiscount: `뱃삯 ${pct(v - 1)}`, wood: `벌목 나무 ×${v}`, lootDouble: `보급 상자 2배 확률 ${Math.round(v * 100)}%`,
+      cookSpeed: `요리 속도 ${pct(v - 1)}`, mine: `채굴량 ${pct(v - 1)}`,
+    };
+    if (line[k]) out.push(line[k]);
+  }
+  const back = me.equip.back ? ITEMS[me.equip.back.id] : undefined;
+  if (back?.slots) out.push(`가방 +${back.slots}칸`);
+  if (me.equip.gadget?.id === 'satcom') out.push('좌표 표시 · 전체·팀 채팅');
+  if (me.equip.belt?.id === 'ammo_pouch') out.push('탄약 최대치 2배');
+  return out;
+}
+
+/** A filled equipment slot: what it is, and take it off. */
+function equippedCard(k: EquipSlot) {
+  const s = state.me?.equip[k];
+  if (!s) return;
+  popup(itemCard(s.id, s.n, [
+    h('button', { class: 'btn ghost', onclick: closePopup }, '닫기'),
+    h('button', { class: 'btn', onclick: () => { closePopup(); act('unequip', { slot: k }); } }, '해제'),
+  ]));
+}
+
+/** An empty equipment slot: what in the bag can go there. */
+function pickForSlot(k: EquipSlot) {
+  const me = state.me;
+  if (!me) return;
+  const fits = me.inv.map((s, i) => ({ s, i })).filter((x): x is { s: Stack; i: number } => !!x.s && ITEMS[x.s.id]?.equip === k);
+  popup(h('div', { class: 'gear-pick' },
+    h('div', { class: 'gear-pick-title' }, `${EQUIP_LABEL[k]}에 장착하기`),
+    fits.length
+      ? h('div', { class: 'gear-pick-list' }, ...fits.map(({ s, i }) => h('button', { class: 'gear-pick-item', onclick: () => { closePopup(); act('equip', { slot: i }); } },
+        icon(s.id, s.n), h('div', { class: 'gp-text' }, h('b', null, itemName(s.id)), h('small', null, ITEMS[s.id]?.desc ?? '')))))
+      : h('div', { class: 'hint' }, `가방에 ${EQUIP_LABEL[k]}에 장착할 물건이 없어요.`),
+    h('div', { class: 'row end' }, h('button', { class: 'btn ghost', onclick: closePopup }, '닫기')),
+  ));
+}
+
 function gearTab(me: MeState): HTMLElement {
   const now = state.serverTime;
-  const st = me.stats;
-  const slots = (Object.keys(EQUIP_LABEL) as EquipSlot[]).map((k) => {
+  const slot = (k: EquipSlot) => {
     const s = me.equip[k];
-    return h(
-      'div',
-      { class: 'eq-cell' },
-      h('div', { class: 'eq-kind' }, EQUIP_LABEL[k]),
-      namedTile(s?.id ?? null, { n: s?.n, ph: EQUIP_ICON[k], onTap: () => s && act('unequip', { slot: k }) }),
-    );
-  });
-  const buffs = me.buffs.map((b) => h('div', { class: 'buff' }, h('span', null, BUFF_NAMES[b.id] ?? b.id), h('b', null, fmtTime(b.until - now))));
+    return h('div', { class: 'gs-slot' }, h('div', { class: 'eq-kind' }, EQUIP_LABEL[k]),
+      namedTile(s?.id ?? null, { n: s?.n, ph: EQUIP_ICON[k], onTap: () => (s ? equippedCard(k) : pickForSlot(k)) }));
+  };
+  // my character in the middle, turned by dragging (a flat picture where 3D is not running)
+  const skin = state.myEnt()?.snap.s ?? 'player_orange';
+  const fig = ctx.scene?.gearCanvas() ?? h('img', { class: 'gear-img', src: `assets/chars/${skin}.webp`, alt: '' });
+  const buffs = me.buffs.filter((b) => b.until > now).map((b) => h('div', { class: 'buff' }, h('span', null, BUFF_NAMES[b.id] ?? b.id), h('b', null, fmtTime(b.until - now))));
   if (me.fullUntil > now) buffs.push(h('div', { class: 'buff warn' }, h('span', null, '● 소화 중'), h('b', null, fmtTime(me.fullUntil - now))));
-  // pic: a picture from the icon atlas, or a plain symbol
-  const stat = (pic: string, k: string, v: string | number) => h('div', { class: 'stat-card' }, h('div', { class: 'stat-ic' }, /^[a-z_]+$/.test(pic) ? art(pic) : h('span', { class: 'star' }, pic)), h('div', { class: 'stat-v' }, String(v)), h('div', { class: 'stat-k' }, k));
+  const fx = gearEffects(me);
+  const e = Math.max(0, Math.min(100, me.energy));
+  const bolts = h('div', { class: 'gs-bolts' + (e < 25 ? ' low' : '') }, ...Array.from({ length: 10 }, (_, i) => h('i', { class: e >= (i + 1) * 10 - 5 ? 'on' : '' })));
+  const line = (k: string, v: string) => h('div', { class: 'gs-line' }, h('span', null, k), h('b', null, v));
   return dual(
-    pane('장착 중', h('div', { class: 'tools' }, h('span', { class: 'move-hint' }, '누르면 해제')), h('div', { class: 'eq-grid' }, ...slots),
-      h('div', { class: 'sub-title' }, '효과'), buffs.length ? h('div', { class: 'buffs' }, ...buffs) : h('div', { class: 'hint' }, '지금 받고 있는 효과가 없습니다.')),
-    pane(
-      '기록',
-      null,
-      h(
-        'div',
-        { class: 'stat-grid' },
-        stat('★', '명성', '★'.repeat(me.fame) || '0'), stat('ui_house', '집 슬롯', `${me.houseSlots}/${me.houseMax}`), stat('ui_mount', '탈것', me.hasMount ? '순록' : '없음'),
-        stat('ui_chat', '팀', me.team || '없음'), stat('cod', '잡은 물고기', st.fish ?? 0), stat('hatchet', '벤 나무', st.trees ?? 0),
-        stat('ui_tools', '제작', st.crafted ?? 0), stat('stool', '설치', st.placed ?? 0), stat('seed_carrot', '심은 씨앗', st.planted ?? 0),
-        stat('machete', '처치', st.kills ?? 0), stat('ui_sad', '사망', st.deaths ?? 0),
-      ),
+    pane('내 캐릭터', h('div', { class: 'tools' }, h('span', { class: 'move-hint' }, '↔ 끌어서 돌려 보기')),
+      h('div', { class: 'gear-stage' },
+        h('div', { class: 'gear-col' }, slot('hat'), slot('hand'), slot('back')),
+        h('div', { class: 'gear-fig' }, fig),
+        h('div', { class: 'gear-col' }, slot('gadget'), slot('belt')),
+      )),
+    pane('상태', null,
+      h('div', { class: 'gs-energy' }, h('span', { class: 'gs-k' }, '기력'), bolts, h('b', null, `${Math.round(e)}/100`)),
+      h('div', { class: 'gs-chips' },
+        statCard('★', '명성', '★'.repeat(me.fame) || '0'), statCard('ui_house', '집 슬롯', `${me.houseSlots}/${me.houseMax}`),
+        statCard('ui_mount', '탈것', me.hasMount ? '순록' : '없음'), statCard('ui_chat', '팀', me.team || '없음')),
+      h('div', { class: 'sub-title' }, '장비 효과'),
+      fx.length ? h('div', { class: 'gs-fx' }, ...fx.map((t) => h('div', null, t))) : h('div', { class: 'hint' }, '장비로 받는 효과가 없어요.'),
+      h('div', { class: 'gs-lines' }, line('가방', `${me.inv.length}칸`), line('탄약', `${me.ammo}/${me.ammoMax}`), line('화살', `${me.arrows}/${ARROW_MAX}`)),
+      h('div', { class: 'sub-title' }, '받고 있는 효과'),
+      buffs.length ? h('div', { class: 'buffs' }, ...buffs) : h('div', { class: 'hint' }, '지금 받고 있는 효과가 없어요.'),
     ),
   );
 }
@@ -425,10 +479,16 @@ function objectiveText(o: (typeof QUESTS)[string]['objectives'][number]): string
 
 function achTab(me: MeState): HTMLElement {
   const got = me.ach.length;
+  const st = me.stats;
   return h(
     'div',
     null,
     h('div', { class: 'quest-head' }, h('span', null, `${got} / ${ACHIEVEMENTS.length} 달성`), prog((got / Math.max(1, ACHIEVEMENTS.length)) * 100, 'gold wide')),
+    h('div', { class: 'sub-title' }, '기록'),
+    h('div', { class: 'stat-grid ach-stats' },
+      statCard('cod', '잡은 물고기', st.fish ?? 0), statCard('hatchet', '벤 나무', st.trees ?? 0), statCard('ui_tools', '제작', st.crafted ?? 0),
+      statCard('stool', '설치', st.placed ?? 0), statCard('seed_carrot', '심은 씨앗', st.planted ?? 0), statCard('machete', '처치', st.kills ?? 0), statCard('ui_sad', '사망', st.deaths ?? 0)),
+    h('div', { class: 'sub-title' }, '업적'),
     h('div', { class: 'ach-grid' }, ...ACHIEVEMENTS.map((a) => {
       const on = me.ach.includes(a.id);
       return h('div', { class: 'ach-card' + (on ? ' on' : '') }, h('div', { class: 'ach-badge' }, on ? h('span', { class: 'star' }, '★') : art('ui_lock')), h('div', { class: 'ach-text' }, h('div', { class: 'ach-name' }, a.name), h('div', { class: 'ach-desc' }, a.desc)));

@@ -258,6 +258,33 @@ const SKIN_HUE: Record<string, number> = {
   player_orange: 0, player_green: 1.75, player_blue: 3.3, player_purple: 4.3, player_red: -0.42, player_yellow: 0.48, player_grey: 3.0, player_pink: -0.95,
 };
 
+interface GearView {
+  skin: string;
+  rig: Rig;
+  scene: THREE.Scene;
+  spot: THREE.Mesh;
+  canvas: HTMLCanvasElement;
+  ctx: CanvasRenderingContext2D;
+  cam: THREE.PerspectiveCamera;
+  rt: THREE.WebGLRenderTarget | null;
+  img: ImageData | null;
+  buf: Uint8Array | null;
+  worn: Worn;
+  yaw: number;
+  /** turning speed left from a flick (radians a second) */
+  spin: number;
+  last: number;
+  /** when the canvas left the page */
+  gone: number;
+  raf: number;
+  drag: { x: number; id: number } | null;
+}
+
+/** A player character's rig: its own model, or the first one recoloured while that is not loaded. */
+function playerRig(skin: string, size: number): Rig | null {
+  return hasAsset(skin) ? makeRig(skin, size, 0, true) : makeRig('player_orange', size, SKIN_HUE[skin] ?? 0, true);
+}
+
 /** From the arm bone (hanging along -y) to a tool held in the fist: handle forward, tipped up a little. */
 const gripQ = new THREE.Quaternion();
 
@@ -425,6 +452,8 @@ export interface SceneApi {
   throwDir(): { x: number; y: number };
   /** Pictures of my character doing each emote (data URLs), for the emote wheel. */
   emotePreviews(ids: string[]): Map<string, string>;
+  /** My character standing in what I wear, for the equipment window (the same canvas each call). */
+  gearCanvas(): HTMLCanvasElement | null;
   /** Screen point (CSS px) where something just gathered comes from: the node just hit, else my character. */
   gatherScreenPos(): { x: number; y: number } | null;
   /** why the current placement spot is not allowed (null = fine) */
@@ -878,6 +907,7 @@ export class World3D implements SceneApi {
       this.placeModel('sign', x, y(x, z), z, 0);
       const l = this.labels.add('sign-text', escapeHtml(String(state.cfg.ServerMOTD ?? '')));
       l.outdoor = true;
+      l.avoid = 0;
       l.pos.set(x, y(x, z) + 1.55, z);
     }
     for (const t of m.towns) {
@@ -888,6 +918,7 @@ export class World3D implements SceneApi {
       }
       const l = this.labels.add('town', t.name);
       l.outdoor = true;
+      l.avoid = 1;
       l.pos.set(px2w(t.x), y(px2w(t.x), px2w(t.y)) + 0.5, px2w(t.y) - (t.r / TILE) * 0.6);
     }
     for (const g of m.gates) {
@@ -897,6 +928,7 @@ export class World3D implements SceneApi {
       if (obj) obj.scale.setScalar(Math.max(g.w, g.h) / TILE / 2);
       const l = this.labels.add('gate-text', '🔒 ' + g.label);
       l.outdoor = true;
+      l.avoid = 0;
       l.pos.set(x, y(x, z) + 1.6, z);
     }
     for (const r of m.researchTables) {
@@ -1354,7 +1386,7 @@ export class World3D implements SceneApi {
     const key = skin + '|' + ids.join(',');
     if (this.emotePics?.key === key) return this.emotePics.urls;
     const urls = new Map<string, string>();
-    const rig = makeRig('player_orange', 1, SKIN_HUE[skin] ?? 0, true);
+    const rig = playerRig(skin, 1);
     if (!rig) return urls;
     const scene = new THREE.Scene();
     scene.add(new THREE.HemisphereLight(0xffffff, 0x9a8a78, 2.4));
@@ -1420,6 +1452,146 @@ export class World3D implements SceneApi {
     if (face) disposeFace(face);
     this.emotePics = { key, urls };
     return urls;
+  }
+
+  // ---------------------------------------------------------------- equipment window picture
+  private gear: GearView | null = null;
+
+  /**
+   * My character standing for the equipment window, wearing what I have on: a
+   * canvas that keeps drawing a slow idle while it is on the page and turns when
+   * dragged. The window is redrawn often, so the same canvas is handed back each
+   * time; once it has left the page it is let go.
+   */
+  gearCanvas(): HTMLCanvasElement | null {
+    const me = state.me;
+    const skin = state.myEnt()?.snap.s ?? 'player_orange';
+    const worn = me && (me.equip.hat || me.equip.back) ? `${me.equip.hat?.id ?? ''}|${me.equip.back?.id ?? ''}` : '';
+    if (this.gear && this.gear.skin !== skin) this.dropGear();
+    if (!this.gear) {
+      const rig = playerRig(skin, 1);
+      if (!rig) return null;
+      this.gear = this.makeGear(skin, rig);
+    }
+    const g = this.gear;
+    if (g.worn.key !== worn) g.worn = wear(g.rig, worn, g.worn);
+    return g.canvas;
+  }
+
+  private makeGear(skin: string, rig: Rig): GearView {
+    const scene = new THREE.Scene();
+    scene.add(new THREE.HemisphereLight(0xffffff, 0x9a8a78, 2.4));
+    const sun = new THREE.DirectionalLight(0xffffff, 1.5);
+    sun.position.set(1.5, 3, 2.5);
+    scene.add(sun, rig.root);
+    // a soft round shadow to stand on
+    const spot = new THREE.Mesh(new THREE.CircleGeometry(0.34, 32).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.16, depthWrite: false }));
+    spot.position.y = 0.002;
+    scene.add(spot);
+    const canvas = document.createElement('canvas');
+    canvas.className = 'gear-canvas';
+    const g: GearView = {
+      skin, rig, scene, spot, canvas, ctx: canvas.getContext('2d')!, cam: new THREE.PerspectiveCamera(26, 0.75, 0.1, 20),
+      rt: null, img: null, buf: null, worn: { key: '', parts: [] }, yaw: 0.45, spin: 0, last: 0, gone: 0, raf: 0, drag: null,
+    };
+    // drag sideways to turn it; let go and it eases to a stop
+    canvas.addEventListener('pointerdown', (e) => {
+      g.drag = { x: e.clientX, id: e.pointerId };
+      g.spin = 0;
+      canvas.setPointerCapture?.(e.pointerId);
+    });
+    canvas.addEventListener('pointermove', (e) => {
+      if (!g.drag || g.drag.id !== e.pointerId) return;
+      const dx = e.clientX - g.drag.x;
+      g.drag.x = e.clientX;
+      g.yaw += dx * 0.012;
+      g.spin = dx * 0.012 * 60;
+    });
+    const up = (e: PointerEvent) => {
+      if (g.drag?.id === e.pointerId) g.drag = null;
+    };
+    canvas.addEventListener('pointerup', up);
+    canvas.addEventListener('pointercancel', up);
+    const tick = (now: number) => {
+      if (this.gear !== g) return;
+      if (!canvas.isConnected) {
+        g.gone ||= now;
+        if (now - g.gone > 1500) return this.dropGear();
+      } else {
+        g.gone = 0;
+        // about 30 pictures a second is plenty for a figure standing still
+        if (now - g.last > 33) {
+          const dt = Math.min(0.1, (now - (g.last || now)) / 1000);
+          g.last = now;
+          this.guard('gear', () => this.drawGear(g, now / 1000, dt));
+        }
+      }
+      g.raf = requestAnimationFrame(tick);
+    };
+    g.raf = requestAnimationFrame(tick);
+    return g;
+  }
+
+  private drawGear(g: GearView, t: number, dt: number) {
+    const box = g.canvas.getBoundingClientRect();
+    if (box.width < 4 || box.height < 4) return;
+    const pr = Math.min(2, window.devicePixelRatio || 1);
+    const w = Math.round(box.width * pr);
+    const h = Math.round(box.height * pr);
+    if (!g.rt || g.rt.width !== w || g.rt.height !== h) {
+      g.rt?.dispose();
+      g.rt = new THREE.WebGLRenderTarget(w, h, { samples: 4 });
+      g.rt.texture.colorSpace = THREE.SRGBColorSpace;
+      g.canvas.width = w;
+      g.canvas.height = h;
+      g.buf = new Uint8Array(w * h * 4);
+      g.img = g.ctx.createImageData(w, h);
+    }
+    if (!g.drag) {
+      g.yaw += g.spin * dt;
+      g.spin *= Math.pow(0.04, dt);
+    }
+    g.rig.root.rotation.y = g.yaw;
+    animateRig(g.rig, { speed: 0, walk: 1.5, run: 3.5, sprint: 6, t }, dt);
+    // the whole figure with room for a hat, a little from above
+    const cam = g.cam;
+    cam.aspect = w / h;
+    const fit = Math.max(1, 0.62 / cam.aspect);
+    cam.position.set(0, 0.78, 3.05 * fit);
+    cam.lookAt(0, 0.56, 0);
+    cam.updateProjectionMatrix();
+    g.rig.root.updateMatrixWorld(true);
+    const r = this.renderer;
+    const ink = { res: inkUniforms.uInkRes.value.clone(), px: inkUniforms.uInkPx.value };
+    inkUniforms.uInkRes.value.set(w, h);
+    inkUniforms.uInkPx.value = 1.5 * pr;
+    const clear = r.getClearColor(new THREE.Color());
+    const alpha = r.getClearAlpha();
+    r.setRenderTarget(g.rt);
+    r.setClearColor(0x000000, 0);
+    r.clear();
+    r.render(g.scene, cam);
+    r.readRenderTargetPixels(g.rt, 0, 0, w, h, g.buf!);
+    r.setRenderTarget(null);
+    r.setClearColor(clear, alpha);
+    inkUniforms.uInkRes.value.copy(ink.res);
+    inkUniforms.uInkPx.value = ink.px;
+    // the picture comes out upside down
+    const row = w * 4;
+    for (let y = 0; y < h; y++) g.img!.data.set(g.buf!.subarray((h - 1 - y) * row, (h - y) * row), y * row);
+    g.ctx.putImageData(g.img!, 0, 0);
+  }
+
+  private dropGear() {
+    const g = this.gear;
+    if (!g) return;
+    this.gear = null;
+    cancelAnimationFrame(g.raf);
+    g.rt?.dispose();
+    for (const m of g.rig.mats) m.dispose();
+    g.spot.geometry.dispose();
+    (g.spot.material as THREE.Material).dispose();
+    g.canvas.remove();
   }
 
   throwDir(): { x: number; y: number } {
@@ -3909,6 +4081,7 @@ export class World3D implements SceneApi {
   }
 
   dispose() {
+    this.dropGear();
     this.renderer.setAnimationLoop(null);
     this.unsub.forEach((f) => f());
     window.removeEventListener('resize', this.onResize);

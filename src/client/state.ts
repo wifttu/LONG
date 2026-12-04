@@ -177,7 +177,8 @@ export class ClientState {
         this.emit('markers');
         break;
       case 'chat':
-        this.chat.push({ from: ev.from, text: ev.text, ch: ev.ch, at: performance.now() });
+        // bots' chatter shows only as speech bubbles
+        if (!ev.bot) this.chat.push({ from: ev.from, text: ev.text, ch: ev.ch, at: performance.now() });
         if (this.chat.length > 80) this.chat.shift();
         this.emit('chat', ev);
         break;
