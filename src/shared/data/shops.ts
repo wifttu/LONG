@@ -15,7 +15,7 @@ export interface Trade {
 }
 
 export type ShopSpecial =
-  | 'general' | 'mystery' | 'traveler' | 'dock' | 'plane' | 'lri' | 'vendo' | 'quest_only';
+  | 'general' | 'mystery' | 'traveler' | 'dock' | 'plane' | 'lri' | 'vendo' | 'quest_only' | 'contest';
 
 export interface ShopDef {
   id: string;
@@ -230,6 +230,7 @@ s({ id: 'pix_npc', name: '픽스', kind: 'npc', color: '#d35400', sprite: 'npc_p
   { give: [{ id: 'mystery_bag', n: 2 }], get: [{ id: 'research_bp', n: 1 }] },
   { give: [{ id: 'mystery_bag', n: 5 }], get: [{ id: 'hat_speed', n: 1 }] },
 ], buys: [{ id: 'mezereon', price: 6 }] });
+s({ id: 'contest_host', name: '대회 진행자 헤니', kind: 'npc', color: '#1e88b8', sprite: 'npc_office', greet: '노르빅 주간 낚시 대회에 어서 오세요!', special: 'contest' });
 s({ id: 'clerk', name: '잭슨', kind: 'npc', color: '#2e8b57', sprite: 'npc_clerk', greet: '어서 와요! 뭐든 사고팝니다.', special: 'general', buyAll: 0.35 });
 
 export const MYSTERY_POOL = [

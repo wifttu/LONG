@@ -152,6 +152,7 @@ export interface PlayerSave {
   team: string;
   unlocks: string[];
   daily?: DailyState;
+  contestClaimed?: string;
   dead: boolean;
 }
 

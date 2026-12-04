@@ -1072,3 +1072,22 @@ button.greet { font: inherit; text-align: left; cursor: pointer; border: 0; }
 .photo-result { display: flex; flex-direction: column; gap: 10px; }
 .photo-result img { width: 100%; border-radius: 12px; border: 3px solid var(--c-edge); display: block; }
 .photo-result .muted { font-size: 12px; }
+
+/* the weekly fishing contest (host's window) */
+.contest-stats { display: flex; gap: 8px; margin: 6px 0 4px; }
+.contest-stats > div { flex: 1; background: #f7ead0; border-radius: 10px; padding: 5px 8px; display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 4px; }
+.contest-stats small { color: var(--c-ink2); font-size: 12.5px; }
+.contest-stats > div > small:first-child { flex-basis: 100%; }
+.contest-stats b { font-weight: normal; font-size: 19px; color: var(--c-ink); }
+.cb-row { display: flex; align-items: center; gap: 8px; padding: 5px 6px; border-top: 2px dashed var(--c-edge); }
+.cb-row:nth-child(2) { border-top: 0; }
+.cb-row.me { background: #fff1c4; border-radius: 10px; box-shadow: inset 0 0 0 2px #edd27e; border-top-color: transparent; }
+.cb-row.me + .cb-row { border-top-color: transparent; }
+.cb-rank { width: 28px; text-align: center; font-size: 15px; color: var(--c-ink2); }
+.cb-row.top .cb-rank { font-size: 18px; }
+.cb-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cb-tag { margin-left: 6px; font-size: 11.5px; color: var(--c-ink2); background: #efe0bd; border-radius: 6px; padding: 1px 5px; }
+.cb-score { font-weight: normal; color: var(--c-teal-d); }
+.cb-gap { text-align: center; color: var(--c-ink2); line-height: 1; }
+.cb-prize { display: flex; justify-content: space-between; gap: 10px; padding: 4px 2px; border-top: 2px dashed var(--c-edge); font-size: 14px; }
+.cb-prize:nth-of-type(3) { margin-top: 4px; }

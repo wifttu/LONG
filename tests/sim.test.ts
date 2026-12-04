@@ -1680,3 +1680,117 @@ describe('power tools', () => {
     expect(off).toBeLessThan(0.15);
   });
 });
+
+describe('weekly fishing contest', () => {
+  it('has its island: a port, a protected venue round a lake with contest spots, and the host', () => {
+    const m = generateWorld(DEFAULT_CONFIG.Seed);
+    expect(m.docks.some((d) => d.id === 'contest')).toBe(true);
+    const venue = m.towns.find((t) => t.id === 'contest_venue')!;
+    expect(venue.venue).toBe(true);
+    expect(venue.turrets.length).toBe(0);
+    const spots = m.fishSpots.filter((f) => f.table === 'contest');
+    expect(spots.length).toBeGreaterThanOrEqual(8);
+    for (const s of spots) expect(Math.hypot(s.x - venue.x, s.y - venue.y)).toBeLessThan(venue.r);
+    const host = m.npcs.find((n) => n.shop === 'contest_host')!;
+    expect(Math.hypot(host.x - venue.x, host.y - venue.y)).toBeLessThan(venue.r);
+    expect(isWaterTile(m.tiles[Math.floor(host.y / 32) * m.w + Math.floor(host.x / 32)])).toBe(false);
+  });
+
+  it('weeks start on Monday at midnight, Korean time', async () => {
+    const { weekKey, weekStart } = await import('../src/shared/sim/contest');
+    expect(weekKey(Date.parse('2026-12-06T14:59:59Z'))).toBe('2026-11-30'); // Sunday 23:59 KST
+    expect(weekKey(Date.parse('2026-12-06T15:00:00Z'))).toBe('2026-12-07'); // Monday 00:00 KST
+    expect(weekStart(Date.parse('2026-12-09T03:00:00Z'))).toBe(Date.parse('2026-12-06T15:00:00Z'));
+  });
+
+  it('scores catches at contest spots by rarity, and only there', async () => {
+    const { handleAction } = await import('../src/shared/sim/actions');
+    const { FISH_FIGHT } = await import('../src/shared/sim/fishing');
+    const { w, p } = setup();
+    w.creatures.clear();
+    p.equip.hand = { id: 'rod', n: 1 };
+    const land = (spot: { id: number; x: number; y: number }, fish: string) => {
+      p.x = spot.x + 40;
+      p.y = spot.y;
+      p.fishing = { spot: spot.id, phase: 'bite', t: w.time + 5, progress: 0, fish, decay: 10, fight: FISH_FIGHT.common };
+      for (let k = 0; k < 20 && p.fishing; k++) handleAction(w, p, { t: 'act', a: 'reel' } as never);
+      expect(p.fishing).toBeNull();
+    };
+    const contest = w.map.fishSpots.find((f) => f.table === 'contest')!;
+    const other = w.map.fishSpots.find((f) => f.table === 'lake')!;
+    land(contest, 'perch'); // common: 1
+    land(contest, 'trout'); // rare: 3
+    land(other, 'pike'); // not at the venue
+    const e = w.contest.entries.find((x) => x.pid === p.pid)!;
+    expect(e.score).toBe(4);
+    expect(e.catches).toBe(2);
+    expect(e.best).toBe('trout');
+    expect(p.events.some((ev) => ev.k === 'notice' && ev.text.startsWith('대회 +3점'))).toBe(true);
+  });
+
+  it('fixes the places when the week ends; the prize is collected from the host once', async () => {
+    const { weekKey, contestView, rivalRows } = await import('../src/shared/sim/contest');
+    const { w, p } = setup();
+    const lastWeek = weekKey(Date.now() - 7 * 86400e3);
+    w.contest = { week: lastWeek, entries: [{ pid: p.pid, name: p.name, score: 9999, catches: 500 }] };
+    const v = contestView(w, p);
+    expect(w.contest.week).toBe(weekKey());
+    expect(w.contest.entries.length).toBe(0);
+    expect(w.contest.last?.week).toBe(lastWeek);
+    expect(w.contest.last?.board.length).toBe(1 + rivalRows(lastWeek, 1).length);
+    expect(v.claim?.rank).toBe(1);
+    expect(v.claim?.prize.mk).toBe(3000);
+    // collect it at the host
+    const host = w.map.npcs.find((n) => n.shop === 'contest_host')!;
+    p.x = host.x;
+    p.y = host.y + 40;
+    const mk0 = p.mk;
+    const claim = () => w.handle(p.id, { t: 'act', a: 'contest', op: 'claim', shop: 'contest_host', x: host.x, y: host.y });
+    claim();
+    expect(p.mk).toBe(mk0 + 3000);
+    expect(p.inv.find((s) => s?.id === 'blueberry_pack')?.n).toBe(3);
+    expect(p.contestClaimed).toBe(lastWeek);
+    claim();
+    expect(p.mk).toBe(mk0 + 3000);
+    // not from afar
+    const { w: w2, p: p2 } = setup();
+    w2.contest = { week: lastWeek, entries: [{ pid: p2.pid, name: p2.name, score: 50, catches: 20 }] };
+    const mk2 = p2.mk;
+    w2.handle(p2.id, { t: 'act', a: 'contest', op: 'claim', shop: 'contest_host', x: host.x, y: host.y });
+    expect(p2.mk).toBe(mk2);
+  });
+
+  it('regulars climb through the week; a player level with one is placed above', async () => {
+    const { rivalRows, contestCatch, weekStart } = await import('../src/shared/sim/contest');
+    const wk = '2026-11-30';
+    const early = rivalRows(wk, 0.1);
+    const late = rivalRows(wk, 0.9);
+    const final = rivalRows(wk, 1);
+    early.forEach((r, k) => {
+      expect(r.score).toBeLessThanOrEqual(late[k].score);
+      expect(late[k].score).toBeLessThanOrEqual(final[k].score);
+    });
+    expect(final[0].score).toBeGreaterThan(150);
+    expect(rivalRows(wk, 0).every((r) => r.score === 0)).toBe(true);
+    // at the very start of a week nobody has anything: one fish puts you first
+    const host = { contest: { week: '', entries: [] } };
+    const t = weekStart(Date.parse('2026-12-01T00:00:00Z'));
+    const r = contestCatch(host, { pid: 'a', name: 'A' }, 'perch', t + 1000);
+    expect(r).toEqual({ points: 1, score: 1, rank: 1 });
+  });
+
+  it('keeps the contest and who collected what in the save', async () => {
+    const { weekKey } = await import('../src/shared/sim/contest');
+    const { w, p } = setup();
+    w.contest.entries.push({ pid: p.pid, name: p.name, score: 12, catches: 5, best: 'trout' });
+    p.contestClaimed = weekKey(Date.now() - 7 * 86400e3);
+    const save = JSON.parse(JSON.stringify(w.serialize()));
+    const w2 = createWorld({ ...DEFAULT_CONFIG }, save, { bots: 0 });
+    expect(w2.contest.entries[0]).toMatchObject({ pid: p.pid, score: 12, best: 'trout' });
+    const p2 = w2.addPlayer({ name: '테스터', skin: 'player_orange', pid: 'test-1' });
+    expect(p2.contestClaimed).toBe(p.contestClaimed);
+    // an older save without a contest starts this week empty
+    delete save.contest;
+    expect(createWorld({ ...DEFAULT_CONFIG }, save, { bots: 0 }).contest).toEqual({ week: weekKey(), entries: [] });
+  });
+});

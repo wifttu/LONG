@@ -9,6 +9,7 @@ import { RECIPES, matchCooking, storeWorth, type Recipe } from '../../shared/dat
 import { SHOPS } from '../../shared/data/shops';
 import { talkLine } from '../../shared/data/dialogue';
 import { LOGIN_REWARD, taskLabel } from '../../shared/sim/daily';
+import type { ContestView } from '../../shared/sim/contest';
 import { HOUSE_COLORS, HOUSE_UPGRADES, canDisassemble, objectiveValue, recipeAvailable } from '../../shared/sim/actions';
 import { count } from '../../shared/sim/inventory';
 import type { MeState, Slot, Stack, Struct } from '../../shared/sim/types';
@@ -573,7 +574,7 @@ export function showShop(data: Record<string, unknown>) {
   lastShop = data;
   if (isNew) {
     const sp = data.special as string;
-    shopTab = sp === 'dock' ? 'dock' : sp === 'plane' ? 'plane' : sp === 'lri' ? 'lri' : sp === 'quest_only' ? 'quest' : (data.sells as unknown[] | undefined)?.length ? 'buy' : (data.buys as unknown[] | undefined)?.length || data.buyAll ? 'sell' : (data.trades as unknown[]).length ? 'trade' : 'quest';
+    shopTab = sp === 'contest' ? 'contest' : sp === 'dock' ? 'dock' : sp === 'plane' ? 'plane' : sp === 'lri' ? 'lri' : sp === 'quest_only' ? 'quest' : (data.sells as unknown[] | undefined)?.length ? 'buy' : (data.buys as unknown[] | undefined)?.length || data.buyAll ? 'sell' : (data.trades as unknown[]).length ? 'trade' : 'quest';
   }
   renderShop();
 }
@@ -590,6 +591,7 @@ function renderShop() {
     ['dock', '항로', d.special === 'dock'],
     ['plane', '비행', d.special === 'plane'],
     ['lri', '서비스', d.special === 'lri'],
+    ['contest', '대회', d.special === 'contest'],
   ];
   const avail = tabsDef.filter((t) => t[2]);
   if (!avail.some((t) => t[0] === shopTab) && avail.length) shopTab = avail[0][0];
@@ -670,9 +672,82 @@ function renderShop() {
       h('div', { class: 'card' }, h('div', { class: 'card-title' }, art('ui_lock'), ' 공용 금고 (모든 복지센터에서 열 수 있는 24칸 보관함)'), l.vault ? h('button', { class: 'btn', onclick: () => act('open', { kind: 'vault' }) }, '금고 열기') : h('button', { class: 'btn' + (me.mk >= l.vaultPrice ? '' : ' disabled'), onclick: () => act('lri', { op: 'vault' }) }, `해금 · ${mk(l.vaultPrice)}`)),
       h('div', { class: 'card' }, h('div', { class: 'card-title' }, h('span', { class: 'star' }, '★'), ` 명성 ${l.fame}단계`), h('div', { class: 'muted' }, '명성을 올리면 이름 옆에 별이 붙고 집 슬롯이 늘어나지만, 돈·가방·집·도감·퀘스트가 모두 초기화됩니다.'), l.fameNext ? h('button', { class: 'btn danger' + (me.mk >= l.fameNext ? '' : ' disabled'), onclick: () => confirmBox(`${mk(l.fameNext!)}을 내고 명성을 올릴까요? 진행도가 초기화됩니다.`, () => act('fame'), '명성 올리기') }, `명성 올리기 · ${mk(l.fameNext)}`) : h('div', { class: 'muted' }, '최고 명성입니다.')),
     );
+  } else if (shopTab === 'contest') {
+    body.append(...contestCards(d.contest as ContestView, where));
   }
   if (list.childElementCount) body.insertBefore(list, body.children[1] ?? null);
   openSheet('shop:' + d.shop, String(d.name), body, { tabs, refresh: renderShop });
+}
+
+// ---------------------------------------------------------------- the weekly fishing contest
+const RANK_LABEL: Record<string, string> = { common: '일반', rare: '희귀', epic: '에픽', legendary: '전설' };
+
+function prizeText(p: { mk: number; items: { id: string; n: number }[] }): string {
+  return [mk(p.mk), ...p.items.map((it) => `${itemName(it.id)} ${it.n}개`)].join(' + ');
+}
+
+/** 'n일 n시간' / 'n시간 n분' until a time. */
+function timeLeft(ms: number): string {
+  const m = Math.max(0, Math.floor(ms / 60000));
+  const d = Math.floor(m / 1440);
+  const hr = Math.floor((m % 1440) / 60);
+  return d ? `${d}일 ${hr}시간` : hr ? `${hr}시간 ${m % 60}분` : `${m % 60}분`;
+}
+
+function contestCards(v: ContestView, where: Record<string, unknown>): HTMLElement[] {
+  const out: HTMLElement[] = [];
+  const day = (ms: number) => {
+    const t = new Date(ms + 9 * 3600e3);
+    return `${t.getUTCMonth() + 1}.${t.getUTCDate()}`;
+  };
+  // this week: my standing
+  const mine = h('div', { class: 'card contest-me' },
+    h('div', { class: 'card-title' }, '🎣 이번 주 대회', ` · ${day(v.endsAt - 7 * 86400e3)} ~ ${day(v.endsAt - 1)}`),
+    h('div', { class: 'contest-stats' },
+      h('div', null, h('small', null, '내 점수'), h('b', null, `${v.score}점`)),
+      h('div', null, h('small', null, '순위'), h('b', null, v.rank ? `${v.rank}위` : '-'), h('small', null, ` / ${v.entrants}명`)),
+      h('div', null, h('small', null, '잡은 수'), h('b', null, `${v.catches}마리`)),
+    ),
+    h('div', { class: 'muted' }, `순위 확정까지 ${timeLeft(v.endsAt - v.now)}` + (v.best ? ` · 최고 기록: ${itemName(v.best)}` : '')),
+  );
+  if (!v.score) mine.append(h('div', { class: 'muted' }, '대회장 호수의 낚시 포인트에서 물고기를 잡으면 점수가 올라갑니다.'));
+  out.push(mine);
+  // last week's prize
+  if (v.claim) {
+    out.push(h('div', { class: 'card ask' },
+      h('div', { class: 'card-title' }, '🏆 지난주 결과'),
+      h('div', null, h('b', null, `${v.claim.rank}위`), ` · ${v.claim.score}점`),
+      h('div', { class: 'muted' }, '보상: ' + prizeText(v.claim.prize)),
+      h('button', { class: 'btn', onclick: () => act('contest', { ...where, op: 'claim' }) }, '보상 받기'),
+    ));
+  } else if (v.last) {
+    out.push(h('div', { class: 'card' }, h('div', { class: 'muted' }, `지난주 ${v.last.rank}위 (${v.last.score}점) · 보상을 받았습니다.`)));
+  }
+  // the board
+  const board = h('div', { class: 'card contest-board' }, h('div', { class: 'card-title' }, '순위표'));
+  v.board.forEach((r, k) => {
+    if (k > 0 && r.rank !== v.board[k - 1].rank + 1) board.append(h('div', { class: 'cb-gap' }, '⋯'));
+    board.append(h('div', { class: 'cb-row' + (r.me ? ' me' : '') + (r.rank <= 3 ? ' top' : '') },
+      h('span', { class: 'cb-rank' }, r.rank <= 3 ? ['🥇', '🥈', '🥉'][r.rank - 1] : String(r.rank)),
+      h('span', { class: 'cb-name' }, r.me ? `${r.name} (나)` : r.name, r.rival ? h('small', { class: 'cb-tag' }, '주민') : null),
+      h('b', { class: 'cb-score' }, `${r.score}점`),
+    ));
+  });
+  out.push(board);
+  // the rules
+  const pts = Object.entries(v.points).map(([r, n]) => `${RANK_LABEL[r]} ${n}`).join(' · ');
+  const prizes = v.prizes.map((p, k) => {
+    const from = k ? (v.prizes[k - 1].upTo || 0) + 1 : 1;
+    const label = !p.upTo ? '그 밖의 참가자' : from === p.upTo ? `${p.upTo}위` : `${from}~${p.upTo}위`;
+    return h('div', { class: 'cb-prize' }, h('span', null, label), h('span', null, prizeText(p)));
+  });
+  out.push(h('div', { class: 'card' },
+    h('div', { class: 'card-title' }, '대회 규칙'),
+    h('div', { class: 'muted' }, `대회장 호수에서 잡은 물고기만 점수가 됩니다. 점수: ${pts}점`),
+    h('div', { class: 'muted' }, '매주 월요일 0시(한국 시간)에 순위가 확정되고, 보상은 다음 주에 진행자에게 받습니다.'),
+    ...prizes,
+  ));
+  return out;
 }
 
 /** My money as a little coin chip. */

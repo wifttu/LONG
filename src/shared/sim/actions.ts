@@ -13,6 +13,7 @@ import { STRUCT_HP, throwAimed } from './combat';
 import { addItem, count, emptySlots, hasAll, moveSlot, removeItem, room, splitSlot } from './inventory';
 import { FIGHT, FISH_FIGHT } from './fishing';
 import { teamChat, teamOp, tradeOp } from './social';
+import { contestCatch, contestClaimable, contestView } from './contest';
 import type { ActionMsg, ClientMsg, Equip, Slot, Struct } from './types';
 import { COOK_STATIONS, HEAT_SOURCES, doorDir, doorOutside, roomRect, structShape, type Player, type World, structTop } from './world';
 import { INSIDE_HOUSE, NEAR_TENT, placeProblem, stackOnto, type PlaceCtx } from './placement';
@@ -155,6 +156,7 @@ const ACTIONS: Record<string, Handler> = {
   emote: (w, p, m) => startEmote(w, p, str(m.e)),
   fame: (w, p) => fameUp(w, p),
   lri: (w, p, m) => lri(w, p, str(m.op), m),
+  contest: (w, p, m) => contestOp(w, p, str(m.op), m),
   vend: (w, p, m) => vendOp(w, p, num(m.id), str(m.op), m),
   sign: (w, p, m) => {
     const s = w.structs.get(num(m.id));
@@ -637,6 +639,7 @@ function openShop(w: World, p: Player, shopId: string, x: number, y: number) {
   if (!locked) Object.assign(data, shopLines(w, p, def));
   if (def.special === 'dock') data.docks = dockList(w, p);
   if (def.special === 'plane') data.flights = flightList(w, p);
+  if (def.special === 'contest') data.contest = contestView(w, p);
   if (def.special === 'lri') data.lri = { slots: p.houseSlots, nextPrice: LRI_HOUSE_SLOT_PRICES[p.houseSlots] ?? null, vault: p.vaultUnlocked, vaultPrice: LRI_VAULT_PRICE, fame: p.fame, fameNext: FAME_COST[p.fame + 1] ?? null };
   if (shopId === 'hermit') {
     if (!p.unlocks.includes('hermit')) data.trades = [];
@@ -1441,6 +1444,10 @@ function reel(w: World, p: Player) {
     w.unlockAch(p, 'first_fish');
     for (const q of p.quests) QUESTS[q.id]?.objectives.forEach((o, k) => o.type === 'catch' && (q.counters[k] = (q.counters[k] ?? 0) + 1));
     w.emitTo(p, { k: 'catch', fish: f.fish });
+    if (spot?.table === 'contest') {
+      const r = contestCatch(w, p, f.fish);
+      w.notice(p, `대회 +${r.points}점 · 이번 주 ${r.score}점 (${r.rank}위)`, 'good');
+    }
     w.emitNear(p.x, p.y, { k: 'fx', fx: 'splash', x: spot?.x ?? p.x, y: spot?.y ?? p.y });
     if (spot && !rod?.rod?.noDeplete) {
       const left = Math.max(0, (w.fishLeft.get(spot.id) ?? FISH_SPOT_MAX) - 1);
@@ -1450,6 +1457,24 @@ function reel(w: World, p: Player) {
     }
   }
   p.dirty = true;
+}
+
+// ---------------------------------------------------------------- the weekly fishing contest
+function contestOp(w: World, p: Player, op: string, m: ActionMsg) {
+  const shop = str(m.shop);
+  const def = findShopAt(w, p, shop, num(m.x), num(m.y));
+  if (!def || def.special !== 'contest') return;
+  if (op === 'claim') {
+    const c = contestClaimable(w, p);
+    if (!c) return w.notice(p, '받을 보상이 없습니다.', 'bad');
+    for (const it of c.prize.items) if (room(p.inv, it.id) < it.n) return w.notice(p, '가방에 빈 칸이 없습니다.', 'bad');
+    p.contestClaimed = c.week;
+    p.mk += c.prize.mk;
+    for (const it of c.prize.items) w.give(p, it.id, it.n);
+    p.dirty = true;
+    w.notice(p, `지난주 ${c.rank}위 보상: +${c.prize.mk.toLocaleString('ko-KR')}mk` + (c.prize.items.length ? ` · ${c.prize.items.map((it) => `${ITEMS[it.id].name} ${it.n}개`).join(', ')}` : ''), 'good');
+  }
+  openShop(w, p, shop, num(m.x), num(m.y));
 }
 
 // ---------------------------------------------------------------- quests

@@ -89,6 +89,8 @@ export interface Town {
   y: number;
   r: number;
   turrets: { x: number; y: number }[];
+  /** not a town to live in: a protected venue (no building, no wildlife), no dock, no traveler */
+  venue?: boolean;
 }
 export interface Gate {
   id: number;
@@ -223,6 +225,8 @@ export const FISH_TABLES: Record<string, string[]> = {
   swamp: ['catfish', 'eel', 'pike', 'perch'],
   cave: ['cave_crab', 'axolotl'],
   deep: ['tuna', 'cod', 'swordfish', 'salmon_shark', 'misty_grouper'],
+  // the contest lake: a bit of everything, so any catch can change the standings
+  contest: ['perch', 'salmon', 'trout', 'haddock', 'rainbow_trout', 'whitefish', 'redfish', 'misty_grouper'],
 };
 
 interface IslandDef {
@@ -257,6 +261,8 @@ export const ISLANDS: IslandDef[] = [
   { id: 'bunker', name: '벙커섬', cx: 935, cy: 640, r: 28, biome: Biome.COLD, base: T.SNOW, parts: [[935, 640, 28, 32, 0]] },
   // rare plants: the only place black lotus grows wild
   { id: 'flower', name: '희귀식물섬', cx: 560, cy: 908, r: 50, biome: Biome.NORMAL, base: T.GRASS, parts: [[555, 905, 70, 40, 0.05], [612, 924, 36, 24, 0.25]] },
+  // the weekly fishing contest: a port on the west shore, the contest lake in the middle
+  { id: 'contest', name: '낚시대회섬', cx: 812, cy: 765, r: 85, biome: Biome.NORMAL, base: T.GRASS, parts: [[812, 768, 92, 72, 0.12], [858, 716, 40, 32, 0.5]] },
   // small islands out at sea: nothing built on them, somewhere to land a boat
   ...([[380, 55, 9, 7], [700, 60, 10, 8], [690, 200, 8, 7], [40, 610, 7, 6], [250, 860, 9, 7], [960, 790, 9, 8], [690, 575, 7, 6], [450, 38, 6, 5], [978, 420, 6, 5]] as const).map(
     ([cx, cy, rx, ry], k): IslandDef => ({ id: 'islet' + k, name: '작은 섬', cx, cy, r: Math.max(rx, ry), biome: Biome.NORMAL, base: T.GRASS, parts: [[cx, cy, rx, ry, k * 0.7]] }),
@@ -901,10 +907,30 @@ function buildWorld(seed: number): WorldMap {
 
   // ---------------------------------------------------------------- 희귀식물섬: flower meadows and lotus ponds
   {
+    region('flower_island', '희귀식물섬', 560, 908, 60);
     town('flower', '희귀식물섬 항구', 560, 878, 7, { dockDir: [0, -1], fare: 599, vending: ['farm_b'], turrets: 1 });
     lake(530, 915, 5);
     lake(590, 922, 4);
-    region('flower', '희귀식물섬', 560, 908, 60);
+  }
+
+  // ---------------------------------------------------------------- 낚시대회섬: the weekly contest lake
+  const venue = { x: 822, y: 768, lake: 15, ring: 21 };
+  {
+    // (the island first: where regions overlap the later, smaller one names the spot)
+    region('contest_island', '낚시대회섬', 812, 765, 90);
+    town('contest', '낚시대회섬 항구', 742, 772, 8, { dockDir: [-1, 0], fare: 499, vending: ['kitchen', 'general'], turrets: 1 });
+    // the venue: flat ground, a ring of paving round the lake, piers out into it
+    flattenCircle(venue.x, venue.y, venue.ring + 4, 0);
+    fillCircle(venue.x, venue.y, venue.ring, T.ROAD, true);
+    lake(venue.x, venue.y, venue.lake);
+    road(750, 772, venue.x - venue.ring, venue.y);
+    pier(venue.x, venue.y - venue.ring + 2, 0, 1, 5);
+    pier(venue.x, venue.y + venue.ring - 2, 0, -1, 5);
+    pier(venue.x + venue.ring - 2, venue.y, -1, 0, 5);
+    towns.push({ id: 'contest_venue', name: '낚시 대회장', x: px(venue.x), y: px(venue.y), r: (venue.ring + 3) * TILE, turrets: [], venue: true });
+    region('contest_venue', '낚시 대회장', venue.x, venue.y, venue.ring + 3);
+    npc(venue.x - venue.ring + 2, venue.y - 4, 'contest_host');
+    campfires.push({ x: px(venue.x - 13), y: px(venue.y + 13) });
   }
 
   // ---------------------------------------------------------------- 교환섬
@@ -1327,6 +1353,7 @@ function buildWorld(seed: number): WorldMap {
     return true;
   };
   for (const tw of towns) {
+    if (tw.venue) continue;
     const tx = Math.floor(tw.x / TILE);
     const ty = Math.floor(tw.y / TILE);
     const rT = tw.r / TILE;
@@ -1353,6 +1380,14 @@ function buildWorld(seed: number): WorldMap {
     }
   }
   for (const [x, y] of caveLamps) deco(x, y, 'deco_lamp');
+  // the contest venue's stands: benches round the lake in two rows, lamps between,
+  // the ways onto the piers and the road in left clear
+  for (let q = 0; q < 4; q++) {
+    for (const [deg, r, kind] of [[30, 19.5, 'deco_bench'], [45, 19.5, 'deco_lamp'], [60, 19.5, 'deco_bench'], [36, 23, 'deco_bench'], [54, 23, 'deco_bench']] as const) {
+      const a = ((q * 90 + deg) * Math.PI) / 180;
+      deco(Math.round(venue.x + Math.cos(a) * r), Math.round(venue.y + Math.sin(a) * r), kind);
+    }
+  }
   // tiles holding something solid (trees, rocks, props): new solid things keep
   // a gap from them wide enough to walk through
   const solid = new Uint8Array(w * h);
@@ -1482,13 +1517,15 @@ function buildWorld(seed: number): WorldMap {
       const inCave = biome[idx(x, y)] === Biome.CAVE;
       const inLake = lakes.some((l) => (x - l.x) ** 2 + (y - l.y) ** 2 <= (l.r + 1) ** 2);
       const rare = reserveAt(x, y) === 'fish';
+      const contest = (x - venue.x) ** 2 + (y - venue.y) ** 2 <= (venue.lake + 1) ** 2;
       // the fishing island has spots all round its coves; its lagoon is full of them
-      const density = rare ? 0.3 : inCave ? 0.25 : inLake ? 0.06 : isl.id === 'fish' ? 0.05 : 0.012;
+      const density = rare || contest ? 0.3 : inCave ? 0.25 : inLake ? 0.06 : isl.id === 'fish' ? 0.05 : 0.012;
       if (r > density) continue;
       // keep spots apart
       if (fishSpots.some((f) => Math.abs(f.x - px(x)) < TILE * 6 && Math.abs(f.y - px(y)) < TILE * 6)) continue;
       let table = 'coast';
-      if (rare) table = 'deep';
+      if (contest) table = 'contest';
+      else if (rare) table = 'deep';
       else if (inCave) table = 'cave';
       else if (inLake) table = 'lake';
       else if (t === T.SWAMP_WATER || isl.biome === Biome.SWAMP) table = 'swamp';
@@ -1547,6 +1584,8 @@ function buildWorld(seed: number): WorldMap {
   addSpawns('mine', 'goat', 3, 2, [T.ROCK]);
   addSpawns('flower', 'duck', 3, 2, [T.GRASS, T.SAND]);
   addSpawns('flower', 'hare', 2, 2, [T.GRASS]);
+  addSpawns('contest', 'duck', 3, 2, [T.GRASS, T.SAND]);
+  addSpawns('contest', 'hare', 2, 2, [T.GRASS]);
 
   return {
     seed, w, h, tiles, biome, nodes, fishSpots, crates, spawns, npcs, docks, towns, gates, regions,

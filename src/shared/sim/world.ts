@@ -26,6 +26,7 @@ import { updateDaily } from './daily';
 import { FIGHT } from './fishing';
 import { checkTrades, endTrade, type PTrade } from './social';
 import { syncStructHp } from './structhp';
+import { newContest, type ContestState } from './contest';
 import type { BotBrain } from './ai';
 
 export interface Creature {
@@ -123,6 +124,8 @@ export interface WorldSave {
   players: PlayerSave[];
   structs: Struct[];
   economy: { demand: [string, number][]; general: { id: string; n: number; at: number }[] };
+  /** the weekly fishing contest (older saves: none) */
+  contest?: ContestState;
 }
 
 const SAVE_VERSION = 1;
@@ -188,6 +191,8 @@ export class Player {
   treasure: { x: number; y: number }[] = [];
   unlocks: string[] = [];
   daily?: DailyState;
+  /** the contest week whose prize I've collected */
+  contestClaimed = '';
   /** the trade with another player I'm in (0: none) */
   ptrade = 0;
   lastAttack = -10;
@@ -273,6 +278,7 @@ export class World {
   misc = new Map<string, number>(); // timers/accumulators that are not prices
   general: { id: string; n: number; at: number }[] = [];
   mystery: { id: string; price: number; n: number }[] = [];
+  contest: ContestState = newContest();
   mysteryNext = 0;
   traveler: TravelerState | null = null;
   travelerNext = 600;
@@ -464,7 +470,7 @@ export class World {
       ammo: p.ammo, arrows: p.arrows, fuel: p.fuel, comp: clone(p.comp), quests: clone(p.quests), questsDone: [...p.questsDone],
       ach: [...p.ach], stats: { ...p.stats }, blueprints: [...p.blueprints], known: [...p.known], fame: p.fame, houseSlots: p.houseSlots,
       vaultUnlocked: p.vaultUnlocked, vault: clone(p.vault), pins: [...p.pins], visited: [...p.visited], hasMount: p.hasMount,
-      treasure: clone(p.treasure), team: p.team, unlocks: [...p.unlocks], daily: p.daily ? clone(p.daily) : undefined, dead: p.dead, inside: p.inside, inBoat: p.inBoat || undefined,
+      treasure: clone(p.treasure), team: p.team, unlocks: [...p.unlocks], daily: p.daily ? clone(p.daily) : undefined, contestClaimed: p.contestClaimed || undefined, dead: p.dead, inside: p.inside, inBoat: p.inBoat || undefined,
     };
   }
 
@@ -500,6 +506,7 @@ export class World {
     p.team = s.team ?? '';
     p.unlocks = s.unlocks ?? [];
     p.daily = s.daily;
+    p.contestClaimed = s.contestClaimed ?? '';
     p.dead = s.dead;
     if (p.dead) p.deadAt = this.time;
     while (p.inv.length < p.slotCount()) p.inv.push(null);
@@ -1367,7 +1374,7 @@ export class World {
   }
 
   spawnTraveler() {
-    const hubs = this.map.towns.filter((t) => t.id !== 'exchange');
+    const hubs = this.map.towns.filter((t) => t.id !== 'exchange' && !t.venue);
     const town = this.rng.pick(hubs);
     this.traveler = {
       town: town.id, x: town.x - 60, y: town.y + 70, until: this.time + 1200,
@@ -1585,6 +1592,7 @@ export class World {
       players: [...this.saves.values()],
       structs: [...this.structs.values()],
       economy: { demand: [...this.demand.entries()], general: this.general },
+      contest: this.contest,
     };
   }
 
@@ -1619,6 +1627,7 @@ export class World {
     }
     this.demand = new Map(s.economy?.demand ?? []);
     this.general = s.economy?.general ?? [];
+    if (s.contest?.week) this.contest = s.contest;
     this.airdropNext = this.time + this.cfg.AirdropIntervalMinutes * 60 * 0.5;
     this.heliNext = this.time + this.cfg.HeliCrashIntervalMinutes * 60 * 0.6;
   }
