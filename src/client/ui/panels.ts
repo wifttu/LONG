@@ -14,6 +14,7 @@ import { count } from '../../shared/sim/inventory';
 import type { MeState, Slot, Stack, Struct } from '../../shared/sim/types';
 import { ctx } from '../ctx';
 import { clearLocalSave } from '../net';
+import { applyBackup, backupFileName, exportCode, readCode } from '../backup';
 import { isMuted, setMuted } from '../sound';
 import { buzz, setSetting, settings } from '../settings';
 import { state } from '../state';
@@ -439,6 +440,78 @@ function toggle(on: boolean, change: (v: boolean) => void): HTMLElement {
   return h('label', { class: 'switch' }, input, h('span', { class: 'knob' }));
 }
 
+// ---------------------------------------------------------------- save backup
+async function backupOut() {
+  // save right now so the code has the latest
+  (ctx.conn as unknown as { persist?: () => void }).persist?.();
+  const code = await exportCode();
+  const box = h('textarea', { class: 'input backup-code', readonly: 'readonly', rows: '4' }) as HTMLTextAreaElement;
+  box.value = code;
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(code);
+      toast('백업 코드를 복사했어요.', 'good');
+    } catch {
+      // clipboard blocked: select it so a long press can copy
+      box.focus();
+      box.select();
+      toast('코드를 길게 눌러 직접 복사해 주세요.', 'info');
+    }
+  };
+  const save = () => {
+    try {
+      const url = URL.createObjectURL(new Blob([code], { type: 'text/plain' }));
+      const a = h('a', { href: url, download: backupFileName() }) as HTMLAnchorElement;
+      document.body.append(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 5000);
+    } catch {
+      toast('이 화면에서는 파일 저장이 막혀 있어요. 코드를 복사해 주세요.', 'bad');
+    }
+  };
+  popup(
+    h('div', { class: 'backup' },
+      h('div', { class: 'card-title' }, '섬 백업'),
+      h('p', { class: 'muted' }, `이 코드를 복사해 두거나 파일로 저장하세요. 다른 브라우저나 휴대폰에서 '백업 가져오기'로 이어서 할 수 있어요. (${(code.length / 1024).toFixed(0)}KB)`),
+      box,
+      h('div', { class: 'row end' }, h('button', { class: 'btn ghost', onclick: closePopup }, '닫기'), h('button', { class: 'btn ghost', onclick: save }, '파일로 저장'), h('button', { class: 'btn', onclick: copy }, '코드 복사')),
+    ),
+  );
+}
+
+function backupIn() {
+  const box = h('textarea', { class: 'input backup-code', rows: '4', placeholder: '백업 코드를 붙여 넣으세요' }) as HTMLTextAreaElement;
+  const file = h('input', { type: 'file', accept: '.txt,text/plain', style: 'display:none' }) as HTMLInputElement;
+  file.addEventListener('change', async () => {
+    const f = file.files?.[0];
+    if (f) box.value = await f.text();
+  });
+  const go = async () => {
+    const b = await readCode(box.value);
+    if (!b) return toast('백업 코드가 아니거나 잘려 있어요. 처음부터 끝까지 붙여 넣었는지 확인해 주세요.', 'bad');
+    const when = new Date(b.at).toLocaleString('ko-KR', { month: 'long', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+    confirmBox(`${when}에 만든 백업으로 바꿀까요? 지금 이 브라우저의 섬은 사라져요.`, () => {
+      (ctx.conn as unknown as { close(): void }).close();
+      try {
+        applyBackup(b);
+      } catch {
+        return toast('저장 공간에 쓸 수 없어요.', 'bad');
+      }
+      location.reload();
+    }, '불러오기');
+  };
+  popup(
+    h('div', { class: 'backup' },
+      h('div', { class: 'card-title' }, '백업 가져오기'),
+      h('p', { class: 'muted' }, '내보낸 백업 코드를 붙여 넣거나 백업 파일을 여세요.'),
+      box,
+      file,
+      h('div', { class: 'row end' }, h('button', { class: 'btn ghost', onclick: closePopup }, '취소'), h('button', { class: 'btn ghost', onclick: () => file.click() }, '파일 열기'), h('button', { class: 'btn', onclick: go }, '불러오기')),
+    ),
+  );
+}
+
 function settingsTab(): HTMLElement {
   const cfg = state.cfg;
   const range = (min: number, max: number, step: number, value: number, change: (v: number) => void) => {
@@ -462,6 +535,8 @@ function settingsTab(): HTMLElement {
       row('진동', toggle(settings.vibrate, (v) => { setSetting('vibrate', v); if (v) buzz(40); }), '입질 · 맞았을 때'),
       h('div', { class: 'set-btns' },
         h('button', { class: 'btn ghost', onclick: () => location.reload() }, '타이틀로'),
+        ctx.conn?.local ? h('button', { class: 'btn', onclick: () => backupOut() }, '백업 내보내기') : null,
+        ctx.conn?.local ? h('button', { class: 'btn', onclick: () => backupIn() }, '백업 가져오기') : null,
         ctx.conn?.local ? h('button', { class: 'btn danger', onclick: () => confirmBox('저장된 섬을 지우고 처음부터 시작할까요?', () => { (ctx.conn as unknown as { close(): void }).close(); clearLocalSave(); location.reload(); }, '지우기') }, '세이브 삭제') : null),
     ),
     pane(
