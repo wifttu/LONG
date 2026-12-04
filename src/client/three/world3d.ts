@@ -330,6 +330,9 @@ interface EntView {
   /** a power tool running now, and how far into the two-handed work stance (0..1) */
   powerOn?: boolean;
   powerK?: number;
+  /** swimming: seconds to the next ripple, and the stroke phase last frame (splashes) */
+  swimT?: number;
+  swimLast?: number;
   /** the emote being acted out ('id:seq') and when it started (ms) */
   emoteKey?: string;
   emoteT0?: number;
@@ -2377,6 +2380,7 @@ export class World3D implements SceneApi {
         v.body.rotation.x = st & EntFlags.ATTACK ? 0.18 : moving && st & EntFlags.RUN ? 0.1 : 0;
       }
       v.shadow.visible = !swim && !v.glb;
+      if (swim && !boat && !dead && v.rig && !this.interior) this.swimFx(v, x, z, face, dt);
       // hurt flash
       if (st & EntFlags.HURT) {
         if (id === state.myId && now > v.hurtUntil + 250) buzz(35);
@@ -2686,6 +2690,42 @@ export class World3D implements SceneApi {
       m.userData.shared = true;
     }
     return m;
+  }
+  /** A ring spreading out on the water and fading. */
+  private ringGeo = new THREE.RingGeometry(0.82, 1, 28).rotateX(-Math.PI / 2);
+  private ripple(x: number, z: number, size: number, life: number) {
+    const m = new THREE.Mesh(this.ringGeo, new THREE.MeshBasicMaterial({ color: 0xeef9ff, transparent: true, opacity: 0.7, depthWrite: false }));
+    m.position.set(x, WATER_Y + 0.03, z);
+    m.scale.setScalar(size * 0.4);
+    (m.userData as { grow: number }).grow = size;
+    this.scene.add(m);
+    this.particles.push({ m, v: new THREE.Vector3(), life: 0, max: life });
+  }
+  /** Rings round a swimmer (often on the move, slowly treading water) and a splash as each hand goes in. */
+  private swimFx(v: EntView, x: number, z: number, face: number, dt: number) {
+    const r = v.rig!;
+    const crawl = (r.crawlW ?? 0) > 0.5;
+    v.swimT = (v.swimT ?? 0) - dt;
+    if (v.swimT <= 0) {
+      v.swimT = crawl ? 0.3 : 1.2;
+      this.ripple(x - Math.cos(face) * (crawl ? 0.25 : 0), z - Math.sin(face) * (crawl ? 0.25 : 0), crawl ? 0.75 : 0.95, crawl ? 0.75 : 1.4);
+    }
+    const ph = (r.swimPh ?? 0) % Math.PI;
+    if (crawl && v.swimLast !== undefined && ph < v.swimLast) {
+      // a hand going in ahead, to one side or the other
+      const side = ((r.swimPh ?? 0) % (Math.PI * 2)) < Math.PI ? 1 : -1;
+      const hx = x + Math.cos(face) * 0.55 - Math.sin(face) * 0.18 * side;
+      const hz = z + Math.sin(face) * 0.55 + Math.cos(face) * 0.18 * side;
+      for (let i = 0; i < 6; i++) {
+        const m = new THREE.Mesh(this.partGeo, this.partMat(0xe3f4ff));
+        m.position.set(hx, WATER_Y + 0.05, hz);
+        const a = Math.random() * Math.PI * 2;
+        const sp = 0.4 + Math.random() * 0.8;
+        this.scene.add(m);
+        this.particles.push({ m, v: new THREE.Vector3(Math.cos(a) * sp, 1.6 + Math.random() * 1.4, Math.sin(a) * sp), life: 0, max: 0.35 + Math.random() * 0.2 });
+      }
+    }
+    v.swimLast = ph;
   }
   private burst(x: number, y: number, z: number, color: number, n: number) {
     for (let i = 0; i < n; i++) {

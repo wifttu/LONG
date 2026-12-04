@@ -32,6 +32,11 @@ export interface Rig {
   armLen: number;
   /** the right hand's grip point relative to the right arm bone (unit height) */
   hand: THREE.Vector3;
+  /** swimming (bipeds): how far into the swim pose (0..1), how much of it is the
+   * front crawl rather than treading water, and the stroke's phase */
+  swimW?: number;
+  crawlW?: number;
+  swimPh?: number;
 }
 
 const smooth = (a: number, b: number, x: number) => {
@@ -719,9 +724,8 @@ function animateBiped(r: Rig, a: AnimInput, dt: number) {
   r.swing = a.attack ? Math.min(1, r.swing + dt * 6) : Math.max(0, r.swing - dt * 4);
   const chop = a.attack ? Math.sin(t * 14) : 0;
   const armSwing = Math.sin(ph) * armAmp;
-  const swimK = a.swim ? Math.sin(t * 5) * 0.8 : 0;
-  armL.rotation.x = damp(armL.rotation.x, -armSwing + sprintK * 0.9 - air * 0.4 + swimK, 14, dt);
-  armR.rotation.x = damp(armR.rotation.x, armSwing + sprintK * 0.9 - air * 0.4 + r.swing * (-1.2 + chop * 0.9) - swimK, 16, dt);
+  armL.rotation.x = damp(armL.rotation.x, -armSwing + sprintK * 0.9 - air * 0.4, 14, dt);
+  armR.rotation.x = damp(armR.rotation.x, armSwing + sprintK * 0.9 - air * 0.4 + r.swing * (-1.2 + chop * 0.9), 16, dt);
   const breathe = Math.sin(t * 2.1) * 0.03 * idle;
   armL.rotation.z = damp(armL.rotation.z, -0.12 - breathe - air * 0.6 - runK * 0.12, 10, dt);
   armR.rotation.z = damp(armR.rotation.z, 0.12 + breathe + air * 0.6 + runK * 0.12, 10, dt);
@@ -839,6 +843,82 @@ function animateBiped(r: Rig, a: AnimInput, dt: number) {
     head.rotation.z = 0;
   }
   if (a.emote && !a.dead && !a.swim && !a.sit && moveK < 0.3) poseEmote(r, a.emote, a.emoteT ?? 0);
+  r.swimW = damp(r.swimW ?? 0, a.swim && !a.dead ? 1 : 0, 7, dt);
+  r.crawlW = damp(r.crawlW ?? 0, a.swim && moveK > 0.35 ? 1 : 0, 5, dt);
+  if (r.swimW > 0.005) poseSwim(r, a, dt);
+  else {
+    hips.rotation.x = 0;
+    r.swimPh = 0;
+  }
+}
+
+/**
+ * One arm's front-crawl stroke at phase s: [x, z] (z for the right arm; the left
+ * mirrors it). With the body lying forward, x = -pi reaches out ahead of the head,
+ * -pi/2 is down in the water and +pi/2 up over the back, so the angle goes
+ * right round: pulled through the water to the hip, then lifted out and over.
+ */
+function crawlArm(s: number): [number, number] {
+  const u = (s % (Math.PI * 2)) / Math.PI;
+  if (u < 1) {
+    // the pull: in ahead of the head, down under the body to the hip
+    const k = u * u * (3 - 2 * u);
+    return [-Math.PI + Math.PI * k, 0.12 - 0.47 * (1 - k) * (1 - k)];
+  }
+  // the recovery: out at the hip, up over the back with the elbow out, forward again
+  const v = u - 1;
+  return [Math.PI * v, -0.35 - Math.sin(v * Math.PI) * 0.5];
+}
+const _qa = new THREE.Quaternion();
+const _qb = new THREE.Quaternion();
+const _ea = new THREE.Euler();
+/** Pose a bone between two (x, z) rotations, k of the way, then w of the way from where it is (slerped: a stroke goes all the way round). */
+function blendArm(bone: THREE.Bone, ax: number, az: number, bx: number, bz: number, k: number, w: number) {
+  _qa.setFromEuler(_ea.set(ax, 0, az));
+  _qb.setFromEuler(_ea.set(bx, 0, bz));
+  _qa.slerp(_qb, k);
+  bone.quaternion.slerp(_qa, w);
+}
+
+/**
+ * Swimming, blended over the walking pose by r.swimW: on the move a front crawl
+ * (lying forward, arms taking turns round over the water, a flutter kick, the
+ * body rolling with each stroke); still, treading water (upright, arms sculling
+ * out to the sides, legs pedalling, bobbing).
+ */
+function poseSwim(r: Rig, a: AnimInput, dt: number) {
+  const [, hips, spine, head, legL, legR, armL, armR] = r.b;
+  const w = r.swimW ?? 0;
+  const c = r.crawlW ?? 0;
+  // about one stroke (one arm) every 0.75 s; sculling a little slower
+  r.swimPh = ((r.swimPh ?? 0) + dt * (4.2 * c + 3.4 * (1 - c))) % (Math.PI * 4);
+  const ph = r.swimPh;
+  const t = a.t;
+  const mix = (o: THREE.Euler, x: number, y: number, z: number) => {
+    o.x += (x - o.x) * w;
+    o.y += (y - o.y) * w;
+    o.z += (z - o.z) * w;
+  };
+  // treading water
+  const sc = Math.sin(t * 4.2);
+  const tread = {
+    armX: -0.55 + sc * 0.35,
+    armZ: 0.95 + Math.sin(t * 4.2 + 1.2) * 0.12,
+    leg: Math.sin(t * 3.6) * 0.45,
+  };
+  const [rx, rz] = crawlArm(ph);
+  const [lx, lz] = crawlArm(ph + Math.PI);
+  blendArm(armR, tread.armX, -tread.armZ, rx, rz, c, w);
+  blendArm(armL, tread.armX, tread.armZ, lx, -lz, c, w);
+  const kick = Math.sin(ph * 3) * 0.4;
+  mix(legL.rotation, tread.leg * (1 - c) + (0.12 + kick) * c, 0, -0.08 * (1 - c));
+  mix(legR.rotation, -tread.leg * (1 - c) + (0.12 - kick) * c, 0, 0.08 * (1 - c));
+  // lying forward along the water, rolling with the strokes; the head up out of it
+  hips.rotation.x = w * c * 1.25;
+  const roll = Math.sin(ph + Math.PI / 2) * 0.32 * c;
+  mix(spine.rotation, 0.1 * (1 - c) + 0.05 * c, roll, Math.sin(t * 1.7) * 0.04 * (1 - c));
+  mix(head.rotation, -0.05 * (1 - c) - 1.05 * c, -roll * 0.6, 0);
+  hips.position.y += w * ((0.04 + Math.sin(t * 2.6) * 0.035) * (1 - c) + 0.13 * c) * r.height;
 }
 
 /**

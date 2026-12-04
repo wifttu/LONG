@@ -1794,3 +1794,56 @@ describe('weekly fishing contest', () => {
     expect(createWorld({ ...DEFAULT_CONFIG }, save, { bots: 0 }).contest).toEqual({ week: weekKey(), entries: [] });
   });
 });
+
+describe('swimming at sea', () => {
+  // open sea: deep water with nothing else for a few tiles round
+  const openSea = (w: ReturnType<typeof setup>['w']) => {
+    const m = w.map;
+    for (let ty = 600; ty < 700; ty++) for (let tx = 640; tx < 700; tx++) {
+      let ok = true;
+      for (let dy = -4; dy <= 4 && ok; dy++) for (let dx = -4; dx <= 4 && ok; dx++) if (m.tiles[(ty + dy) * m.w + tx + dx] !== TT.DEEP) ok = false;
+      if (ok) return { x: tx * 32 + 16, y: ty * 32 + 16 };
+    }
+    throw new Error('no open sea');
+  };
+
+  it('players swim out over the deep sea; land animals still stop at it', () => {
+    const { w, p } = setup();
+    w.creatures.clear();
+    const s = openSea(w);
+    p.x = s.x;
+    p.y = s.y;
+    p.input.mx = 1;
+    for (let i = 0; i < 20; i++) w.step(TICK_DT);
+    expect(p.x).toBeGreaterThan(s.x + 50);
+    expect(p.swimming).toBe(true);
+    expect(w.blocked(s.x, s.y, 12, null)).toBe(true);
+    expect(w.blocked(s.x, s.y, p.radius, p)).toBe(false);
+  });
+
+  it('the deep sea tires a swimmer faster than shallow water, with warnings as the energy runs low', async () => {
+    const { ENERGY_DRAIN_SWIM, ENERGY_DRAIN_SWIM_DEEP } = await import('../src/shared/constants');
+    const { w, p } = setup();
+    w.creatures.clear();
+    const s = openSea(w);
+    p.x = s.x;
+    p.y = s.y;
+    p.energy = 50;
+    for (let i = 0; i < 20 * 5; i++) w.step(TICK_DT);
+    const used = 50 - p.energy;
+    expect(used).toBeGreaterThan(ENERGY_DRAIN_SWIM_DEEP * 5 * 0.95);
+    expect(used).toBeGreaterThan(ENERGY_DRAIN_SWIM * 5 * 1.3);
+    // down past 35 and then 15: one warning each
+    p.energy = 36;
+    p.events = [];
+    for (let i = 0; i < 20 * 18; i++) w.step(TICK_DT);
+    const warns = p.events.filter((e) => e.k === 'notice' && e.kind === 'bad');
+    expect(warns.map((e) => (e as { text: string }).text)).toEqual(['기력이 얼마 남지 않았어요. 가까운 땅으로 헤엄치세요!', '곧 가라앉아요! 서둘러 물 밖으로 나가세요!']);
+    // back on land the warnings are reset for the next swim
+    const town = w.map.towns.find((t) => t.id === 'hq')!;
+    p.x = town.x;
+    p.y = town.y + 40;
+    w.step(TICK_DT);
+    expect(p.swimWarned).toBe(0);
+  });
+});

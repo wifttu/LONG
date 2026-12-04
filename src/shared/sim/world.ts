@@ -3,7 +3,7 @@
 
 import {
   AMMO_MAX, ARROW_MAX, BASE_SLOTS, BOAT_SPEED, CLAIM_RADIUS, DROP_DESPAWN, ENERGY_DRAIN_COLD, ENERGY_DRAIN_IDLE,
-  ENERGY_DRAIN_RUN, ENERGY_DRAIN_SWIM, ENERGY_FLOOR_NORMAL, ENERGY_HEAT_REGEN, FISH_SPOT_MAX, FISH_SPOT_REGEN,
+  ENERGY_DRAIN_RUN, ENERGY_DRAIN_SWIM, ENERGY_DRAIN_SWIM_DEEP, SWIM_WARN, ENERGY_FLOOR_NORMAL, ENERGY_HEAT_REGEN, FISH_SPOT_MAX, FISH_SPOT_REGEN,
   HEAT_RANGE, MAX_ENERGY, MOUNT_SPEED, PICKUP_RANGE, PLAYER_RADIUS, RUN_SPEED, START_MK, SWIM_SPEED, TICK_DT,
   TILE, VIEW_RADIUS, WALK_SPEED, WORLD_H, WORLD_W, CAMPFIRE_LIFETIME, SURFACE_H, CAVE_TOP,
 } from '../constants';
@@ -222,6 +222,8 @@ export class Player {
   lastChat = 0;
   lastTable = 0;
   swimming = false;
+  /** how many of the swim warnings this swim has given */
+  swimWarned = 0;
   lastMoveAt = 0;
 
   constructor(id: number, pid: string, name: string, skin: string) {
@@ -585,8 +587,9 @@ export class World {
         if (isSolidTile(t)) {
           if (circleRect(x, y, r, tx * TILE, ty * TILE, TILE, TILE)) return true;
         }
-        if (t === T.DEEP && !boat) {
-          // centre-based check so players can wade to the edge
+        if (t === T.DEEP && !boat && !who) {
+          // land animals stop at the deep sea (centre-based, so they can wade to
+          // its edge); players swim out into it
           const cx = Math.floor(x / TILE);
           const cy = Math.floor(y / TILE);
           if (cx === tx && cy === ty) return true;
@@ -801,7 +804,7 @@ export class World {
     p.climate = climate;
     let drain = ENERGY_DRAIN_IDLE;
     if (moving && p.input.run && !p.riding && !p.inBoat && !p.swimming) drain += ENERGY_DRAIN_RUN;
-    if (p.swimming) drain += ENERGY_DRAIN_SWIM;
+    if (p.swimming) drain += tile === T.DEEP ? ENERGY_DRAIN_SWIM_DEEP : ENERGY_DRAIN_SWIM;
     if (climate === Biome.COLD && !this.isIndoors(p)) {
       let cold = ENERGY_DRAIN_COLD * (this.isNight() ? 1.3 : 1);
       let resist = 0;
@@ -823,6 +826,14 @@ export class World {
     // In mild climate passive drain stops at the last segment.
     if (delta < 0 && climate !== Biome.COLD && !p.swimming && p.energy <= ENERGY_FLOOR_NORMAL) delta = 0;
     this.changeEnergy(p, delta, p.swimming ? 'drown' : climate === Biome.COLD ? 'cold' : 'drain');
+    // out at sea with the energy running low: a warning (each level once a swim)
+    if (p.swimming && !p.dead) {
+      const k = SWIM_WARN.findIndex((lv, i) => i >= p.swimWarned && p.energy < lv);
+      if (k >= 0) {
+        p.swimWarned = k + 1;
+        this.notice(p, k === 0 ? '기력이 얼마 남지 않았어요. 가까운 땅으로 헤엄치세요!' : '곧 가라앉아요! 서둘러 물 밖으로 나가세요!', 'bad');
+      }
+    } else p.swimWarned = 0;
 
     // fishing & cooking timers
     if (p.cooking && now >= p.cooking.until) this.finishCook(p);
