@@ -403,6 +403,11 @@ export interface SceneApi {
   startPlacing(slot: number, kind: string): void;
   stopPlacing(): void;
   ghostTarget(): { x: number; y: number };
+  /** Photo mode: the camera may go closer, further and higher; touching the view never attacks. */
+  readonly photo: boolean;
+  setPhotoMode(on: boolean): void;
+  /** The view as it is drawn right now, as a PNG. */
+  capture(): Promise<Blob | null>;
   /** fence chains: the next piece waits at the end of the last one */
   readonly chainActive: boolean;
   notePlaced(x: number, y: number, rot: number): void;
@@ -1114,7 +1119,7 @@ export class World3D implements SceneApi {
         // holding still for a moment = keep attacking (guns, chopping)
         holdTimer = window.setTimeout(() => {
           const p = pts.get(e.pointerId);
-          if (p && !p.drag && pts.size === 1 && !state.me?.fishing) {
+          if (p && !p.drag && pts.size === 1 && !state.me?.fishing && !this.photo) {
             controls.setFireHold(true);
             canvasFiring = true;
           }
@@ -1130,13 +1135,13 @@ export class World3D implements SceneApi {
       }
       if (pts.size === 1 && p.drag) {
         this.camYaw -= (e.clientX - p.x) * 0.0065 * settings.camSens;
-        this.camPitch = Math.max(-0.15, Math.min(1.2, this.camPitch + (e.clientY - p.y) * 0.0045 * settings.camSens));
+        this.camPitch = Math.max(this.pitchMin, Math.min(this.pitchMax, this.camPitch + (e.clientY - p.y) * 0.0045 * settings.camSens));
       } else if (pts.size === 2) {
         p.x = e.clientX;
         p.y = e.clientY;
         const [a, b] = [...pts.values()];
         const d = Math.hypot(a.x - b.x, a.y - b.y);
-        if (pinch) this.camDistTarget = Math.max(2.2, Math.min(10, this.camDistTarget * (pinch / Math.max(1, d))));
+        if (pinch) this.camDistTarget = Math.max(this.distMin, Math.min(this.distMax, this.camDistTarget * (pinch / Math.max(1, d))));
         pinch = d;
         return;
       }
@@ -1151,13 +1156,13 @@ export class World3D implements SceneApi {
       if (canvasFiring) controls.setFireHold(false);
       canvasFiring = false;
       if (p && !p.drag && performance.now() - p.t < 220 && e.type === 'pointerup') {
-        if (!state.me?.fishing) controls.tapFire();
+        if (!state.me?.fishing && !this.photo) controls.tapFire();
       }
     };
     el.addEventListener('pointerup', end);
     el.addEventListener('pointercancel', end);
     el.addEventListener('wheel', (e) => {
-      this.camDistTarget = Math.max(2.2, Math.min(10, this.camDistTarget * (1 + Math.sign(e.deltaY) * 0.1)));
+      this.camDistTarget = Math.max(this.distMin, Math.min(this.distMax, this.camDistTarget * (1 + Math.sign(e.deltaY) * 0.1)));
       e.preventDefault();
     }, { passive: false });
   }
@@ -3564,6 +3569,37 @@ export class World3D implements SceneApi {
       }
     }
     return best;
+  }
+
+  // ---------------------------------------------------------------- photo mode
+  photo = false;
+  private get distMin() {
+    return this.photo ? 1.1 : 2.2;
+  }
+  private get distMax() {
+    return this.photo ? 18 : 10;
+  }
+  private get pitchMin() {
+    return this.photo ? -0.3 : -0.15;
+  }
+  private get pitchMax() {
+    return this.photo ? 1.5 : 1.2;
+  }
+  setPhotoMode(on: boolean) {
+    this.photo = on;
+    this.camDistTarget = Math.max(this.distMin, Math.min(this.distMax, this.camDistTarget));
+    this.camPitch = Math.max(this.pitchMin, Math.min(this.pitchMax, this.camPitch));
+  }
+  capture(): Promise<Blob | null> {
+    // draw now and read the picture in the same task, while the buffer still holds it
+    this.renderSafe();
+    return new Promise((res) => {
+      try {
+        this.renderer.domElement.toBlob((b) => res(b), 'image/png');
+      } catch {
+        res(null);
+      }
+    });
   }
 
   // ---------------------------------------------------------------- placement ghost

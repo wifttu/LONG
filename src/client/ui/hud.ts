@@ -140,6 +140,7 @@ export function initHud(root: HTMLElement) {
     h('button', { class: 'round', id: 'btn-boat', onclick: () => act('boat'), title: '보트에서 내리기' }, art('boat')),
     h('button', { class: 'round cheat-btn', onclick: () => cheatMenu(), title: '치트 (테스트용)' }, art('ui_tools')),
     h('button', { class: 'round', id: 'btn-people', onclick: () => (sheetOpen('people') ? closeSheet() : openPeople()), title: '사람들 (팀·거래)' }, art('ui_wave')),
+    h('button', { class: 'round', id: 'btn-photo', onclick: () => photoMode(true), title: '사진 모드' }, cameraIcon()),
     h('button', { class: 'round', id: 'btn-full', onclick: () => toggleFullscreen(), title: '전체 화면' }, art('ui_fullscreen')),
   );
   const quick = h('div', { class: 'quickbar', id: 'quickbar' });
@@ -239,6 +240,7 @@ export function initHud(root: HTMLElement) {
     cookBar,
     death,
     h('div', { class: 'crosshair', id: 'crosshair' }),
+    photoBar(),
   );
   initSheets(root);
   initPopups(root);
@@ -280,6 +282,7 @@ export function initHud(root: HTMLElement) {
       closePopup();
       closeSheet();
       if (placing) stopPlacing();
+      if (ctx.scene?.photo) photoMode(false);
     }
     if (code === 'Space' || (code === 'KeyF' && state.me?.fishing)) act('reel');
     if (code === 'Backquote') cheatMenu();
@@ -438,6 +441,73 @@ function cheatItems() {
 }
 
 /** The emote wheel: a ring of pictures of my character doing each emote; tap one to act it out. */
+// ---------------------------------------------------------------- photo mode
+const CAMERA_SVG = '<svg viewBox="0 0 48 48" class="ui-art" aria-hidden="true"><rect x="5" y="13" width="38" height="27" rx="7" fill="#4a3626"/><rect x="8" y="16" width="32" height="21" rx="5" fill="#f39c3d"/><path d="M16 13l3-5h10l3 5z" fill="#4a3626"/><circle cx="24" cy="26.5" r="9" fill="#4a3626"/><circle cx="24" cy="26.5" r="6.3" fill="#8fd3e8"/><circle cx="21.8" cy="24.3" r="2" fill="#fff" opacity=".85"/><rect x="33" y="18.5" width="4.5" height="3" rx="1.2" fill="#fcf2d9"/></svg>';
+function cameraIcon(): HTMLElement {
+  const el = h('span', { class: 'photo-ic' });
+  el.innerHTML = CAMERA_SVG;
+  return el;
+}
+
+let photoNames = false;
+function photoBar(): HTMLElement {
+  const names = h('button', { class: 'btn ghost', id: 'photo-names', onclick: () => {
+    photoNames = !photoNames;
+    document.body.classList.toggle('photo-names', photoNames);
+    names.textContent = photoNames ? '이름표 끄기' : '이름표 켜기';
+  } }, '이름표 켜기');
+  return h('div', { class: 'photo-bar', id: 'photo-bar' },
+    h('div', { class: 'photo-hint' }, '드래그: 돌리기 · 두 손가락: 가까이/멀리'),
+    h('div', { class: 'photo-btns' },
+      h('button', { class: 'btn ghost', onclick: () => emoteMenu() }, '감정 표현'),
+      names,
+      h('button', { class: 'photo-shot', onclick: () => takePhoto(), title: '찍기' }, cameraIcon()),
+      h('button', { class: 'btn ghost', onclick: () => photoMode(false) }, '✕ 나가기'),
+    ),
+  );
+}
+
+function photoMode(on: boolean) {
+  if (on && (placing || state.me?.fishing || state.me?.dead)) return toast('지금은 사진 모드를 열 수 없어요.', 'bad');
+  ctx.scene?.setPhotoMode(on);
+  document.body.classList.toggle('photo-mode', on);
+  document.body.classList.toggle('photo-names', on && photoNames);
+  if (on) {
+    closeSheet();
+    toggleChat(false);
+    controls.setFireHold(false);
+  }
+}
+
+async function takePhoto() {
+  const flash = h('div', { class: 'photo-flash' });
+  document.body.append(flash);
+  setTimeout(() => flash.remove(), 450);
+  const blob = await ctx.scene?.capture();
+  if (!blob) return toast('사진을 찍지 못했어요.', 'bad');
+  const url = URL.createObjectURL(blob);
+  const d = new Date();
+  const p2 = (n: number) => String(n).padStart(2, '0');
+  const name = `nordvik-${d.getFullYear()}${p2(d.getMonth() + 1)}${p2(d.getDate())}-${p2(d.getHours())}${p2(d.getMinutes())}${p2(d.getSeconds())}.png`;
+  const save = () => {
+    try {
+      const a = h('a', { href: url, download: name }) as HTMLAnchorElement;
+      document.body.append(a);
+      a.click();
+      a.remove();
+    } catch {
+      toast('이 화면에서는 저장이 막혀 있어요. 사진을 길게 눌러 저장해 주세요.', 'bad');
+    }
+  };
+  popup(
+    h('div', { class: 'photo-result' },
+      h('img', { src: url, alt: '찍은 사진' }),
+      h('div', { class: 'muted' }, '저장이 안 되면 사진을 길게 눌러 저장하세요.'),
+      h('div', { class: 'row end' }, h('button', { class: 'btn ghost', onclick: () => { closePopup(); URL.revokeObjectURL(url); } }, '닫기'), h('button', { class: 'btn', onclick: save }, '저장')),
+    ),
+  );
+}
+
 function emoteMenu() {
   const old = document.querySelector('.emote-wheel');
   if (old) return old.remove();
