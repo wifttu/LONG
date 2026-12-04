@@ -16,9 +16,10 @@ const TOP: Record<number, string> = {
   [T.ICE]: '#d4ecf8', [T.PLANK]: '#a86f3e', [T.WALL]: '#7b6b5d', [T.ARENA]: '#d0b57f',
 };
 const SIDE_BY_BIOME: Record<number, string> = {
-  [Biome.NORMAL]: '#b98a5f', [Biome.COLD]: '#a7b5c3', [Biome.WARM]: '#b36e42', [Biome.SWAMP]: '#6f6b4d', [Biome.CAVE]: '#7a6c5e', [Biome.OCEAN]: '#b98a5f',
+  [Biome.NORMAL]: '#b59d7e', [Biome.COLD]: '#a7b5c3', [Biome.WARM]: '#bd7c4e', [Biome.SWAMP]: '#76705a', [Biome.CAVE]: '#7a6c5e', [Biome.OCEAN]: '#b59d7e',
 };
 
+/** Board stripes for man-made sides: piers, floors, walls. */
 function stripeTexture(): THREE.Texture {
   const c = document.createElement('canvas');
   c.width = 128;
@@ -26,7 +27,6 @@ function stripeTexture(): THREE.Texture {
   const g = c.getContext('2d')!;
   g.fillStyle = '#ffffff';
   g.fillRect(0, 0, 128, 128);
-  // vertical strata like the original's wooden-looking cliffs
   let x = 0;
   let k = 0;
   while (x < 128) {
@@ -47,6 +47,76 @@ function stripeTexture(): THREE.Texture {
   g.fillRect(0, 0, 128, 128);
   const t = new THREE.CanvasTexture(c);
   t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+
+/**
+ * Cliff faces: layered rock. Wavy strata of uneven thickness, each with a few
+ * jagged cracks, soft light and dark patches and speckles; tiles seamlessly
+ * and covers 4 x 4 world units. The vertex colour gives each biome its rock.
+ */
+function cliffTexture(): THREE.Texture {
+  const S = 256;
+  const c = document.createElement('canvas');
+  c.width = S;
+  c.height = S;
+  const g = c.getContext('2d')!;
+  const img = g.createImageData(S, S);
+  const TAU = Math.PI * 2;
+  const bands: number[] = [];
+  for (let y = 0, k = 0; y < S; k++) {
+    bands.push(y);
+    y += 30 + Math.floor(hash2(k, 0, 301) * 40);
+  }
+  if (S - bands[bands.length - 1] < 18) bands.pop();
+  bands.push(S);
+  const nb = bands.length - 1;
+  const wave = (x: number, k: number) => (k === 0 || k === nb ? 0 : Math.sin((x / S) * TAU * (1 + (k % 3)) + k * 1.7) * 5 + Math.sin((x / S) * TAU * 4 + k * 2.3) * 1.8);
+  // cracks: per band, a few at random places, leaning a little
+  const cracks: { x: number; lean: number; seed: number }[][] = [];
+  for (let b = 0; b < nb; b++) {
+    const list = [];
+    const n = 1 + Math.floor(hash2(b, 5, 315) * 3);
+    for (let q = 0; q < n; q++) list.push({ x: hash2(b, q, 317) * S, lean: (hash2(b, q, 319) - 0.5) * 0.5, seed: b * 7 + q });
+    cracks.push(list);
+  }
+  // smooth patches (periodic sine sums)
+  const waves: [number, number, number, number][] = [];
+  for (let k = 0; k < 8; k++) waves.push([1 + Math.floor(hash2(k, 1, 321) * 3), Math.floor(hash2(k, 2, 321) * 5) - 2, hash2(k, 3, 321) * TAU, 0.045 / (1 + k * 0.3)]);
+  for (let y = 0; y < S; y++) {
+    for (let x = 0; x < S; x++) {
+      let b = 0;
+      for (let k = 1; k < nb; k++) if (y >= bands[k] + wave(x, k)) b = k;
+      const top = bands[b] + wave(x, b);
+      const next = bands[b + 1] + wave(x, b + 1);
+      let n = 0.88 + (hash2(b, 1, 303) - 0.5) * 0.1;
+      for (const [fx, fy, ph, a] of waves) n += Math.sin(((fx * x + fy * y) / S) * TAU + ph) * a;
+      const fromTop = y - top;
+      const toBottom = next - y;
+      if (fromTop < 2.5) n += 0.08; // a lit ledge
+      if (toBottom < 4) n -= 0.14 * (1 - toBottom / 4); // shadow under it
+      for (const ck of cracks[b]) {
+        const jag = Math.sin(fromTop * 0.7 + ck.seed) * 1.3 + Math.sin(fromTop * 0.23 + ck.seed * 3) * 2;
+        let dx = x - (ck.x + ck.lean * fromTop + jag);
+        dx -= Math.round(dx / S) * S;
+        if (Math.abs(dx) < 1.1) n -= 0.2;
+        else if (dx > 1.1 && dx < 2.6) n += 0.05; // the lit lip beside it
+      }
+      n += (hash2(x, y, 311) - 0.5) * 0.06;
+      if (hash2(x, y, 313) > 0.988) n -= 0.1;
+      const v = Math.max(0, Math.min(255, Math.round(n * 255)));
+      const i = (y * S + x) * 4;
+      img.data[i] = v;
+      img.data[i + 1] = v;
+      img.data[i + 2] = v;
+      img.data[i + 3] = 255;
+    }
+  }
+  g.putImageData(img, 0, 0);
+  const t = new THREE.CanvasTexture(c);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.repeat.set(0.5, 0.5); // faces map 2 units per repeat; this rock spans 4
   t.colorSpace = THREE.SRGBColorSpace;
   return t;
 }
@@ -144,6 +214,17 @@ function caveBend(x: number, y: number, z: number, out: THREE.Vector3): THREE.Ve
   return out.set(x + n1 * 0.95 * k, y + n3 * 0.5 * k, z + n2 * 0.95 * k);
 }
 
+/** Ground that is natural terrain (gets grass edges and stones on its cliffs). */
+const NATURAL = new Set<number>([T.GRASS, T.FOREST, T.AUTUMN, T.SNOW, T.SWAMP, T.ROCK, T.CLIFF, T.SAND]);
+/** Tops whose cover hangs over the cliff edge. */
+const GRASSY = new Set<number>([T.GRASS, T.FOREST, T.AUTUMN, T.SNOW, T.SWAMP]);
+/** Unit stone shape (non-indexed triangles). */
+const STONE = (() => {
+  const g = new THREE.IcosahedronGeometry(1, 0);
+  const n = g.index ? g.toNonIndexed() : g;
+  return n.getAttribute('position') as THREE.BufferAttribute;
+})();
+
 interface Buf {
   pos: number[];
   nor: number[];
@@ -167,6 +248,7 @@ export class Terrain {
   chunks = new Map<string, THREE.Group>();
   topMat: THREE.Material;
   sideMat: THREE.Material;
+  builtMat: THREE.Material;
   caveMat: THREE.Material;
   water: THREE.Mesh;
   waterMat: THREE.ShaderMaterial;
@@ -174,7 +256,8 @@ export class Terrain {
 
   constructor(private map: WorldMap) {
     this.topMat = toon({ vertexColors: true, map: noiseTexture() }, 0);
-    this.sideMat = toon({ vertexColors: true, map: stripeTexture(), side: THREE.DoubleSide }, 0.1);
+    this.sideMat = toon({ vertexColors: true, map: cliffTexture(), side: THREE.DoubleSide }, 0.1);
+    this.builtMat = toon({ vertexColors: true, map: stripeTexture(), side: THREE.DoubleSide }, 0.1);
     this.caveMat = toon({ vertexColors: true, map: rockTexture(), side: THREE.DoubleSide }, 0.05);
     this.waterMat = makeWaterMaterial(map);
     const wg = new THREE.PlaneGeometry(map.w + 200, map.h + 200, 1, 1);
@@ -247,6 +330,7 @@ export class Terrain {
     const m = this.map;
     const top = newBuf();
     const side = newBuf();
+    const built = newBuf();
     const rock = newBuf();
     const x0 = cx * CHUNK;
     const z0 = cz * CHUNK;
@@ -285,16 +369,23 @@ export class Terrain {
         const sideColor = this.sideColor(t, i);
         // cave walls are rough rock; everything else keeps clean terraces
         const cave = t === T.CLIFF && m.biome[i] === Biome.CAVE;
-        const face = cave ? this.rockSide.bind(this, rock) : this.side.bind(this, side);
+        const face = cave ? this.rockSide.bind(this, rock) : this.side.bind(this, NATURAL.has(t) ? side : built);
+        // outdoor cliffs get a grass edge along the top and stones at the foot
+        const deco = !cave && NATURAL.has(t) ? (nb: number, ax: number, az: number, aT: number, aB: number, bx: number, bz: number, bT: number, bB: number, nx: number, nz: number) =>
+          this.cliffDeco(top, side, tx, ty, t, sideColor, nb, ax, az, aT, aB, bx, bz, bT, bB, nx, nz) : null;
         // north edge: ours nw-ne, neighbour's sw-se
         const n = this.corners(tx, ty - 1);
         face(sideColor, tx, ty, nw, n[3], tx + 1, ty, ne, n[2], 0, 0, -1);
+        deco?.(ty > 0 ? i - m.w : -1, tx, ty, nw, n[3], tx + 1, ty, ne, n[2], 0, -1);
         const s = this.corners(tx, ty + 1);
         face(sideColor, tx + 1, ty + 1, se, s[1], tx, ty + 1, sw, s[0], 0, 0, 1);
+        deco?.(ty + 1 < m.h ? i + m.w : -1, tx + 1, ty + 1, se, s[1], tx, ty + 1, sw, s[0], 0, 1);
         const e = this.corners(tx + 1, ty);
         face(sideColor, tx + 1, ty, ne, e[0], tx + 1, ty + 1, se, e[3], 1, 0, 0);
+        deco?.(tx + 1 < m.w ? i + 1 : -1, tx + 1, ty, ne, e[0], tx + 1, ty + 1, se, e[3], 1, 0);
         const wv = this.corners(tx - 1, ty);
         face(sideColor, tx, ty + 1, sw, wv[2], tx, ty, nw, wv[1], -1, 0, 0);
+        deco?.(tx > 0 ? i - 1 : -1, tx, ty + 1, sw, wv[2], tx, ty, nw, wv[1], -1, 0);
       }
     }
     const g = new THREE.Group();
@@ -306,6 +397,12 @@ export class Terrain {
     }
     if (side.pos.length) {
       const mesh = new THREE.Mesh(toGeometry(side), this.sideMat);
+      mesh.receiveShadow = true;
+      mesh.castShadow = true;
+      g.add(mesh);
+    }
+    if (built.pos.length) {
+      const mesh = new THREE.Mesh(toGeometry(built), this.builtMat);
       mesh.receiveShadow = true;
       mesh.castShadow = true;
       g.add(mesh);
@@ -373,7 +470,99 @@ export class Terrain {
       return c.set('#64584c');
     }
     if (t === T.CLIFF) return c.set('#958c80');
-    return c.set(SIDE_BY_BIOME[this.map.biome[i]] ?? '#b98a5f');
+    return c.set(SIDE_BY_BIOME[this.map.biome[i]] ?? '#b59d7e');
+  }
+
+  private lipColor = new THREE.Color();
+
+  /**
+   * Extras on an outdoor cliff face: a strip of the top's grass (or snow, or
+   * leaves) hanging a little over the edge with a ragged lower rim, and now
+   * and then a couple of stones lying at the foot.
+   */
+  private cliffDeco(top: Buf, side: Buf, tx: number, ty: number, t: number, rock: THREE.Color, nb: number, ax: number, az: number, aTop: number, aBot: number, bx: number, bz: number, bTop: number, bBot: number, nx: number, nz: number) {
+    const hA = aTop - aBot;
+    const hB = bTop - bBot;
+    if (hA < 0.25 && hB < 0.25) return;
+    const m = this.map;
+    // ---- grass edge
+    if (GRASSY.has(t)) {
+      const c = this.tileColor(tx, ty, this.lipColor);
+      const o = 0.03; // just in front of the rock
+      const ex = (bx - ax), ez = (bz - az);
+      const len = Math.hypot(ex, ez) || 1;
+      const ux = ex / len, uz = ez / len;
+      const N = 4;
+      // lit like the ground above it
+      const ln = Math.hypot(nx * 0.55, 0.85, nz * 0.55);
+      const lnx = (nx * 0.55) / ln, lny = 0.85 / ln, lnz = (nz * 0.55) / ln;
+      const pt = (j: number, down: boolean): [number, number, number, number] => {
+        const k = j / N;
+        // the ends reach a bit past the corner so neighbouring strips close up
+        const ext = j === 0 ? -o : j === N ? o : 0;
+        const x = ax + ex * k + ux * ext + nx * o;
+        const z = az + ez * k + uz * ext + nz * o;
+        const yTop = aTop + (bTop - aTop) * k;
+        const h = Math.max(0, Math.min(hA + (hB - hA) * k, 1e9));
+        // depth depends only on where it is, so strips meet at the corners
+        const wx = ax + ex * k, wz = az + ez * k;
+        const d = Math.min(h * 0.45, 0.14 + 0.2 * hash2(Math.round(wx * 4), Math.round(wz * 4), 331));
+        return [x, down ? yTop - d : yTop + 0.005, z, down ? 0.8 : 1];
+      };
+      const put = (q: [number, number, number, number]) => {
+        top.pos.push(q[0], q[1], q[2]);
+        top.nor.push(lnx, lny, lnz);
+        top.col.push(c.r * q[3], c.g * q[3], c.b * q[3]);
+        top.uv.push((q[0] + q[1]) * 0.35, (q[2] - q[1]) * 0.35);
+      };
+      for (let j = 0; j < N; j++) {
+        const a0 = pt(j, false), a1 = pt(j + 1, false), b0 = pt(j, true), b1 = pt(j + 1, true);
+        put(a0); put(b0); put(b1);
+        put(a0); put(b1); put(a1);
+      }
+    }
+    // ---- stones at the foot (not into the sea, only below real cliffs)
+    if (nb < 0 || isWaterTile(m.tiles[nb]) || Math.min(hA, hB) < LEVEL_H * 0.8) return;
+    const seed = hash2(tx * 4 + (nx > 0 ? 1 : nx < 0 ? 2 : 0), ty * 4 + (nz > 0 ? 1 : nz < 0 ? 2 : 0), 341);
+    if (seed > 0.38) return;
+    const count = seed < 0.12 ? 2 : 1;
+    for (let q = 0; q < count; q++) {
+      const r1 = hash2(tx + q * 17, ty, 343 + q);
+      const r2 = hash2(tx, ty + q * 13, 347 + q);
+      const r3 = hash2(tx + q, ty + q, 349);
+      const k = 0.2 + r1 * 0.6;
+      const size = 0.13 + r2 * 0.14;
+      const out = size * 0.8 + r3 * 0.18;
+      const cx = ax + (bx - ax) * k + nx * out;
+      const cz = az + (bz - az) * k + nz * out;
+      const cy = aBot + (bBot - aBot) * k;
+      this.stone(side, rock, cx, cy, cz, size, r3 * Math.PI * 2, 0.55 + r1 * 0.3);
+    }
+  }
+
+  /** A small squashed rock (flat-shaded icosahedron) sitting on the ground at (x, y, z). */
+  private stone(b: Buf, rock: THREE.Color, x: number, y: number, z: number, r: number, turn: number, squash: number) {
+    const cs = Math.cos(turn), sn = Math.sin(turn);
+    const v = STONE.array;
+    const tone = 0.82 + (hash2(Math.round(x * 7), Math.round(z * 7), 353) - 0.5) * 0.16;
+    const pts: number[] = [];
+    for (let i = 0; i < v.length; i += 3) {
+      const px = v[i] * r * 1.15, py = v[i + 1] * r * squash, pz = v[i + 2] * r;
+      pts.push(x + px * cs - pz * sn, y + py + r * squash * 0.55, z + px * sn + pz * cs);
+    }
+    const a = this.bendA, c2 = this.bendB;
+    for (let i = 0; i < pts.length; i += 9) {
+      a.set(pts[i + 3] - pts[i], pts[i + 4] - pts[i + 1], pts[i + 5] - pts[i + 2]);
+      c2.set(pts[i + 6] - pts[i], pts[i + 7] - pts[i + 1], pts[i + 8] - pts[i + 2]);
+      a.cross(c2).normalize();
+      for (let j = 0; j < 9; j += 3) {
+        b.pos.push(pts[i + j], pts[i + j + 1], pts[i + j + 2]);
+        b.nor.push(a.x, a.y, a.z);
+        const lit = tone * (0.9 + a.y * 0.15);
+        b.col.push(rock.r * lit, rock.g * lit, rock.b * lit);
+        b.uv.push((pts[i + j] + pts[i + j + 2]) * 0.9, pts[i + j + 1] * 0.9);
+      }
+    }
   }
 
   private bendA = new THREE.Vector3();
