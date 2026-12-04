@@ -203,22 +203,44 @@ export function confirmBox(text: string, ok: () => void, okLabel = '확인') {
   );
 }
 
-/** Ask for a number with +/- buttons. */
+/** Ask for a number with +/- buttons; the number itself can be tapped and typed in. */
 export function amountBox(title: string, max: number, ok: (n: number) => void, start = 1, unit = '') {
   let n = Math.min(max, Math.max(1, start));
-  const val = h('div', { class: 'amount-val' }, String(n));
+  const input = h('input', { class: 'amount-input', type: 'text', inputmode: 'numeric', enterkeyhint: 'done', autocomplete: 'off', 'aria-label': title }) as HTMLInputElement;
+  const val = h('label', { class: 'amount-val' }, input, unit ? h('span', { class: 'amount-unit' }, unit) : null);
+  const fit = () => (input.style.width = `${Math.max(2, input.value.length) + 0.6}ch`);
   const set = (v: number) => {
-    n = Math.max(1, Math.min(max, v));
-    val.textContent = String(n) + unit;
+    n = Math.max(1, Math.min(max, Math.floor(v) || 1));
+    input.value = String(n);
+    fit();
   };
   set(n);
+  // typing: digits only, never over the most there is; empty means "not yet"
+  input.addEventListener('input', () => {
+    const digits = input.value.replace(/[^0-9]/g, '').slice(0, 9);
+    const v = Number(digits);
+    input.value = digits === '' ? '' : String(Math.min(max, v));
+    if (digits !== '') n = Math.max(1, Math.min(max, v));
+    fit();
+  });
+  input.addEventListener('focus', () => input.select());
+  input.addEventListener('blur', () => set(Number(input.value) || n));
+  input.addEventListener('keydown', (e) => {
+    e.stopPropagation();
+    if (e.key === 'Enter') input.blur();
+  });
+  const done = () => {
+    set(Number(input.value) || n);
+    closePopup();
+    ok(n);
+  };
   popup(
     h(
       'div',
       null,
       h('div', { class: 'pop-title' }, title),
       h('div', { class: 'amount' }, h('button', { class: 'btn ghost', onclick: () => set(1) }, '1'), h('button', { class: 'btn ghost', onclick: () => set(n - 10) }, '-10'), h('button', { class: 'btn ghost', onclick: () => set(n - 1) }, '-'), val, h('button', { class: 'btn ghost', onclick: () => set(n + 1) }, '+'), h('button', { class: 'btn ghost', onclick: () => set(n + 10) }, '+10'), h('button', { class: 'btn ghost', onclick: () => set(max) }, '최대')),
-      h('div', { class: 'row end' }, h('button', { class: 'btn ghost', onclick: closePopup }, '취소'), h('button', { class: 'btn', onclick: () => { closePopup(); ok(n); } }, '확인')),
+      h('div', { class: 'row end' }, h('button', { class: 'btn ghost', onclick: closePopup }, '취소'), h('button', { class: 'btn', onclick: done }, '확인')),
     ),
   );
 }

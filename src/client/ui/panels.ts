@@ -321,12 +321,12 @@ function pickForSlot(k: EquipSlot) {
   const me = state.me;
   if (!me) return;
   const fits = me.inv.map((s, i) => ({ s, i })).filter((x): x is { s: Stack; i: number } => !!x.s && ITEMS[x.s.id]?.equip === k);
+  // nothing in the bag fits here: no window at all
+  if (!fits.length) return;
   popup(h('div', { class: 'gear-pick' },
     h('div', { class: 'gear-pick-title' }, `${EQUIP_LABEL[k]}에 장착하기`),
-    fits.length
-      ? h('div', { class: 'gear-pick-list' }, ...fits.map(({ s, i }) => h('button', { class: 'gear-pick-item', onclick: () => { closePopup(); act('equip', { slot: i }); } },
-        icon(s.id, s.n), h('div', { class: 'gp-text' }, h('b', null, itemName(s.id)), h('small', null, ITEMS[s.id]?.desc ?? '')))))
-      : h('div', { class: 'hint' }, `가방에 ${EQUIP_LABEL[k]}에 장착할 물건이 없어요.`),
+    h('div', { class: 'gear-pick-list' }, ...fits.map(({ s, i }) => h('button', { class: 'gear-pick-item', onclick: () => { closePopup(); act('equip', { slot: i }); } },
+      icon(s.id, s.n), h('div', { class: 'gp-text' }, h('b', null, itemName(s.id)), h('small', null, ITEMS[s.id]?.desc ?? ''))))),
     h('div', { class: 'row end' }, h('button', { class: 'btn ghost', onclick: closePopup }, '닫기')),
   ));
 }

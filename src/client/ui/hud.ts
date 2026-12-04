@@ -112,7 +112,11 @@ export function initHud(root: HTMLElement) {
   const chatDock = h('div', { class: 'chat-dock' }, chatLog, chatToggle);
   const chatInput = h('input', { class: 'chat-input', maxlength: '140', placeholder: '메시지 입력 (/help)', enterkeyhint: 'send' }) as HTMLInputElement;
   const chChip = h('button', { class: 'chip ch', onclick: () => { chatCh = chatCh === 'local' ? 'global' : chatCh === 'global' ? 'team' : 'local'; chChip.textContent = CH_LABEL[chatCh]; } }, CH_LABEL.local);
-  const chatWrap = h('div', { class: 'chat-input-wrap' }, chChip, chatInput, h('button', { class: 'btn small', onclick: () => sendChat() }, '보내기'), h('button', { class: 'btn small ghost', onclick: () => toggleChat(false) }, '✕'));
+  // the chat box: the input row, and the recent conversation under it (scrolls back)
+  const chatHist = h('div', { class: 'chat-hist' });
+  const chatWrap = h('div', { class: 'chat-input-wrap' },
+    h('div', { class: 'chat-row' }, chChip, chatInput, h('button', { class: 'btn small', onclick: () => sendChat() }, '보내기'), h('button', { class: 'btn small ghost', onclick: () => toggleChat(false) }, '✕')),
+    chatHist);
   chatInput.addEventListener('keydown', (e) => {
     if (e.key === 'Enter') sendChat();
     if (e.key === 'Escape') toggleChat(false);
@@ -271,6 +275,7 @@ export function initHud(root: HTMLElement) {
     chatDock,
     chatToggle,
     chatWrap,
+    chatHist,
     chatInput,
     actionBtn,
     actIcon: actionBtn.querySelector('.act-icon') as HTMLElement,
@@ -346,8 +351,30 @@ function setChatShown(on: boolean) {
   els.chatDock.classList.remove('unread');
   (els.chatToggle.querySelector('.v') as HTMLElement).textContent = on ? '채팅 켬' : '채팅 끔';
   els.chatToggle.title = on ? '눌러서 채팅 숨기기' : '눌러서 채팅 보기';
-  // lines kept while hidden may be long stale: start fresh
-  if (on) els.chatLog.replaceChildren();
+  // back on: the recent lines show again (they fade out as usual)
+  els.chatLog.replaceChildren();
+  if (on) for (const c of state.chat.slice(-CHAT_LINES)) liveLine(c.from, c.text, c.ch);
+}
+
+/** lines shown over the world at once */
+const CHAT_LINES = 7;
+/** lines kept in the chat box's history */
+const CHAT_HIST = 50;
+
+/** A line over the world: it dims after a while and then fades away. */
+function liveLine(from: string, text: string, ch: string) {
+  const line = chatLine(from, text, ch);
+  els.chatLog.append(line);
+  while (els.chatLog.children.length > CHAT_LINES) els.chatLog.firstElementChild?.remove();
+  setTimeout(() => line.classList.add('old'), 9000);
+  setTimeout(() => line.classList.add('gone'), 45000);
+  setTimeout(() => line.remove(), 46500);
+}
+
+function fillHistory() {
+  const lines = state.chat.slice(-CHAT_HIST);
+  els.chatHist.replaceChildren(...(lines.length ? lines.map((c) => chatLine(c.from, c.text, c.ch)) : [h('div', { class: 'chat-hist-empty' }, '아직 채팅이 없어요.')]));
+  els.chatHist.scrollTop = els.chatHist.scrollHeight;
 }
 
 function chatLine(from: string, text: string, ch: string): HTMLElement {
@@ -357,11 +384,10 @@ function chatLine(from: string, text: string, ch: string): HTMLElement {
 function toggleChat(open: boolean) {
   chatOpen = open;
   els.chatWrap.classList.toggle('open', open);
-  // typing with the chat hidden: the recent lines show while the box is open
-  els.chatDock.classList.toggle('peek', open);
-  if (open && !chatShown) {
+  // the box shows the conversation so far, whether the lines over the world are on or off
+  if (open) {
     els.chatDock.classList.remove('unread');
-    els.chatLog.replaceChildren(...state.chat.slice(-7).map((c) => chatLine(c.from, c.text, c.ch)));
+    fillHistory();
   }
   ctx.send({ t: 'typing', on: open });
   controls.enabled = !open;
@@ -372,14 +398,15 @@ function toggleChat(open: boolean) {
 function addChat(ev: Extract<GameEvent, { k: 'chat' }>) {
   // bots' chatter stays in their speech bubbles
   if (ev.bot) return;
-  const line = chatLine(ev.from, ev.text, ev.ch);
-  els.chatLog.append(line);
-  if (!chatShown && !chatOpen) els.chatDock.classList.add('unread');
-  while (els.chatLog.children.length > 7) els.chatLog.firstElementChild?.remove();
-  setTimeout(() => line.classList.add('old'), 9000);
-  // after a while it fades out of the way (the 7 newest stay until then)
-  setTimeout(() => line.classList.add('gone'), 45000);
-  setTimeout(() => line.remove(), 46500);
+  if (chatShown) liveLine(ev.from, ev.text, ev.ch);
+  else if (!chatOpen) els.chatDock.classList.add('unread');
+  if (chatOpen) {
+    const end = els.chatHist.scrollHeight - els.chatHist.scrollTop - els.chatHist.clientHeight < 30;
+    els.chatHist.querySelector('.chat-hist-empty')?.remove();
+    els.chatHist.append(chatLine(ev.from, ev.text, ev.ch));
+    while (els.chatHist.children.length > CHAT_HIST) els.chatHist.firstElementChild?.remove();
+    if (end) els.chatHist.scrollTop = els.chatHist.scrollHeight;
+  }
 }
 
 async function toggleFullscreen() {
