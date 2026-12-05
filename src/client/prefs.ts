@@ -1,12 +1,15 @@
 // What the title screen remembers on this device: the player's name and
 // character, the last server and the solo world options.
 
-import { FREE_SKINS, playerSkin } from '../shared/data/skins';
+import { DEFAULT_LOOK_CODE } from '../shared/data/looks';
+import { playerSkin } from '../shared/data/skins';
+import { ownedItems } from './store';
 
 const PREF_KEY = 'nordvik-prefs';
 
 export interface Prefs {
   name: string;
+  /** a look code made from parts, or a store skin the player owns */
   skin: string;
   server: string;
   pvp: boolean;
@@ -25,11 +28,11 @@ export function defaultServer(): string {
 }
 
 export function loadPrefs(): Prefs {
-  const def: Prefs = { name: '', skin: FREE_SKINS[0], server: defaultServer(), pvp: true, hardcore: false, bots: 6, day: 24, fastEvents: true, tentDecay: true };
+  const def: Prefs = { name: '', skin: DEFAULT_LOOK_CODE, server: defaultServer(), pvp: true, hardcore: false, bots: 6, day: 24, fastEvents: true, tentDecay: true };
   try {
     const p: Prefs = { ...def, ...JSON.parse(localStorage.getItem(PREF_KEY) ?? '{}') };
-    // a character that has gone to the store falls back to the default one
-    p.skin = playerSkin(p.skin);
+    // a store skin that is not owned (the old free characters too) falls back to the default look
+    p.skin = playerSkin(p.skin, ownedItems());
     return p;
   } catch {
     return def;

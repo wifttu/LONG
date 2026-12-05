@@ -7,6 +7,7 @@ import { ITEMS, compendiumItems, type CompendiumCat, type EquipSlot } from '../.
 import { ACHIEVEMENTS, FAME_COST, QUESTS } from '../../shared/data/progress';
 import { RECIPES, matchCooking, storeWorth, type Recipe } from '../../shared/data/recipes';
 import { SHOPS } from '../../shared/data/shops';
+import { STORE_SKINS } from '../../shared/data/skins';
 import { talkLine } from '../../shared/data/dialogue';
 import { LOGIN_REWARD, taskLabel } from '../../shared/sim/daily';
 import type { ContestView } from '../../shared/sim/contest';
@@ -338,8 +339,8 @@ function gearTab(me: MeState): HTMLElement {
       namedTile(s?.id ?? null, { n: s?.n, ph: EQUIP_ICON[k], onTap: () => (s ? equippedCard(k) : pickForSlot(k)) }));
   };
   // my character in the middle, turned by dragging (a flat picture where 3D is not running)
-  const skin = state.myEnt()?.snap.s ?? 'player_orange';
-  const fig = ctx.scene?.gearCanvas() ?? h('img', { class: 'gear-img', src: `assets/chars/${skin}.webp`, alt: '' });
+  const skin = state.myEnt()?.snap.s ?? '';
+  const fig = ctx.scene?.gearCanvas() ?? (STORE_SKINS.includes(skin) ? h('img', { class: 'gear-img', src: `assets/chars/${skin}.webp`, alt: '' }) : h('div', { class: 'gear-img' }));
   const buffs = me.buffs.filter((b) => b.until > now).map((b) => h('div', { class: 'buff' }, h('span', null, BUFF_NAMES[b.id] ?? b.id), h('b', null, fmtTime(b.until - now))));
   if (me.fullUntil > now) buffs.push(h('div', { class: 'buff warn' }, h('span', null, '● 소화 중'), h('b', null, fmtTime(me.fullUntil - now))));
   const fx = gearEffects(me);

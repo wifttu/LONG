@@ -37,6 +37,8 @@ export interface Rig {
   swimW?: number;
   crawlW?: number;
   swimPh?: number;
+  /** the parts-made player (chibi.ts): flattens the hair under a hat, and puts on an emote's face */
+  chibi?: { hatHair(on: boolean): void; face(kind: string | null, t: number): void };
 }
 
 const smooth = (a: number, b: number, x: number) => {

@@ -1,7 +1,8 @@
 // The authoritative game simulation. Runs in the browser (offline mode with
 // bots) and on the Node server (multiplayer) unchanged.
 
-import { FREE_SKINS, playerSkin } from '../data/skins';
+import { STORE_SKINS, playerSkin } from '../data/skins';
+import { DEFAULT_LOOK_CODE } from '../data/looks';
 import {
   AMMO_MAX, ARROW_MAX, BASE_SLOTS, BOAT_SPEED, CLAIM_RADIUS, DROP_DESPAWN, ENERGY_DRAIN_COLD, ENERGY_DRAIN_IDLE,
   ENERGY_DRAIN_RUN, ENERGY_DRAIN_SWIM, ENERGY_DRAIN_SWIM_DEEP, ENERGY_FLOOR_NORMAL, ENERGY_HEAT_REGEN, FISH_SPOT_MAX, FISH_SPOT_REGEN,
@@ -409,14 +410,14 @@ export class World {
   // ---------------------------------------------------------------- players
   addPlayer(join: { name: string; skin: string; pid: string; cos?: unknown }, opts: { bot?: BotBrain | null; admin?: boolean } = {}): Player {
     // store purchases (test purchases for now; a real store would be checked by the server)
-    const cos = Array.isArray(join.cos) ? join.cos.filter((c): c is string => typeof c === 'string' && !!EMOTE_BY_ID[c]?.rare).slice(0, 64) : [];
+    const cos = Array.isArray(join.cos) ? join.cos.filter((c): c is string => typeof c === 'string' && (!!EMOTE_BY_ID[c]?.rare || STORE_SKINS.includes(c))).slice(0, 64) : [];
     const existing = [...this.players.values()].find((p) => p.pid === join.pid);
     if (existing) {
       existing.cosmetics = new Set(cos);
       return existing;
     }
-    // players pick from the free characters; bots wear any of them
-    const skin = opts.bot ? join.skin || FREE_SKINS[0] : playerSkin(join.skin);
+    // players wear their own character, or a store skin they own; bots wear anything
+    const skin = opts.bot ? join.skin || DEFAULT_LOOK_CODE : playerSkin(join.skin, cos);
     const p = new Player(this.newId(), join.pid, sanitizeName(join.name), skin);
     p.cosmetics = new Set(cos);
     p.bot = opts.bot ?? null;

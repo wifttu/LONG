@@ -79,9 +79,11 @@ export const inkUniforms = {
  * Ink outline for rigged characters: an inverted hull pushed out along the
  * smoothed `olNormal` (the model's own normals are bumpy, which drew doubled,
  * broken lines), a set width on screen, and set back a touch from the camera
- * so only the edges show, not scribbles over small bumps inside.
+ * so only the edges show, not scribbles over small bumps inside. `back`: how
+ * far (world units); the parts-made characters use a small one so the line
+ * round the hair over the face still shows.
  */
-export function inkMat(color = 0x2a2230): THREE.MeshBasicMaterial {
+export function inkMat(color = 0x2a2230, back = 0.03): THREE.MeshBasicMaterial {
   const m = new THREE.MeshBasicMaterial({ color, side: THREE.BackSide });
   m.onBeforeCompile = (sh) => {
     sh.uniforms.uInkRes = inkUniforms.uInkRes;
@@ -94,7 +96,7 @@ export function inkMat(color = 0x2a2230): THREE.MeshBasicMaterial {
         #ifdef USE_SKINNING
         {
           vec3 nv = normalize(normalMatrix * objectNormal);
-          mvPosition.xyz += normalize(mvPosition.xyz) * 0.03;
+          mvPosition.xyz += normalize(mvPosition.xyz) * ${back.toFixed(4)};
           gl_Position = projectionMatrix * mvPosition;
           vec2 dir = (projectionMatrix * vec4(nv, 0.0)).xy * uInkRes;
           dir = length(dir) > 1e-6 ? normalize(dir) : vec2(0.0);
@@ -104,7 +106,7 @@ export function inkMat(color = 0x2a2230): THREE.MeshBasicMaterial {
         #endif`,
       );
   };
-  m.customProgramCacheKey = () => 'ink';
+  m.customProgramCacheKey = () => `ink-${back}`;
   return m;
 }
 

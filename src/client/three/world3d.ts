@@ -31,7 +31,9 @@ import { footstep, updateSoundscape } from '../ambience';
 import { buzz, settings } from '../settings';
 import { hasGunModel, hasHeldModel, makeHeld } from './guns';
 import { EMOTE_BY_ID } from '../../shared/data/emotes';
+import { DEFAULT_LOOK_CODE, isLookCode } from '../../shared/data/looks';
 import { disposeFace, drawFace, makeFace, type Face } from './face';
+import { makeChibiRig, type Detail } from './chibi';
 import ATLAS from '../icon-atlas.json';
 import { artHtml } from '../ui/core';
 import { MOUNT_SPEED, RUN_SPEED, WALK_SPEED } from '../../shared/constants';
@@ -280,8 +282,10 @@ interface GearView {
   drag: { x: number; id: number } | null;
 }
 
-/** A player character's rig: its own model, or the first one recoloured while that is not loaded. */
-function playerRig(skin: string, size: number): Rig | null {
+/** A player character's rig: the character they made from parts, or a store
+ * skin's own model (the first one recoloured while that is not loaded). */
+function playerRig(skin: string, size: number, detail: Detail = 'low'): Rig | null {
+  if (isLookCode(skin)) return makeChibiRig(skin, size, detail);
   return hasAsset(skin) ? makeRig(skin, size, 0, true) : makeRig('player_orange', size, SKIN_HUE[skin] ?? 0, true);
 }
 
@@ -1382,7 +1386,7 @@ export class World3D implements SceneApi {
    * URLs) for the emote wheel; made once per skin. */
   private emotePics: { key: string; urls: Map<string, string> } | null = null;
   emotePreviews(ids: string[], size = 168): Map<string, string> {
-    const skin = state.myEnt()?.snap.s ?? 'player_orange';
+    const skin = state.myEnt()?.snap.s ?? DEFAULT_LOOK_CODE;
     const key = skin + '|' + ids.join(',');
     if (this.emotePics?.key === key) return this.emotePics.urls;
     const urls = new Map<string, string>();
@@ -1428,10 +1432,14 @@ export class World3D implements SceneApi {
         cam.position.set(0.25, 0.85, 2.7);
         cam.lookAt(0, 0.5, 0);
       }
-      if (def?.face) {
+      if (def?.face && rig.chibi) rig.chibi.face(def.face, t);
+      else if (def?.face) {
         face ??= makeFace(rig);
         drawFace(face, def.face, t, 1);
-      } else if (face) drawFace(face, 'hearts', 0, 0);
+      } else {
+        rig.chibi?.face(null, 0);
+        if (face) drawFace(face, 'hearts', 0, 0);
+      }
       rig.root.updateMatrixWorld(true);
       r.setRenderTarget(rt);
       r.setClearColor(0x000000, 0);
@@ -1465,11 +1473,11 @@ export class World3D implements SceneApi {
    */
   gearCanvas(): HTMLCanvasElement | null {
     const me = state.me;
-    const skin = state.myEnt()?.snap.s ?? 'player_orange';
+    const skin = state.myEnt()?.snap.s ?? DEFAULT_LOOK_CODE;
     const worn = me && (me.equip.hat || me.equip.back) ? `${me.equip.hat?.id ?? ''}|${me.equip.back?.id ?? ''}` : '';
     if (this.gear && this.gear.skin !== skin) this.dropGear();
     if (!this.gear) {
-      const rig = playerRig(skin, 1);
+      const rig = playerRig(skin, 1, 'high');
       if (!rig) return null;
       this.gear = this.makeGear(skin, rig);
     }
@@ -2005,6 +2013,7 @@ export class World3D implements SceneApi {
     let rig: Rig | null = null;
     if (kind && hasAsset(modelKey)) rig = makeRig(modelKey, size * (KIND_SCALE[kind] ?? 1), 0, true, kind);
     else if (key.startsWith('player_')) rig = makeRig('player_orange', size, SKIN_HUE[key] ?? 0);
+    else if (isLookCode(key)) rig = makeChibiRig(key, size);
     const glb = !!rig || hasAsset(key);
     if (rig) {
       body = rig.root;
@@ -2216,7 +2225,7 @@ export class World3D implements SceneApi {
 
   private makeEnt(e: EntSnap): EntView {
     if (e.k === 'p') {
-      const v = this.makeCharacter(e.s ?? 'player_orange', 1.25);
+      const v = this.makeCharacter(e.s ?? DEFAULT_LOOK_CODE, 1.25);
       v.label = this.labels.add('name', '');
       v.held = new THREE.Sprite(new THREE.SpriteMaterial({ transparent: true }));
       v.held.scale.set(0.5, 0.5, 1);
@@ -2278,13 +2287,19 @@ export class World3D implements SceneApi {
     const parts = (e.e ?? '').startsWith('emote:') ? (e.e as string).split(':') : null;
     const def = parts ? EMOTE_BY_ID[parts[1]] : undefined;
     const t = (now - (v.emoteT0 ?? now)) / 1000;
-    if (def?.face && v.rig && (e.s ?? '').startsWith('player_')) {
-      v.face ??= makeFace(v.rig);
+    const chibi = v.rig?.chibi;
+    if (def?.face && v.rig && (chibi || (e.s ?? '').startsWith('player_'))) {
       const ease = (k: number) => {
         const c = Math.max(0, Math.min(1, k));
         return c * c * (3 - 2 * c);
       };
-      drawFace(v.face, def.face, t, ease(t / 0.25) * ease((def.dur - t) / 0.3));
+      const k = ease(t / 0.25) * ease((def.dur - t) / 0.3);
+      // the parts-made player changes its painted face; the old characters get one laid over theirs
+      if (chibi) chibi.face(k > 0.3 ? def.face : null, t);
+      else {
+        v.face ??= makeFace(v.rig);
+        drawFace(v.face, def.face, t, k);
+      }
       // hearts float up from a smitten head; steam puffs off an angry one
       if ((def.face === 'hearts' || (def.face === 'rage' && t > 0.7)) && t < def.dur - 0.4 && now >= (v.fxNext ?? 0)) {
         v.fxNext = now + (def.face === 'hearts' ? 320 : 230);
@@ -2295,7 +2310,10 @@ export class World3D implements SceneApi {
         this.scene.add(s);
         (v.fx ??= []).push({ s, t0: now, vx: side * 0.25, vz: (Math.random() - 0.5) * 0.2, life: def.face === 'hearts' ? 1300 : 900 });
       }
-    } else if (v.face?.group.visible) drawFace(v.face, 'hearts', 0, 0);
+    } else {
+      chibi?.face(null, 0);
+      if (v.face?.group.visible) drawFace(v.face, 'hearts', 0, 0);
+    }
     // anger: a red mark pops beside the hat
     const angry = def?.face === 'rage' && t > 0.25 && t < def.dur - 0.25;
     if (angry && !v.angerMark) {

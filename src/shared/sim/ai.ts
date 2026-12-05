@@ -1,6 +1,7 @@
 // Wildlife / enemy AI and bot researchers.
 
-import { ALL_SKINS } from '../data/skins';
+import { STORE_SKINS } from '../data/skins';
+import { randomLook } from '../data/looks';
 import { TILE } from '../constants';
 import { CREATURES } from '../data/creatures';
 import { ITEMS } from '../data/items';
@@ -442,9 +443,9 @@ export function makeBots(w: World, n: number) {
       goal: 'fish', tx: 0, ty: 0, t: 0, bandit: w.cfg.PVP && w.rng.chance(0.3), stuck: 0, lastX: 0, lastY: 0, detour: 0, detourAng: 0,
       chatT: w.rng.range(20, 90), target: 0, spot: 0,
     };
-    // bots wear every character, the store ones too
-    const skins = [...ALL_SKINS.slice(1), ALL_SKINS[0]];
-    const p = w.addPlayer({ name: BOT_NAMES[i % BOT_NAMES.length], skin: skins[i % skins.length], pid: 'bot-' + i }, { bot: brain });
+    // bots dress up like players: mostly their own made-up looks, now and then a store skin
+    const skin = i % 4 === 3 ? STORE_SKINS[(i >> 2) % STORE_SKINS.length] : randomLook(() => w.rng.float());
+    const p = w.addPlayer({ name: BOT_NAMES[i % BOT_NAMES.length], skin, pid: 'bot-' + i }, { bot: brain });
     w.give(p, 'rod', 1);
     w.give(p, 'hatchet', 1);
     p.mk = 300;

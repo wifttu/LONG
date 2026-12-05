@@ -1,19 +1,24 @@
 <!doctype html>
 <html><head><meta charset="utf-8"><style>html,body{margin:0;background:#e9f3ee}canvas{display:block}</style></head>
 <body><script type="module">
-// Sample sheets for the parts-based characters, one card per look:
-//   ?set=hair|face|body|turn   (turn: one look from four sides, &hair=…&color=…&view=face|full)
+// Sample sheets for the parts-made player, built exactly as in the game (makeChibiRig):
+//   ?set=hair|face|body|turn|wear|emote|pose   (turn: one look from four sides, &hair=…&color=…&view=face|full)
+//   &detail=low  the lighter build used in the world
 import '@fontsource/jua/korean-400.css';
 import * as THREE from 'three';
-import { buildChibi, DEFAULT_LOOK, SKIN_TONES } from '../../src/client/three/chibi.ts';
+import { makeChibiRig, DEFAULT_LOOK, SKIN_TONES } from '../../src/client/three/chibi.ts';
+import { animateRig } from '../../src/client/three/rig.ts';
+import { inkUniforms } from '../../src/client/three/toon.ts';
+import { wear } from '../../src/client/three/wear.ts';
 const params = new URLSearchParams(location.search);
 const set = params.get('set') || 'hair';
+const detail = params.get('detail') || 'high';
 
 const L = (o) => ({ ...DEFAULT_LOOK, ...o });
 const orange = { top: '#f39c3d', accent: '#2f6f9a', pants: '#3d4a63' };
 const pink = { top: '#ee86ad', accent: '#7a4fa0', pants: '#4a4060', shoes: '#6b3f4f' };
 
-// sections: { title, cols, cw, ch, cards: [{ look, label, view: 'full'|'face', back?, yaw? }] }
+// sections: { title, cols, cw, ch, cards: [{ look, label, view: 'full'|'face', back?, yaw?, wear?, face?, t?, anim? }] }
 let sections = [];
 if (set === 'hair') {
   sections = [{
@@ -21,8 +26,8 @@ if (set === 'hair') {
     cards: [
       ['neat', '단정한 머리', '#5a3a26', orange, 'dot'],
       ['swept', '옆으로 넘긴 앞머리', '#3a2a22', orange, 'dot'],
-      ['spiky', '삐죽 머리', '#6b4428', orange, 'dot'],
-      ['buzz', '스포츠머리', '#2f2622', orange, 'dot'],
+      ['spiky', '삐죽 머리', '#7a4a2a', orange, 'dot'],
+      ['buzz', '스포츠머리', '#2a1f1a', orange, 'dot'],
       ['bob', '단발머리', '#5a3a26', pink, 'sparkle'],
       ['ponytail', '포니테일', '#b9803f', pink, 'sparkle'],
       ['bun', '똥머리', '#b9803f', pink, 'dot'],
@@ -35,14 +40,14 @@ if (set === 'hair') {
     { title: '입', cols: 5, cw: 290, ch: 300, cards: [['smile', '미소'], ['open', '활짝 웃는 입'], ['cat', '고양이 입'], ['flat', '일자 입']].map(([mouth, label]) => ({ look: L({ ...pink, hair: 'bob', mouth, eyes: 'sparkle' }), label, view: 'face' })) },
   ];
 } else if (set === 'body') {
-  const hairs = ['#5a3a26', '#b9803f', '#3a2a22', '#2f2622', '#1f1a18', '#2a1f1a'];
+  const hairs = ['#5a3a26', '#b9803f', '#3a2a22', '#2a1f1a', '#2a1f1a', '#2a1f1a'];
   sections = [
     { title: '피부색', cols: 6, cw: 232, ch: 262, cards: SKIN_TONES.map((skin, i) => ({ look: L({ ...(i % 2 ? pink : orange), skin, hair: i % 2 ? 'bob' : 'neat', hairColor: hairs[i], eyes: i % 2 ? 'sparkle' : 'dot' }), label: `피부 ${i + 1}`, view: 'face' })) },
     {
       title: '옷', cols: 4, cw: 340, ch: 420,
       cards: [
         { look: L({ ...orange, outfit: 'parka' }), label: '패딩 점퍼' },
-        { look: L({ outfit: 'hoodie', top: '#4f9a6a', accent: '#f6cf55', pants: '#3d4a63', hair: 'spiky', hairColor: '#6b4428' }), label: '후드티' },
+        { look: L({ outfit: 'hoodie', top: '#4f9a6a', accent: '#f6cf55', pants: '#3d4a63', hair: 'spiky', hairColor: '#7a4a2a' }), label: '후드티' },
         { look: L({ outfit: 'tee', top: '#f6cf55', accent: '#2f6f9a', pants: '#2f6f9a', hair: 'curly', hairColor: '#7a4a2a', eyes: 'happy' }), label: '반팔 티' },
         { look: L({ outfit: 'overalls', top: '#3f6fb5', accent: '#f4f0e6', pants: '#3f6fb5', hair: 'ponytail', hairColor: '#b9803f', eyes: 'sparkle' }), label: '멜빵바지' },
       ].map((c) => ({ ...c, view: 'full', back: true })),
@@ -51,6 +56,36 @@ if (set === 'hair') {
 } else if (set === 'turn') {
   const look = L({ ...(params.get('pink') ? pink : orange), hair: params.get('hair') || 'neat', hairColor: params.get('color') || '#5a3a26' });
   sections = [{ title: '', cols: 4, cw: 340, ch: 420, cards: [0, -0.8, -1.6, -2.6].map((yaw) => ({ look, label: '', view: params.get('view') || 'face', yaw })) }];
+} else if (set === 'wear') {
+  // every hat on a few hair styles (pressed flat under it), then the backpacks
+  const hats = ['hat_fishing', 'hat_farming', 'hat_hunting', 'hat_speed', 'hat_lumberjack', 'hat_combat', 'hat_mining', 'hat_heavy', 'hat_strawberry', 'hat_merchant', 'hat_navigator', 'hat_lucky', 'hat_chef'];
+  const looks = [L({ ...orange }), L({ ...pink, hair: 'ponytail', hairColor: '#b9803f', eyes: 'sparkle' }), L({ ...orange, hair: 'spiky', hairColor: '#7a4a2a' }), L({ ...pink, hair: 'curly', hairColor: '#2a1f1a' }), L({ ...pink, hair: 'bun', hairColor: '#c4462e' }), L({ ...orange, hair: 'bob', hairColor: '#ecd08a', outfit: 'hoodie' })];
+  sections = [
+    { title: '모자', cols: 7, cw: 250, ch: 300, cards: hats.map((hat, i) => ({ look: looks[i % looks.length], label: hat.replace('hat_', ''), view: 'face', wear: hat + '|', yaw: -0.55 })) },
+    {
+      title: '가방', cols: 4, cw: 340, ch: 420,
+      cards: ['backpack_hike', 'ghost_bag'].flatMap((b, i) => [
+        { look: looks[i * 2], label: b, view: 'full', wear: '|' + b, yaw: Math.PI - 0.9 },
+        { look: looks[i * 2 + 1], label: b + ' 옆', view: 'full', wear: 'hat_fishing|' + b, yaw: -1.35 },
+      ]),
+    },
+  ];
+} else if (set === 'emote') {
+  const faces = [['hearts', '하트'], ['laugh', '웃음'], ['cry', '울음'], ['rage', '화남']];
+  sections = [orange, pink].map((c, j) => ({
+    title: j ? '' : '희귀 이모트 표정', cols: 4, cw: 290, ch: 300,
+    cards: faces.map(([face, label]) => ({ look: L({ ...c, ...(j ? { hair: 'bob', eyes: 'sparkle' } : {}) }), label, view: 'face', face, t: 1.1 })),
+  }));
+} else if (set === 'pose') {
+  const look = L({ ...orange });
+  const A = (o) => ({ speed: 0, walk: 1.5, run: 3.5, sprint: 6, t: 0.3, ...o });
+  sections = [{
+    title: '동작', cols: 4, cw: 300, ch: 380,
+    cards: [
+      ['서 있기', A({})], ['걷기', A({ speed: 1.5 })], ['달리기', A({ speed: 4 })], ['도끼질', A({ strike: 0.55 })],
+      ['총 겨누기', A({ gun: 2, aim: true })], ['앉기', A({ sit: true })], ['수영', A({ swim: true, speed: 1.5 })], ['손 흔들기', A({ emote: 'wave', emoteT: 0.9 })],
+    ].map(([label, anim]) => ({ look, label, view: 'full', anim, yaw: -0.7 })),
+  }];
 }
 
 const GAP = 18, PAD = 28, HEAD = 66;
@@ -84,23 +119,30 @@ ground.rotation.x = -Math.PI / 2;
 ground.receiveShadow = true;
 scene.add(ground);
 
-// one render of one or more figures: [{ look, x, yaw, s }]; returns where each stands on screen
+// one render of one or more figures: [{ look, x, yaw, s, wear, face, t, anim }]; returns where each stands on screen
 function shot(figs, view, w, h) {
   renderer.setSize(w, h, false);
+  inkUniforms.uInkRes.value.set(w, h);
+  inkUniforms.uInkPx.value = view === 'face' ? 2.1 : 1.6;
   const face = view === 'face';
   const cam = new THREE.PerspectiveCamera(face ? 17 : 22, w / h, 0.1, 50);
   if (face) { cam.position.set(0, 0.86, 2.3); cam.lookAt(0, 0.63, 0); }
   else { cam.position.set(0, 1.08, 3.2); cam.lookAt(0, 0.49, 0); }
   cam.updateMatrixWorld();
   const made = figs.map((f) => {
-    const c = buildChibi(f.look);
+    const rig = makeChibiRig(f.look, 1, detail);
+    if (f.wear) wear(rig, f.wear);
+    if (f.face) rig.chibi.face(f.face, f.t ?? 1);
+    if (f.anim) for (let k = 0; k < 40; k++) animateRig(rig, f.anim, 1 / 30);
+    const c = rig.root;
     c.rotation.y = f.yaw;
     c.position.x = f.x ?? 0;
     c.scale.setScalar(f.s ?? 1);
-    c.traverse((o) => { if (o.isMesh) o.castShadow = true; });
+    c.traverse((o) => { if (o.isMesh && o !== rig.root.children[1]) o.castShadow = true; });
     scene.add(c);
     return c;
   });
+  scene.updateMatrixWorld(true);
   renderer.render(scene, cam);
   for (const c of made) scene.remove(c);
   const feet = figs.map((f) => { const v = new THREE.Vector3(f.x ?? 0, 0, 0).project(cam); return [(v.x + 1) / 2 * w, (1 - v.y) / 2 * h]; });
@@ -129,7 +171,8 @@ for (const sec of sections) {
     g2.stroke();
     const labelH = cd.label ? 50 : 0;
     // with a smaller view from behind beside it
-    const figs = cd.back ? [{ look: cd.look, x: -0.2, yaw: -0.38 }, { look: cd.look, x: 0.34, yaw: Math.PI - 1.0, s: 0.74 }] : [{ look: cd.look, yaw: cd.yaw ?? -0.4 }];
+    const one = { look: cd.look, yaw: cd.yaw ?? -0.4, wear: cd.wear, face: cd.face, t: cd.t, anim: cd.anim };
+    const figs = cd.back ? [{ ...one, x: -0.2, yaw: -0.38 }, { ...one, x: 0.34, yaw: Math.PI - 1.0, s: 0.74 }] : [one];
     const r = shot(figs, cd.view, sec.cw, sec.ch - labelH);
     g2.save();
     g2.beginPath();
@@ -146,7 +189,7 @@ for (const sec of sections) {
     }
     if (cd.label) {
       g2.fillStyle = '#2f4a44';
-      g2.font = `${sec.cw < 260 ? 24 : 27}px Jua`;
+      g2.font = `${sec.cw < 260 ? 22 : 27}px Jua`;
       g2.textAlign = 'center';
       g2.textBaseline = 'middle';
       g2.fillText(`${i + 1}. ${cd.label}`, cx + sec.cw / 2, cy + sec.ch - labelH / 2 - 3);

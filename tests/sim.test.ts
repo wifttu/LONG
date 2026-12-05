@@ -1843,25 +1843,50 @@ describe('swimming at sea', () => {
 });
 
 describe('player characters', () => {
-  it('players get a free character, bots wear any', async () => {
-    const { FREE_SKINS } = await import('../src/shared/data/skins');
-    const { w } = setup(4);
-    expect(FREE_SKINS).toEqual(['player_orange', 'player_pink']);
-    expect(w.addPlayer({ name: 'a', skin: 'player_pink', pid: 'sk-a' }).skin).toBe('player_pink');
-    expect(w.addPlayer({ name: 'b', skin: 'player_blue', pid: 'sk-b' }).skin).toBe('player_orange');
-    expect(w.addPlayer({ name: 'c', skin: '', pid: 'sk-c' }).skin).toBe('player_orange');
+  it('players wear the character they made; store skins only once bought; bots wear both', async () => {
+    const { STORE_SKINS } = await import('../src/shared/data/skins');
+    const { DEFAULT_LOOK_CODE, decodeLook, encodeLook, isLookCode } = await import('../src/shared/data/looks');
+    const { w } = setup(8);
+    const mine = encodeLook({ ...decodeLook(DEFAULT_LOOK_CODE)!, hair: 4, hairColor: 9, outfit: 3 });
+    expect(mine).not.toBe(DEFAULT_LOOK_CODE);
+    expect(w.addPlayer({ name: 'a', skin: mine, pid: 'sk-a' }).skin).toBe(mine);
+    // an old character that was free before is a store skin now
+    expect(w.addPlayer({ name: 'b', skin: 'player_pink', pid: 'sk-b' }).skin).toBe(DEFAULT_LOOK_CODE);
+    expect(w.addPlayer({ name: 'c', skin: 'player_blue', pid: 'sk-c', cos: ['player_blue'] }).skin).toBe('player_blue');
+    expect(w.addPlayer({ name: 'd', skin: '', pid: 'sk-d' }).skin).toBe(DEFAULT_LOOK_CODE);
+    // a broken or out-of-range code is not trusted
+    expect(w.addPlayer({ name: 'e', skin: 'czzzzzzzzzz', pid: 'sk-e' }).skin).toBe(DEFAULT_LOOK_CODE);
+    expect(isLookCode('c' + '0'.repeat(9))).toBe(false);
     const bots = [...w.players.values()].filter((p) => p.bot);
-    expect(bots.length).toBeGreaterThan(2);
-    expect(bots.some((p) => !FREE_SKINS.includes(p.skin))).toBe(true);
+    expect(bots.length).toBeGreaterThan(4);
+    expect(bots.every((p) => isLookCode(p.skin) || STORE_SKINS.includes(p.skin))).toBe(true);
+    expect(bots.some((p) => isLookCode(p.skin))).toBe(true);
+    expect(new Set(bots.map((p) => p.skin)).size).toBeGreaterThan(2);
   });
 
-  it('a saved player in a store character comes back in the default one', () => {
+  it('a saved player in a store character keeps it only while they own it', async () => {
+    const { DEFAULT_LOOK_CODE } = await import('../src/shared/data/looks');
     const { w, p } = setup();
     p.skin = 'player_red';
     const save = JSON.parse(JSON.stringify(w.serialize()));
     const w2 = createWorld({ ...DEFAULT_CONFIG, Bots: 0 }, save, { bots: 0 });
-    const p2 = w2.addPlayer({ name: '테스터', skin: 'player_red', pid: 'test-1' });
-    expect(p2.skin).toBe('player_orange');
+    expect(w2.addPlayer({ name: '테스터', skin: 'player_red', pid: 'test-1' }).skin).toBe(DEFAULT_LOOK_CODE);
+    const w3 = createWorld({ ...DEFAULT_CONFIG, Bots: 0 }, save, { bots: 0 });
+    expect(w3.addPlayer({ name: '테스터', skin: 'player_red', pid: 'test-1', cos: ['player_red'] }).skin).toBe('player_red');
+  });
+
+  it('look codes round-trip and random looks are valid', async () => {
+    const { LOOK_KEYS, LOOK_SIZES, decodeLook, encodeLook, randomLook } = await import('../src/shared/data/looks');
+    let seed = 7;
+    const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+    for (let i = 0; i < 200; i++) {
+      const code = randomLook(rnd);
+      const parts = decodeLook(code)!;
+      expect(parts).not.toBeNull();
+      expect(encodeLook(parts)).toBe(code);
+      for (const k of LOOK_KEYS) expect(parts[k]).toBeLessThan(LOOK_SIZES[k]);
+      expect(parts.accent).not.toBe(parts.top);
+    }
   });
 });
 

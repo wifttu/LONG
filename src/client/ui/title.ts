@@ -2,7 +2,6 @@
 // main buttons (play, server, customize, store, settings). Each button opens
 // its own card over the same background; the store opens as its own screen.
 
-import { FREE_SKINS } from '../../shared/data/skins';
 import type { Prefs } from '../prefs';
 import { settings } from '../settings';
 import { confirmBox, h, iconArt, initPopups } from './core';
@@ -198,29 +197,17 @@ export function showTitle(host: HTMLElement, hooks: TitleHooks) {
       prefs.name = name.value.trim();
       hooks.save();
     });
-    const big = h('img', { class: 't-char-big', src: `assets/chars/${prefs.skin}.webp`, alt: '' }) as HTMLImageElement;
-    const grid = h('div', { class: 't-skins' });
-    const drawSkins = () =>
-      grid.replaceChildren(
-        ...FREE_SKINS.map((s) =>
-          h('button', { class: 't-skin' + (prefs.skin === s ? ' on' : ''), onclick: () => { prefs.skin = s; hooks.save(); big.src = `assets/chars/${s}.webp`; drawSkins(); } }, h('img', { src: `assets/chars/${s}.webp`, alt: '' })),
-        ),
-      );
-    drawSkins();
     return sheet(
       '꾸미기',
       h(
         'div',
         { class: 't-grid custom' },
-        h('div', { class: 't-col t-char' }, big),
         h(
           'div',
           { class: 't-col' },
           h('div', { class: 't-sub' }, '이름'),
           name,
-          h('div', { class: 't-sub' }, '캐릭터'),
-          grid,
-          h('div', { class: 't-note' }, '머리 스타일 · 눈 · 피부색 · 옷 꾸미기는 새 캐릭터와 함께 들어와요.'),
+          h('div', { class: 't-note' }, '머리 스타일 · 눈 · 피부색 · 옷 꾸미기를 준비하고 있어요.'),
           h('button', { class: 't-big gemshop', onclick: () => openStore() }, gem(), '상점 열기'),
         ),
       ),

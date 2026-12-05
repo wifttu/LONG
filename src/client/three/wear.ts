@@ -390,6 +390,9 @@ function backParts(id: string): Parts | null {
   return null;
 }
 
+/** how a backpack sits on the parts-made player: size, up, forward */
+const BACK_FIT = { s: 0.85, y: 0.01, z: 0.06 };
+
 // built once per item; characters get light copies that share the shapes
 const cache = new Map<string, Parts | null>();
 function made(key: string, build: () => Parts | null): Parts | null {
@@ -410,8 +413,10 @@ export interface Worn {
 export function wear(rig: Rig, key: string, prev?: Worn): Worn {
   for (const o of prev?.parts ?? []) o.removeFromParent();
   const out: Worn = { key, parts: [] };
-  if (rig.kind !== 'biped' || !key) return out;
+  if (rig.kind !== 'biped') return out;
   const [hat, back] = key.split('|');
+  // the parts-made player presses its hair flat under a hat (before the hat is fitted to the head)
+  rig.chibi?.hatHair(!!hat);
   if (hat) {
     const f = headFit(rig);
     const g = made('hat:' + hat + ':' + f.key, () => hatParts(hat, f));
@@ -423,6 +428,11 @@ export function wear(rig: Rig, key: string, prev?: Worn): Worn {
   if (back) {
     const g = made('back:' + back, () => backParts(back));
     if (g) {
+      // the parts-made player has a smaller, slimmer body
+      if (rig.chibi) {
+        g.scale.setScalar(BACK_FIT.s);
+        g.position.set(0, BACK_FIT.y, BACK_FIT.z);
+      }
       rig.b[2].add(g);
       out.parts.push(g);
     }

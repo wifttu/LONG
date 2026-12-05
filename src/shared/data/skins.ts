@@ -1,10 +1,14 @@
-// Player characters. Two are free for everyone; the others are kept for the
-// store and can't be picked yet (bots still wear all of them).
+// What a player looks like. Everyone builds their own character from parts
+// (looks.ts, all free); the eight made-up characters from before are store
+// skins now, worn only by players who bought them (bots wear them too).
 
-export const FREE_SKINS = ['player_orange', 'player_pink'];
-export const ALL_SKINS = ['player_orange', 'player_green', 'player_blue', 'player_purple', 'player_red', 'player_yellow', 'player_grey', 'player_pink'];
+import { DEFAULT_LOOK_CODE, isLookCode } from './looks';
 
-/** The character a player may use: a free one, else the default. */
-export function playerSkin(skin: unknown): string {
-  return typeof skin === 'string' && FREE_SKINS.includes(skin) ? skin : FREE_SKINS[0];
+export const STORE_SKINS = ['player_orange', 'player_pink', 'player_green', 'player_blue', 'player_purple', 'player_red', 'player_yellow', 'player_grey'];
+
+/** The look a player may use: their own character, a store skin they own, else the default. */
+export function playerSkin(skin: unknown, owned: readonly string[] = []): string {
+  if (isLookCode(skin)) return skin;
+  if (typeof skin === 'string' && STORE_SKINS.includes(skin) && owned.includes(skin)) return skin;
+  return DEFAULT_LOOK_CODE;
 }
