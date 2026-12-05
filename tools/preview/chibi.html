@@ -1,0 +1,158 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><style>html,body{margin:0;background:#e9f3ee}canvas{display:block}</style></head>
+<body><script type="module">
+// Sample sheets for the parts-based characters, one card per look:
+//   ?set=hair|face|body|turn   (turn: one look from four sides, &hair=…&color=…&view=face|full)
+import '@fontsource/jua/korean-400.css';
+import * as THREE from 'three';
+import { buildChibi, DEFAULT_LOOK, SKIN_TONES } from '../../src/client/three/chibi.ts';
+const params = new URLSearchParams(location.search);
+const set = params.get('set') || 'hair';
+
+const L = (o) => ({ ...DEFAULT_LOOK, ...o });
+const orange = { top: '#f39c3d', accent: '#2f6f9a', pants: '#3d4a63' };
+const pink = { top: '#ee86ad', accent: '#7a4fa0', pants: '#4a4060', shoes: '#6b3f4f' };
+
+// sections: { title, cols, cw, ch, cards: [{ look, label, view: 'full'|'face', back?, yaw? }] }
+let sections = [];
+if (set === 'hair') {
+  sections = [{
+    title: '머리 스타일', cols: 4, cw: 340, ch: 420,
+    cards: [
+      ['neat', '단정한 머리', '#5a3a26', orange, 'dot'],
+      ['swept', '옆으로 넘긴 앞머리', '#3a2a22', orange, 'dot'],
+      ['spiky', '삐죽 머리', '#6b4428', orange, 'dot'],
+      ['buzz', '스포츠머리', '#2f2622', orange, 'dot'],
+      ['bob', '단발머리', '#5a3a26', pink, 'sparkle'],
+      ['ponytail', '포니테일', '#b9803f', pink, 'sparkle'],
+      ['bun', '똥머리', '#b9803f', pink, 'dot'],
+      ['curly', '곱슬머리', '#7a4a2a', pink, 'happy'],
+    ].map(([hair, label, hairColor, clothes, eyes]) => ({ look: L({ ...clothes, hair, hairColor, eyes }), label, view: 'full', back: true })),
+  }];
+} else if (set === 'face') {
+  sections = [
+    { title: '눈', cols: 5, cw: 290, ch: 300, cards: [['dot', '동글 눈'], ['sparkle', '반짝 눈'], ['happy', '웃는 눈'], ['sleepy', '졸린 눈'], ['wink', '윙크']].map(([eyes, label]) => ({ look: L({ ...orange, eyes }), label, view: 'face' })) },
+    { title: '입', cols: 5, cw: 290, ch: 300, cards: [['smile', '미소'], ['open', '활짝 웃는 입'], ['cat', '고양이 입'], ['flat', '일자 입']].map(([mouth, label]) => ({ look: L({ ...pink, hair: 'bob', mouth, eyes: 'sparkle' }), label, view: 'face' })) },
+  ];
+} else if (set === 'body') {
+  const hairs = ['#5a3a26', '#b9803f', '#3a2a22', '#2f2622', '#1f1a18', '#2a1f1a'];
+  sections = [
+    { title: '피부색', cols: 6, cw: 232, ch: 262, cards: SKIN_TONES.map((skin, i) => ({ look: L({ ...(i % 2 ? pink : orange), skin, hair: i % 2 ? 'bob' : 'neat', hairColor: hairs[i], eyes: i % 2 ? 'sparkle' : 'dot' }), label: `피부 ${i + 1}`, view: 'face' })) },
+    {
+      title: '옷', cols: 4, cw: 340, ch: 420,
+      cards: [
+        { look: L({ ...orange, outfit: 'parka' }), label: '패딩 점퍼' },
+        { look: L({ outfit: 'hoodie', top: '#4f9a6a', accent: '#f6cf55', pants: '#3d4a63', hair: 'spiky', hairColor: '#6b4428' }), label: '후드티' },
+        { look: L({ outfit: 'tee', top: '#f6cf55', accent: '#2f6f9a', pants: '#2f6f9a', hair: 'curly', hairColor: '#7a4a2a', eyes: 'happy' }), label: '반팔 티' },
+        { look: L({ outfit: 'overalls', top: '#3f6fb5', accent: '#f4f0e6', pants: '#3f6fb5', hair: 'ponytail', hairColor: '#b9803f', eyes: 'sparkle' }), label: '멜빵바지' },
+      ].map((c) => ({ ...c, view: 'full', back: true })),
+    },
+  ];
+} else if (set === 'turn') {
+  const look = L({ ...(params.get('pink') ? pink : orange), hair: params.get('hair') || 'neat', hairColor: params.get('color') || '#5a3a26' });
+  sections = [{ title: '', cols: 4, cw: 340, ch: 420, cards: [0, -0.8, -1.6, -2.6].map((yaw) => ({ look, label: '', view: params.get('view') || 'face', yaw })) }];
+}
+
+const GAP = 18, PAD = 28, HEAD = 66;
+const secH = (s) => (s.title ? HEAD : 0) + Math.ceil(s.cards.length / s.cols) * (s.ch + GAP);
+const secW = (s) => s.cols * s.cw + (s.cols - 1) * GAP;
+const sheet = document.createElement('canvas');
+sheet.width = PAD * 2 + Math.max(...sections.map(secW));
+sheet.height = PAD * 2 - GAP + sections.reduce((a, s) => a + secH(s), 0) + (sections.length - 1) * 10;
+document.body.appendChild(sheet);
+const g2 = sheet.getContext('2d');
+await document.fonts.load('30px Jua');
+g2.fillStyle = '#e6f1ec';
+g2.fillRect(0, 0, sheet.width, sheet.height);
+
+const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true });
+renderer.setPixelRatio(1);
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.setClearColor(0x000000, 0);
+const scene = new THREE.Scene();
+scene.add(new THREE.HemisphereLight(0xeaf6ff, 0x8fae7a, 1.25));
+const sun = new THREE.DirectionalLight(0xfff1d9, 2.1);
+sun.position.set(-3, 7, 6);
+sun.castShadow = true;
+sun.shadow.mapSize.set(1024, 1024);
+Object.assign(sun.shadow.camera, { left: -1.5, right: 1.5, top: 1.5, bottom: -1.5 });
+scene.add(sun);
+const ground = new THREE.Mesh(new THREE.PlaneGeometry(10, 10), new THREE.ShadowMaterial({ opacity: 0.16 }));
+ground.rotation.x = -Math.PI / 2;
+ground.receiveShadow = true;
+scene.add(ground);
+
+// one render of one or more figures: [{ look, x, yaw, s }]; returns where each stands on screen
+function shot(figs, view, w, h) {
+  renderer.setSize(w, h, false);
+  const face = view === 'face';
+  const cam = new THREE.PerspectiveCamera(face ? 17 : 22, w / h, 0.1, 50);
+  if (face) { cam.position.set(0, 0.86, 2.3); cam.lookAt(0, 0.63, 0); }
+  else { cam.position.set(0, 1.08, 3.2); cam.lookAt(0, 0.49, 0); }
+  cam.updateMatrixWorld();
+  const made = figs.map((f) => {
+    const c = buildChibi(f.look);
+    c.rotation.y = f.yaw;
+    c.position.x = f.x ?? 0;
+    c.scale.setScalar(f.s ?? 1);
+    c.traverse((o) => { if (o.isMesh) o.castShadow = true; });
+    scene.add(c);
+    return c;
+  });
+  renderer.render(scene, cam);
+  for (const c of made) scene.remove(c);
+  const feet = figs.map((f) => { const v = new THREE.Vector3(f.x ?? 0, 0, 0).project(cam); return [(v.x + 1) / 2 * w, (1 - v.y) / 2 * h]; });
+  return { img: renderer.domElement, feet };
+}
+
+let y0 = PAD;
+for (const sec of sections) {
+  if (sec.title) {
+    g2.fillStyle = '#2f4a44';
+    g2.font = '38px Jua';
+    g2.textAlign = 'left';
+    g2.textBaseline = 'top';
+    g2.fillText(sec.title, PAD + 4, y0 + 6);
+    y0 += HEAD;
+  }
+  sec.cards.forEach((cd, i) => {
+    const cx = PAD + (i % sec.cols) * (sec.cw + GAP);
+    const cy = y0 + Math.floor(i / sec.cols) * (sec.ch + GAP);
+    g2.fillStyle = '#fbf6ea';
+    g2.strokeStyle = '#9cc7bb';
+    g2.lineWidth = 3;
+    g2.beginPath();
+    g2.roundRect(cx, cy, sec.cw, sec.ch, 22);
+    g2.fill();
+    g2.stroke();
+    const labelH = cd.label ? 50 : 0;
+    // with a smaller view from behind beside it
+    const figs = cd.back ? [{ look: cd.look, x: -0.2, yaw: -0.38 }, { look: cd.look, x: 0.34, yaw: Math.PI - 1.0, s: 0.74 }] : [{ look: cd.look, yaw: cd.yaw ?? -0.4 }];
+    const r = shot(figs, cd.view, sec.cw, sec.ch - labelH);
+    g2.save();
+    g2.beginPath();
+    g2.roundRect(cx + 2, cy + 2, sec.cw - 4, sec.ch - 4, 20);
+    g2.clip();
+    g2.drawImage(r.img, cx, cy);
+    g2.restore();
+    if (cd.back) {
+      g2.fillStyle = '#7d978f';
+      g2.font = '18px Jua';
+      g2.textAlign = 'center';
+      g2.textBaseline = 'top';
+      g2.fillText('뒷모습', cx + r.feet[1][0], cy + r.feet[1][1] + 8);
+    }
+    if (cd.label) {
+      g2.fillStyle = '#2f4a44';
+      g2.font = `${sec.cw < 260 ? 24 : 27}px Jua`;
+      g2.textAlign = 'center';
+      g2.textBaseline = 'middle';
+      g2.fillText(`${i + 1}. ${cd.label}`, cx + sec.cw / 2, cy + sec.ch - labelH / 2 - 3);
+    }
+  });
+  y0 += Math.ceil(sec.cards.length / sec.cols) * (sec.ch + GAP) + 10;
+}
+document.title = 'done';
+</script></body></html>
