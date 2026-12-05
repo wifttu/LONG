@@ -235,23 +235,28 @@ export function updateSoundscape(pl: Place) {
   amb.update(pl);
 }
 
-/** A footstep on the given ground ('grass', 'sand', 'snow', 'wood', 'stone', 'water'). */
+/** A footstep on the given ground ('grass', 'dirt', 'sand', 'snow', 'wood', 'stone', 'water'). */
 export function footstep(ground: string, vol = 1) {
   const a = audio('sfx');
   if (!a) return;
   const { ctx, out } = a;
   const t = ctx.currentTime;
-  const len = Math.floor(ctx.sampleRate * 0.08);
+  const dur = ground === 'dirt' ? 0.1 : 0.08;
+  const len = Math.floor(ctx.sampleRate * dur);
+  const atk = Math.floor(ctx.sampleRate * 0.004); // a few ms fade in: no click at the start
   const buf = ctx.createBuffer(1, len, ctx.sampleRate);
   const d = buf.getChannelData(0);
-  for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, ground === 'snow' ? 1.2 : 2.6);
+  const fall = ground === 'snow' ? 1.2 : ground === 'dirt' ? 2 : 2.6;
+  for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, fall) * Math.min(1, i / atk);
   const src = ctx.createBufferSource();
   src.buffer = buf;
   const f = ctx.createBiquadFilter();
   const g = ctx.createGain();
-  const set = { grass: ['lowpass', 900, 0.1], sand: ['bandpass', 1800, 0.08], snow: ['highpass', 2400, 0.12], wood: ['bandpass', 500, 0.16], stone: ['highpass', 1500, 0.07], water: ['bandpass', 1200, 0.12] }[ground] ?? ['lowpass', 900, 0.08];
+  // dirt: a soft, low, muffled pat; stone: a short dull tap rather than a hiss
+  const set = { grass: ['lowpass', 900, 0.1], dirt: ['lowpass', 420, 0.13], sand: ['bandpass', 1800, 0.08], snow: ['highpass', 2400, 0.12], wood: ['bandpass', 500, 0.16], stone: ['bandpass', 750, 0.06], water: ['bandpass', 1200, 0.12] }[ground] ?? ['lowpass', 600, 0.08];
   f.type = set[0] as BiquadFilterType;
   f.frequency.value = (set[1] as number) * (0.9 + Math.random() * 0.2);
+  if (ground === 'dirt' || ground === 'stone') f.Q.value = 0.5;
   g.gain.value = (set[2] as number) * vol;
   src.connect(f).connect(g).connect(out);
   src.start(t);

@@ -4643,6 +4643,7 @@ function groundKind(px: number, py: number): string {
   if (t === T.SNOW || t === T.ICE) return 'snow';
   if (t === T.PLANK || t === T.FLOOR) return 'wood';
   if (t === T.GRASS || t === T.FOREST || t === T.AUTUMN || t === T.SWAMP) return 'grass';
+  if (t === T.ROAD) return 'dirt';
   if (isWaterTile(t)) return 'water';
   return 'stone';
 }
