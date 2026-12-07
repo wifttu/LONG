@@ -1,16 +1,18 @@
 // What the title screen remembers on this device: the player's name and
 // character, the last server and the solo world options.
 
-import { DEFAULT_LOOK_CODE } from '../shared/data/looks';
-import { playerSkin } from '../shared/data/skins';
+import { DEFAULT_LOOK_CODE, isLookCode } from '../shared/data/looks';
+import { STORE_SKINS } from '../shared/data/skins';
 import { ownedItems } from './store';
 
 const PREF_KEY = 'nordvik-prefs';
 
 export interface Prefs {
   name: string;
-  /** a look code made from parts, or a store skin the player owns */
+  /** what the player wears: their own character (the look below), or a store skin they own */
   skin: string;
+  /** the character they made from parts in the customize screen (a look code) */
+  look: string;
   server: string;
   pvp: boolean;
   hardcore: boolean;
@@ -28,11 +30,14 @@ export function defaultServer(): string {
 }
 
 export function loadPrefs(): Prefs {
-  const def: Prefs = { name: '', skin: DEFAULT_LOOK_CODE, server: defaultServer(), pvp: true, hardcore: false, bots: 6, day: 24, fastEvents: true, tentDecay: true };
+  const def: Prefs = { name: '', skin: DEFAULT_LOOK_CODE, look: DEFAULT_LOOK_CODE, server: defaultServer(), pvp: true, hardcore: false, bots: 6, day: 24, fastEvents: true, tentDecay: true };
   try {
-    const p: Prefs = { ...def, ...JSON.parse(localStorage.getItem(PREF_KEY) ?? '{}') };
-    // a store skin that is not owned (the old free characters too) falls back to the default look
-    p.skin = playerSkin(p.skin, ownedItems());
+    const saved = JSON.parse(localStorage.getItem(PREF_KEY) ?? '{}') as Partial<Prefs>;
+    const p: Prefs = { ...def, ...saved };
+    // kept from before there was a separate look: the character they made was their skin
+    p.look = isLookCode(saved.look) ? saved.look : isLookCode(saved.skin) ? saved.skin : DEFAULT_LOOK_CODE;
+    // a store skin that is not owned (the old free characters too) falls back to their own character
+    if (!(STORE_SKINS.includes(p.skin) && ownedItems().includes(p.skin))) p.skin = p.look;
     return p;
   } catch {
     return def;

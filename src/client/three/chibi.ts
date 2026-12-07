@@ -365,7 +365,35 @@ function paintFace(g: CanvasRenderingContext2D, look: Look, expr: Expression | n
   }
 }
 
-const faces = new Map<string, THREE.CanvasTexture>();
+/** A cache that keeps the most recently used few and lets the rest go (freeing their GPU copies;
+ * one still on screen is simply uploaded again). Players, bots and the customize screen's
+ * pictures can ask for many different looks. */
+function lru<V>(max: number, drop: (v: V) => void) {
+  const m = new Map<string, V>();
+  return {
+    has(k: string): boolean {
+      return m.has(k);
+    },
+    get(k: string): V | undefined {
+      const v = m.get(k);
+      if (v !== undefined) {
+        m.delete(k);
+        m.set(k, v);
+      }
+      return v;
+    },
+    set(k: string, v: V) {
+      m.set(k, v);
+      for (const [k0, v0] of m) {
+        if (m.size <= max) break;
+        m.delete(k0);
+        drop(v0);
+      }
+    },
+  };
+}
+
+const faces = lru<THREE.CanvasTexture>(64, (t) => t.dispose());
 
 function faceTexture(look: Look, detail: Detail, expr: Expression | null = null, frame = 0): THREE.CanvasTexture {
   const key = [look.skin, look.eyes, look.mouth, look.hairColor, look.eyeColor, look.blush, detail, expr, frame].join('|');
@@ -854,10 +882,16 @@ function bake(list: Piece[]): Omit<Built, 'hand'> {
   return out;
 }
 
-const builtCache = new Map<string, Built>();
+const builtCache = lru<Built>(48, (b) => {
+  b.geo.dispose();
+  b.ink.dispose();
+});
+
+// the eyes and mouth are only painted on the face, so looks that differ only there share a shape
+const shapeKey = (look: Look, hat: boolean, detail: Detail) => [look.skin, look.hair, look.hairColor, look.outfit, look.top, look.accent, look.pants, look.shoes, hat, detail].join('|');
 
 function built(look: Look, hat: boolean, detail: Detail): Built {
-  const key = [...Object.values(look), hat, detail].join('|');
+  const key = shapeKey(look, hat, detail);
   let b = builtCache.get(key);
   if (!b) {
     const { list, hand } = pieces(look, hat, Q[detail]);
@@ -875,6 +909,11 @@ export function toLook(look: string | Look): Look {
   if (typeof look !== 'string') return look;
   const p = decodeLook(look);
   return p ? lookOf(p) : DEFAULT_LOOK;
+}
+
+/** Whether a look's shape is made already, so a rig of it comes at once (a 'high' one takes a while to make). */
+export function chibiReady(look: string | Look, detail: Detail): boolean {
+  return builtCache.has(shapeKey(toLook(look), false, detail));
 }
 
 /**

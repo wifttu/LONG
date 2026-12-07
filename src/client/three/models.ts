@@ -202,18 +202,31 @@ const models = new Map<string, Model>();
  * (used where .glb files can't be hosted). */
 let manifest: Record<string, { file?: string; data?: string; height?: number; yaw?: number }> = {};
 
-export async function loadModelManifest(base = 'assets/models/', onProgress?: (done: number, total: number) => void): Promise<void> {
-  try {
-    const res = await fetch(base + 'manifest.json');
-    if (res.ok) manifest = await res.json();
-  } catch {
-    manifest = {};
-  }
-  const entries = Object.entries(manifest);
-  let done = 0;
-  onProgress?.(0, entries.length);
-  await Promise.all(
-    entries.map(async ([key, m]) => {
+let manifestLoad: Promise<void> | null = null;
+function fetchManifest(base: string): Promise<void> {
+  manifestLoad ??= (async () => {
+    try {
+      const res = await fetch(base + 'manifest.json');
+      if (res.ok) {
+        manifest = await res.json();
+        return;
+      }
+    } catch {
+      // asked again by whoever comes next
+    }
+    manifestLoad = null;
+  })();
+  return manifestLoad;
+}
+
+/** Each model loads once, whoever asks first (the customize screen can ask for a store skin before the game loads them all). */
+const loading = new Map<string, Promise<void>>();
+function loadEntry(key: string, base: string): Promise<void> {
+  let p = loading.get(key);
+  if (!p) {
+    const m = manifest[key];
+    p = (async () => {
+      if (!m) return;
       try {
         let src: string | ArrayBuffer = base + m.file;
         if (m.data) src = base64ToBuffer(m.data);
@@ -221,11 +234,33 @@ export async function loadModelManifest(base = 'assets/models/', onProgress?: (d
         await loadGlb(key, src, m.height, m.yaw);
       } catch (err) {
         console.warn('model', key, err);
+        loading.delete(key);
       }
-      onProgress?.(++done, entries.length);
+    })();
+    loading.set(key, p);
+  }
+  return p;
+}
+
+export async function loadModelManifest(base = 'assets/models/', onProgress?: (done: number, total: number) => void): Promise<void> {
+  await fetchManifest(base);
+  const keys = Object.keys(manifest);
+  let done = 0;
+  onProgress?.(0, keys.length);
+  await Promise.all(
+    keys.map(async (key) => {
+      await loadEntry(key, base);
+      onProgress?.(++done, keys.length);
     }),
   );
   deriveModels();
+}
+
+/** Just one model (a store skin for the customize screen); true once it is there. */
+export async function loadOneModel(key: string, base = 'assets/models/'): Promise<boolean> {
+  await fetchManifest(base);
+  await loadEntry(key, base);
+  return hasAsset(key);
 }
 
 /** A fruit tree being picked bit by bit: models with fewer and fewer fruit

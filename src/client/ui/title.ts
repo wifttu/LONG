@@ -5,6 +5,7 @@
 import type { Prefs } from '../prefs';
 import { settings } from '../settings';
 import { confirmBox, h, iconArt, initPopups } from './core';
+import { customizeView } from './customize';
 import { screenRows, setRow, soundRows, toggle } from './devset';
 import { openStore } from './storeui';
 
@@ -94,13 +95,17 @@ export function showTitle(host: HTMLElement, hooks: TitleHooks) {
   host.classList.add('open');
 
   let view: View = 'main';
+  /** what 뒤로 / Escape does in the open view */
+  let back = () => go('main');
+  /** lets go of what the open view holds (the customize screen's 3D preview) */
+  let cleanup: (() => void) | null = null;
   const go = (v: View) => {
     view = v;
     draw();
   };
   const onKey = (e: KeyboardEvent) => {
     if (!root.isConnected) return document.removeEventListener('keydown', onKey);
-    if (e.key === 'Escape' && view !== 'main' && !document.querySelector('.store') && !host.querySelector('.pop-host.open')) go('main');
+    if (e.key === 'Escape' && view !== 'main' && !document.querySelector('.store') && !host.querySelector('.pop-host.open')) back();
   };
   document.addEventListener('keydown', onKey);
 
@@ -192,26 +197,10 @@ export function showTitle(host: HTMLElement, hooks: TitleHooks) {
   };
 
   const customView = () => {
-    const name = h('input', { class: 'input', maxlength: '14', placeholder: '연구원 이름', value: prefs.name, autocomplete: 'off' }) as HTMLInputElement;
-    name.addEventListener('input', () => {
-      prefs.name = name.value.trim();
-      hooks.save();
-    });
-    return sheet(
-      '꾸미기',
-      h(
-        'div',
-        { class: 't-grid custom' },
-        h(
-          'div',
-          { class: 't-col' },
-          h('div', { class: 't-sub' }, '이름'),
-          name,
-          h('div', { class: 't-note' }, '머리 스타일 · 눈 · 피부색 · 옷 꾸미기를 준비하고 있어요.'),
-          h('button', { class: 't-big gemshop', onclick: () => openStore() }, gem(), '상점 열기'),
-        ),
-      ),
-    );
+    const cz = customizeView({ prefs, save: hooks.save, leave: () => go('main'), icon: () => icon('back'), gem });
+    cleanup = cz.dispose;
+    back = cz.back;
+    return cz.el;
   };
 
   const settingsView = () =>
@@ -221,6 +210,9 @@ export function showTitle(host: HTMLElement, hooks: TitleHooks) {
     );
 
   const draw = () => {
+    cleanup?.();
+    cleanup = null;
+    back = () => go('main');
     const el = view === 'play' ? playView() : view === 'online' ? onlineView() : view === 'custom' ? customView() : view === 'settings' ? settingsView() : mainView();
     stage.replaceChildren(el);
     root.classList.toggle('t-in', view !== 'main');
