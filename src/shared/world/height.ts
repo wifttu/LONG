@@ -122,3 +122,32 @@ export function climbTooHigh(map: WorldMap, fx: number, fy: number, x: number, y
 export function stepOk(map: WorldMap, ax: number, ay: number, bx: number, by: number): boolean {
   return standHeight(map, bx, by) - standHeight(map, ax, ay) <= 0.75;
 }
+
+/** The shoes' reach from a character's centre (forward, sideways), per unit of character size. */
+const FOOT_REACH: [number, number][] = [[0.115, 0], [-0.075, 0], [0, 0.12], [0, -0.12], [0.1, 0.09], [0.1, -0.09], [-0.06, 0.09], [-0.06, -0.09]];
+
+/**
+ * How far to raise a character standing at (px,py) facing `face` so that no
+ * shoe sinks into a slope: the highest ground under its feet above `base`.
+ * Only slopes count (anything taller than a ramp can raise a shoe is a cliff
+ * edge beside it); flat ground away from ramps costs nothing.
+ */
+export function footLift(m: WorldMap, px: number, py: number, face: number, base: number, size: number): number {
+  const tx = Math.floor(px / TILE);
+  const ty = Math.floor(py / TILE);
+  let near = false;
+  for (let dy = -1; dy <= 1 && !near; dy++) for (let dx = -1; dx <= 1; dx++) {
+    const x = tx + dx;
+    const y = ty + dy;
+    if (x >= 0 && y >= 0 && x < m.w && y < m.h && m.ramp[y * m.w + x]) { near = true; break; }
+  }
+  if (!near) return 0;
+  const c = Math.cos(face) * size * TILE;
+  const s = Math.sin(face) * size * TILE;
+  let lift = 0;
+  for (const [a, b] of FOOT_REACH) {
+    const d = groundAt(m, px + c * a - s * b, py + s * a + c * b) - base;
+    if (d > lift && d < 0.25) lift = d;
+  }
+  return lift;
+}

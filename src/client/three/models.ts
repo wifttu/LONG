@@ -165,7 +165,105 @@ const BUILDERS: Record<string, () => Part[]> = {
   lock_door: () => [box(1.0, 1.3, 0.12, '#4e342e'), box(0.1, 0.1, 0.05, '#f1c40f', 0.3, 0.6, 0.08)],
   shooting_plate: () => [box(1.0, 1.0, 0.1, '#607d8b'), box(0.1, 0.2, 0.3, '#455a64', -0.4), box(0.1, 0.2, 0.3, '#455a64', 0.4)],
   sprout: () => [cone(0.08, 0.28, '#7cb342', -0.05), cone(0.07, 0.24, '#8bc34a', 0.07, 0, 0.03)],
+  // by the lake
+  flatrock: () => [flatStone()],
+  reed: () => reeds(),
+  lily: () => lilyPads(),
 };
+
+/** A low stone at the water's edge with a flat top (0.42 up) to stand on. */
+function flatStone(): Part {
+  const g = new THREE.IcosahedronGeometry(1, 3);
+  const p = g.attributes.position;
+  for (let i = 0; i < p.count; i++) {
+    let x = p.getX(i);
+    let z = p.getZ(i);
+    const a = Math.atan2(z, x);
+    // a lumpy outline, wider than deep
+    const k = 1 + 0.1 * Math.sin(a * 3 + 1.3) + 0.06 * Math.sin(a * 5 + 0.4);
+    x *= 0.68 * k;
+    z *= 0.58 * k;
+    // sunk into the ground, its top worn flat and only just domed
+    const top = 0.42 - 0.08 * (x * x + z * z);
+    p.setXYZ(i, x, Math.min(top, 0.08 + p.getY(i) * 0.44), z);
+  }
+  const s = colorize(prep(g), '#a7a299', 0.07);
+  // the flat top a shade lighter (worn smooth), the sides darker near the ground
+  const pos = s.attributes.position;
+  const col = s.attributes.color;
+  for (let i = 0; i < pos.count; i++) {
+    const t = Math.max(0, Math.min(1, (pos.getY(i) + 0.1) / 0.5));
+    const f = 0.78 + 0.3 * t;
+    col.setXYZ(i, Math.min(1, col.getX(i) * f), Math.min(1, col.getY(i) * f), Math.min(1, col.getZ(i) * f));
+  }
+  return s;
+}
+
+/** A clump of reeds growing up out of shallow water (its foot on the lake bed). */
+function reeds(): Part[] {
+  const out: Part[] = [];
+  const n = 9;
+  for (let i = 0; i < n; i++) {
+    const a = i * 2.39996;
+    const r = 0.05 + 0.16 * Math.sqrt((i + 0.5) / n);
+    const x = Math.cos(a) * r;
+    const z = Math.sin(a) * r;
+    const h = 1.05 + ((i * 37) % 11) / 11 * 0.55;
+    const g = new THREE.CylinderGeometry(0.012, 0.022, h, 5);
+    g.translate(0, h / 2, 0);
+    // leaning out a little from the middle of the clump
+    g.rotateZ(-x * 0.9);
+    g.rotateX(z * 0.9);
+    g.translate(x, 0, z);
+    out.push(colorize(prep(g), i % 3 ? '#7f9a45' : '#94a856', 0.06));
+    // a brown seed head on every third one
+    if (i % 3 === 0) {
+      const head = new THREE.CylinderGeometry(0.035, 0.035, 0.2, 6);
+      head.translate(0, h - 0.16, 0);
+      head.rotateZ(-x * 0.9);
+      head.rotateX(z * 0.9);
+      head.translate(x, 0, z);
+      out.push(colorize(prep(head), '#7b5032', 0.05));
+    }
+  }
+  // a few long blades
+  for (let i = 0; i < 4; i++) {
+    const a = i * 1.7 + 0.5;
+    const h = 0.95 + (i % 2) * 0.25;
+    const g = new THREE.ConeGeometry(0.035, h, 3);
+    g.scale(1, 1, 0.3);
+    g.translate(0, h / 2, 0);
+    g.rotateZ(-Math.cos(a) * 0.35);
+    g.rotateX(Math.sin(a) * 0.35);
+    g.translate(Math.cos(a) * 0.12, 0, Math.sin(a) * 0.12);
+    out.push(colorize(prep(g), '#6f8f3d', 0.06));
+  }
+  return out;
+}
+
+/** Lily pads floating on the water (y 0 is the surface), one with a flower. */
+function lilyPads(): Part[] {
+  const out: Part[] = [];
+  const pads: [number, number, number, number][] = [[0, 0, 0.34, 0.4], [0.42, 0.18, 0.24, 2.2], [-0.2, 0.4, 0.2, 4.1], [-0.36, -0.22, 0.17, 1.2]];
+  for (const [x, z, r, turn] of pads) {
+    // a disc with a notch cut in it
+    const g = new THREE.CylinderGeometry(r, r, 0.03, 16, 1, false, turn + 0.25, Math.PI * 2 - 0.5);
+    g.translate(x, 0.005, z);
+    out.push(colorize(prep(g), r > 0.3 ? '#4f9a3a' : '#5aa843', 0.05));
+  }
+  // the flower: white petals round a yellow heart
+  for (let k = 0; k < 7; k++) {
+    const a = (k / 7) * Math.PI * 2;
+    const g = new THREE.ConeGeometry(0.045, 0.16, 4);
+    // pointing outwards and up
+    g.rotateZ(-(Math.PI / 2 - 0.55));
+    g.rotateY(-a);
+    g.translate(0.05 + Math.cos(a) * 0.07, 0.07, 0.02 + Math.sin(a) * 0.07);
+    out.push(colorize(prep(g), '#fbe9f0', 0.04));
+  }
+  out.push(blob(0.035, '#f7c948', 0.05, 0.08, 0.02, 0.7, 0));
+  return out;
+}
 
 // plants: flowers, crops, mushrooms
 const FLOWER: Record<string, [string, string]> = {

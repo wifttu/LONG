@@ -7,7 +7,7 @@ import { ITEMS } from '../src/shared/data/items';
 import { matchCooking } from '../src/shared/data/recipes';
 import { canSee, shotClear } from '../src/shared/sim/los';
 import { findPath, tilePassable } from '../src/shared/sim/path';
-import { standHeight } from '../src/shared/world/height';
+import { LEVEL_H, footLift, groundAt, standHeight, tileCorners } from '../src/shared/world/height';
 import * as combat from '../src/shared/sim/combat';
 import { STRUCT_HP } from '../src/shared/sim/combat';
 import type { Struct } from '../src/shared/sim/types';
@@ -326,6 +326,61 @@ describe('terraces, ramps and falling', () => {
     expect(long).toBeGreaterThan(50);
   });
 
+  it('no ramp is steeper than a three-tile one (short ones cut back into the upper ground)', () => {
+    const short: string[] = [];
+    for (let i = 0; i < m.w * m.h; i++) {
+      const r = m.ramp[i];
+      if (r && ((r >> 5) & 3) !== 3) short.push(`${i % m.w},${Math.floor(i / m.w)}`);
+    }
+    expect(short).toEqual([]);
+    // and each column climbs one level evenly: from its top edge down to the ground in front
+    for (let i = 0; i < m.w * m.h; i++) {
+      const r = m.ramp[i];
+      if (!r || (r >> 3) & 3) continue;
+      const [dx, dy] = [[0, -1], [1, 0], [0, 1], [-1, 0]][(r & 7) - 1];
+      const x = i % m.w;
+      const y = Math.floor(i / m.w);
+      const c0 = tileCorners(m, x, y);
+      const end = tileCorners(m, x + dx * 2, y + dy * 2);
+      const top = Math.max(...c0);
+      const bottom = Math.min(...end);
+      expect(top - bottom).toBeCloseTo(LEVEL_H, 5);
+    }
+  });
+
+  it('on a ramp a character stands high enough that its shoes stay out of the slope', () => {
+    // the middle of a ramp column, facing up it, across it and down it
+    let mid = -1;
+    for (let i = 0; i < m.w * m.h && mid < 0; i++) if (m.ramp[i] && ((m.ramp[i] >> 3) & 3) === 1) mid = i;
+    const r = m.ramp[mid];
+    const [dx, dy] = [[0, -1], [1, 0], [0, 1], [-1, 0]][(r & 7) - 1];
+    const px = (mid % m.w) * T + 16;
+    const py = Math.floor(mid / m.w) * T + 16;
+    const base = groundAt(m, px, py);
+    const up = Math.atan2(-dy, -dx);
+    const size = 1.25;
+    for (const face of [up, up + Math.PI / 2, up + Math.PI]) {
+      const lift = footLift(m, px, py, face, base, size);
+      // the uphill shoe tip, about 0.14 tiles out: never under the ground
+      const toe = groundAt(m, px - dx * 0.14 * T, py - dy * 0.14 * T);
+      if (face === up) expect(base + lift).toBeGreaterThanOrEqual(toe - 1e-6);
+      expect(lift).toBeGreaterThan(0);
+      expect(lift).toBeLessThan(0.12);
+    }
+    // on flat ground away from ramps: nothing
+    let flat = -1;
+    for (let i = m.w * 300; i < m.w * m.h && flat < 0; i++) {
+      const x = i % m.w;
+      const y = Math.floor(i / m.w);
+      let ok = x > 2 && x < m.w - 3 && m.tiles[i] === 3;
+      for (let oy = -2; oy <= 2 && ok; oy++) for (let ox = -2; ox <= 2; ox++) if (m.ramp[i + oy * m.w + ox] || m.elev[i + oy * m.w + ox] !== m.elev[i]) ok = false;
+      if (ok) flat = i;
+    }
+    const fx = (flat % m.w) * T + 16;
+    const fy = Math.floor(flat / m.w) * T + 16;
+    expect(footLift(m, fx, fy, 0.3, groundAt(m, fx, fy), size)).toBe(0);
+  });
+
   it('walking off an edge is allowed, climbing a cliff is not', () => {
     // find an upper tile whose south neighbour is one level lower (no ramp)
     let found: [number, number] | null = null;
@@ -372,6 +427,97 @@ describe('piers', () => {
     const { plank, water } = pair!;
     expect(w.blocked(water.x, water.y, 4, null, false, plank)).toBe(false);
     expect(w.blocked(plank.x, plank.y, 4, null, false, water)).toBe(true);
+  });
+});
+
+describe('the main lake', () => {
+  const w = createWorld({ ...DEFAULT_CONFIG, Bots: 0 }, undefined, { bots: 0 });
+  const m = w.map;
+  const W = m.w;
+  // the lake's water: everything joined to its middle
+  const lake = new Set<number>();
+  const region = m.regions.find((r) => r.id === 'main_lake')!;
+  const todo = [Math.floor(region.y / 32) * W + Math.floor(region.x / 32)];
+  expect(m.tiles[todo[0]]).toBe(TT.WATER);
+  while (todo.length) {
+    const i = todo.pop()!;
+    if (lake.has(i) || m.tiles[i] !== TT.WATER) continue;
+    lake.add(i);
+    todo.push(i - 1, i + 1, i - W, i + W);
+  }
+  /** land (beach, piers, points) right at the lake's edge */
+  const edge = new Set<number>();
+  for (const i of lake) for (let oy = -1; oy <= 1; oy++) for (let ox = -1; ox <= 1; ox++) {
+    const j = i + oy * W + ox;
+    if (!isWaterTile(m.tiles[j])) edge.add(j);
+  }
+  const shore = [...edge];
+  const spots = m.fishSpots.filter((f) => lake.has(Math.floor(f.y / 32) * W + Math.floor(f.x / 32)));
+  const reach = ITEMS.rod.rod!.range;
+  const near = (x: number, y: number, r: number) => spots.some((s) => Math.hypot(s.x - x, s.y - y) <= r);
+  const props = (kind: string) => m.nodes.filter((n) => n.kind === kind && Math.hypot(n.x - region.x, n.y - region.y) < region.r + 6 * 32);
+
+  it('is reached from low ground all the way round: no wall over the water', () => {
+    expect(shore.length).toBeGreaterThan(200);
+    for (const i of shore) expect(m.elev[i], `${i % W},${Math.floor(i / W)}`).toBe(0);
+    // no cliff anywhere near the water either
+    for (const i of lake) for (let oy = -4; oy <= 4; oy++) for (let ox = -4; ox <= 4; ox++) expect(m.tiles[i + oy * W + ox]).not.toBe(TT.CLIFF);
+  });
+
+  it('has piers out over the water, flat stones and stumps to stand on, a boat tied up', () => {
+    // piers: groups of planks joined together
+    const planks = new Set(shore.filter((i) => m.tiles[i] === TT.PLANK));
+    let piers = 0;
+    const seen = new Set<number>();
+    for (const i of planks) {
+      if (seen.has(i)) continue;
+      piers++;
+      const q = [i];
+      while (q.length) {
+        const j = q.pop()!;
+        if (seen.has(j) || m.tiles[j] !== TT.PLANK) continue;
+        seen.add(j);
+        q.push(j - 1, j + 1, j - W, j + W);
+      }
+    }
+    expect(piers).toBeGreaterThanOrEqual(4);
+    const stands = [...props('deco_flatrock'), ...props('deco_stump')];
+    expect(stands.length).toBeGreaterThanOrEqual(8);
+    for (const n of stands) {
+      // low enough to step up onto (not walked round), on dry land, a fishing spot in reach
+      expect(NODE_KINDS[n.kind].height!).toBeLessThanOrEqual(0.5);
+      expect(isWaterTile(m.tiles[Math.floor(n.y / 32) * W + Math.floor(n.x / 32)])).toBe(false);
+      expect(w.blocked(n.x, n.y, 10, null)).toBe(false);
+      expect(near(n.x, n.y, reach), `${n.kind} ${n.x},${n.y}`).toBe(true);
+    }
+    expect(props('deco_boat').length).toBe(1);
+    // reeds and lilies grow on the water and are swum through
+    const plants = [...props('deco_reed'), ...props('deco_lily')];
+    expect(plants.length).toBeGreaterThan(20);
+    for (const n of plants) {
+      expect(m.tiles[Math.floor(n.y / 32) * W + Math.floor(n.x / 32)]).toBe(TT.WATER);
+      expect(w.blocked(n.x, n.y, 10, null)).toBe(false);
+    }
+  });
+
+  it('has fishing spots all along the shore: from (nearly) anywhere at the water one is in reach', () => {
+    expect(spots.length).toBeGreaterThan(40);
+    expect(spots.every((s) => s.table === 'lake')).toBe(true);
+    for (const a of spots) for (const b of spots) if (a !== b) expect(Math.hypot(a.x - b.x, a.y - b.y)).toBeGreaterThan(2.5 * 32);
+    // the fishing button shows within reach + 10
+    const ok = shore.filter((i) => near((i % W) * 32 + 16, Math.floor(i / W) * 32 + 16, reach + 10)).length;
+    expect(ok / shore.length).toBeGreaterThan(0.97);
+  });
+
+  it('fishing from a flat stone', () => {
+    const { w: w2, p } = setup();
+    const stone = w2.map.nodes.find((n) => n.kind === 'deco_flatrock' && Math.hypot(n.x - region.x, n.y - region.y) < region.r)!;
+    p.x = stone.x;
+    p.y = stone.y;
+    p.equip.hand = { id: 'rod', n: 1 };
+    const spot = spots.reduce((a, b) => (Math.hypot(b.x - p.x, b.y - p.y) < Math.hypot(a.x - p.x, a.y - p.y) ? b : a));
+    w2.handle(p.id, { t: 'act', a: 'fishCast', spot: spot.id });
+    expect(p.fishing?.phase).toBe('wait');
   });
 });
 

@@ -2,7 +2,8 @@
 <html><head><meta charset="utf-8"><style>html,body{margin:0;background:#e9f3ee}canvas{display:block}</style></head>
 <body><script type="module">
 // Sample sheets for the parts-made player, built exactly as in the game (makeChibiRig):
-//   ?set=hair|face|body|turn|wear|emote|pose   (turn: one look from four sides, &hair=…&color=…&view=face|full)
+//   ?set=hair|face|body|turn|turns|wear|emote|pose   (turn: one look from four sides, &hair=…&color=…&view=face|full;
+//    turns: every hair style from four sides, &hairs=a,b)
 //   &detail=low  the lighter build used in the world
 import '@fontsource/jua/korean-400.css';
 import * as THREE from 'three';
@@ -56,6 +57,16 @@ if (set === 'hair') {
 } else if (set === 'turn') {
   const look = L({ ...(params.get('pink') ? pink : orange), hair: params.get('hair') || 'neat', hairColor: params.get('color') || '#5a3a26' });
   sections = [{ title: '', cols: 4, cw: 340, ch: 420, cards: [0, -0.8, -1.6, -2.6].map((yaw) => ({ look, label: '', view: params.get('view') || 'face', yaw })) }];
+} else if (set === 'turns') {
+  // each hair style from four sides (&hairs=swept,bob to pick some), close enough to see the back
+  const names = { neat: '단정한 머리', swept: '옆으로 넘긴 앞머리', spiky: '삐죽 머리', buzz: '스포츠머리', bob: '단발머리', ponytail: '포니테일', bun: '똥머리', curly: '곱슬머리' };
+  const colors = { neat: '#5a3a26', swept: '#3a2a22', spiky: '#7a4a2a', buzz: '#2a1f1a', bob: '#5a3a26', ponytail: '#b9803f', bun: '#b9803f', curly: '#7a4a2a' };
+  const girls = ['bob', 'ponytail', 'bun', 'curly'];
+  const list = (params.get('hairs') || 'neat,swept,spiky,buzz,bob,ponytail,bun,curly').split(',');
+  sections = list.map((hair) => {
+    const look = L({ ...(girls.includes(hair) ? pink : orange), hair, hairColor: params.get('color') || colors[hair], eyes: girls.includes(hair) ? 'sparkle' : 'dot' });
+    return { title: names[hair], cols: 4, cw: 300, ch: 300, nonum: true, cards: [['앞', -0.12], ['비스듬히', -0.75], ['옆', -1.57], ['뒤', Math.PI - 0.35]].map(([label, yaw]) => ({ look, label, view: 'bust', yaw })) };
+  });
 } else if (set === 'wear') {
   // every hat on a few hair styles (pressed flat under it), then the backpacks
   const hats = ['hat_fishing', 'hat_farming', 'hat_hunting', 'hat_speed', 'hat_lumberjack', 'hat_combat', 'hat_mining', 'hat_heavy', 'hat_strawberry', 'hat_merchant', 'hat_navigator', 'hat_lucky', 'hat_chef'];
@@ -76,6 +87,14 @@ if (set === 'hair') {
     title: j ? '' : '희귀 이모트 표정', cols: 4, cw: 290, ch: 300,
     cards: faces.map(([face, label]) => ({ look: L({ ...c, ...(j ? { hair: 'bob', eyes: 'sparkle' } : {}) }), label, view: 'face', face, t: 1.1 })),
   }));
+} else if (set === 'emotes') {
+  // every emote at the moment its hands are highest (&yaw=… to turn them), to check no hand goes into the head
+  const look = L({ ...(params.get('pink') ? { ...pink, hair: params.get('hair') || 'bob', hairColor: '#5a3a26' } : orange) });
+  const A = (emote, emoteT) => ({ speed: 0, walk: 1.5, run: 3.5, sprint: 6, t: emoteT, emote, emoteT });
+  const list = [['wave', '손 흔들기', 0.873], ['bow', '꾸벅 인사', 0.9], ['dance', '춤추기 1', 1.208], ['dance', '춤추기 2', 1.692], ['sit', '앉기', 1],
+    ['cheer', '만세', 0.714], ['heart', '하트', 1.2], ['angry', '화내기', 1.0], ['laugh', '웃기', 1.0], ['r_heart', '하트 눈 포옥', 1.4, 'hearts'],
+    ['r_cry', '엉엉 울기', 1.4, 'cry'], ['r_laugh', '폭소 눈웃음', 1.4, 'laugh'], ['r_rage', '빨개지는 분노', 1.4, 'rage']];
+  sections = [{ title: '', cols: 5, cw: 250, ch: 320, cards: list.map(([e, label, t, face]) => ({ look, label, view: 'full', anim: A(e, t), face, t: 1.1, yaw: Number(params.get('yaw') ?? -0.5) })) }];
 } else if (set === 'pose') {
   const look = L({ ...orange });
   const A = (o) => ({ speed: 0, walk: 1.5, run: 3.5, sprint: 6, t: 0.3, ...o });
@@ -127,6 +146,7 @@ function shot(figs, view, w, h) {
   const face = view === 'face';
   const cam = new THREE.PerspectiveCamera(face ? 17 : 22, w / h, 0.1, 50);
   if (face) { cam.position.set(0, 0.86, 2.3); cam.lookAt(0, 0.63, 0); }
+  else if (view === 'bust') { cam.fov = 19; cam.updateProjectionMatrix(); cam.position.set(0, 0.9, 2.15); cam.lookAt(0, 0.665, 0); }
   else { cam.position.set(0, 1.08, 3.2); cam.lookAt(0, 0.49, 0); }
   cam.updateMatrixWorld();
   const made = figs.map((f) => {
@@ -192,7 +212,7 @@ for (const sec of sections) {
       g2.font = `${sec.cw < 260 ? 22 : 27}px Jua`;
       g2.textAlign = 'center';
       g2.textBaseline = 'middle';
-      g2.fillText(`${i + 1}. ${cd.label}`, cx + sec.cw / 2, cy + sec.ch - labelH / 2 - 3);
+      g2.fillText(sec.nonum ? cd.label : `${i + 1}. ${cd.label}`, cx + sec.cw / 2, cy + sec.ch - labelH / 2 - 3);
     }
   });
   y0 += Math.ceil(sec.cards.length / sec.cols) * (sec.ch + GAP) + 10;

@@ -219,11 +219,15 @@ export function customizeView(hooks: CustomizeHooks): CustomizeView {
   const drawGrid = () => {
     drawSub();
     preview?.cancelThumbs();
+    preview?.prewarm([]);
     grid.className = 'cz-grid';
     let items: HTMLElement[];
+    // the fine shapes of the choices on show, made ahead so a pick shows at once
+    const ahead = (key: keyof LookParts, n: number) => preview?.prewarm(Array.from({ length: n }, (_, i) => encodeLook({ ...parts, [key]: i })));
     switch (tab) {
       case 'hair':
         items = partTiles('hair', 'hair');
+        ahead('hair', HAIR_STYLES.length);
         break;
       case 'eyes':
         items = partTiles('eyes', 'face');
@@ -237,6 +241,7 @@ export function customizeView(hooks: CustomizeHooks): CustomizeView {
       case 'hairColor':
         items = [swatches('hairColor', HAIR_COLORS)];
         grid.className = 'cz-grid one';
+        ahead('hairColor', HAIR_COLORS.length);
         break;
       case 'skin':
         items = [swatches('skin', SKIN_TONES)];

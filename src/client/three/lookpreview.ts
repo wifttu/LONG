@@ -6,7 +6,7 @@
 
 import * as THREE from 'three';
 import { isLookCode } from '../../shared/data/looks';
-import { chibiReady, makeChibiRig } from './chibi';
+import { chibiReady, makeChibiRig, warmChibi } from './chibi';
 import { loadOneModel } from './models';
 import { animateRig, makeRig, type Rig } from './rig';
 import { inkUniforms } from './toon';
@@ -47,8 +47,10 @@ export class LookPreview {
   private skin = '';
   /** setLook calls, so a slow store-skin download never wins over a later pick */
   private seq = 0;
-  /** the fine version of a look shown roughly first, made once the picking stops for a moment */
-  private upgrade = 0;
+  /** looks likely to be picked next (the other choices on the open tab), made ahead between frames */
+  private warm: string[] = [];
+  /** a little bounce when one look gives way to another (0..1, 1: done) */
+  private pop = 1;
   private yaw = 0.35;
   /** turning speed left from a flick (radians a second) */
   private spin = 0;
@@ -119,16 +121,9 @@ export class LookPreview {
     if (this.dead) return false;
     const seq = ++this.seq;
     if (skin === this.skin) return true;
-    clearTimeout(this.upgrade);
     if (isLookCode(skin)) {
-      // a fine shape takes a moment to make: while colours are being tapped through, show a plainer one at once
-      const ready = chibiReady(skin, 'high');
-      this.show(skin, makeChibiRig(skin, 1, ready ? 'high' : 'low'));
-      if (!ready) {
-        this.upgrade = window.setTimeout(() => {
-          if (!this.dead && this.skin === skin) this.show(skin, makeChibiRig(skin, 1, 'high'));
-        }, 300);
-      }
+      // straight to the fine shape (made ahead for the choices on show): one change, not a plain one and then the fine one
+      this.show(skin, makeChibiRig(skin, 1, 'high'));
       return true;
     }
     const ok = await loadOneModel(skin).catch(() => false);
@@ -143,6 +138,7 @@ export class LookPreview {
     if (this.rig) {
       this.scene.remove(this.rig.root);
       for (const m of this.rig.mats) m.dispose();
+      this.pop = 0;
     }
     // settle into the idle pose before it first shows, so the swap does not jump
     for (let i = 0; i < 8; i++) animateRig(rig, { ...IDLE, t: this.t }, 1 / 30);
@@ -175,12 +171,17 @@ export class LookPreview {
     this.jobs.length = 0;
   }
 
+  /** Make these looks ahead, one between frames, so picking one shows it at once. */
+  prewarm(codes: string[]) {
+    this.warm = codes.filter((c) => isLookCode(c) && !chibiReady(c, 'high'));
+  }
+
   dispose() {
     if (this.dead) return;
     this.dead = true;
     cancelAnimationFrame(this.raf);
-    clearTimeout(this.upgrade);
     this.jobs.length = 0;
+    this.warm.length = 0;
     if (this.rig) for (const m of this.rig.mats) m.dispose();
     this.rig = null;
     this.rt?.dispose();
@@ -203,9 +204,19 @@ export class LookPreview {
       this.last = 0;
       return;
     }
-    // one picture of a choice a frame
+    // one picture of a choice a frame; when none is waiting, a look made ahead
     const job = this.jobs.shift();
     if (job) this.runJob(job);
+    else {
+      const code = this.warm.shift();
+      if (code) {
+        try {
+          warmChibi(code, 'high');
+        } catch (err) {
+          console.warn('customize prewarm', err);
+        }
+      }
+    }
     // about 30 pictures a second is plenty for a figure standing still
     if (now - this.last < 33) return;
     const dt = this.last ? Math.min(0.1, (now - this.last) / 1000) : 1 / 30;
@@ -238,6 +249,12 @@ export class LookPreview {
     }
     rig.root.rotation.y = this.yaw;
     animateRig(rig, { ...IDLE, t: this.t }, dt);
+    // the new look springs up a little and settles (keeping its volume: taller is thinner)
+    if (this.pop < 1) {
+      this.pop = Math.min(1, this.pop + dt / 0.32);
+      const up = 1 + 0.07 * Math.sin(this.pop * Math.PI * 2) * (1 - this.pop);
+      rig.root.scale.set(1 / Math.sqrt(up), up, 1 / Math.sqrt(up));
+    } else rig.root.scale.setScalar(1);
     this.zoom += ((this.focus === 'head' ? 1 : 0) - this.zoom) * Math.min(1, dt * 5);
     const k = this.zoom * this.zoom * (3 - 2 * this.zoom);
     const a = FRAME.body;

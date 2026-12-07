@@ -213,6 +213,11 @@ for (const p of ['kingcup', 'windflower', 'hepatica', 'poppy', 'black_lotus', 'w
 for (const [kind, name, radius, height] of [['deco_barrel', '드럼통', 9, 0.95], ['deco_crate', '나무 상자', 11, 0.85], ['deco_pallet', '팔레트', 13, 0.3], ['deco_bench', '벤치', 10, 0.6], ['deco_lamp', '가로등', 5, 2.4], ['deco_picnic', '피크닉 테이블', 15, 0.8]] as const) {
   nk({ kind, name, regrow: 0, radius, height });
 }
+// by the lake: flat stones and stumps at the water's edge to stand on and fish
+// from, a rowing boat tied up at a pier, reeds and lily pads on the water
+for (const [kind, name, radius, height] of [['deco_flatrock', '넓적 바위', 17, 0.42], ['deco_stump', '그루터기', 12, 0.45], ['deco_boat', '묶어 둔 배', 16, 0.7], ['deco_reed', '갈대', 0, 0], ['deco_lily', '수련잎', 0, 0]] as const) {
+  nk({ kind, name, regrow: 0, radius, height });
+}
 // trees, rocks and veins are all far taller than a step
 for (const k of Object.values(NODE_KINDS)) if (k.radius && k.height === undefined) k.height = k.tool === 'pickaxe' ? 1.05 : 3;
 
@@ -614,6 +619,237 @@ function buildWorld(seed: number): WorldMap {
     lakes.push({ x, y, r });
   };
   /**
+   * The lake in the middle of the main island, made for fishing: the shore is
+   * low all the way round (the water is reached from the ground, never from a
+   * wall above it) and sandy in the coves; piers run out over the water, rocky
+   * points, flat stones and stumps at the water's edge are there to stand on,
+   * and fishing spots lie all along it. `C`: the lake's circles [x, y, r]
+   * (tiles, already filled with water). What goes on it (props, fishing
+   * spots, in tiles) is returned for later, when nodes and spots are laid out.
+   */
+  const lakeside = (C: [number, number, number][]) => {
+    /** tiles from the water's edge (below 0: out on the water) */
+    const edge = (x: number, y: number) => Math.min(...C.map(([cx, cy, r]) => Math.hypot(x - cx, y - cy) - r));
+    const X0 = Math.min(...C.map(([cx, , r]) => cx - r)) - 11;
+    const X1 = Math.max(...C.map(([cx, , r]) => cx + r)) + 11;
+    const Y0 = Math.min(...C.map(([, cy, r]) => cy - r)) - 11;
+    const Y1 = Math.max(...C.map(([, cy, r]) => cy + r)) + 11;
+    for (let y = Y0; y <= Y1; y++) for (let x = X0; x <= X1; x++) {
+      if (!inb(x, y)) continue;
+      const i = idx(x, y);
+      const d = edge(x, y);
+      // flat and low by the water, a step down from any higher ground behind
+      if (d <= 5.5) {
+        elev[i] = 0;
+        levelled[i] = 1;
+      } else if (d <= 9.5 && elev[i] > 1) elev[i] = 1;
+      // sand at the water's edge, wider in the coves
+      const t = tiles[i];
+      if (!isWaterTile(t) && t !== T.ROAD && t !== T.PLANK && d < (fbm(x / 7, y / 7, seed + 711, 2) > 0.55 ? 3 : 1.5)) tiles[i] = T.SAND;
+    }
+
+    // no lone tile of water poking into the shore (where a circle's edge
+    // just touches a row of tiles): it is beach
+    for (let y = Y0; y <= Y1; y++) for (let x = X0; x <= X1; x++) {
+      if (get(x, y) !== T.WATER || edge(x, y) > 0) continue;
+      let n = 0;
+      for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) if (isWaterTile(get(x + dx, y + dy))) n++;
+      if (n <= 1) set(x, y, T.SAND);
+    }
+
+    const props: { kind: string; x: number; y: number }[] = [];
+    const spots: { x: number; y: number }[] = [];
+    /** places nothing else goes near: [x, y, r] (tiles) */
+    const busy: [number, number, number][] = [];
+    const prop = (kind: string, p: { x: number; y: number }) => {
+      props.push({ kind, x: p.x, y: p.y });
+      busy.push([p.x, p.y, kind === 'deco_boat' ? 1.3 : 1]);
+    };
+    const clear = (x: number, y: number, r: number) => !busy.some(([bx, by, br]) => Math.hypot(x - bx, y - by) < r + br);
+    /** a fishing spot here, if it is open water and not too near another */
+    const want = (p: { x: number; y: number }) => {
+      if (get(Math.round(p.x), Math.round(p.y)) !== T.WATER || !clear(p.x, p.y, 0.2)) return;
+      if (spots.some((s) => Math.hypot(s.x - p.x, s.y - p.y) < 3.6)) return;
+      spots.push({ x: p.x, y: p.y });
+    };
+
+    /** a pier from the shore at (x, y) out over the water in direction (dx, dy):
+     * two planks wide and `len` long, ending in a deck `pw` across (even) and `pl` along */
+    const pierOut = (x: number, y: number, dx: number, dy: number, len: number, pw: number, pl: number) => {
+      let cx = x;
+      let cy = y;
+      for (let g = 0; g < 12 && !isWaterTile(get(cx, cy)); g++) {
+        cx += dx;
+        cy += dy;
+      }
+      const ax = Math.abs(dy);
+      const ay = Math.abs(dx);
+      /** tiles `along` the pier from where it leaves the shore and `across` it (0 and 1: the walk) */
+      const at = (along: number, across: number) => ({ x: cx + dx * along + ax * across, y: cy + dy * along + ay * across });
+      const lay = (along: number, across: number) => {
+        const p = at(along, across);
+        set(p.x, p.y, T.PLANK);
+        busy.push([p.x, p.y, 0.9]);
+      };
+      for (let k = 0; k < len; k++) for (const a of [0, 1]) lay(k, a);
+      for (let k = len; k < len + pl; k++) for (let a = 1 - pw / 2; a <= pw / 2; a++) lay(k, a);
+      const end = len + pl - 1;
+      // fishing off the end (the rest of the pier is covered with the shore, below)
+      want(at(end + 2.3, 0.5));
+      // a lamp where it leaves the shore and one at the far corner, things stacked on the deck
+      prop('deco_lamp', at(-2, -1));
+      prop('deco_lamp', at(end, 1 - pw / 2));
+      prop('deco_crate', at(end, pw / 2));
+      prop('deco_barrel', at(len, pw / 2));
+      return { at, len, end };
+    };
+    const N = pierOut(470, 399, 0, 1, 6, 4, 3);
+    const E = pierOut(497, 427, -1, 0, 5, 4, 3);
+    // the main one, at the end of the road from the outpost: a wide deck with seats
+    road(480, 452, 475, 450);
+    const S = pierOut(475, 450, 0, -1, 7, 6, 4);
+    const W = pierOut(432, 446, 1, 0, 4, 4, 3);
+    prop('deco_bench', S.at(S.len + 1.5, -2));
+    prop('deco_bench', S.at(S.len + 1.5, 3));
+    prop('deco_bench', N.at(-2, 3));
+    prop('deco_bench', W.at(-2, 2));
+    // a rowing boat tied up alongside the east pier
+    prop('deco_boat', E.at(2, 2));
+    // a fire to cook the catch on and a table by the road
+    campfires.push({ x: px(470), y: px(451) });
+    busy.push([470, 451, 1.5]);
+    prop('deco_picnic', { x: 468, y: 454 });
+
+    /** a sandy point running out into the water from the shore of circle c at
+     * `deg` degrees, `len` tiles, grass along its middle and flat stones on it */
+    const point = (c: number, deg: number, len: number) => {
+      const [cx, cy, r] = C[c];
+      const ux = Math.cos((deg * Math.PI) / 180);
+      const uy = Math.sin((deg * Math.PI) / 180);
+      const laid = new Set<number>();
+      for (let s = -1; s <= len; s += 0.25) {
+        const half = Math.min(1.4, (len - s) * 1.2 + 0.3);
+        for (let o = -half; o <= half; o += 0.25) {
+          const x = Math.round(cx + ux * (r - s) - uy * o);
+          const y = Math.round(cy + uy * (r - s) + ux * o);
+          if (laid.has(idx(x, y))) continue;
+          laid.add(idx(x, y));
+          set(x, y, Math.abs(o) < 0.6 && s < len - 1.6 ? T.GRASS : T.SAND);
+          busy.push([x, y, 0.6]);
+        }
+      }
+      // a flat stone on the end to fish from, another along one side
+      const tip = { x: Math.round(cx + ux * (r - len + 0.6)), y: Math.round(cy + uy * (r - len + 0.6)) };
+      prop('deco_flatrock', tip);
+      want({ x: tip.x - ux * 2.4, y: tip.y - uy * 2.4 });
+      prop('deco_flatrock', { x: Math.round(cx + ux * (r - len / 2 + 0.5) - uy * 1.1), y: Math.round(cy + uy * (r - len / 2 + 0.5) + ux * 1.1) });
+    };
+    point(0, 200, 5);
+    point(0, 325, 5);
+
+    /** a flat stone or a stump right at the water's edge on circle c at `deg` degrees, with a spot in front */
+    const stand = (kind: string, c: number, deg: number) => {
+      const [cx, cy, r] = C[c];
+      const ux = Math.cos((deg * Math.PI) / 180);
+      const uy = Math.sin((deg * Math.PI) / 180);
+      for (let s = -1; s < 5; s += 0.25) {
+        const x = Math.round(cx + ux * (r + s));
+        const y = Math.round(cy + uy * (r + s));
+        const t = get(x, y);
+        if (isWaterTile(t)) continue;
+        if (t === T.PLANK || t === T.ROAD || !clear(x, y, 1.5)) return;
+        prop(kind, { x, y });
+        want({ x: x - ux * 2.3, y: y - uy * 2.3 });
+        return;
+      }
+    };
+    stand('deco_flatrock', 0, 40);
+    stand('deco_flatrock', 0, 235);
+    stand('deco_flatrock', 1, 60);
+    stand('deco_flatrock', 1, 220);
+    stand('deco_stump', 0, 100);
+    stand('deco_stump', 0, 300);
+    stand('deco_stump', 1, 130);
+
+    /** points round the shore, `inset` tiles out on the water, every `step` tiles:
+     * [x, y, n, ux, uy] (n: a number for each; u: the way to the shore) */
+    const round = (inset: number, step: number) => {
+      const out: [number, number, number, number, number][] = [];
+      C.forEach(([cx, cy, r], c) => {
+        const n = Math.round((Math.PI * 2 * r) / step);
+        for (let k = 0; k < n; k++) {
+          const a = (k / n) * Math.PI * 2;
+          const x = cx + Math.cos(a) * (r - inset);
+          const y = cy + Math.sin(a) * (r - inset);
+          // on this circle's own stretch of shore, not inside another one's water
+          if (C.some(([ox, oy, or], o) => o !== c && Math.hypot(x - ox, y - oy) < or - inset + 0.3)) continue;
+          out.push([x, y, c * 1000 + k, Math.cos(a), Math.sin(a)]);
+        }
+      });
+      return out;
+    };
+    // fishing spots all along the shore: wherever one stands at the water's edge
+    // (the beach, the piers, the rocky points), one is in reach of the plainest
+    // rod (3 tiles); they go a tile or two out, no nearer than 3.2 tiles to another
+    const REACH = 3;
+    const lakeWater = (x: number, y: number) => get(x, y) === T.WATER && edge(x, y) <= 0;
+    const targets: [number, number][] = [];
+    const cands: [number, number, number][] = [];
+    for (let y = Y0; y <= Y1; y++) for (let x = X0; x <= X1; x++) {
+      const t = get(x, y);
+      if (lakeWater(x, y)) {
+        // how far out: to the nearest land
+        let d = 9;
+        for (let oy = -3; oy <= 3; oy++) for (let ox = -3; ox <= 3; ox++) if (!isWaterTile(get(x + ox, y + oy))) d = Math.min(d, Math.hypot(ox, oy));
+        if (d >= 1.4 && d <= 2.9 && clear(x, y, 0.2)) cands.push([x, y, d]);
+        continue;
+      }
+      if (isWaterTile(t) || t === T.CLIFF || t === T.WALL) continue;
+      let wet = false;
+      for (let oy = -1; oy <= 1; oy++) for (let ox = -1; ox <= 1; ox++) if (lakeWater(x + ox, y + oy)) wet = true;
+      if (wet) targets.push([x, y]);
+    }
+    const covered = new Uint8Array(targets.length);
+    const cover = (sx: number, sy: number) => targets.forEach(([x, y], i) => {
+      if (Math.hypot(x - sx, y - sy) <= REACH) covered[i] = 1;
+    });
+    for (const s of spots) cover(s.x, s.y);
+    // spread out first; then, where the shore bends round a pier or a point,
+    // a little closer together to leave no stretch out of reach
+    for (const gap of [3.2, 2.5]) for (;;) {
+      let best = -1;
+      let bestScore = 0;
+      cands.forEach(([x, y, d], k) => {
+        if (spots.some((s) => Math.hypot(s.x - x, s.y - y) < gap)) return;
+        let n = 0;
+        for (let i = 0; i < targets.length; i++) if (!covered[i] && Math.hypot(targets[i][0] - x, targets[i][1] - y) <= REACH) n++;
+        // the most shore it brings in reach, a couple of tiles out
+        const score = n - Math.abs(d - 2) * 0.5;
+        if (n > 0 && score > bestScore) {
+          best = k;
+          bestScore = score;
+        }
+      });
+      if (best < 0) break;
+      const [x, y] = cands[best];
+      spots.push({ x, y });
+      cover(x, y);
+    }
+    // reeds in the shallows and lily pads further out, where nothing else is
+    // (and off the fishing spots)
+    const offSpots = (x: number, y: number, r: number) => !spots.some((s) => Math.hypot(s.x - x, s.y - y) < r);
+    for (const [x, y, n] of round(0.55, 1.3)) {
+      if (hash2(n, 3, seed + 721) < 0.5 && get(Math.round(x), Math.round(y)) === T.WATER && clear(x, y, 0.8) && offSpots(x, y, 1.3)) prop('deco_reed', { x, y });
+    }
+    for (const [x, y, n, ux, uy] of round(2.6, 2.2)) {
+      if (hash2(n, 5, seed + 723) >= 0.35) continue;
+      const k = hash2(n, 7, seed + 725) * 2.4;
+      const p = { x: x - ux * k, y: y - uy * k };
+      if (get(Math.round(p.x), Math.round(p.y)) === T.WATER && clear(p.x, p.y, 0.8) && offSpots(p.x, p.y, 1.5)) prop('deco_lily', p);
+    }
+    return { edge, props, spots, box: [X0, Y0, X1, Y1] as const };
+  };
+  /**
    * A compendium reserve: open ground ringed by cliffs, one way in through a
    * gate that opens at 50% of a compendium. Inside: rare things of the island's
    * kind and the trader who deals with those who have filled it all in.
@@ -658,6 +894,7 @@ function buildWorld(seed: number): WorldMap {
   warehouse(640, 395, 2, 'w');
   road(hq.x, hq.y, 480, 452);
   road(hq.x, hq.y, 575, 462);
+  const mainLake = lakeside([[470, 425, 24], [448, 445, 13]]);
 
   // ---------------------------------------------------------------- 농사섬: plains, garden reserve (plant 50%), Anneli (plant 100%)
   town('farm', '농사섬 항구', 222, 470, 10, { dockDir: [1, 0], fare: 399, vending: ['farm_a', 'farm_b', 'general'], npcs: ['farmer'], turrets: 2 });
@@ -1243,7 +1480,21 @@ function buildWorld(seed: number): WorldMap {
         if (!walkT(tiles[j]) || tiles[j] === T.PLANK || elev[j] !== L - 1 || ramp[j]) break;
         col.push(j);
       }
-      col.forEach((j, seg) => (ramp[j] = (d + 1) | (seg << 3) | (col.length << 5)));
+      // the ground in front is taken (often by the next ramp down): cut back
+      // into the upper ground instead, so no ramp is steeper than a three-tile
+      // one. The farthest tile cut is the new edge; the rest drop a level.
+      const back: number[] = [];
+      for (let k = 1; col.length + back.length < 3; k++) {
+        const bx = x - dx * k;
+        const by = y - dy * k;
+        if (!inb(bx, by)) break;
+        const j = idx(bx, by);
+        if (!walkT(tiles[j]) || tiles[j] === T.PLANK || elev[j] !== L || ramp[j] || levelled[j]) break;
+        back.push(j);
+      }
+      const full = [...back.reverse(), ...col];
+      for (let s = 1; s < full.length; s++) elev[full[s]] = L - 1;
+      full.forEach((j, seg) => (ramp[j] = (d + 1) | (seg << 3) | (full.length << 5)));
     }
   };
 
@@ -1388,6 +1639,21 @@ function buildWorld(seed: number): WorldMap {
       deco(Math.round(venue.x + Math.cos(a) * r), Math.round(venue.y + Math.sin(a) * r), kind);
     }
   }
+  // the main lake's piers, stones, boat, reeds and lilies, where it laid them
+  // out (on the water and the planks too); trees and bushes keep off its shore
+  for (const pr of mainLake.props) {
+    const tx = Math.round(pr.x);
+    const ty = Math.round(pr.y);
+    const t = get(tx, ty);
+    const wet = pr.kind === 'deco_boat' || pr.kind === 'deco_reed' || pr.kind === 'deco_lily';
+    if (wet ? t !== T.WATER : isWaterTile(t) || t === T.CLIFF || t === T.WALL || ramp[idx(tx, ty)]) continue;
+    if (!wet) for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) if (inb(tx + dx, ty + dy)) occupiedDeco[idx(tx + dx, ty + dy)] = 1;
+    decoNodes.push({ id: 0, kind: pr.kind, x: (pr.x + 0.5) * TILE, y: (pr.y + 0.5) * TILE });
+  }
+  {
+    const [x0, y0, x1, y1] = mainLake.box;
+    for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) if (inb(x, y) && mainLake.edge(x, y) < 2.5) occupied[idx(x, y)] = 1;
+  }
   // tiles holding something solid (trees, rocks, props): new solid things keep
   // a gap from them wide enough to walk through
   const solid = new Uint8Array(w * h);
@@ -1505,6 +1771,8 @@ function buildWorld(seed: number): WorldMap {
     for (let x = 3; x < w - 3; x += 1) {
       const t = tiles[idx(x, y)];
       if (t !== T.WATER && t !== T.SWAMP_WATER) continue;
+      // the main lake has its own, laid out with its piers and stones (below)
+      if (mainLake.edge(x, y) < 1) continue;
       // adjacent to walkable land?
       let landN = 0;
       for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) {
@@ -1535,6 +1803,7 @@ function buildWorld(seed: number): WorldMap {
       fishSpots.push({ id: fishId++, x: px(x), y: px(y), table });
     }
   }
+  for (const f of mainLake.spots) fishSpots.push({ id: fishId++, x: Math.round((f.x + 0.5) * TILE), y: Math.round((f.y + 0.5) * TILE), table: 'lake' });
 
   // ---------------------------------------------------------------- wildlife
   const addSpawns = (islandId: string, creature: string, groups: number, n: number, onTiles: T[]) => {

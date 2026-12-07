@@ -586,11 +586,13 @@ function emoteMenu() {
   const close = () => wheel.remove();
   const ring = h('div', { class: 'ew-ring' },
     ...EMOTES.map((e) => {
-      // the usual emotes round the outside, the rare ones on an inner ring
+      // the usual emotes round the outside, the rare ones on an inner ring set
+      // in the gaps between them (in line with an outer one they would touch)
       const ring = EMOTES.filter((x) => !!x.rare === !!e.rare);
       const k = ring.indexOf(e);
-      const a = -Math.PI / 2 + (e.rare ? Math.PI / ring.length : 0) + (k * Math.PI * 2) / ring.length;
-      const rad = e.rare ? 21 : 39;
+      const outer = EMOTES.length - ring.length;
+      const a = -Math.PI / 2 + (e.rare ? Math.PI / outer : 0) + (k * Math.PI * 2) / ring.length;
+      const rad = e.rare ? 20 : 40;
       const pic = pics.get(e.id);
       const locked = e.rare && !owned.has(e.id);
       return h('button', {

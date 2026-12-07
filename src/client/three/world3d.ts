@@ -12,7 +12,7 @@ import { doorDir, roomRect, structShape, furnitureTopAt, structTop } from '../..
 import { ANYWHERE, footprint, placeProblem, stackOnto } from '../../shared/sim/placement';
 import { throwDistance, throwMinDistance } from '../../shared/sim/combat';
 import { Biome, NODE_KINDS, T, fruitPicks, isWaterTile, type WorldMap } from '../../shared/world/mapgen';
-import { MAX_STEP, WATER_Y, groundAt, standHeight } from '../../shared/world/height';
+import { MAX_STEP, WATER_Y, footLift, groundAt, standHeight } from '../../shared/world/height';
 import { hash2 } from '../../shared/rng';
 import type { Connection } from '../net';
 import { state } from '../state';
@@ -295,6 +295,7 @@ const gripQ = new THREE.Quaternion();
 /** Furniture with a 3D model made from its painted icon (Higgsfield image-to-3D). */
 const FURNITURE_3D = new Set(['sofa', 'stool', 'vase', 'grill', 'gas_stove', 'trimmed_bush', 'scarecrow', 'fountain', 'elec_well', 'sprinkler', 'portable_gen', 'solar_panel', 'disassembler', 'greenhouse', 'sauna']);
 
+
 const CRATE_TINT: Record<string, string> = {
   common: '#d9a066', military: '#7f9a5a', orange: '#f3a14a', vault: '#aab4b8', casino: '#e8c34a', airdrop: '#6f9fdc', heli: '#7c8790', treasure: '#c8955a',
 };
@@ -307,7 +308,19 @@ const VEIN_TINT: Record<string, string> = {
 const BARREL_COLORS = ['#f2c14e', '#5b9bd5', '#e05a47', '#6cc26a', '#f2c14e', '#5b9bd5'];
 const TREE_MODEL: Record<string, string> = { oak: 'oak', pine: 'pine', snowpine: 'snowpine', juniper: 'cypress', appletree: 'appletree', autumntree: 'autumntree', deadtree: 'deadtree' };
 
-function nodeVisual(kind: string, down: boolean, id: number): { key: string; color?: THREE.Color; scale: number } | null {
+interface NodeVisual {
+  key: string;
+  color?: THREE.Color;
+  scale: number;
+  /** stood on: drawn exactly its height, no random stretch */
+  exact?: boolean;
+  /** turned any way (natural things), not to the grid */
+  free?: boolean;
+  /** on the water: this far above its surface instead of on the ground */
+  float?: number;
+}
+
+function nodeVisual(kind: string, down: boolean, id: number): NodeVisual | null {
   const k = NODE_KINDS[kind];
   const s = 0.85 + hash2(id, 3, 9) * 0.3;
   if (kind.startsWith('deco_')) {
@@ -315,6 +328,12 @@ function nodeVisual(kind: string, down: boolean, id: number): { key: string; col
     if (d === 'barrel') return { key: 'barrel', color: new THREE.Color(BARREL_COLORS[id % BARREL_COLORS.length]), scale: 1 };
     if (d === 'lamp') return { key: 'lamp', scale: 1 };
     if (d === 'picnic') return { key: 'picnic', scale: 1 };
+    // by the lake
+    if (d === 'flatrock') return { key: 'flatrock', scale: 1, exact: true, free: true };
+    if (d === 'stump') return { key: 'stump', scale: 1, exact: true, free: true };
+    if (d === 'boat') return { key: 'boat', scale: 1, exact: true, float: -0.12 };
+    if (d === 'reed') return { key: 'reed', scale: 0.85 + hash2(id, 4, 1) * 0.35, free: true };
+    if (d === 'lily') return { key: 'lily', scale: 0.8 + hash2(id, 4, 2) * 0.5, exact: true, free: true, float: 0.012 };
     return { key: d, scale: 1 };
   }
   // a fruit tree being picked: fewer fruit on it each time, bare at the end
@@ -336,6 +355,20 @@ function nodeVisual(kind: string, down: boolean, id: number): { key: string; col
   return { key: down ? 'sprout' : kind, scale: 1 };
 }
 
+/** A boat tied up at a pier lies alongside it, bow out or in. */
+function mooredYaw(px: number, py: number, geo: THREE.BufferGeometry, id: number): number {
+  const m = state.map;
+  const tx = Math.floor(px / TILE);
+  const ty = Math.floor(py / TILE);
+  const plank = (x: number, y: number) => m.tiles[y * m.w + x] === T.PLANK;
+  // planks beside it to the north or south: the pier runs east-west, and so does the boat
+  const alongX = plank(tx, ty - 1) || plank(tx, ty + 1);
+  geo.computeBoundingBox();
+  const bb = geo.boundingBox!;
+  const longX = bb.max.x - bb.min.x > bb.max.z - bb.min.z;
+  return (alongX === longX ? 0 : Math.PI / 2) + (hash2(id, 9, 4) < 0.5 ? Math.PI : 0);
+}
+
 interface EntView {
   root: THREE.Group;
   body: THREE.Object3D;
@@ -347,6 +380,9 @@ interface EntView {
   /** rendered height and vertical speed (gravity) */
   ry?: number;
   vy?: number;
+  /** where it stood last frame (sim px), to tell walking along a slope from a drop */
+  gx?: number;
+  gz?: number;
   mats: THREE.Material[];
   glb: boolean;
   shadow: THREE.Mesh;
@@ -1331,9 +1367,9 @@ export class World3D implements SceneApi {
     if (!inst) return;
     const x = px2w(n.x);
     const z = px2w(n.y);
-    const y = groundAt(state.map, n.x, n.y) - 0.02;
-    const yaw = n.kind.startsWith('deco_') ? (Math.round(hash2(id, 7, 1) * 4) * Math.PI) / 2 : hash2(id, 5, 2) * Math.PI * 2;
-    const m = new THREE.Matrix4().compose(new THREE.Vector3(x, y, z), new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), yaw), new THREE.Vector3(vis.scale, vis.scale * (0.92 + hash2(id, 1, 3) * 0.16), vis.scale));
+    const y = vis.float !== undefined ? WATER_Y + vis.float : groundAt(state.map, n.x, n.y) - 0.02;
+    const yaw = n.kind === 'deco_boat' ? mooredYaw(n.x, n.y, inst.mesh.geometry, id) : n.kind.startsWith('deco_') && !vis.free ? (Math.round(hash2(id, 7, 1) * 4) * Math.PI) / 2 : hash2(id, 5, 2) * Math.PI * 2;
+    const m = new THREE.Matrix4().compose(new THREE.Vector3(x, y, z), new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), yaw), new THREE.Vector3(vis.scale, vis.scale * (vis.exact ? 1 : 0.92 + hash2(id, 1, 3) * 0.16), vis.scale));
     const idx = inst.add(m, vis.color);
     this.nodeSlots.set(id, { key: vis.key, idx, m });
     if (n.kind === 'deco_lamp') this.nodeLights.set(id, { x, y: y + 2.1, z, r: 6, when: 'night', color: 0xfff0c0 });
@@ -2435,16 +2471,28 @@ export class World3D implements SceneApi {
       if (e.k === 'p' || e.k === 'c') {
         // stand on low objects such as pallets, and on furniture (benches, stacks of them)
         if (!onWater) {
+          // on a slope, high enough that no shoe sinks into the uphill side
+          if (!this.interior && !swim) y += footLift(m, es.rx, es.ry, (e.f ?? 0) / 100, y, v.size);
           const base = y;
           y = Math.max(y, this.objectTop(es.rx, es.ry, y));
           const furn = furnitureTopAt(state.structs.values(), es.rx, es.ry, this.interior?.id ?? 0, 8);
           if (furn > 0) y = Math.max(y, base + furn);
         }
-        // gravity: drop when the ground falls away, step up at once
+        // how far it went across the ground this frame: walking along a
+        // slope raises or lowers it by at most this much (ramps rise
+        // LEVEL_H / 3 = 0.53 per tile), so it follows the slope exactly;
+        // anything more is a step up (eased) or a drop (it falls)
+        const moved = v.gx === undefined ? 0 : Math.hypot(es.rx - v.gx, es.ry - (v.gz ?? es.ry)) / TILE;
+        v.gx = es.rx;
+        v.gz = es.ry;
+        const along = moved * 0.75 + 0.02;
         if (v.ry === undefined || Math.abs(y - v.ry) > 6) {
           v.ry = y;
           v.vy = 0;
-        } else if (y < v.ry - 0.02 && !swim && !boat) {
+        } else if (Math.abs(y - v.ry) <= along) {
+          v.ry = y;
+          v.vy = 0;
+        } else if (y < v.ry && !swim && !boat) {
           v.vy = (v.vy ?? 0) - 26 * dt;
           v.ry = Math.max(y, v.ry + v.vy * dt);
           if (v.ry <= y) v.vy = 0;

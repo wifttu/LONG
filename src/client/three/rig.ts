@@ -947,10 +947,12 @@ export function poseEmote(r: Rig, id: string, t: number) {
   let lift = 0; // hips up (+) or down (-), unit height
   switch (def.pose ?? id) {
     case 'wave': {
-      // right hand up beside the head, waving side to side
-      set(armR.rotation, -0.35, 0, -2.05 - Math.sin(t * 9) * 0.4);
+      // right hand up beside the head, waving side to side: out to the side
+      // rather than over the top (the big head leaves no room above it),
+      // the head tipped away from the hand
+      set(armR.rotation, -0.3, 0, -1.68 - Math.sin(t * 9) * 0.24);
       set(armL.rotation, 0.05, 0, -0.1);
-      set(head.rotation, 0, 0, 0.12);
+      set(head.rotation, 0, 0, -0.1);
       set(spine.rotation, undefined, undefined, -0.06);
       break;
     }
@@ -969,8 +971,8 @@ export function poseEmote(r: Rig, id: string, t: number) {
       const s = Math.sin(b);
       lift = Math.abs(Math.sin(b)) * 0.035;
       set(hips.rotation, undefined, Math.sin(b / 2) * 0.38, undefined);
-      set(armL.rotation, -0.35, 0, 1.2 + 0.8 * Math.max(0, s));
-      set(armR.rotation, -0.35, 0, -(1.2 + 0.8 * Math.max(0, -s)));
+      set(armL.rotation, -0.35, 0, 1.15 + 0.45 * Math.max(0, s));
+      set(armR.rotation, -0.35, 0, -(1.15 + 0.45 * Math.max(0, -s)));
       set(legL.rotation, -Math.max(0, s) * 0.5, undefined, undefined);
       set(legR.rotation, -Math.max(0, -s) * 0.5, undefined, undefined);
       set(spine.rotation, 0, undefined, s * 0.14);
@@ -989,11 +991,11 @@ export function poseEmote(r: Rig, id: string, t: number) {
       break;
     }
     case 'cheer': {
-      // both arms up, hopping
+      // both arms up and out in a V (straight up would go through the head), hopping
       const j = Math.abs(Math.sin(t * 5.5));
       lift = j * 0.07;
-      set(armL.rotation, -0.35, 0, 2.2 + Math.sin(t * 11) * 0.15);
-      set(armR.rotation, -0.35, 0, -2.2 - Math.sin(t * 11) * 0.15);
+      set(armL.rotation, -0.3, 0, 1.66 + Math.sin(t * 11) * 0.1);
+      set(armR.rotation, -0.3, 0, -1.66 - Math.sin(t * 11) * 0.1);
       set(legL.rotation, -j * 0.35, undefined, undefined);
       set(legR.rotation, -j * 0.35, undefined, undefined);
       set(head.rotation, -0.18, 0, 0);
