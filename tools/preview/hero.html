@@ -1,0 +1,58 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><style>html,body{margin:0;background:transparent}canvas{display:block}</style></head>
+<body><script type="module">
+// One model, three-quarter view, on a soft ground patch: ?m=/assets/models/x.glb&yaw=0.6&bg=%23cfe8f5
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
+const q = new URLSearchParams(location.search);
+const S = Number(q.get('size') || 560);
+const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true, alpha: true });
+renderer.setSize(S, S);
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+document.body.appendChild(renderer.domElement);
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(q.get('bg') || '#cfe6c4');
+scene.add(new THREE.HemisphereLight(0xeef6ff, 0x6a8f4a, 1.5));
+const sun = new THREE.DirectionalLight(0xfff1d6, 2.3);
+sun.position.set(-3, 7, 4);
+sun.castShadow = true;
+sun.shadow.mapSize.set(2048, 2048);
+for (const k of ['left', 'bottom']) sun.shadow.camera[k] = -3;
+for (const k of ['right', 'top']) sun.shadow.camera[k] = 3;
+scene.add(sun);
+const ground = new THREE.Mesh(new THREE.CircleGeometry(2.6, 48), new THREE.MeshLambertMaterial({ color: q.get('ground') || '#8cc46a' }));
+ground.rotation.x = -Math.PI / 2;
+ground.receiveShadow = true;
+scene.add(ground);
+const cam = new THREE.PerspectiveCamera(30, 1, 0.1, 100);
+const loader = new GLTFLoader();
+loader.setMeshoptDecoder(MeshoptDecoder);
+loader.load(q.get('m'), (g) => {
+  const m = g.scene;
+  m.traverse((o) => {
+    if (o.isMesh) {
+      if (!o.geometry.attributes.normal) o.geometry.computeVertexNormals();
+      o.material.metalness = 0;
+      o.material.roughness = 0.85;
+      o.castShadow = true;
+    }
+  });
+  const box = new THREE.Box3().setFromObject(m);
+  const size = box.getSize(new THREE.Vector3());
+  const s = 1.6 / Math.max(size.x, size.y, size.z);
+  m.scale.setScalar(s);
+  m.rotation.y = Number(q.get('yaw') || 0.6);
+  const b2 = new THREE.Box3().setFromObject(m);
+  const c = b2.getCenter(new THREE.Vector3());
+  m.position.set(-c.x, -b2.min.y, -c.z);
+  scene.add(m);
+  const h = b2.max.y - b2.min.y;
+  cam.position.set(0, 1.5 + h * 0.4, 4.2);
+  cam.lookAt(0, h * 0.42, 0);
+  renderer.render(scene, cam);
+  document.title = 'done';
+}, undefined, (e) => { document.title = 'error ' + e.message; });
+</script></body></html>
