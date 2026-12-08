@@ -2474,7 +2474,7 @@ export class World3D implements SceneApi {
           // on a slope, high enough that no shoe sinks into the uphill side
           if (!this.interior && !swim) y += footLift(m, es.rx, es.ry, (e.f ?? 0) / 100, y, v.size);
           const base = y;
-          y = Math.max(y, this.objectTop(es.rx, es.ry, y));
+          y = Math.max(y, this.objectTop(es.rx, es.ry, y, e.k === 'p'));
           const furn = furnitureTopAt(state.structs.values(), es.rx, es.ry, this.interior?.id ?? 0, 8);
           if (furn > 0) y = Math.max(y, base + furn);
         }
@@ -2859,8 +2859,67 @@ export class World3D implements SceneApi {
     v.bubble.pos.set(p.x, p.y + v.size + 0.75, p.z);
   }
 
-  /** Top of a low walkable object (pallet) under a point, or `ground`. */
-  private objectTop(px: number, py: number, ground: number): number {
+  /** Surfaces of the models one climbs (rocks): for each model, the height
+   * of its top over a grid across its footprint (model space), found once by
+   * casting rays down onto it. */
+  private climbTops = new Map<string, { x0: number; z0: number; step: number; n: number; y: Float32Array } | null>();
+  private climbTop(key: string) {
+    if (this.climbTops.has(key)) return this.climbTops.get(key)!;
+    const inst = this.inst.get(key);
+    let hf: { x0: number; z0: number; step: number; n: number; y: Float32Array } | null = null;
+    if (inst) {
+      const geo = inst.mesh.geometry;
+      if (!geo.boundingBox) geo.computeBoundingBox();
+      const b = geo.boundingBox!;
+      const n = 24;
+      const step = Math.max(b.max.x - b.min.x, b.max.z - b.min.z) / (n - 1);
+      const mesh = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ side: THREE.DoubleSide }));
+      const ray = new THREE.Raycaster();
+      const down = new THREE.Vector3(0, -1, 0);
+      const y = new Float32Array(n * n).fill(-Infinity);
+      for (let j = 0; j < n; j++) {
+        for (let i = 0; i < n; i++) {
+          ray.set(new THREE.Vector3(b.min.x + i * step, b.max.y + 1, b.min.z + j * step), down);
+          const hit = ray.intersectObject(mesh, false)[0];
+          if (hit) y[j * n + i] = hit.point.y;
+        }
+      }
+      (mesh.material as THREE.Material).dispose();
+      hf = { x0: b.min.x, z0: b.min.z, step, n, y };
+    }
+    // keep trying until the model has loaded
+    if (hf) this.climbTops.set(key, hf);
+    return hf;
+  }
+
+  /** Height of the climbable rock `id` under a world point, or -Infinity off it. */
+  private rockTopAt(id: number, wx: number, wz: number): number {
+    const slot = this.nodeSlots.get(id);
+    if (!slot) return -Infinity;
+    const hf = this.climbTop(slot.key);
+    if (!hf) return -Infinity;
+    const inv = this.climbM.copy(slot.m).invert();
+    const p = this.climbV.set(wx, 0, wz).applyMatrix4(inv);
+    const fx = (p.x - hf.x0) / hf.step;
+    const fz = (p.z - hf.z0) / hf.step;
+    const i = Math.floor(fx);
+    const j = Math.floor(fz);
+    if (i < 0 || j < 0 || i >= hf.n - 1 || j >= hf.n - 1) return -Infinity;
+    const at = (a: number, b: number) => hf.y[b * hf.n + a];
+    const c = [at(i, j), at(i + 1, j), at(i, j + 1), at(i + 1, j + 1)];
+    // the edge of the rock: only where all four corners are on it
+    if (c.some((v) => v === -Infinity)) return -Infinity;
+    const u = fx - i;
+    const v = fz - j;
+    const ly = (c[0] * (1 - u) + c[1] * u) * (1 - v) + (c[2] * (1 - u) + c[3] * u) * v;
+    return this.climbV.set(p.x, ly, p.z).applyMatrix4(slot.m).y;
+  }
+  private climbM = new THREE.Matrix4();
+  private climbV = new THREE.Vector3();
+
+  /** Top of a low walkable object (pallet) under a point, or `ground`;
+   * players also stand on the rocks they climbed. */
+  private objectTop(px: number, py: number, ground: number, player = false): number {
     const cx = Math.floor(px / TILE / NODE_CHUNK);
     const cz = Math.floor(py / TILE / NODE_CHUNK);
     let top = ground;
@@ -2869,6 +2928,15 @@ export class World3D implements SceneApi {
         for (const id of nodesInChunk(cx + dx, cz + dz)) {
           const n = state.map.nodes[id - 1];
           const k = NODE_KINDS[n.kind];
+          if (k.climb) {
+            if (!player || state.nodesDown.has(id) || Math.hypot(n.x - px, n.y - py) > TILE * 1.5) continue;
+            // the feet: the middle and four points round it, so no shoe sinks in
+            const wx = px2w(px);
+            const wz = px2w(py);
+            const f = 0.13;
+            top = Math.max(top, this.rockTopAt(id, wx, wz), this.rockTopAt(id, wx + f, wz), this.rockTopAt(id, wx - f, wz), this.rockTopAt(id, wx, wz + f), this.rockTopAt(id, wx, wz - f));
+            continue;
+          }
           if (!k.radius || (k.height ?? 3) > MAX_STEP) continue;
           if (Math.hypot(n.x - px, n.y - py) < k.radius) top = Math.max(top, groundAt(state.map, n.x, n.y) + (k.height ?? 0));
         }

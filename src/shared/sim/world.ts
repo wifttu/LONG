@@ -605,6 +605,9 @@ export class World {
       if (!kind.radius || !this.nodeAlive(id)) continue;
       // low things (pallets) are stepped onto, not walked around
       if ((kind.height ?? 3) <= MAX_STEP) continue;
+      // players walking about climb up onto rocks; animals, and spots looked
+      // for to put someone or something down, still go round them
+      if (kind.climb && who && from) continue;
       const dx = n.x - x;
       const dy = n.y - y;
       const rr = kind.radius + r;

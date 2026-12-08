@@ -430,6 +430,35 @@ describe('piers', () => {
   });
 });
 
+describe('climbing rocks', () => {
+  it('players walk up over rocks and veins; animals still go round them', () => {
+    const { w, p } = setup();
+    const m = w.map;
+    const flat = (x: number, y: number) => {
+      const t = w.tileAt(x, y);
+      return !isWaterTile(t) && t !== TT.CLIFF && t !== TT.WALL && Math.abs(groundAt(m, x, y) - groundAt(m, x - 96, y)) < 0.05;
+    };
+    // a rock with open level ground for three tiles on its west side and nothing else close by
+    const rock = m.nodes.find((n, i) => {
+      const k = NODE_KINDS[n.kind];
+      if (!k.climb || !w.nodeAlive(i + 1) || !flat(n.x, n.y) || !flat(n.x + 48, n.y)) return false;
+      return !m.nodes.some((o, j) => j !== i && NODE_KINDS[o.kind].radius && Math.abs(o.y - n.y) < 40 && o.x > n.x - 130 && o.x < n.x + 70);
+    })!;
+    expect(rock).toBeTruthy();
+    expect(NODE_KINDS.ore.climb && NODE_KINDS.rock.climb).toBe(true);
+    expect(NODE_KINDS.oak.climb).toBeFalsy();
+    // a walking player is not held; an animal (or a spot looked for to put something down) is
+    expect(w.blocked(rock.x, rock.y, p.radius, p, false, { x: rock.x - 4, y: rock.y })).toBe(false);
+    expect(w.blocked(rock.x, rock.y, 12, null)).toBe(true);
+    expect(w.blocked(rock.x, rock.y, p.radius, p)).toBe(true);
+    p.x = rock.x - 96;
+    p.y = rock.y;
+    w.handle(p.id, { t: 'in', mx: 1, my: 0, ax: 1, ay: 0, fire: false, run: false } as never);
+    for (let k = 0; k < 20 * 4 && p.x < rock.x + 20; k++) w.step(TICK_DT);
+    expect(p.x).toBeGreaterThan(rock.x + 20);
+  });
+});
+
 describe('the main lake', () => {
   const w = createWorld({ ...DEFAULT_CONFIG, Bots: 0 }, undefined, { bots: 0 });
   const m = w.map;
@@ -2022,7 +2051,12 @@ describe('player characters', () => {
   });
 
   it('look codes round-trip and random looks are valid', async () => {
-    const { LOOK_KEYS, LOOK_SIZES, decodeLook, encodeLook, randomLook } = await import('../src/shared/data/looks');
+    const { LOOK_KEYS, LOOK_SIZES, OFFERED, DEFAULT_LOOK, decodeLook, encodeLook, randomLook } = await import('../src/shared/data/looks');
+    // only neat, swept and bob hair, the dot eyes and three mouths are offered;
+    // a saved look in a retired one gets the first offered choice
+    expect(OFFERED).toEqual({ hair: [0, 1, 4], eyes: [0], mouth: [0, 2, 3] });
+    const old = decodeLook(encodeLook({ ...DEFAULT_LOOK, hair: 2, eyes: 3, mouth: 1, outfit: 2 }))!;
+    expect([old.hair, old.eyes, old.mouth, old.outfit]).toEqual([0, 0, 0, 2]);
     let seed = 7;
     const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
     for (let i = 0; i < 200; i++) {
@@ -2031,6 +2065,7 @@ describe('player characters', () => {
       expect(parts).not.toBeNull();
       expect(encodeLook(parts)).toBe(code);
       for (const k of LOOK_KEYS) expect(parts[k]).toBeLessThan(LOOK_SIZES[k]);
+      for (const k of ['hair', 'eyes', 'mouth'] as const) expect(OFFERED[k]).toContain(parts[k]);
       expect(parts.accent).not.toBe(parts.top);
     }
   });

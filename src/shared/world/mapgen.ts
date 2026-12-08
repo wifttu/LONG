@@ -166,6 +166,8 @@ export interface NodeKind {
   /** height in tiles: things up to MAX_STEP (0.5) can be stepped onto and
    * stood on; taller things are solid */
   height?: number;
+  /** rocks and veins: players climb up onto them (animals still go round) */
+  climb?: boolean;
   plant?: boolean;      // harvestable plant (counts for compendium)
   extra?: { item: string; p: number; min: number; max: number }; // bonus drop
   /** fruit picked by hand without felling the tree, one at a time: each tree
@@ -220,6 +222,7 @@ for (const [kind, name, radius, height] of [['deco_flatrock', '넓적 바위', 1
 }
 // trees, rocks and veins are all far taller than a step
 for (const k of Object.values(NODE_KINDS)) if (k.radius && k.height === undefined) k.height = k.tool === 'pickaxe' ? 1.05 : 3;
+for (const k of Object.values(NODE_KINDS)) if (k.tool === 'pickaxe' && k.radius) k.climb = true;
 
 // Fish tables: which fish can bite at a spot, by rarity weight.
 export const FISH_TABLES: Record<string, string[]> = {

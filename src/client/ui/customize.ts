@@ -4,7 +4,7 @@
 // colour swatches to pick from. Nothing is kept until 적용 (apply); 취소
 // (cancel) or 뒤로 (back) leave it all as it was.
 
-import { CLOTH_COLORS, DEFAULT_LOOK_CODE, EYE_STYLES, HAIR_COLORS, HAIR_STYLES, MOUTH_STYLES, OUTFITS, SKIN_TONES, decodeLook, encodeLook, randomLook, type LookParts } from '../../shared/data/looks';
+import { CLOTH_COLORS, DEFAULT_LOOK_CODE, EYE_STYLES, HAIR_COLORS, HAIR_STYLES, MOUTH_STYLES, OFFERED, OUTFITS, SKIN_TONES, decodeLook, encodeLook, randomLook, type LookParts } from '../../shared/data/looks';
 import { STORE_SKINS } from '../../shared/data/skins';
 import type { Prefs } from '../prefs';
 import { GEM_NAME, STORE_ITEMS, itemPicture, owns } from '../store';
@@ -12,14 +12,13 @@ import { LookPreview, type Focus, type ThumbView } from '../three/lookpreview';
 import { confirmBox, h } from './core';
 import { openStore } from './storeui';
 
-type Tab = 'hair' | 'hairColor' | 'eyes' | 'mouth' | 'skin' | 'outfit' | 'colors' | 'skins';
+type Tab = 'hair' | 'hairColor' | 'mouth' | 'skin' | 'outfit' | 'colors' | 'skins';
 type ColorPart = 'top' | 'accent' | 'pants' | 'shoes';
 
 /** focus: how close the camera comes; turn: which way the character is turned for it (the hair a little from behind, the face from the front) */
 const TABS: { id: Tab; label: string; focus: Focus; turn: number | null }[] = [
   { id: 'hair', label: '머리', focus: 'head', turn: 0.65 },
   { id: 'hairColor', label: '머리색', focus: 'head', turn: 0.45 },
-  { id: 'eyes', label: '눈', focus: 'head', turn: 0.12 },
   { id: 'mouth', label: '입', focus: 'head', turn: 0.12 },
   { id: 'skin', label: '피부', focus: 'body', turn: null },
   { id: 'outfit', label: '옷', focus: 'body', turn: null },
@@ -140,8 +139,10 @@ export function customizeView(hooks: CustomizeHooks): CustomizeView {
       img.hidden = false;
     });
   };
-  const partTiles = (key: 'hair' | 'eyes' | 'mouth' | 'outfit', view: ThumbView) =>
-    NAMES[key].map((label, i) => tile(label, !skinSel && parts[key] === i, () => pick(key, i), thumbOf(encodeLook({ ...parts, [key]: i }), view)));
+  /** the choices of a part on offer (all outfits; only some hair and mouths) */
+  const offered = (key: 'hair' | 'mouth' | 'outfit'): readonly number[] => (key === 'outfit' ? OUTFITS.map((_, i) => i) : OFFERED[key]);
+  const partTiles = (key: 'hair' | 'mouth' | 'outfit', view: ThumbView) =>
+    offered(key).map((i) => tile(NAMES[key][i], !skinSel && parts[key] === i, () => pick(key, i), thumbOf(encodeLook({ ...parts, [key]: i }), view)));
   const swatches = (key: keyof LookParts, colors: readonly string[]) =>
     h(
       'div',
@@ -223,14 +224,11 @@ export function customizeView(hooks: CustomizeHooks): CustomizeView {
     grid.className = 'cz-grid';
     let items: HTMLElement[];
     // the fine shapes of the choices on show, made ahead so a pick shows at once
-    const ahead = (key: keyof LookParts, n: number) => preview?.prewarm(Array.from({ length: n }, (_, i) => encodeLook({ ...parts, [key]: i })));
+    const ahead = (key: keyof LookParts, choices: readonly number[]) => preview?.prewarm(choices.map((i) => encodeLook({ ...parts, [key]: i })));
     switch (tab) {
       case 'hair':
         items = partTiles('hair', 'hair');
-        ahead('hair', HAIR_STYLES.length);
-        break;
-      case 'eyes':
-        items = partTiles('eyes', 'face');
+        ahead('hair', OFFERED.hair);
         break;
       case 'mouth':
         items = partTiles('mouth', 'face');
@@ -241,7 +239,7 @@ export function customizeView(hooks: CustomizeHooks): CustomizeView {
       case 'hairColor':
         items = [swatches('hairColor', HAIR_COLORS)];
         grid.className = 'cz-grid one';
-        ahead('hairColor', HAIR_COLORS.length);
+        ahead('hairColor', HAIR_COLORS.map((_, i) => i));
         break;
       case 'skin':
         items = [swatches('skin', SKIN_TONES)];
