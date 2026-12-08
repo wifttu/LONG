@@ -162,6 +162,8 @@ export class Player {
   /** who owns the boat being rowed (it is moored again in their name) */
   boatOwner = '';
   boatOwnerName = '';
+  /** rowing a public boat: which one (see Struct.pub); 0 for a boat of one's own */
+  boatPub = 0;
   hasMount = false;
   fishing: FishingState | null = null;
   cooking: CookJob | null = null;
@@ -305,6 +307,7 @@ export class World {
     onEnterRegion: (w: World, p: Player, region: string) => void;
     checkAchievements: (w: World, p: Player) => void;
     botThink: (w: World, p: Player, dt: number) => void;
+    tendPublicBoats: (w: World) => void;
   };
 
   constructor(cfg: ServerConfig, save?: WorldSave) {
@@ -475,6 +478,7 @@ export class World {
       ach: [...p.ach], stats: { ...p.stats }, blueprints: [...p.blueprints], known: [...p.known], fame: p.fame, houseSlots: p.houseSlots,
       vaultUnlocked: p.vaultUnlocked, vault: clone(p.vault), pins: [...p.pins], visited: [...p.visited], hasMount: p.hasMount,
       treasure: clone(p.treasure), team: p.team, unlocks: [...p.unlocks], daily: p.daily ? clone(p.daily) : undefined, contestClaimed: p.contestClaimed || undefined, dead: p.dead, inside: p.inside, inBoat: p.inBoat || undefined,
+      boatPub: (p.inBoat && p.boatPub) || undefined,
     };
   }
 
@@ -483,6 +487,7 @@ export class World {
     p.skin = s.skin;
     p.inside = s.inside && this.structs.get(s.inside)?.house ? s.inside : 0;
     p.inBoat = !!s.inBoat && isWaterTile(this.tileAt(s.x, s.y));
+    p.boatPub = p.inBoat ? s.boatPub ?? 0 : 0;
     p.x = s.x;
     p.y = s.y;
     p.energy = s.energy;
@@ -553,7 +558,10 @@ export class World {
     }
     this.hooks.updateAI(this, dt);
     this.hooks.updateCombat(this, dt);
-    if (this.tick % 10 === 0) this.slowUpdate();
+    if (this.tick % 10 === 0) {
+      this.slowUpdate();
+      this.hooks.tendPublicBoats(this);
+    }
   }
 
   // ---------------------------------------------------------------- collision

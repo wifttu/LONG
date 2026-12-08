@@ -2,7 +2,7 @@
 // terraced islands like the original game; reads ClientState and sends input.
 
 import * as THREE from 'three';
-import { CAVE_TOP, CLAIM_RADIUS, TILE } from '../../shared/constants';
+import { CAVE_TOP, CLAIM_RADIUS, FISH_SPOT_MAX, TILE } from '../../shared/constants';
 import { CREATURES } from '../../shared/data/creatures';
 import { ITEMS } from '../../shared/data/items';
 import { QUESTS } from '../../shared/data/progress';
@@ -11,8 +11,9 @@ import { EntFlags, type EntSnap, type GameEvent, type Struct } from '../../share
 import { doorDir, roomRect, structShape, furnitureTopAt, structTop } from '../../shared/sim/world';
 import { ANYWHERE, footprint, placeProblem, stackOnto } from '../../shared/sim/placement';
 import { throwDistance, throwMinDistance } from '../../shared/sim/combat';
-import { Biome, NODE_KINDS, T, fruitPicks, isWaterTile, type WorldMap } from '../../shared/world/mapgen';
+import { Biome, NODE_KINDS, T, TABLE_LUCK, fruitPicks, isWaterTile, type WorldMap } from '../../shared/world/mapgen';
 import { MAX_STEP, WATER_Y, footLift, groundAt, standHeight } from '../../shared/world/height';
+import { benchFacing } from '../../shared/world/facing';
 import { hash2 } from '../../shared/rng';
 import type { Connection } from '../net';
 import { state } from '../state';
@@ -22,6 +23,7 @@ import { LabelLayer, type Label } from './labels';
 import { Terrain } from './terrain';
 import { GrassField } from './grass';
 import { getModel, hasAsset, loadModelManifest, type Model } from './models';
+import { FishSpots, SPOT_FISH, type SpotView } from './fishspots';
 import { STRIKE_HIT, animateRig, makeRig, reachFor, slashHold, toolGrip, type Rig, type RigKind } from './rig';
 import { fadeUniforms, inkUniforms, outlineMat, toon } from './toon';
 import { wear, type Worn } from './wear';
@@ -537,7 +539,8 @@ export class World3D implements SceneApi {
   private ents = new Map<number, EntView>();
   private structs = new Map<number, StructView>();
   private crates = new Map<number, { obj: THREE.Object3D; key: string; label?: Label }>();
-  private fishSpots = new Map<number, THREE.Object3D>();
+  private fishFx: FishSpots | null = null;
+  private spotViews: SpotView[] = [];
   private fishGroup = new THREE.Group();
   private npcLabels: { shop: string; name: Label; marker: Label; x: number; y: number; z: number }[] = [];
   private staticLights: LightSrc[] = [];
@@ -677,7 +680,6 @@ export class World3D implements SceneApi {
     this.unsub.push(state.on('unstruct', (id) => this.removeStruct(id as number)));
     this.unsub.push(state.on('node', (id) => this.refreshNode(id as number)));
     this.unsub.push(state.on('crate', (id) => this.upsertCrate(id as number)));
-    this.unsub.push(state.on('fishspot', (id) => this.refreshFishSpot(id as number)));
     this.unsub.push(state.on('fx', (ev) => this.fx(ev as Extract<GameEvent, { k: 'fx' }>)));
     this.unsub.push(state.on('me', () => this.refreshNpcMarkers()));
     this.unsub.push(state.on('chat', (ev) => this.speech(ev as Extract<GameEvent, { k: 'chat' }>)));
@@ -996,13 +998,8 @@ export class World3D implements SceneApi {
     // fishing spots live in one group (a house interior hides it in one go);
     // each is drawn only when near, since far ones are lost in the fog anyway
     this.scene.add(this.fishGroup);
-    for (const f of m.fishSpots) {
-      const g = makeFishSpot();
-      g.position.set(px2w(f.x), WATER_Y + 0.02, px2w(f.y));
-      this.fishGroup.add(g);
-      this.fishSpots.set(f.id, g);
-      this.refreshFishSpot(f.id);
-    }
+    this.fishFx = new FishSpots(m.fishSpots.length, WATER_Y);
+    this.fishGroup.add(this.fishFx.group);
     this.refreshNpcMarkers();
   }
 
@@ -1097,20 +1094,33 @@ export class World3D implements SceneApi {
     }
   }
 
-  private refreshFishSpot(id: number) {
-    const g = this.fishSpots.get(id);
-    if (g) g.userData.has = (state.fishLeft.get(id) ?? 6) > 0;
-  }
-
-  /** Only fishing spots with fish, and near enough to see, are drawn. */
+  /** Only fishing spots with fish, and near enough to see, are drawn; the
+   * more fish left, the more swim there. */
   private cullFishSpots() {
+    const fx = this.fishFx;
+    if (!fx) return;
     const tx = this.camTarget.x;
     const tz = this.camTarget.z;
-    for (const g of this.fishSpots.values()) {
-      const dx = g.position.x - tx;
-      const dz = g.position.z - tz;
-      g.visible = !!g.userData.has && dx * dx + dz * dz < 46 * 46;
+    const views = this.spotViews;
+    let n = 0;
+    for (const f of state.map.fishSpots) {
+      const x = px2w(f.x);
+      const z = px2w(f.y);
+      if ((x - tx) ** 2 + (z - tz) ** 2 >= 46 * 46) continue;
+      const left = state.fishLeft.get(f.id) ?? FISH_SPOT_MAX;
+      if (left <= 0) continue;
+      const v = views[n] ?? (views[n] = { x: 0, z: 0, seed: 0, fish: 0 });
+      v.x = x;
+      v.z = z;
+      v.seed = hash2(f.id, 3, 7);
+      v.fish = Math.max(1, Math.round((left * SPOT_FISH) / FISH_SPOT_MAX));
+      v.rich = (TABLE_LUCK[f.table] ?? 1) > 1;
+      n++;
     }
+    views.length = n;
+    fx.show(views);
+    // time wraps every 20 minutes so the shaders keep their precision
+    fx.update((performance.now() / 1000) % 1200, this.terrain.waterMat.uniforms.uLight.value as number);
   }
 
   // ---------------------------------------------------------------- resource nodes (streamed)
@@ -1368,7 +1378,9 @@ export class World3D implements SceneApi {
     const x = px2w(n.x);
     const z = px2w(n.y);
     const y = vis.float !== undefined ? WATER_Y + vis.float : groundAt(state.map, n.x, n.y) - 0.02;
-    const yaw = n.kind === 'deco_boat' ? mooredYaw(n.x, n.y, inst.mesh.geometry, id) : n.kind.startsWith('deco_') && !vis.free ? (Math.round(hash2(id, 7, 1) * 4) * Math.PI) / 2 : hash2(id, 5, 2) * Math.PI * 2;
+    const look = n.kind === 'deco_bench' ? benchFacing(state.map, n.x, n.y) : null;
+    // the bench model's seat faces +z, which is +y on the map
+    const yaw = n.kind === 'deco_boat' ? mooredYaw(n.x, n.y, inst.mesh.geometry, id) : look ? Math.atan2(look.dx, look.dy) : n.kind.startsWith('deco_') && !vis.free ? (Math.round(hash2(id, 7, 1) * 4) * Math.PI) / 2 : hash2(id, 5, 2) * Math.PI * 2;
     const m = new THREE.Matrix4().compose(new THREE.Vector3(x, y, z), new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), yaw), new THREE.Vector3(vis.scale, vis.scale * (vis.exact ? 1 : 0.92 + hash2(id, 1, 3) * 0.16), vis.scale));
     const idx = inst.add(m, vis.color);
     this.nodeSlots.set(id, { key: vis.key, idx, m });
@@ -4312,48 +4324,6 @@ export function makeVending(color: string): THREE.Group {
   const top = new THREE.Mesh(new THREE.BoxGeometry(0.98, 0.14, 0.65), new THREE.MeshLambertMaterial({ color: new THREE.Color(color).offsetHSL(0, 0, 0.12) }));
   top.position.y = 1.9;
   g.add(body, glass, panel, slot, top);
-  return g;
-}
-
-// one ring and one shoal of four fish shadows, shared by every fishing spot
-let fishSpotParts: { ringGeo: THREE.BufferGeometry; ringMat: THREE.Material; fishGeo: THREE.BufferGeometry; fishMat: THREE.Material } | null = null;
-function fishSpotShapes() {
-  if (fishSpotParts) return fishSpotParts;
-  const ringGeo = new THREE.RingGeometry(0.62, 0.7, 32);
-  ringGeo.rotateX(-Math.PI / 2);
-  const one = new THREE.SphereGeometry(0.13, 8, 6);
-  one.scale(1.6, 0.4, 0.7);
-  const four: THREE.BufferGeometry[] = [];
-  for (let i = 0; i < 4; i++) {
-    const a = (i / 4) * Math.PI * 2;
-    const f = one.clone();
-    f.rotateY(-a);
-    f.translate(Math.cos(a) * 0.45, -0.02, Math.sin(a) * 0.45);
-    four.push(f);
-  }
-  fishSpotParts = {
-    ringGeo,
-    ringMat: new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.55, depthWrite: false }),
-    fishGeo: mergeGeometries(four, false)!,
-    fishMat: new THREE.MeshBasicMaterial({ color: 0x1b3550, transparent: true, opacity: 0.7, depthWrite: false }),
-  };
-  return fishSpotParts;
-}
-
-function makeFishSpot(): THREE.Group {
-  const g = new THREE.Group();
-  const parts = fishSpotShapes();
-  const ring = new THREE.Mesh(parts.ringGeo, parts.ringMat);
-  g.add(ring);
-  const swim = new THREE.Mesh(parts.fishGeo, parts.fishMat);
-  g.add(swim);
-  g.onBeforeRender = () => {
-    swim.rotation.y = performance.now() / 1400;
-    const s = 1 + Math.sin(performance.now() / 500) * 0.06;
-    ring.scale.set(s, s, s);
-  };
-  // onBeforeRender only fires for renderable objects; drive it from the ring
-  ring.onBeforeRender = g.onBeforeRender;
   return g;
 }
 

@@ -3,7 +3,7 @@ import { DEFAULT_CONFIG } from '../src/shared/config';
 import { dayKey, rollTasks, updateDaily } from '../src/shared/sim/daily';
 import { createWorld } from '../src/shared/sim';
 import { TICK_DT } from '../src/shared/constants';
-import { ITEMS } from '../src/shared/data/items';
+import { FISH, ITEMS } from '../src/shared/data/items';
 import { matchCooking } from '../src/shared/data/recipes';
 import { canSee, shotClear } from '../src/shared/sim/los';
 import { findPath, tilePassable } from '../src/shared/sim/path';
@@ -13,7 +13,8 @@ import { STRUCT_HP } from '../src/shared/sim/combat';
 import type { Struct } from '../src/shared/sim/types';
 import { HOUSE_COLORS } from '../src/shared/sim/actions';
 import { roomRect } from '../src/shared/sim/world';
-import { Biome, NODE_KINDS, T as TT, fruitPicks, generateWorld, isWaterTile, trappedAreas } from '../src/shared/world/mapgen';
+import { Biome, FISH_TABLES, NODE_KINDS, TABLE_LUCK, T as TT, fruitPicks, generateWorld, isWaterTile, trappedAreas } from '../src/shared/world/mapgen';
+import { benchFacing } from '../src/shared/world/facing';
 
 function setup(bots = 0) {
   const w = createWorld({ ...DEFAULT_CONFIG, Bots: bots }, undefined, { bots });
@@ -457,6 +458,19 @@ describe('climbing rocks', () => {
     for (let k = 0; k < 20 * 4 && p.x < rock.x + 20; k++) w.step(TICK_DT);
     expect(p.x).toBeGreaterThan(rock.x + 20);
   });
+
+  it('players climb onto benches, crates, drums and picnic tables too (lamp posts still stop them)', () => {
+    const { w, p } = setup();
+    for (const id of ['deco_bench', 'deco_crate', 'deco_barrel', 'deco_picnic']) {
+      expect(NODE_KINDS[id].climb).toBe(true);
+      const n = w.map.nodes.find((o) => o.kind === id)!;
+      expect(w.blocked(n.x, n.y, p.radius, p, false, { x: n.x - 4, y: n.y })).toBe(false);
+      expect(w.blocked(n.x, n.y, 12, null)).toBe(true);
+    }
+    expect(NODE_KINDS.deco_lamp.climb).toBeFalsy();
+    const lamp = w.map.nodes.find((o) => o.kind === 'deco_lamp')!;
+    expect(w.blocked(lamp.x, lamp.y, p.radius, p, false, { x: lamp.x - 4, y: lamp.y })).toBe(true);
+  });
 });
 
 describe('the main lake', () => {
@@ -481,7 +495,7 @@ describe('the main lake', () => {
     if (!isWaterTile(m.tiles[j])) edge.add(j);
   }
   const shore = [...edge];
-  const spots = m.fishSpots.filter((f) => lake.has(Math.floor(f.y / 32) * W + Math.floor(f.x / 32)));
+  const spots = m.fishSpots.filter((f) => lake.has(Math.floor(f.y / 32) * W + Math.floor(f.x / 32)) && f.table === 'lake');
   const reach = ITEMS.rod.rod!.range;
   const near = (x: number, y: number, r: number) => spots.some((s) => Math.hypot(s.x - x, s.y - y) <= r);
   const props = (kind: string) => m.nodes.filter((n) => n.kind === kind && Math.hypot(n.x - region.x, n.y - region.y) < region.r + 6 * 32);
@@ -519,7 +533,12 @@ describe('the main lake', () => {
       expect(w.blocked(n.x, n.y, 10, null)).toBe(false);
       expect(near(n.x, n.y, reach), `${n.kind} ${n.x},${n.y}`).toBe(true);
     }
-    expect(props('deco_boat').length).toBe(1);
+    // the public boat's place: on the water, right beside a pier
+    expect(m.boats.length).toBe(1);
+    const b = m.boats[0];
+    const bi = Math.floor(b.y / 32) * W + Math.floor(b.x / 32);
+    expect(lake.has(bi)).toBe(true);
+    expect([bi - 1, bi + 1, bi - W, bi + W].some((j) => m.tiles[j] === TT.PLANK)).toBe(true);
     // reeds and lilies grow on the water and are swum through
     const plants = [...props('deco_reed'), ...props('deco_lily')];
     expect(plants.length).toBeGreaterThan(20);
@@ -536,6 +555,99 @@ describe('the main lake', () => {
     // the fishing button shows within reach + 10
     const ok = shore.filter((i) => near((i % W) * 32 + 16, Math.floor(i / W) * 32 + 16, reach + 10)).length;
     expect(ok / shore.length).toBeGreaterThan(0.97);
+  });
+
+  it('has two spots in the middle that no cast from the shore, a pier or a stone reaches', () => {
+    const heart = m.fishSpots.filter((f) => f.table === 'lake_heart');
+    expect(heart.length).toBe(2);
+    expect(Math.hypot(heart[0].x - heart[1].x, heart[0].y - heart[1].y)).toBeGreaterThanOrEqual(8 * 32);
+    const longest = Math.max(...Object.values(ITEMS).map((it) => it.rod?.range ?? 0)) + 20;
+    for (const f of heart) {
+      expect(lake.has(Math.floor(f.y / 32) * W + Math.floor(f.x / 32))).toBe(true);
+      // the nearest place to stand: any corner of any dry tile around
+      let nearest = Infinity;
+      for (let ty = Math.floor(f.y / 32) - 12; ty <= Math.floor(f.y / 32) + 12; ty++) for (let tx = Math.floor(f.x / 32) - 12; tx <= Math.floor(f.x / 32) + 12; tx++) {
+        if (isWaterTile(m.tiles[ty * W + tx])) continue;
+        const cx = Math.max(tx * 32, Math.min(f.x, tx * 32 + 32));
+        const cy = Math.max(ty * 32, Math.min(f.y, ty * 32 + 32));
+        nearest = Math.min(nearest, Math.hypot(f.x - cx, f.y - cy));
+      }
+      expect(nearest).toBeGreaterThan(longest);
+    }
+  });
+
+  it('the better fish bite a little more often out in the middle', () => {
+    const odds = (table: string) => {
+      let good = 0;
+      let all = 0;
+      for (const id of FISH_TABLES[table]) {
+        const r = FISH.find((f) => f.id === id)!.rarity;
+        const wt = { common: 60, rare: 26, epic: 11, legendary: 3 }[r] * (r === 'common' ? 1 : TABLE_LUCK[table] ?? 1);
+        all += wt;
+        if (r !== 'common') good += wt;
+      }
+      return good / all;
+    };
+    expect(odds('lake_heart') - odds('lake')).toBeGreaterThan(0.04);
+    expect(odds('lake_heart') - odds('lake')).toBeLessThan(0.12);
+  });
+
+  it('a public boat waits at the pier: anyone rows it, it stays where left, goes back after 2 minutes, and is never bagged or broken', () => {
+    const { w: w2, p } = setup();
+    const home = w2.map.boats[0];
+    const pubs = () => [...w2.structs.values()].filter((s) => s.pub === 1);
+    expect(pubs().length).toBe(1);
+    let boat = pubs()[0];
+    expect(Math.hypot(boat.x - home.x, boat.y - home.y)).toBeLessThan(1);
+    // not mine, but I may take it; it can't go in the bag or be broken
+    p.x = home.x;
+    p.y = home.y - 32;
+    const bagged = () => p.inv.filter((s) => s?.id === 'boat').length;
+    w2.handle(p.id, { t: 'act', a: 'pickup', id: boat.id });
+    expect(bagged()).toBe(0);
+    expect(w2.structs.has(boat.id)).toBe(true);
+    combat.damageStruct(w2, boat, 999, p);
+    expect(w2.structs.has(boat.id)).toBe(true);
+    w2.handle(p.id, { t: 'act', a: 'board', id: boat.id });
+    expect(p.inBoat).toBe(true);
+    expect(pubs().length).toBe(0);
+    // rowing it doesn't make another one turn up at the pier
+    for (let i = 0; i < 40; i++) w2.step();
+    expect(pubs().length).toBe(0);
+    // row along the pier a little and step off onto it: the boat stays there, still public
+    p.x = home.x - 32;
+    w2.handle(p.id, { t: 'act', a: 'boat' });
+    expect(p.inBoat).toBe(false);
+    expect(pubs().length).toBe(1);
+    boat = pubs()[0];
+    expect(boat.owner).toBe('');
+    expect(Math.hypot(boat.x - (home.x - 32), boat.y - home.y)).toBeLessThan(1);
+    expect(bagged()).toBe(0);
+    // left alone for two minutes, it is back at its pier
+    for (let t = 0; t < 110 * 20; t++) w2.step();
+    expect(Math.hypot(pubs()[0].x - home.x, pubs()[0].y - home.y)).toBeGreaterThan(16);
+    for (let t = 0; t < 15 * 20; t++) w2.step();
+    expect(pubs().length).toBe(1);
+    expect(Math.hypot(pubs()[0].x - home.x, pubs()[0].y - home.y)).toBeLessThan(1);
+    // someone drowning (or leaving) in it: it turns up at the pier again
+    p.x = home.x;
+    p.y = home.y - 32;
+    w2.handle(p.id, { t: 'act', a: 'board', id: pubs()[0].id });
+    expect(p.inBoat).toBe(true);
+    w2.killPlayer(p, 'test', null);
+    for (let i = 0; i < 20; i++) w2.step();
+    expect(pubs().length).toBe(1);
+  });
+
+  it('no fishing while swimming', () => {
+    const { w: w2, p } = setup();
+    const f = w2.map.fishSpots.find((s) => s.table === 'lake')!;
+    p.x = f.x + 40;
+    p.y = f.y;
+    p.swimming = true;
+    p.equip.hand = { id: 'rod', n: 1 };
+    w2.handle(p.id, { t: 'act', a: 'fishCast', spot: f.id });
+    expect(p.fishing).toBeNull();
   });
 
   it('fishing from a flat stone', () => {
@@ -970,7 +1082,7 @@ describe('placing things', () => {
     p.x = pair!.land.x; p.y = pair!.land.y;
     w.give(p, 'boat', 1);
     w.handle(p.id, { t: 'act', a: 'place', slot: p.inv.findIndex((s) => s?.id === 'boat'), x: pair!.water.x, y: pair!.water.y, rot: 0 });
-    let boat = [...w.structs.values()].find((s) => s.kind === 'boat')!;
+    let boat = [...w.structs.values()].find((s) => s.kind === 'boat' && !s.pub)!;
     expect(boat).toBeTruthy();
     expect(p.inv.some((s) => s?.id === 'boat')).toBe(false);
     w.handle(p.id, { t: 'act', a: 'board', id: boat.id });
@@ -980,7 +1092,7 @@ describe('placing things', () => {
     expect(w.blocked(pair!.land.x, pair!.land.y, 10, p, true)).toBe(true);
     w.handle(p.id, { t: 'act', a: 'boat' });
     expect(p.inBoat).toBe(false);
-    boat = [...w.structs.values()].find((s) => s.kind === 'boat')!;
+    boat = [...w.structs.values()].find((s) => s.kind === 'boat' && !s.pub)!;
     expect(boat).toBeTruthy();
     w.handle(p.id, { t: 'act', a: 'pickup', id: boat.id });
     expect(p.inv.some((s) => s?.id === 'boat')).toBe(true);
@@ -1354,6 +1466,36 @@ describe('map', () => {
     expect(trappedAreas(m).map((a) => a[0])).toEqual([]);
   });
 
+  it('benches look at the stage at the venue and out over the water when it is near', { timeout: 30000 }, () => {
+    const m = generateWorld(20260214);
+    const TS = 32;
+    const venue = m.towns.find((t) => t.venue)!;
+    const water = (x: number, y: number) => isWaterTile(m.tiles[Math.floor(y / TS) * m.w + Math.floor(x / TS)]);
+    let stage = 0;
+    let shore = 0;
+    const wrong: string[] = [];
+    for (const b of m.nodes.filter((n) => n.kind === 'deco_bench')) {
+      const f = benchFacing(m, b.x, b.y);
+      if (Math.hypot(b.x - venue.x, b.y - venue.y) < venue.r) {
+        stage++;
+        if (!f || Math.abs(Math.atan2(f.dy, f.dx) - Math.atan2(venue.y - b.y, venue.x - b.x)) > 1e-6) wrong.push(`venue ${b.x},${b.y}`);
+        continue;
+      }
+      let near = false;
+      for (let dy = -3; dy <= 3 && !near; dy++) for (let dx = -3; dx <= 3; dx++) if (Math.hypot(dx, dy) <= 2.5 && water(b.x + dx * TS, b.y + dy * TS)) near = true;
+      if (!near) continue;
+      shore++;
+      // what it looks at, straight ahead within four tiles, is water
+      let sees = false;
+      const len = f ? Math.hypot(f.dx, f.dy) : 1;
+      for (let k = 1; k <= 8 && f; k++) if (water(b.x + (f.dx / len) * k * TS * 0.5, b.y + (f.dy / len) * k * TS * 0.5)) sees = true;
+      if (!sees) wrong.push(`shore ${Math.floor(b.x / TS)},${Math.floor(b.y / TS)}`);
+    }
+    expect(stage).toBeGreaterThanOrEqual(4);
+    expect(shore).toBeGreaterThanOrEqual(4);
+    expect(wrong).toEqual([]);
+  });
+
   it('a pocket beside the middle of a ramp counts as a pit (the middle is too high to step onto from the side)', () => {
     // a ramp down to the west over three tiles, with low ground beside its middle walled in by higher ground
     const w = 9, h = 7;
@@ -1398,6 +1540,76 @@ describe('map', () => {
       }
     }
     expect(onEdge).toBe(0);
+  });
+
+  it('leaves no gaps, fins or one-tile ledges to fall into (every level is 3 tiles wide)', { timeout: 60000 }, () => {
+    const m = generateWorld(20260214);
+    const W = m.w;
+    const lv = (i: number) => (isWaterTile(m.tiles[i]) ? 0 : m.elev[i]);
+    const wild = (i: number) => [TT.CLIFF, TT.WALL, TT.PLANK].includes(m.tiles[i]) || m.ramp[i] !== 0;
+    // over the 3x3 patches holding a tile: the highest of their lowest, the lowest of their highest
+    const patch = (x: number, y: number, hi: boolean) => {
+      let best = hi ? 0 : 9;
+      for (let cy = y - 1; cy <= y + 1; cy++) for (let cx = x - 1; cx <= x + 1; cx++) {
+        let v = hi ? 9 : 0;
+        for (let oy = -1; oy <= 1; oy++) for (let ox = -1; ox <= 1; ox++) {
+          const j = (cy + oy) * W + cx + ox;
+          if (!wild(j)) v = hi ? Math.min(v, lv(j)) : Math.max(v, lv(j));
+        }
+        best = hi ? Math.max(best, v) : Math.min(best, v);
+      }
+      return best;
+    };
+    const bad: string[] = [];
+    for (let y = 3; y < 1000 - 3; y++) for (let x = 3; x < W - 3; x++) {
+      const i = y * W + x;
+      if (isWaterTile(m.tiles[i]) || wild(i)) continue;
+      const e = lv(i);
+      let ledge = false;
+      for (const d of [1, W]) if (!wild(i - d) && !wild(i + d) && (lv(i - d) - e) * (lv(i + d) - e) < 0) ledge = true;
+      if (patch(x, y, true) < e) bad.push(`fin ${x},${y}`);
+      else if (patch(x, y, false) > e) bad.push(`gap ${x},${y}`);
+      else if (ledge) bad.push(`ledge ${x},${y}`);
+    }
+    expect(bad).toEqual([]);
+  });
+
+  it('lands a walker stepping off a cliff on the next level down, not in a gap below it', { timeout: 60000 }, () => {
+    const { w, p } = setup();
+    w.creatures.clear();
+    const m = w.map;
+    const W = m.w;
+    const DIRS: [number, number][] = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+    let tried = 0;
+    const wrong: string[] = [];
+    for (let k = 0; tried < 300 && k < 200000; k++) {
+      const x = 20 + ((k * 7919) % (W - 40));
+      const y = 20 + ((k * 104729) % 960);
+      const i = y * W + x;
+      const L = m.elev[i];
+      if (L < 2 || m.ramp[i] || isWaterTile(m.tiles[i]) || m.tiles[i] === TT.CLIFF || m.tiles[i] === TT.WALL) continue;
+      for (const [dx, dy] of DIRS) {
+        const j = (y + dy) * W + x + dx;
+        // a one-level drop, with the same ground carrying on a tile beyond the edge tile
+        if (m.elev[j] !== L - 1 || m.ramp[j] || m.tiles[j] === TT.CLIFF || isWaterTile(m.tiles[j])) continue;
+        p.x = (x + 0.5) * 32;
+        p.y = (y + 0.5) * 32;
+        p.dead = false;
+        w.handle(p.id, { t: 'in', mx: dx, my: dy, ax: dx, ay: dy, fire: false, run: false } as never);
+        // a tile and a bit: off the edge and onto the ground below
+        for (let s = 0; s < Math.round(0.4 / TICK_DT); s++) w.step(TICK_DT);
+        const tx = Math.floor(p.x / 32);
+        const ty = Math.floor(p.y / 32);
+        if (tx === x && ty === y) continue; // something stood in the way
+        tried++;
+        const at = m.elev[ty * W + tx];
+        if (!isWaterTile(m.tiles[ty * W + tx]) && at < L - 1) wrong.push(`${x},${y} -> ${tx},${ty} at level ${at}`);
+        break;
+      }
+    }
+    w.handle(p.id, { t: 'in', mx: 0, my: 0, ax: 0, ay: 0, fire: false, run: false } as never);
+    expect(tried).toBeGreaterThan(100);
+    expect(wrong).toEqual([]);
   });
 
   it('keeps tents away from loot crates', () => {

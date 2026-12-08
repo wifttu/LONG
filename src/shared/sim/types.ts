@@ -93,6 +93,10 @@ export interface Struct {
   expires?: number;
   room?: number;       // placed inside this tent/house's room
   face?: number;       // moored boats: heading
+  /** a public boat: 1 + the index of its pier in map.boats (anyone may row it; it can't be taken or broken) */
+  pub?: number;
+  /** a public boat: when it was last left away from its pier (it goes back after a while) */
+  leftAt?: number;
   breakHits?: number;  // hits taken while its owner knocks it down
   hitAt?: number;      // world time of the last hit (it heals itself 5 minutes later)
   turret?: { disabledUntil: number; dmgTaken: number; lastShot: number };
@@ -122,6 +126,8 @@ export interface CrateState {
 export interface PlayerSave {
   inside?: number;
   inBoat?: boolean;
+  /** rowing a public boat: which one (see Struct.pub) */
+  boatPub?: number;
   pid: string;
   name: string;
   skin: string;

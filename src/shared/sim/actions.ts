@@ -8,7 +8,7 @@ import { FISH, ITEMS, compendiumItems, type CompendiumCat, type EquipSlot, type 
 import { ACHIEVEMENTS, FAME_COST, FAME_MAX, QUESTS, type Objective } from '../data/progress';
 import { RECIPES, matchCooking, recipe as getRecipe, storeWorth, type Recipe } from '../data/recipes';
 import { LRI_HOUSE_SLOT_PRICES, LRI_VAULT_PRICE, SHOPS, type ShopDef } from '../data/shops';
-import { Biome, FISH_TABLES, NODE_KINDS, T, fruitPicks, isWaterTile } from '../world/mapgen';
+import { Biome, FISH_TABLES, NODE_KINDS, T, TABLE_LUCK, fruitPicks, isWaterTile } from '../world/mapgen';
 import { STRUCT_HP, throwAimed } from './combat';
 import { addItem, count, emptySlots, hasAll, moveSlot, removeItem, room, splitSlot } from './inventory';
 import { FIGHT, FISH_FIGHT } from './fishing';
@@ -340,11 +340,18 @@ function toggleBoat(w: World, p: Player) {
       const x = p.x + Math.cos(ang) * d;
       const y = p.y + Math.sin(ang) * d;
       if (!isWaterTile(w.tileAt(x, y)) && !w.blocked(x, y, p.radius, p)) {
-        const boat: Struct = { id: w.newId(), kind: 'boat', x: p.x, y: p.y, rot: 0, owner: p.boatOwner || p.pid, ownerName: p.boatOwnerName || p.name, team: p.team, hp: 100, maxHp: 100, face: p.face };
-        w.addStruct(boat);
+        const pub = p.boatPub;
+        if (!pub) {
+          const boat: Struct = { id: w.newId(), kind: 'boat', x: p.x, y: p.y, rot: 0, owner: p.boatOwner || p.pid, ownerName: p.boatOwnerName || p.name, team: p.team, hp: 100, maxHp: 100, face: p.face };
+          w.addStruct(boat);
+        } else if (![...w.structs.values()].some((s) => s.pub === pub)) {
+          // a public boat stays out here for the next one (unless it is somehow back at its pier already)
+          w.addStruct(publicBoat(w, { x: p.x, y: p.y, face: p.face }, pub));
+        }
         p.inBoat = false;
         p.boatOwner = '';
         p.boatOwnerName = '';
+        p.boatPub = 0;
         p.x = x;
         p.y = y;
         p.dirty = true;
@@ -366,10 +373,40 @@ function boardBoat(w: World, p: Player, id: number) {
   p.fishing = null;
   p.boatOwner = b.owner;
   p.boatOwnerName = b.ownerName;
+  p.boatPub = b.pub ?? 0;
   p.x = b.x;
   p.y = b.y;
   p.face = b.face ?? p.face;
   p.dirty = true;
+}
+
+/** A public boat lies untouched this long away from its pier, then it is back there. */
+export const PUBLIC_BOAT_RETURN = 120; // s
+
+/** A public boat (pub: 1 + the index of its pier in map.boats) tied up at `at`. */
+export function publicBoat(w: World, at: { x: number; y: number; face: number }, pub: number): Struct {
+  return { id: w.newId(), kind: 'boat', x: at.x, y: at.y, rot: 0, owner: '', ownerName: '공용', team: '', hp: 100, maxHp: 100, face: at.face, pub, leftAt: w.time };
+}
+
+/** Public boats: one waits at each of the map's boat piers. One left out on the
+ * water goes back to its pier after two minutes; one lost (its rower gone or
+ * drowned) turns up there again. Run about once a second. */
+export function tendPublicBoats(w: World) {
+  (w.map.boats ?? []).forEach((home, i) => {
+    const pub = i + 1;
+    let boat: Struct | undefined;
+    for (const s of w.structs.values()) if (s.pub === pub) boat = s;
+    if (!boat) {
+      for (const p of w.players.values()) if (p.inBoat && p.boatPub === pub && !p.dead) return;
+      w.addStruct(publicBoat(w, home, pub));
+      return;
+    }
+    const away = Math.hypot(boat.x - home.x, boat.y - home.y) > 4;
+    if (away && w.time - (boat.leftAt ?? 0) >= PUBLIC_BOAT_RETURN) {
+      w.removeStruct(boat.id);
+      w.addStruct(publicBoat(w, home, pub));
+    }
+  });
 }
 
 const EQUIP_ACH: Record<string, string> = { satcom: 'north' };
@@ -980,6 +1017,7 @@ function place(w: World, p: Player, i: number, x: number, y: number, rot: number
 function pickupStruct(w: World, p: Player, id: number) {
   const s = w.structs.get(id);
   if (!s || !near(p, s.x, s.y, 110) || (s.room ?? 0) !== p.inside) return;
+  if (s.pub) return w.notice(p, '공용 보트는 가방에 넣을 수 없어요. 누구나 탈 수 있어요.', 'bad');
   if (s.owner !== p.pid) return w.notice(p, '내 물건만 회수할 수 있습니다.', 'bad');
   if (s.house?.stage === 'house') return w.notice(p, '집은 회수할 수 없습니다.', 'bad');
   for (const o of w.structs.values()) if (o.stackOn === s.id) return w.notice(p, '위에 쌓인 물건부터 치우세요.', 'bad');
@@ -1378,11 +1416,13 @@ function fishCast(w: World, p: Player, spotId: number) {
   const spot = w.map.fishSpots.find((f) => f.id === spotId);
   if (!spot) return;
   if (Math.hypot(spot.x - p.x, spot.y - p.y) > rod.rod.range + 20) return w.notice(p, '낚시터가 너무 멉니다.', 'bad');
+  if (p.swimming) return w.notice(p, '헤엄치면서는 낚시할 수 없어요. 물가나 보트에서 던지세요.', 'bad');
   const left = w.fishLeft.get(spot.id) ?? FISH_SPOT_MAX;
   if (left <= 0 && !rod.rod.noDeplete) return w.notice(p, '이 낚시터에는 물고기가 없습니다. 잠시 후 다시 오세요.', 'bad');
   const table = FISH_TABLES[spot.table];
-  // blueberry jam: x1.6 on the better fish; blueberry bait: x1.5 (about +10 percentage points)
-  const luck = (p.hasBuff('fish_luck', w.time) ? 1.6 : 1) * (p.hasBuff('bait', w.time) ? 1.5 : 1);
+  // blueberry jam: x1.6 on the better fish; blueberry bait: x1.5 (about +10 percentage points);
+  // the middle of the lake (only by boat) is a little better too
+  const luck = (p.hasBuff('fish_luck', w.time) ? 1.6 : 1) * (p.hasBuff('bait', w.time) ? 1.5 : 1) * (TABLE_LUCK[spot.table] ?? 1);
   const fish = w.rng.weighted(
     table.map((id) => {
       const r = FISH.find((f) => f.id === id)!.rarity;

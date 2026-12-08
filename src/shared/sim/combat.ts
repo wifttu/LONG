@@ -443,8 +443,8 @@ export function damageStruct(w: World, s: Struct, dmg: number, attacker: Player 
     if (!w.cfg.PVP) return;
     if (w.townAt(s.x, s.y)) setAggro(w, attacker);
   }
-  // houses, tents, vending machines, greenhouses and saunas can't be broken
-  if (s.house || INVINCIBLE.has(s.kind)) return;
+  // houses, tents, vending machines, greenhouses, saunas and public boats can't be broken
+  if (s.house || INVINCIBLE.has(s.kind) || s.pub) return;
   if (s.turret) {
     // turrets are never destroyed: every 100 damage stuns them for 3 minutes
     if (s.turret.disabledUntil > w.time) return;

@@ -86,7 +86,14 @@ export function updateAI(w: World, dt: number) {
       }
       continue;
     }
-    if (c.sleeping) continue;
+    if (c.sleeping) {
+      // nobody about any more (the one it chased went indoors, say): it gives up the chase
+      if (c.state === 'chase' || c.state === 'search') {
+        c.state = 'return';
+        c.calmUntil = now + 10;
+      }
+      continue;
+    }
     thinkCreature(w, c, dt, players);
   }
 }
@@ -619,7 +626,7 @@ export function botThink(w: World, p: Player, dt: number) {
         let best = 0;
         let bd = 1400;
         for (const f of w.map.fishSpots) {
-          if (f.table === 'cave' || f.table === 'swamp') continue;
+          if (f.table === 'cave' || f.table === 'swamp' || f.table === 'lake_heart') continue;
           const d = Math.hypot(f.x - p.x, f.y - p.y) + w.rng.range(0, 200);
           if (d < bd && (w.fishLeft.get(f.id) ?? 6) > 0) {
             bd = d;

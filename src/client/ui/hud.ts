@@ -10,7 +10,7 @@ import { ACHIEVEMENTS } from '../../shared/data/progress';
 import { SHOPS } from '../../shared/data/shops';
 import type { GameEvent, Struct } from '../../shared/sim/types';
 import { doorOutside, roomRect, structShape, COOK_STATIONS } from '../../shared/sim/world';
-import { Biome, NODE_KINDS } from '../../shared/world/mapgen';
+import { Biome, NODE_KINDS, isWaterTile } from '../../shared/world/mapgen';
 import { controls } from '../controls';
 import { ctx } from '../ctx';
 import { sfx } from '../sound';
@@ -837,9 +837,10 @@ function findInteractables(x: number, y: number): Interactable[] {
     const d = dist(n.x, n.y);
     if (d < 58) out.push({ label: '채집: ' + itemName(f.item), icon: f.item, d, pri: 4, x: n.x, y: n.y, run: () => act('gather', { id: n.id }) });
   }
-  // fishing
+  // fishing (from the shore or a boat, not while swimming)
   const rod = me.equip.hand ? ITEMS[me.equip.hand.id]?.rod : undefined;
-  if (rod && !me.fishing) {
+  const swimming = !me.inBoat && isWaterTile(state.map.tiles[Math.floor(y / TILE) * state.map.w + Math.floor(x / TILE)]);
+  if (rod && !me.fishing && !swimming) {
     let best: { id: number; d: number; table: string } | null = null;
     for (const f of state.map.fishSpots) {
       const d = dist(f.x, f.y);
@@ -874,7 +875,7 @@ function findInteractables(x: number, y: number): Interactable[] {
 }
 
 function tableHint(table: string): string {
-  const T: Record<string, string> = { lake: '호수', coast: '연안', cold: '찬 바다', warm: '따뜻한 바다', swamp: '늪', cave: '동굴', deep: '먼 바다' };
+  const T: Record<string, string> = { lake: '호수', lake_heart: '호수 한가운데 (좋은 물고기↑)', coast: '연안', cold: '찬 바다', warm: '따뜻한 바다', swamp: '늪', cave: '동굴', deep: '먼 바다' };
   return T[table] ?? '';
 }
 
@@ -883,8 +884,10 @@ function boatMenu(s: Struct, mine: boolean) {
     h(
       'div',
       null,
-      h('div', { class: 'pop-title' }, mine ? '내 보트' : `${s.ownerName}의 보트`),
-      h('div', { class: 'muted' }, '타고 나서 육지 가까이에서 보트 버튼을 누르면 내립니다. 보트는 그 자리에 묶여 있어요.'),
+      h('div', { class: 'pop-title' }, s.pub ? '공용 보트' : mine ? '내 보트' : `${s.ownerName}의 보트`),
+      h('div', { class: 'muted' }, s.pub
+        ? '누구나 탈 수 있는 보트예요. 호수 한가운데 낚시터는 보트로만 갈 수 있어요. 내리면 그 자리에 남고, 2분 동안 아무도 안 타면 동쪽 부두로 돌아가요.'
+        : '타고 나서 육지 가까이에서 보트 버튼을 누르면 내립니다. 보트는 그 자리에 묶여 있어요.'),
       h('div', { class: 'row end' },
         mine ? h('button', { class: 'btn ghost', onclick: () => { closePopup(); act('pickup', { id: s.id }); } }, '회수') : null,
         h('button', { class: 'btn', onclick: () => { closePopup(); act('board', { id: s.id }); } }, '타기')),
@@ -916,7 +919,7 @@ function structInteract(s: Struct, d: number): Interactable {
     return { label, icon: ic, d, pri: 3, run: () => (ready ? act('harvest', { id: s.id, plot: 0 }) : act('open', { kind: 'struct', id: s.id })) };
   }
   if (COOK_STATIONS.includes(s.kind)) return { label: '요리하기', icon: 'ui_cook', d, pri: 3, run: () => openCook(s.id, name) };
-  if (s.kind === 'boat') return { label: mine ? '내 보트' : `${s.ownerName}의 보트`, icon: 'boat', d, pri: 2, run: () => boatMenu(s, mine) };
+  if (s.kind === 'boat') return { label: s.pub ? '공용 보트' : mine ? '내 보트' : `${s.ownerName}의 보트`, icon: 'boat', d, pri: 2, run: () => boatMenu(s, mine) };
   if (s.house) return { label: name + ' 들어가기', icon: s.house.stage === 'house' ? 'ui_house' : 'tent', d, pri: 2, run: () => act('enter', { id: s.id }) };
   if (s.kind === 'gate' || s.kind === 'lock_door') {
     // tap: open or shut it; hold: the owner's panel (move, pick up)

@@ -142,6 +142,8 @@ export interface WorldMap {
   researchTables: { x: number; y: number }[];
   airstrips: { id: string; x: number; y: number }[];
   startOutposts: string[];
+  /** where each public rowing boat is tied up (px) and which way its bow points */
+  boats: { x: number; y: number; face: number }[];
   /** Terrain level per tile (0 = shore level, 1-2 = plateaus, +1 for rock masses). */
   elev: Uint8Array;
   /** Ramp per tile: 0 none, 1-4 = slope going down towards N, E, S, W. */
@@ -217,12 +219,14 @@ for (const [kind, name, radius, height] of [['deco_barrel', '드럼통', 9, 0.95
 }
 // by the lake: flat stones and stumps at the water's edge to stand on and fish
 // from, a rowing boat tied up at a pier, reeds and lily pads on the water
-for (const [kind, name, radius, height] of [['deco_flatrock', '넓적 바위', 17, 0.42], ['deco_stump', '그루터기', 12, 0.45], ['deco_boat', '묶어 둔 배', 16, 0.7], ['deco_reed', '갈대', 0, 0], ['deco_lily', '수련잎', 0, 0]] as const) {
+for (const [kind, name, radius, height] of [['deco_flatrock', '넓적 바위', 17, 0.42], ['deco_stump', '그루터기', 12, 0.45], ['deco_reed', '갈대', 0, 0], ['deco_lily', '수련잎', 0, 0]] as const) {
   nk({ kind, name, regrow: 0, radius, height });
 }
 // trees, rocks and veins are all far taller than a step
 for (const k of Object.values(NODE_KINDS)) if (k.radius && k.height === undefined) k.height = k.tool === 'pickaxe' ? 1.05 : 3;
 for (const k of Object.values(NODE_KINDS)) if (k.tool === 'pickaxe' && k.radius) k.climb = true;
+// and so are the props one would clamber onto: benches, crates, drums, picnic tables
+for (const id of ['deco_bench', 'deco_crate', 'deco_barrel', 'deco_picnic']) NODE_KINDS[id].climb = true;
 
 // Fish tables: which fish can bite at a spot, by rarity weight.
 export const FISH_TABLES: Record<string, string[]> = {
@@ -235,7 +239,14 @@ export const FISH_TABLES: Record<string, string[]> = {
   deep: ['tuna', 'cod', 'swordfish', 'salmon_shark', 'misty_grouper'],
   // the contest lake: a bit of everything, so any catch can change the standings
   contest: ['perch', 'salmon', 'trout', 'haddock', 'rainbow_trout', 'whitefish', 'redfish', 'misty_grouper'],
+  // out in the middle of the main lake, only by boat: the lake's fish, the better ones a little likelier
+  lake_heart: ['perch', 'pike', 'catfish', 'trout', 'rainbow_trout', 'whitefish'],
 };
+/** Spots whose better fish (all but the common ones) bite more often, by this much. */
+export const TABLE_LUCK: Record<string, number> = { lake_heart: 1.35 };
+/** How far (tiles) the heart-of-the-lake spots keep from any dry ground: beyond
+ * the longest cast (150 px, and the 20 px more the server allows) by over a tile. */
+const HEART_OFF = 6.6;
 
 interface IslandDef {
   id: string;
@@ -472,7 +483,11 @@ function buildWorld(seed: number): WorldMap {
     }
   };
   const flattenCircle = (cx: number, cy: number, r: number, level = 0) => {
-    for (let y = Math.floor(cy - r); y <= cy + r; y++) for (let x = Math.floor(cx - r); x <= cx + r; x++) if (inb(x, y) && (x - cx) ** 2 + (y - cy) ** 2 <= r * r) {
+    // (without the lone tiles a round edge pokes out at its four ends: each
+    // would leave a one-tile notch in the ground round it)
+    const inside = (x: number, y: number) => (x - cx) ** 2 + (y - cy) ** 2 <= r * r;
+    for (let y = Math.floor(cy - r); y <= cy + r; y++) for (let x = Math.floor(cx - r); x <= cx + r; x++) {
+      if (!inb(x, y) || !inside(x, y) || +inside(x - 1, y) + +inside(x + 1, y) + +inside(x, y - 1) + +inside(x, y + 1) < 2) continue;
       elev[idx(x, y)] = level;
       levelled[idx(x, y)] = 1;
     }
@@ -666,7 +681,7 @@ function buildWorld(seed: number): WorldMap {
     const busy: [number, number, number][] = [];
     const prop = (kind: string, p: { x: number; y: number }) => {
       props.push({ kind, x: p.x, y: p.y });
-      busy.push([p.x, p.y, kind === 'deco_boat' ? 1.3 : 1]);
+      busy.push([p.x, p.y, 1]);
     };
     const clear = (x: number, y: number, r: number) => !busy.some(([bx, by, br]) => Math.hypot(x - bx, y - by) < r + br);
     /** a fishing spot here, if it is open water and not too near another */
@@ -716,8 +731,10 @@ function buildWorld(seed: number): WorldMap {
     prop('deco_bench', S.at(S.len + 1.5, 3));
     prop('deco_bench', N.at(-2, 3));
     prop('deco_bench', W.at(-2, 2));
-    // a rowing boat tied up alongside the east pier
-    prop('deco_boat', E.at(2, 2));
+    // a public rowing boat tied up alongside the east pier, bow out over the lake
+    const boatAt = E.at(2, 2);
+    busy.push([boatAt.x, boatAt.y, 1.3]);
+    const boats = [{ x: px(boatAt.x), y: px(boatAt.y), face: Math.PI }];
     // a fire to cook the catch on and a table by the road
     campfires.push({ x: px(470), y: px(451) });
     busy.push([470, 451, 1.5]);
@@ -838,6 +855,29 @@ function buildWorld(seed: number): WorldMap {
       spots.push({ x, y });
       cover(x, y);
     }
+    // two spots out in the middle, beyond casting reach of every shore, pier
+    // and stone: only the boat gets there, and the fishing is a little better
+    const heart: { x: number; y: number }[] = [];
+    {
+      const dry = (x: number, y: number) => {
+        let best = Infinity;
+        for (let dy = -9; dy <= 9; dy++) for (let dx = -9; dx <= 9; dx++) if (!isWaterTile(get(x + dx, y + dy))) best = Math.min(best, Math.hypot(dx, dy));
+        return best;
+      };
+      const open: [number, number, number][] = [];
+      for (let y = Y0; y <= Y1; y++) for (let x = X0; x <= X1; x++) {
+        if (get(x, y) !== T.WATER || edge(x, y) > -6 || !clear(x, y, 1)) continue;
+        const d = dry(x, y);
+        if (d >= HEART_OFF) open.push([x, y, d]);
+      }
+      open.sort((a, b) => b[2] - a[2] || a[1] - b[1] || a[0] - b[0]);
+      for (const [x, y] of open) {
+        if (heart.length >= 2) break;
+        if (heart.some((s) => Math.hypot(s.x - x, s.y - y) < 8) || spots.some((s) => Math.hypot(s.x - x, s.y - y) < 3.6)) continue;
+        heart.push({ x, y });
+        busy.push([x, y, 1]);
+      }
+    }
     // reeds in the shallows and lily pads further out, where nothing else is
     // (and off the fishing spots)
     const offSpots = (x: number, y: number, r: number) => !spots.some((s) => Math.hypot(s.x - x, s.y - y) < r);
@@ -850,7 +890,7 @@ function buildWorld(seed: number): WorldMap {
       const p = { x: x - ux * k, y: y - uy * k };
       if (get(Math.round(p.x), Math.round(p.y)) === T.WATER && clear(p.x, p.y, 0.8) && offSpots(p.x, p.y, 1.5)) prop('deco_lily', p);
     }
-    return { edge, props, spots, box: [X0, Y0, X1, Y1] as const };
+    return { edge, props, spots, heart, boats, box: [X0, Y0, X1, Y1] as const };
   };
   /**
    * A compendium reserve: open ground ringed by cliffs, one way in through a
@@ -1195,110 +1235,203 @@ function buildWorld(seed: number): WorldMap {
   void M;
 
   // ---------------------------------------------------------------- tidy terraces
-  // Levelling towns and buildings cut into plateaus and left slivers behind: cliff
-  // "fins" one or two tiles wide, narrow cracks, and one-tile steps between two
-  // cliffs. Anything narrower than 3 tiles goes; a one-tile step drops to the level below.
+  // Slivers the eye misses and the feet don't: a one- or two-tile gap at the
+  // foot of a cliff (stepping off the top drops into it, and the level one
+  // meant to land on is a wall from down there), a fin one or two tiles wide,
+  // and a one-tile ledge partway down a slope (too narrow to land on). At
+  // every level, ground must lie in a 3x3 patch that is all at least that high
+  // (else it is cut down), and low ground in a 3x3 patch all at most that low
+  // (else the gap is filled up to its lower side); a one-tile ledge drops to
+  // the ground below it. Water counts as the bottom level; rocks, walls, piers
+  // and ramps fit any level. Repeated over the whole surface until none is left.
+  const ramp = new Uint8Array(w * h); // (filled in by the cliffs-and-ramps pass)
   const tidyTerraces = (keep: (i: number) => boolean) => {
-    // (3x3 checks as running sums; only over the boxes round the terraced islands)
-    const N = w * h;
-    const water = new Uint8Array(N);
-    for (let i = 0; i < N; i++) water[i] = isWaterTile(tiles[i]) ? 1 : 0;
-    const a = new Uint8Array(N); // the set being tested
-    const hs = new Uint8Array(N);
-    const blk = new Uint8Array(N); // centres of 3x3 blocks wholly in the set
-    const near = new Uint8Array(N); // tiles that are part of such a block
-    for (const [bx0, by0, bx1, by1] of terraceBoxes) {
-      const inBlocks = () => {
-        for (let y = by0; y <= by1; y++) for (let x = bx0 + 1; x < bx1; x++) {
-          const i = y * w + x;
-          hs[i] = a[i - 1] + a[i] + a[i + 1];
-        }
-        for (let y = by0 + 1; y < by1; y++) for (let x = bx0 + 1; x < bx1; x++) {
-          const i = y * w + x;
-          blk[i] = hs[i - w] + hs[i] + hs[i + w] === 9 ? 1 : 0;
-        }
-        for (let y = by0 + 1; y < by1; y++) for (let x = bx0 + 2; x < bx1 - 1; x++) {
-          const i = y * w + x;
-          hs[i] = blk[i - 1] | blk[i] | blk[i + 1];
-        }
-        for (let y = by0 + 2; y < by1 - 1; y++) for (let x = bx0 + 2; x < bx1 - 1; x++) {
-          const i = y * w + x;
-          near[i] = hs[i - w] | hs[i] | hs[i + w];
-        }
-      };
-      const each = (fn: (i: number) => void) => {
-        for (let y = by0 + 2; y < by1 - 1; y++) for (let x = bx0 + 2; x < bx1 - 1; x++) fn(y * w + x);
-      };
-      for (let pass = 0; pass < 4; pass++) {
-        let changed = 0;
-        let top = 0;
-        each((i) => {
-          if (!water[i] && elev[i] > top) top = elev[i];
-        });
-        for (let L = top; L >= 1; L--) {
-          // high ground at >= L that isn't part of any 3x3 block at >= L: a fin or finger, lowered
-          for (let y = by0; y <= by1; y++) for (let x = bx0; x <= bx1; x++) {
-            const i = y * w + x;
-            a[i] = !water[i] && elev[i] >= L ? 1 : 0;
-          }
-          inBlocks();
-          each((i) => {
-            if (a[i] && !near[i] && !keep(i)) {
-              elev[i] = L - 1;
-              changed++;
-            }
-          });
-          // low ground below L that isn't part of any 3x3 block below L: a crack between plateaus, filled
-          for (let y = by0; y <= by1; y++) for (let x = bx0; x <= bx1; x++) {
-            const i = y * w + x;
-            a[i] = water[i] || elev[i] < L ? 1 : 0;
-          }
-          inBlocks();
-          each((i) => {
-            if (!water[i] && elev[i] < L && !near[i] && !keep(i)) {
-              elev[i] = L;
-              changed++;
-            }
-          });
-        }
-        // a band at one level, narrower than 3 tiles, between higher ground and
-        // lower ground (a ledge partway down a slope): it drops to the level below
-        for (let L = top; L >= 1; L--) {
-          for (let y = by0; y <= by1; y++) for (let x = bx0; x <= bx1; x++) {
-            const i = y * w + x;
-            a[i] = !water[i] && elev[i] === L ? 1 : 0;
-          }
-          inBlocks();
-          const drop: number[] = [];
-          each((i) => {
-            if (!a[i] || near[i] || keep(i)) return;
-            let hi = false;
-            let lo = false;
-            for (let oy = -2; oy <= 2; oy++) for (let ox = -2; ox <= 2; ox++) {
-              const j = i + oy * w + ox;
-              if (elev[j] > L) hi = true;
-              else if (elev[j] < L && !water[j]) lo = true;
-            }
-            if (hi && lo) drop.push(i);
-          });
-          for (const i of drop) elev[i] = L - 1;
-          changed += drop.length;
-        }
-        // a one-tile step with a cliff up on one side and a cliff down on the other
-        const step: number[] = [];
-        each((i) => {
-          if (water[i] || keep(i) || !elev[i]) return;
-          let hi = false;
-          let lo = false;
+    const H = Math.min(h, SURFACE_H);
+    const lv = (i: number) => (isWaterTile(tiles[i]) ? 0 : elev[i]);
+    const wildAt = (j: number) => tiles[j] === T.CLIFF || tiles[j] === T.WALL || tiles[j] === T.PLANK || ramp[j] !== 0;
+    const movable = (i: number) => !isWaterTile(tiles[i]) && !wildAt(i) && !keep(i);
+    /** the highest level at which (x,y) lies in a 3x3 patch all at least that high */
+    const openAt = (x: number, y: number) => {
+      let best = 0;
+      for (let cy = y - 1; cy <= y + 1; cy++) {
+        for (let cx = x - 1; cx <= x + 1; cx++) {
+          let m = 9;
           for (let oy = -1; oy <= 1; oy++) for (let ox = -1; ox <= 1; ox++) {
-            const j = i + oy * w + ox;
-            if (elev[j] > elev[i]) hi = true;
-            else if (elev[j] < elev[i] && !water[j]) lo = true;
+            const j = (cy + oy) * w + cx + ox;
+            if (!wildAt(j)) m = Math.min(m, lv(j));
           }
-          if (hi && lo) step.push(i);
-        });
-        for (const i of step) elev[i]--;
-        if (!changed && !step.length) break;
+          if (m > best) best = m;
+        }
+      }
+      return best;
+    };
+    /** the lowest level at which (x,y) lies in a 3x3 patch all at most that high */
+    const closeAt = (x: number, y: number) => {
+      let best = 9;
+      for (let cy = y - 1; cy <= y + 1; cy++) {
+        for (let cx = x - 1; cx <= x + 1; cx++) {
+          let m = 0;
+          for (let oy = -1; oy <= 1; oy++) for (let ox = -1; ox <= 1; ox++) {
+            const j = (cy + oy) * w + cx + ox;
+            if (!wildAt(j)) m = Math.max(m, lv(j));
+          }
+          if (m < best) best = m;
+        }
+      }
+      return best;
+    };
+    /** a one-tile ledge: higher ground on one side and lower on the other (the level below, or -1) */
+    const ledgeAt = (i: number) => {
+      const e = lv(i);
+      for (const d of [1, w]) {
+        const a = i - d;
+        const b = i + d;
+        if (wildAt(a) || wildAt(b)) continue;
+        const la = lv(a);
+        const lb = lv(b);
+        if ((la > e && lb < e) || (la < e && lb > e)) return Math.min(la, lb);
+      }
+      return -1;
+    };
+    /** too thin at its own level: a fin, a gap or a one-tile ledge */
+    const sliver = (i: number) => {
+      const x = i % w;
+      const y = (i - x) / w;
+      const e = lv(i);
+      return openAt(x, y) < e || closeAt(x, y) > e || ledgeAt(i) >= 0;
+    };
+    // levels to try, best first: a fin comes down, a gap fills up to its
+    // lower side, a ledge drops (or, where dropping leaves a gap, rises)
+    const choices = (i: number): number[] => {
+      const x = i % w;
+      const y = (i - x) / w;
+      const e = lv(i);
+      const o = openAt(x, y);
+      const c = closeAt(x, y);
+      const first: number[] = [];
+      if (o < e) first.push(o);
+      else if (c > e) first.push(c);
+      else {
+        const b = ledgeAt(i);
+        if (b >= 0) {
+          first.push(b);
+          for (const d of [1, w]) if (lv(i - d) > e || lv(i + d) > e) first.push(Math.max(lv(i - d), lv(i + d)));
+        }
+      }
+      const rest = [0, 1, 2, 3].filter((L) => L !== e && !first.includes(L)).sort((a, b) => Math.abs(a - e) - Math.abs(b - e));
+      return [...first, ...rest];
+    };
+    // only tiles near a change of level can be slivers; each one is mended in
+    // turn (with its neighbours as they are by then) and the ground round a
+    // mended tile is looked at again; a tile that keeps flipping is left be
+    const H2 = H - 2;
+    const queued = new Uint8Array(w * h);
+    const flips = new Uint8Array(w * h);
+    const queue: number[] = [];
+    const push = (j: number) => {
+      if (queued[j] || !movable(j)) return;
+      const x = j % w;
+      const y = (j - x) / w;
+      if (x < 2 || y < 2 || x >= w - 2 || y >= H2) return;
+      queued[j] = 1;
+      queue.push(j);
+    };
+    for (let y = 2; y < H2; y++) {
+      for (let x = 2; x < w - 2; x++) {
+        const i = y * w + x;
+        const e = lv(i);
+        if (lv(i - 1) !== e || lv(i + 1) !== e || lv(i - w) !== e || lv(i + w) !== e || lv(i - w - 1) !== e || lv(i - w + 1) !== e || lv(i + w - 1) !== e || lv(i + w + 1) !== e) {
+          for (let oy = -1; oy <= 1; oy++) for (let ox = -1; ox <= 1; ox++) push(i + oy * w + ox);
+        }
+      }
+    }
+    for (let q = 0; q < queue.length; q++) {
+      const i = queue[q];
+      queued[i] = 0;
+      if (!movable(i) || flips[i] >= 6 || !sliver(i)) continue;
+      const e = lv(i);
+      let to = -1;
+      for (const L of choices(i)) {
+        elev[i] = L;
+        if (!sliver(i)) {
+          to = L;
+          break;
+        }
+      }
+      elev[i] = e;
+      const x = i % w;
+      const y = (i - x) / w;
+      const moved: number[] = [];
+      if (to >= 0) {
+        elev[i] = to;
+        moved.push(i);
+      } else {
+        // nothing mends it alone (two plateaus meeting corner to corner with a
+        // one-tile gap between, say): set a whole 3x3 patch round it to one
+        // level, whichever patch leaves the fewest slivers about; failing that,
+        // take the first choice and let the neighbours follow
+        const near = () => {
+          let n = 0;
+          for (let oy = -3; oy <= 3; oy++) {
+            for (let ox = -3; ox <= 3; ox++) {
+              const nx = x + ox;
+              const ny = y + oy;
+              if (nx < 2 || ny < 2 || nx >= w - 2 || ny >= H2) continue;
+              const j = ny * w + nx;
+              if (movable(j) && sliver(j)) n++;
+            }
+          }
+          return n;
+        };
+        const before = near();
+        let best: { after: number; L: number; set: number[] } | null = null;
+        for (let cy = y - 1; cy <= y + 1; cy++) {
+          for (let cx = x - 1; cx <= x + 1; cx++) {
+            const levels = new Set<number>();
+            for (let oy = -1; oy <= 1; oy++) for (let ox = -1; ox <= 1; ox++) if (!wildAt((cy + oy) * w + cx + ox)) levels.add(lv((cy + oy) * w + cx + ox));
+            for (const L of levels) {
+              const set: number[] = [];
+              let ok = true;
+              for (let oy = -1; oy <= 1 && ok; oy++) {
+                for (let ox = -1; ox <= 1; ox++) {
+                  const j = (cy + oy) * w + cx + ox;
+                  if (wildAt(j) || lv(j) === L) continue;
+                  if (!movable(j) || flips[j] >= 6) {
+                    ok = false;
+                    break;
+                  }
+                  set.push(j);
+                }
+              }
+              if (!ok || !set.length) continue;
+              const old = set.map((j) => elev[j]);
+              for (const j of set) elev[j] = L;
+              const after = near();
+              set.forEach((j, k) => (elev[j] = old[k]));
+              if (!best || after < best.after || (after === best.after && set.length < best.set.length)) best = { after, L, set };
+            }
+          }
+        }
+        if (best && best.after < before) {
+          for (const j of best.set) {
+            elev[j] = best.L;
+            moved.push(j);
+          }
+        } else {
+          elev[i] = choices(i)[0];
+          moved.push(i);
+        }
+      }
+      for (const j of moved) {
+        flips[j]++;
+        const jx = j % w;
+        const jy = (j - jx) / w;
+        for (let oy = -2; oy <= 2; oy++) for (let ox = -2; ox <= 2; ox++) push((jy + oy) * w + jx + ox);
+      }
+      // (the queue grows as it is walked; old entries are dropped now and then)
+      if (q > 1 << 20) {
+        queue.splice(0, q + 1);
+        q = -1;
       }
     }
   };
@@ -1335,6 +1468,24 @@ function buildWorld(seed: number): WorldMap {
       if (L[i] < 0 || L[i - 1] < 0) continue;
       L[i] = Math.max(L[i - 1] - 1, Math.min(L[i - 1] + 1, L[i]));
     }
+    // a step partway down a slope (two levels in a row) is at least three
+    // tiles long, so the ramps at both its ends fit: a short one takes in
+    // the next tiles of the lower ground
+    for (let pass = 0; pass < 3; pass++) {
+      let i = 0;
+      while (i < L.length) {
+        let j = i;
+        while (j + 1 < L.length && L[j + 1] === L[i]) j++;
+        const before = i > 0 ? L[i - 1] : -1;
+        const after = j + 1 < L.length ? L[j + 1] : -1;
+        const need = 3 - (j - i + 1);
+        if (L[i] >= 0 && before >= 0 && after >= 0 && need > 0 && (before - L[i]) * (L[i] - after) > 0) {
+          if (after < L[i]) for (let k = j + 1; k <= Math.min(L.length - 1, j + need); k++) L[k] = L[i];
+          else for (let k = i - 1; k >= Math.max(0, i - need); k--) L[k] = L[i];
+        }
+        i = j + 1;
+      }
+    }
     cells.forEach(([cx, cy], i) => {
       if (L[i] < 0) return;
       for (let oy = -2; oy <= 2; oy++) for (let ox = -2; ox <= 2; ox++) {
@@ -1359,7 +1510,6 @@ function buildWorld(seed: number): WorldMap {
     if (isWaterTile(tiles[i])) elev[i] = 0;
     else if (tiles[i] === T.CLIFF) elev[i] = Math.min(3, elev[i] + 1); // rock masses stand above their surroundings
   }
-  const ramp = new Uint8Array(w * h);
   const walkT = (t: number) => !isWaterTile(t) && t !== T.CLIFF && t !== T.WALL;
   const DIRS: [number, number][] = [[0, -1], [1, 0], [0, 1], [-1, 0]];
   const lowerNeighbor = (x: number, y: number, d: number) => {
@@ -1519,9 +1669,29 @@ function buildWorld(seed: number): WorldMap {
       else if (lowAt(i - w, L) && lowAt(i + w, L)) elev[i] = Math.max(elev[i - w], elev[i + w]);
     }
   };
-  for (let round = 0; round < 10; round++) {
+  // the ramps' cuts and notches leave slivers of their own: tidied again,
+  // leaving the ramps and the ground one steps onto them from as they are
+  const rampEnds = new Uint8Array(w * h);
+  const keepRamps = (i: number) => levelled[i] === 1 || tiles[i] === T.ROAD || ramp[i] !== 0 || rampEnds[i] === 1;
+  const tidyAroundRamps = () => {
+    rampEnds.fill(0);
+    for (let i = 0; i < w * h; i++) {
+      const r = ramp[i];
+      if (!r) continue;
+      const [dx, dy] = DIRS[(r & 7) - 1];
+      const seg = (r >> 3) & 3;
+      const len = Math.max(1, r >> 5);
+      const x = i % w;
+      const y = (i - x) / w;
+      if (seg === 0 && inb(x - dx, y - dy)) rampEnds[idx(x - dx, y - dy)] = 1;
+      if (seg === len - 1 && inb(x + dx, y + dy)) rampEnds[idx(x + dx, y + dy)] = 1;
+    }
+    tidyTerraces(keepRamps);
+  };
+  for (let round = 0; round < 12; round++) {
     dropNubs();
     lengthenRamps();
+    tidyAroundRamps();
     const traps = trappedAreas({ w, h, tiles, elev, ramp, biome });
     if (!traps.length) break;
     const inTrap = new Uint8Array(w * h);
@@ -1648,7 +1818,7 @@ function buildWorld(seed: number): WorldMap {
     const tx = Math.round(pr.x);
     const ty = Math.round(pr.y);
     const t = get(tx, ty);
-    const wet = pr.kind === 'deco_boat' || pr.kind === 'deco_reed' || pr.kind === 'deco_lily';
+    const wet = pr.kind === 'deco_reed' || pr.kind === 'deco_lily';
     if (wet ? t !== T.WATER : isWaterTile(t) || t === T.CLIFF || t === T.WALL || ramp[idx(tx, ty)]) continue;
     if (!wet) for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) if (inb(tx + dx, ty + dy)) occupiedDeco[idx(tx + dx, ty + dy)] = 1;
     decoNodes.push({ id: 0, kind: pr.kind, x: (pr.x + 0.5) * TILE, y: (pr.y + 0.5) * TILE });
@@ -1807,6 +1977,7 @@ function buildWorld(seed: number): WorldMap {
     }
   }
   for (const f of mainLake.spots) fishSpots.push({ id: fishId++, x: Math.round((f.x + 0.5) * TILE), y: Math.round((f.y + 0.5) * TILE), table: 'lake' });
+  for (const f of mainLake.heart) fishSpots.push({ id: fishId++, x: Math.round((f.x + 0.5) * TILE), y: Math.round((f.y + 0.5) * TILE), table: 'lake_heart' });
 
   // ---------------------------------------------------------------- wildlife
   const addSpawns = (islandId: string, creature: string, groups: number, n: number, onTiles: T[]) => {
@@ -1861,7 +2032,7 @@ function buildWorld(seed: number): WorldMap {
 
   return {
     seed, w, h, tiles, biome, nodes, fishSpots, crates, spawns, npcs, docks, towns, gates, regions,
-    campfires, signs, researchTables, airstrips, startOutposts, elev, ramp, buildings, caves,
+    campfires, signs, researchTables, airstrips, startOutposts, elev, ramp, buildings, caves, boats: mainLake.boats,
   };
 }
 
@@ -1907,13 +2078,24 @@ export function trappedAreas(m: Pick<WorldMap, 'w' | 'h' | 'tiles' | 'elev' | 'r
     const seg = (ramp[i] >> 3) & 3;
     return len <= 1 || seg === 0 || seg === len - 1;
   };
+  /** a ramp and the tile on along it: the ramp's next piece, the ground at
+   * its bottom end one level below its top, or the ground at its top end */
+  const rampLink = (r: number, n: number) => {
+    if (ramp[n] && (ramp[n] & 7) === (ramp[r] & 7)) return true;
+    const [dx, dy] = RAMP_DIRS[(ramp[r] & 7) - 1];
+    const seg = (ramp[r] >> 3) & 3;
+    const len = Math.max(1, ramp[r] >> 5);
+    const top = seg === 0 ? elev[r] : elev[r] + 1;
+    if ((n % w) - (r % w) === dx && Math.floor(n / w) - Math.floor(r / w) === dy) return seg === len - 1 && lvl(n) === top - 1;
+    return seg === 0 && lvl(n) === top;
+  };
   /** i and j (neighbours) can be walked between both ways */
   const linked = (i: number, j: number) => {
-    const d = Math.abs(lvl(i) - lvl(j));
     if (ramp[i] && !along(i, j) && !sideOk(i)) return false;
     if (ramp[j] && !along(j, i) && !sideOk(j)) return false;
-    if (d === 0) return true;
-    return d === 1 && ((ramp[i] && along(i, j)) || (ramp[j] && along(j, i)));
+    if (ramp[i] && along(i, j)) return rampLink(i, j);
+    if (ramp[j] && along(j, i)) return rampLink(j, i);
+    return lvl(i) === lvl(j);
   };
   for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
     const i = y * w + x;
