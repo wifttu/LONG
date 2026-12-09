@@ -3,6 +3,8 @@
 
 import { CAVE_TOP, MAP_H, MAP_W, SURFACE_H, TILE } from '../constants';
 import { Rng, fbm, hash2 } from '../rng';
+import { applyPatch, type MapPatch } from './mapedit';
+import MAP_EDITS from './mapedits.json';
 
 export enum T {
   DEEP = 0,
@@ -48,12 +50,22 @@ export interface NodeSpawn {
   kind: string; // see NODE_KINDS
   x: number;
   y: number;
+  /** turned by hand in the map editor (radians); otherwise the usual way for its kind */
+  rot?: number;
+  /** moved in the map editor: where the map code put it (map px) */
+  from?: [number, number];
+  /** placed by hand in the map editor */
+  added?: boolean;
+  /** taken away in the editor while it is open (kind 'gone'): what it was */
+  was?: string;
 }
 export interface FishSpot {
   id: number;
   x: number;
   y: number;
   table: string;
+  /** placed by hand in the map editor */
+  added?: boolean;
 }
 export interface CrateSpawn {
   id: number;
@@ -222,6 +234,8 @@ for (const [kind, name, radius, height] of [['deco_barrel', '드럼통', 9, 0.95
 for (const [kind, name, radius, height] of [['deco_flatrock', '넓적 바위', 17, 0.42], ['deco_stump', '그루터기', 12, 0.45], ['deco_reed', '갈대', 0, 0], ['deco_lily', '수련잎', 0, 0]] as const) {
   nk({ kind, name, regrow: 0, radius, height });
 }
+// a prop taken away in the map editor while it is open (see mapedit.ts)
+nk({ kind: 'gone', name: '', regrow: 0, radius: 0 });
 // trees, rocks and veins are all far taller than a step
 for (const k of Object.values(NODE_KINDS)) if (k.radius && k.height === undefined) k.height = k.tool === 'pickaxe' ? 1.05 : 3;
 for (const k of Object.values(NODE_KINDS)) if (k.tool === 'pickaxe' && k.radius) k.climb = true;
@@ -300,11 +314,18 @@ export function tileCenter(tx: number, ty: number): { x: number; y: number } {
  * building it twice.
  */
 let lastMap: { seed: number; map: WorldMap } | null = null;
-export function generateWorld(seed: number): WorldMap {
+export function generateWorld(seed: number, edits: MapPatch | null | undefined = officialEdits(seed)): WorldMap {
   if (lastMap?.seed === seed) return lastMap.map;
   const map = buildWorld(seed);
+  // the hand edits made in the map editor, on top
+  applyPatch(map, edits);
   lastMap = { seed, map };
   return map;
+}
+
+/** The hand edits made in the map editor that belong to the map for a seed. */
+export function officialEdits(seed: number): MapPatch | undefined {
+  return (MAP_EDITS as Record<string, MapPatch | undefined>)[String(seed)];
 }
 
 /** Use a map loaded from a baked file (it's the one this seed would make). */
@@ -312,7 +333,8 @@ export function primeWorld(map: WorldMap) {
   lastMap = { seed: map.seed, map };
 }
 
-function buildWorld(seed: number): WorldMap {
+/** The islands as the map code makes them, before the hand edits (the baked map file holds this). */
+export function buildWorld(seed: number): WorldMap {
   const w = MAP_W;
   const h = MAP_H;
   const tiles = new Uint8Array(w * h).fill(T.DEEP);

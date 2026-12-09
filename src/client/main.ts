@@ -12,6 +12,10 @@ import { state } from './state';
 import { toast } from './ui/core';
 import { applyCss } from './settings';
 import { loadBakedMap } from './mapload';
+import { applyPatch } from '../shared/world/mapedit';
+import { generateWorld, officialEdits } from '../shared/world/mapgen';
+import { loadLocalEdits } from './editor/session';
+import { openEditor, type EditorStart } from './editor/editor';
 applyCss();
 import { initHud } from './ui/hud';
 import { World3D } from './three/world3d';
@@ -70,7 +74,30 @@ function showMenu() {
     save: () => savePrefs(prefs),
     startSolo: (fresh) => void startSolo(fresh),
     startOnline: (password) => void startOnline(password),
+    startEditor: () => void startEditor(),
   });
+}
+
+// ---------------------------------------------------------------- map editor
+/** set while the game runs as the map editor */
+let editing: EditorStart | null = null;
+
+/** The map editor: the islands with this browser's edits (or the official
+ * ones) laid over them, in a world of their own that is never saved. */
+async function startEditor() {
+  const prefs = loadPrefs();
+  unlockAudio();
+  showLoading('섬 지도를 펼치는 중…');
+  const seed = DEFAULT_CONFIG.Seed;
+  const local = loadLocalEdits(seed);
+  const base = local?.patch ?? officialEdits(seed) ?? null;
+  const map = (await loadBakedMap(seed, null)) ?? generateWorld(seed, null);
+  const missed = applyPatch(map, base);
+  editing = { base, missed, local: !!local };
+  const cfg: ServerConfig = { ...DEFAULT_CONFIG, Bots: 0, PVP: false, ServerName: '맵 편집기', ServerMOTD: '' };
+  const conn = new LocalConnection(cfg, undefined, { noSave: true });
+  startGame(conn);
+  conn.join(prefs.name.trim() || '편집자', prefs.skin, playerId(), ownedItems());
 }
 
 // ---------------------------------------------------------------- game boot
@@ -130,7 +157,8 @@ async function boot() {
   initHud(ui);
   controls.attach(ui, host);
   window.addEventListener('orientationchange', () => setTimeout(() => world?.onResize(), 200));
-  toast('화면 드래그: 시점 회전 · 두 손가락: 확대 · 빨간 버튼: 공격');
+  if (editing && ctx.conn instanceof LocalConnection) openEditor(world, ctx.conn, ui, editing);
+  else toast('화면 드래그: 시점 회전 · 두 손가락: 확대 · 빨간 버튼: 공격');
   // ping for latency display / keepalive
   setInterval(() => ctx.send({ t: 'ping', at: Date.now() }), 5000);
 }
@@ -156,7 +184,16 @@ document.addEventListener('pointerdown', () => unlockAudio(), { once: true });
 // debug/testing handle
 // debug handle for the preview/test scripts in tools/preview
 (window as unknown as { __nordvik: unknown }).__nordvik = { state, ctx, world: () => world, ITEMS };
-showMenu();
+// "내 편집본 지우기" in the editor reloads straight back into it
+let reopen = false;
+try {
+  reopen = sessionStorage.getItem('nordvik-open-editor') === '1';
+  sessionStorage.removeItem('nordvik-open-editor');
+} catch {
+  /* storage unavailable */
+}
+if (reopen) void startEditor();
+else showMenu();
 
 function showLoading(text: string) {
   const menu = document.getElementById('menu');

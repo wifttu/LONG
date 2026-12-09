@@ -304,6 +304,31 @@ export class Terrain {
     }
   }
 
+  /** Build again, at once, the chunks holding tiles x0..x1, y0..y1 (and the
+   * faces and colours that reach one tile beyond). Chunks not built yet are
+   * left until they are needed. */
+  refresh(x0: number, y0: number, x1: number, y1: number) {
+    for (let cz = Math.floor((y0 - 1) / CHUNK); cz <= Math.floor((y1 + 1) / CHUNK); cz++) {
+      for (let cx = Math.floor((x0 - 1) / CHUNK); cx <= Math.floor((x1 + 1) / CHUNK); cx++) {
+        const k = cx + ',' + cz;
+        const old = this.chunks.get(k);
+        if (!old) continue;
+        const g = this.buildChunk(cx, cz);
+        this.group.add(g);
+        this.chunks.set(k, g);
+        old.traverse((o) => (o as THREE.Mesh).geometry?.dispose());
+        this.group.remove(old);
+      }
+    }
+  }
+
+  /** Work out again how far the water around tiles x0..x1, y0..y1 lies from land (shallows, foam). */
+  refreshShore(x0: number, y0: number, x1: number, y1: number) {
+    const tex = this.waterMat.uniforms.uShore.value as THREE.DataTexture;
+    shoreData(this.map, tex.image.data as Uint8Array, x0 - SHORE_R, y0 - SHORE_R, x1 + SHORE_R, y1 + SHORE_R);
+    tex.needsUpdate = true;
+  }
+
   rebuildAll() {
     for (const [k, g] of this.chunks) {
       g.traverse((o) => (o as THREE.Mesh).geometry?.dispose());
@@ -648,43 +673,73 @@ export class Terrain {
   }
 }
 
+/** How far (tiles) the water's shading looks for land. */
+const SHORE_R = 10;
+
+/**
+ * The water's picture of the shore for tiles x0..x1, y0..y1 (clipped to the
+ * map), four bytes a tile: distance to land (0-255 for 0-10 tiles), swamp,
+ * lake. Land up to SHORE_R tiles outside the box is taken into account.
+ */
+function shoreData(map: WorldMap, data: Uint8Array, x0: number, y0: number, x1: number, y1: number) {
+  const { w, h } = map;
+  x0 = Math.max(0, x0);
+  y0 = Math.max(0, y0);
+  x1 = Math.min(w - 1, x1);
+  y1 = Math.min(h - 1, y1);
+  // the distance search runs over the box and a margin round it
+  const bx0 = Math.max(0, x0 - SHORE_R);
+  const by0 = Math.max(0, y0 - SHORE_R);
+  const bx1 = Math.min(w - 1, x1 + SHORE_R);
+  const by1 = Math.min(h - 1, y1 + SHORE_R);
+  const bw = bx1 - bx0 + 1;
+  const bh = by1 - by0 + 1;
+  const dist = new Float32Array(bw * bh).fill(99);
+  const q: number[] = [];
+  for (let y = by0; y <= by1; y++) {
+    for (let x = bx0; x <= bx1; x++) {
+      if (isWaterTile(map.tiles[y * w + x])) continue;
+      const j = (y - by0) * bw + (x - bx0);
+      dist[j] = 0;
+      q.push(j);
+    }
+  }
+  for (let qi = 0; qi < q.length; qi++) {
+    const j = q[qi];
+    const x = j % bw;
+    const y = (j - x) / bw;
+    const d = dist[j] + 1;
+    if (d > SHORE_R) continue;
+    for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      const nx = x + dx;
+      const ny = y + dy;
+      if (nx < 0 || ny < 0 || nx >= bw || ny >= bh) continue;
+      const k = ny * bw + nx;
+      if (dist[k] > d) {
+        dist[k] = d;
+        q.push(k);
+      }
+    }
+  }
+  for (let y = y0; y <= y1; y++) {
+    for (let x = x0; x <= x1; x++) {
+      const i = y * w + x;
+      const d = dist[(y - by0) * bw + (x - bx0)];
+      const t = map.tiles[i];
+      data[i * 4] = Math.min(255, Math.round((Math.min(d, SHORE_R) / SHORE_R) * 255));
+      data[i * 4 + 1] = t === T.SWAMP_WATER || map.biome[i] === Biome.SWAMP ? 255 : 0;
+      data[i * 4 + 2] = t === T.WATER && d < 99 && map.biome[i] !== Biome.OCEAN ? 255 : 0;
+      data[i * 4 + 3] = 255;
+    }
+  }
+}
+
 function makeWaterMaterial(map: WorldMap): THREE.ShaderMaterial {
   // distance to land (tiles), swamp flag, lake flag
   const w = map.w;
   const h = map.h;
-  const dist = new Float32Array(w * h).fill(99);
-  const q: number[] = [];
-  for (let i = 0; i < w * h; i++) {
-    if (!isWaterTile(map.tiles[i])) {
-      dist[i] = 0;
-      q.push(i);
-    }
-  }
-  for (let qi = 0; qi < q.length; qi++) {
-    const i = q[qi];
-    const x = i % w;
-    const y = (i - x) / w;
-    const d = dist[i] + 1;
-    if (d > 10) continue;
-    for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
-      const nx = x + dx;
-      const ny = y + dy;
-      if (nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
-      const j = ny * w + nx;
-      if (dist[j] > d) {
-        dist[j] = d;
-        q.push(j);
-      }
-    }
-  }
   const data = new Uint8Array(w * h * 4);
-  for (let i = 0; i < w * h; i++) {
-    const t = map.tiles[i];
-    data[i * 4] = Math.min(255, Math.round((Math.min(dist[i], 10) / 10) * 255));
-    data[i * 4 + 1] = t === T.SWAMP_WATER || map.biome[i] === Biome.SWAMP ? 255 : 0;
-    data[i * 4 + 2] = t === T.WATER && dist[i] < 99 && map.biome[i] !== Biome.OCEAN ? 255 : 0;
-    data[i * 4 + 3] = 255;
-  }
+  shoreData(map, data, 0, 0, w - 1, h - 1);
   const tex = new THREE.DataTexture(data, w, h, THREE.RGBAFormat);
   tex.magFilter = THREE.LinearFilter;
   tex.minFilter = THREE.LinearFilter;

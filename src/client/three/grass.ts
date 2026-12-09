@@ -102,6 +102,20 @@ export class GrassField {
     }
   }
 
+  /** Grow the grass again, at once, on the cells holding tiles x0..x1, y0..y1 (cells not grown yet wait). */
+  refresh(x0: number, y0: number, x1: number, y1: number) {
+    for (let cz = Math.floor(y0 / CELL); cz <= Math.floor(y1 / CELL); cz++) {
+      for (let cx = Math.floor(x0 / CELL); cx <= Math.floor(x1 / CELL); cx++) {
+        const k = cx + ',' + cz;
+        const old = this.cells.get(k);
+        if (!old) continue;
+        this.group.remove(old);
+        old.geometry.dispose();
+        this.cells.set(k, this.buildCell(cx, cz));
+      }
+    }
+  }
+
   private buildCell(cx: number, cz: number): THREE.Mesh {
     const m = this.map;
     const off: number[] = [];

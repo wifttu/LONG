@@ -2,23 +2,31 @@
 // the islands. Anything wrong (no file, an old one, an old browser) just
 // means the map is generated as before.
 
+import type { MapPatch } from '../shared/world/mapedit';
+import { applyPatch } from '../shared/world/mapedit';
 import { unpackMap } from '../shared/world/mapfile';
-import { primeWorld } from '../shared/world/mapgen';
+import { officialEdits, primeWorld, type WorldMap } from '../shared/world/mapgen';
 
 declare const __MAP_VER__: string;
 
-export async function loadBakedMap(seed: number): Promise<boolean> {
+/**
+ * The map for a seed from the baked file, with the hand edits laid over it
+ * (the official ones unless others are given; null for none), made the map the
+ * game uses. Null when there is no usable file.
+ */
+export async function loadBakedMap(seed: number, edits: MapPatch | null | undefined = officialEdits(seed)): Promise<WorldMap | null> {
   try {
-    if (typeof DecompressionStream === 'undefined') return false;
+    if (typeof DecompressionStream === 'undefined') return null;
     const gz = await fetchMapBytes(seed);
-    if (!gz) return false;
+    if (!gz) return null;
     const raw = await new Response(new Blob([gz]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
     const map = unpackMap(new Uint8Array(raw), __MAP_VER__);
-    if (!map || map.seed !== seed) return false;
+    if (!map || map.seed !== seed) return null;
+    applyPatch(map, edits);
     primeWorld(map);
-    return true;
+    return map;
   } catch {
-    return false;
+    return null;
   }
 }
 

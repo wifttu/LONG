@@ -1,0 +1,236 @@
+import { describe, expect, it } from 'vitest';
+import { TILE } from '../src/shared/constants';
+import { Biome, T, generateWorld, trappedAreas, type WorldMap } from '../src/shared/world/mapgen';
+import {
+  GONE,
+  applyPatch,
+  copyGround,
+  diffCells,
+  findProblems,
+  layRamp,
+  levelTiles,
+  liftTiles,
+  mergeCells,
+  paintTiles,
+  patchOf,
+  propFits,
+  rampColumn,
+  type CellWriter,
+  type MapPatch,
+} from '../src/shared/world/mapedit';
+
+/** A small island: ocean all round, grass at level `L` inside. */
+function islandMap(w = 24, h = 24, L = 1): WorldMap {
+  const n = w * h;
+  const tiles = new Uint8Array(n).fill(T.DEEP);
+  const biome = new Uint8Array(n).fill(Biome.OCEAN);
+  const elev = new Uint8Array(n);
+  const ramp = new Uint8Array(n);
+  for (let y = 2; y < h - 2; y++) {
+    for (let x = 2; x < w - 2; x++) {
+      const i = y * w + x;
+      tiles[i] = T.GRASS;
+      biome[i] = Biome.NORMAL;
+      elev[i] = x < 4 || y < 4 || x >= w - 4 || y >= h - 4 ? 0 : L;
+    }
+  }
+  return { seed: 1, w, h, tiles, biome, elev, ramp, nodes: [], fishSpots: [] } as unknown as WorldMap;
+}
+
+/** Writes straight into the map. */
+const direct = (m: WorldMap): CellWriter => ({
+  set(i, t, e, r) {
+    m.tiles[i] = t;
+    m.elev[i] = e;
+    m.ramp[i] = r;
+  },
+});
+
+const propsOf = (m: WorldMap) => m.nodes.map((n) => `${n.kind}@${n.x},${n.y}${n.rot === undefined ? '' : '/' + n.rot}`).sort();
+const spotsOf = (m: WorldMap) => m.fishSpots.map((f) => `${f.table}@${f.x},${f.y}`).sort();
+
+describe('map edits: the patch', () => {
+  const base = (): WorldMap => {
+    const m = islandMap();
+    m.nodes.push({ id: 1, kind: 'oak', x: 200, y: 200 }, { id: 2, kind: 'rock', x: 300, y: 300 }, { id: 3, kind: 'oak', x: 400, y: 400 }, { id: 4, kind: 'oak', x: 400, y: 400 });
+    m.fishSpots.push({ id: 1, x: 48, y: 48, table: 'coast' }, { id: 2, x: 80, y: 80, table: 'coast' });
+    return m;
+  };
+
+  it('lays tile changes, props and spots over a map, numbering things again', () => {
+    const m = base();
+    const patch: MapPatch = {
+      v: 1,
+      cells: [5 * 24 + 5, T.SAND, 0, 0],
+      gone: [['oak', 200, 200], ['oak', 999, 999]],
+      moved: [['rock', 300, 300, 320, 310, 1.5]],
+      added: [['deco_bench', 250, 260, null], ['no_such_thing', 1, 1, null]],
+      fishGone: [[48, 48]],
+      fishAdded: [['lake', 112, 48]],
+    };
+    expect(applyPatch(m, patch)).toBe(2);
+    expect(m.tiles[5 * 24 + 5]).toBe(T.SAND);
+    expect(m.elev[5 * 24 + 5]).toBe(0);
+    expect(propsOf(m)).toEqual(['deco_bench@250,260', 'oak@400,400', 'oak@400,400', 'rock@320,310/1.5']);
+    expect(m.nodes.map((n) => n.id)).toEqual([1, 2, 3, 4]);
+    expect(m.nodes.find((n) => n.kind === 'rock')!.from).toEqual([300, 300]);
+    expect(m.nodes.find((n) => n.kind === 'deco_bench')!.added).toBe(true);
+    expect(spotsOf(m)).toEqual(['coast@80,80', 'lake@112,48']);
+    expect(m.fishSpots.map((f) => f.id)).toEqual([1, 2]);
+  });
+
+  it('reads the whole patch back from an edited map', () => {
+    // the official edits, then more made in the editor on top
+    const first: MapPatch = { v: 1, cells: [], gone: [['oak', 200, 200]], moved: [['rock', 300, 300, 320, 310, null]], added: [['deco_lamp', 64, 64, null]], fishAdded: [['lake', 112, 48]] };
+    const live = base();
+    applyPatch(live, first);
+    expect(patchOf(live, [], first)).toEqual(first);
+    // in the editor: one of the twin oaks taken away, the moved rock moved again
+    // and turned, the hand-placed lamp taken away, a bench added, a spot removed
+    const twin = live.nodes.find((n) => n.kind === 'oak')!;
+    twin.was = twin.kind;
+    twin.kind = GONE;
+    const rock = live.nodes.find((n) => n.kind === 'rock')!;
+    rock.x = 340;
+    rock.rot = 0.5;
+    const lamp = live.nodes.find((n) => n.kind === 'deco_lamp')!;
+    lamp.was = lamp.kind;
+    lamp.kind = GONE;
+    live.nodes.push({ id: live.nodes.length + 1, kind: 'deco_bench', x: 100, y: 120, added: true });
+    live.fishSpots = live.fishSpots.filter((f) => !(f.x === 48 && f.y === 48));
+    const whole = patchOf(live, [], first, [[48, 48]]);
+    const fresh = base();
+    expect(applyPatch(fresh, whole)).toBe(0);
+    expect(propsOf(fresh)).toEqual(propsOf({ ...live, nodes: live.nodes.filter((n) => n.kind !== GONE) } as WorldMap));
+    expect(spotsOf(fresh)).toEqual(spotsOf(live));
+    // and read back once more, it is the same patch
+    expect(patchOf(fresh, [], whole)).toEqual(whole);
+  });
+
+  it('merges ground cells, the later winning', () => {
+    expect(mergeCells([10, T.SAND, 0, 0, 20, T.ROCK, 1, 0], [20, T.GRASS, 2, 0, 5, T.WATER, 0, 0])).toEqual([5, T.WATER, 0, 0, 10, T.SAND, 0, 0, 20, T.GRASS, 2, 0]);
+  });
+
+  it('finds what changed on the ground', () => {
+    const m = islandMap();
+    const before = copyGround(m);
+    m.elev[100] = 3;
+    m.tiles[101] = T.SNOW;
+    expect(diffCells(before, m)).toEqual([100, m.tiles[100], 3, 0, 101, T.SNOW, m.elev[101], 0]);
+  });
+});
+
+describe('map edits: shaping the ground', () => {
+  it('raises water into a beach and land, and lowers shore ground into water', () => {
+    const m = islandMap();
+    const out = direct(m);
+    const sea = 0;
+    liftTiles(m, [sea], true, out);
+    expect(m.tiles[sea]).toBe(T.WATER);
+    liftTiles(m, [sea], true, out);
+    expect([m.tiles[sea], m.elev[sea]]).toEqual([T.SAND, 0]);
+    liftTiles(m, [sea], true, out);
+    expect([m.tiles[sea], m.elev[sea]]).toEqual([T.SAND, 1]);
+    const shore = 2 * 24 + 2;
+    liftTiles(m, [shore], false, out);
+    expect(m.tiles[shore]).toBe(T.WATER);
+    liftTiles(m, [shore], false, out);
+    expect(m.tiles[shore]).toBe(T.DEEP);
+  });
+
+  it('levels land and paints tiles, water always at the bottom', () => {
+    const m = islandMap();
+    const out = direct(m);
+    const i = 10 * 24 + 10;
+    levelTiles(m, [i], 3, out);
+    expect(m.elev[i]).toBe(3);
+    paintTiles(m, [i], T.WATER, out);
+    expect([m.tiles[i], m.elev[i]]).toEqual([T.WATER, 0]);
+    paintTiles(m, [i], T.SNOW, out);
+    expect([m.tiles[i], m.elev[i]]).toEqual([T.SNOW, 0]);
+    paintTiles(m, [i + 1], T.ROCK, out);
+    expect([m.tiles[i + 1], m.elev[i + 1]]).toEqual([T.ROCK, 1]);
+  });
+
+  it('lays a three-tile ramp out of a pit, from the top or from the foot', () => {
+    for (const fromFoot of [false, true]) {
+      const m = islandMap(24, 24, 1);
+      const out = direct(m);
+      // a pit at level 0 in the middle of the plateau
+      for (let y = 9; y < 15; y++) for (let x = 9; x < 15; x++) m.elev[y * 24 + x] = 0;
+      const pitTile = 12 * 24 + 12;
+      const inPit = () => trappedAreas(m).some((a) => a.includes(pitTile));
+      expect(inPit()).toBe(true);
+      // the edge north of the pit: top at (12, 8), going down south into it
+      const ok = fromFoot ? layRamp(m, 12, 9, out) : layRamp(m, 12, 8, out);
+      expect(ok).toBe(true);
+      const col = rampColumn(m, 8 * 24 + 12);
+      expect(col.length).toBe(3);
+      expect(col.map((j) => m.elev[j])).toEqual([1, 0, 0]);
+      expect(col.map((j) => (m.ramp[j] >> 3) & 3)).toEqual([0, 1, 2]);
+      expect(inPit()).toBe(false);
+      expect(findProblems(m).ramps).toEqual([]);
+    }
+  });
+
+  it('puts props where they can stand', () => {
+    const m = islandMap();
+    const land = { x: 10 * TILE + 16, y: 10 * TILE + 16 };
+    expect(propFits(m, 'oak', land.x, land.y)).toBe(true);
+    expect(propFits(m, 'deco_reed', land.x, land.y)).toBe(false);
+    expect(propFits(m, 'deco_lily', 16, 16)).toBe(false); // deep sea
+    m.tiles[0] = T.WATER;
+    expect(propFits(m, 'deco_lily', 16, 16)).toBe(true);
+    expect(propFits(m, 'oak', 16, 16)).toBe(false);
+  });
+});
+
+describe('map edits: what to fix', () => {
+  it('reports thin ground, broken ramps and pits with no way out', () => {
+    const m = islandMap(30, 30, 0);
+    const out = direct(m);
+    // a one-tile-wide wall across the island
+    for (let y = 6; y < 24; y++) m.elev[y * 30 + 15] = 1;
+    // a pit two levels down... no: a pit at the bottom, ringed by level 1
+    let p = findProblems(m);
+    expect(p.thin).toContain(10 * 30 + 15);
+    // widened to three tiles, it's fine
+    for (let y = 6; y < 24; y++) for (const x of [14, 16]) m.elev[y * 30 + x] = 1;
+    p = findProblems(m);
+    expect(p.thin.filter((i) => i % 30 >= 13 && i % 30 <= 17 && i / 30 > 8 && i / 30 < 21)).toEqual([]);
+    // a ramp whose foot is then raised is broken
+    expect(layRamp(m, 16, 12, out, 1)).toBe(true);
+    expect(findProblems(m).ramps).toEqual([]);
+    const col = rampColumn(m, 12 * 30 + 16);
+    const foot = col[col.length - 1];
+    // ground beside the foot still lets people off; walled in on three sides, it's a dead end
+    m.elev[foot + 1] = 2;
+    expect(findProblems(m).ramps).toEqual([]);
+    m.elev[foot - 30] = 2;
+    m.elev[foot + 30] = 2;
+    expect(findProblems(m).ramps.length).toBeGreaterThan(0);
+  });
+
+  it('marks only what lies near the changes', () => {
+    const m = islandMap(30, 30, 0);
+    for (let y = 6; y < 24; y++) m.elev[y * 30 + 15] = 1;
+    const near = new Uint8Array(30 * 30);
+    expect(findProblems(m, near).thin).toEqual([]);
+    near[10 * 30 + 15] = 1;
+    expect(findProblems(m, near).thin).toEqual([10 * 30 + 15]);
+  });
+});
+
+describe('map edits: the real map', () => {
+  it('lays over the generated islands', () => {
+    const m = generateWorld(20260214);
+    const n = m.nodes.length;
+    const tree = m.nodes.find((nd) => nd.kind === 'oak')!;
+    const copy = { ...m, tiles: m.tiles.slice(), elev: m.elev.slice(), ramp: m.ramp.slice(), nodes: m.nodes.map((nd) => ({ ...nd })), fishSpots: m.fishSpots.map((f) => ({ ...f })) };
+    const missed = applyPatch(copy, { v: 1, cells: [], gone: [['oak', tree.x, tree.y]], added: [['deco_bench', tree.x, tree.y, Math.PI]] });
+    expect(missed).toBe(0);
+    expect(copy.nodes.length).toBe(n);
+    expect(copy.nodes.at(-1)).toMatchObject({ id: n, kind: 'deco_bench', rot: Math.PI });
+    expect(copy.nodes.every((nd, i) => nd.id === i + 1)).toBe(true);
+  });
+});

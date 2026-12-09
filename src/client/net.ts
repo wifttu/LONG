@@ -50,9 +50,14 @@ export class LocalConnection implements Connection {
   private acc = 0;
   private last = 0;
   private saveTimer = 0;
+  /** the world stands still (the map editor is open over it) */
+  paused = false;
+  /** nothing is ever saved (a world made to try out the map editor's changes) */
+  private readonly noSave: boolean;
 
-  constructor(private cfg: ServerConfig, save?: WorldSave) {
+  constructor(private cfg: ServerConfig, save?: WorldSave, opts: { noSave?: boolean } = {}) {
     this.world = createWorld(cfg, save);
+    this.noSave = !!opts.noSave;
   }
 
   join(name: string, skin: string, pid: string, cos: string[] = []) {
@@ -71,6 +76,7 @@ export class LocalConnection implements Connection {
   };
 
   persist = () => {
+    if (this.noSave) return;
     try {
       localStorage.setItem(SAVE_KEY, JSON.stringify(this.world.serialize()));
       localStorage.setItem(CFG_KEY, JSON.stringify(this.cfg));
@@ -81,6 +87,11 @@ export class LocalConnection implements Connection {
 
   private pump() {
     const now = performance.now();
+    if (this.paused) {
+      this.last = now;
+      this.acc = 0;
+      return;
+    }
     // catch up at most 0.5 s after a stall (e.g. background tab)
     this.acc = Math.min(this.acc + (now - this.last) / 1000, 0.5);
     this.last = now;

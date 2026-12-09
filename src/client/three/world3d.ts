@@ -2,7 +2,7 @@
 // terraced islands like the original game; reads ClientState and sends input.
 
 import * as THREE from 'three';
-import { CAVE_TOP, CLAIM_RADIUS, FISH_SPOT_MAX, TILE } from '../../shared/constants';
+import { CAVE_TOP, CLAIM_RADIUS, FISH_SPOT_MAX, SURFACE_H, TILE } from '../../shared/constants';
 import { CREATURES } from '../../shared/data/creatures';
 import { ITEMS } from '../../shared/data/items';
 import { QUESTS } from '../../shared/data/progress';
@@ -12,7 +12,7 @@ import { doorDir, roomRect, structShape, furnitureTopAt, structTop } from '../..
 import { ANYWHERE, footprint, placeProblem, stackOnto } from '../../shared/sim/placement';
 import { throwDistance, throwMinDistance } from '../../shared/sim/combat';
 import { Biome, NODE_KINDS, T, TABLE_LUCK, fruitPicks, isWaterTile, type WorldMap } from '../../shared/world/mapgen';
-import { MAX_STEP, WATER_Y, footLift, groundAt, standHeight } from '../../shared/world/height';
+import { MAX_STEP, WATER_Y, footLift, groundAt, standHeight, tileCorners } from '../../shared/world/height';
 import { benchFacing } from '../../shared/world/facing';
 import { hash2 } from '../../shared/rng';
 import type { Connection } from '../net';
@@ -323,6 +323,8 @@ interface NodeVisual {
 }
 
 function nodeVisual(kind: string, down: boolean, id: number): NodeVisual | null {
+  // taken away in the map editor
+  if (kind === 'gone') return null;
   const k = NODE_KINDS[kind];
   const s = 0.85 + hash2(id, 3, 9) * 0.3;
   if (kind.startsWith('deco_')) {
@@ -739,9 +741,12 @@ export class World3D implements SceneApi {
       const m = (o as THREE.Mesh).material as THREE.Material | THREE.Material[] | undefined;
       if (m) for (const mm of Array.isArray(m) ? m : [m]) mm.needsUpdate = true;
     });
-    if (this.grass) this.grass.group.visible = q === 'high';
+    this.grassOn = q === 'high';
+    if (this.grass) this.grass.group.visible = this.grassOn && !this.editMode;
     this.onResize();
   }
+  /** the grass blades are drawn (best quality), except over the map editor's ground */
+  private grassOn = true;
 
   setZoomMul(m: number) {
     this.zoomMul = Math.max(0.6, Math.min(1.6, m));
@@ -1020,13 +1025,20 @@ export class World3D implements SceneApi {
       }
     }
     const model = getModel('pier_post');
+    if (this.pierPosts) {
+      this.scene.remove(this.pierPosts);
+      this.pierPosts.dispose();
+      this.pierPosts = null;
+    }
     if (!model || !mats.length) return;
     const im = new THREE.InstancedMesh(model.geometry, model.material, mats.length);
     mats.forEach((mt, i) => im.setMatrixAt(i, mt));
     im.castShadow = true;
     im.receiveShadow = true;
     this.scene.add(im);
+    this.pierPosts = im;
   }
+  private pierPosts: THREE.InstancedMesh | null = null;
 
   private placeModel(key: string, x: number, y: number, z: number, yaw: number, color?: string): THREE.Mesh | null {
     const model = getModel(key);
@@ -1106,7 +1118,7 @@ export class World3D implements SceneApi {
     for (const f of state.map.fishSpots) {
       const x = px2w(f.x);
       const z = px2w(f.y);
-      if ((x - tx) ** 2 + (z - tz) ** 2 >= 46 * 46) continue;
+      if ((x - tx) ** 2 + (z - tz) ** 2 >= this.viewR(46) ** 2) continue;
       const left = state.fishLeft.get(f.id) ?? FISH_SPOT_MAX;
       if (left <= 0) continue;
       const v = views[n] ?? (views[n] = { x: 0, z: 0, seed: 0, fish: 0 });
@@ -1181,6 +1193,7 @@ export class World3D implements SceneApi {
     let holdTimer = 0;
     let canvasFiring = false; // the fire hold was started here (not by the attack button)
     el.addEventListener('pointerdown', (e) => {
+      if (this.editMode) return;
       // a new first finger means no other finger is down: drop any touch whose lift was missed
       // (a stale one made every later drag count as a pinch, so the camera wouldn't turn)
       if (e.isPrimary && pts.size) {
@@ -1213,7 +1226,7 @@ export class World3D implements SceneApi {
     });
     el.addEventListener('pointermove', (e) => {
       const p = pts.get(e.pointerId);
-      if (!p) return;
+      if (!p || this.editMode) return;
       if (!p.drag && Math.hypot(e.clientX - p.sx, e.clientY - p.sy) > 8) {
         p.drag = true;
         clearTimeout(holdTimer);
@@ -1253,7 +1266,7 @@ export class World3D implements SceneApi {
   }
 
   private updateCamera(dt: number, gy: number) {
-    const k = 1 - Math.exp(-10 * dt);
+    const k = this.editMode ? 1 : 1 - Math.exp(-10 * dt);
     this.camTarget.x += (this.myX - this.camTarget.x) * k;
     this.camTarget.z += (this.myZ - this.camTarget.z) * k;
     this.camTarget.y += (gy + 0.95 - this.camTarget.y) * (1 - Math.exp(-6 * dt));
@@ -1313,7 +1326,7 @@ export class World3D implements SceneApi {
 
   private updateNodes() {
     // stream node chunks in view (plus a ring around the player for shadows)
-    const R = 30;
+    const R = this.viewR(30);
     const box = new THREE.Box3();
     const want = new Set<string>();
     const cx0 = Math.floor((this.myX - R) / NODE_CHUNK);
@@ -1378,13 +1391,22 @@ export class World3D implements SceneApi {
     const x = px2w(n.x);
     const z = px2w(n.y);
     const y = vis.float !== undefined ? WATER_Y + vis.float : groundAt(state.map, n.x, n.y) - 0.02;
-    const look = n.kind === 'deco_bench' ? benchFacing(state.map, n.x, n.y) : null;
-    // the bench model's seat faces +z, which is +y on the map
-    const yaw = n.kind === 'deco_boat' ? mooredYaw(n.x, n.y, inst.mesh.geometry, id) : look ? Math.atan2(look.dx, look.dy) : n.kind.startsWith('deco_') && !vis.free ? (Math.round(hash2(id, 7, 1) * 4) * Math.PI) / 2 : hash2(id, 5, 2) * Math.PI * 2;
+    const yaw = this.nodeYaw(id, vis, inst.mesh.geometry);
     const m = new THREE.Matrix4().compose(new THREE.Vector3(x, y, z), new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), yaw), new THREE.Vector3(vis.scale, vis.scale * (vis.exact ? 1 : 0.92 + hash2(id, 1, 3) * 0.16), vis.scale));
     const idx = inst.add(m, vis.color);
     this.nodeSlots.set(id, { key: vis.key, idx, m });
     if (n.kind === 'deco_lamp') this.nodeLights.set(id, { x, y: y + 2.1, z, r: 6, when: 'night', color: 0xfff0c0 });
+  }
+
+  /** Which way a prop faces: turned by hand in the map editor, or as the map code would have it. */
+  private nodeYaw(id: number, vis: { free?: boolean }, geo: THREE.BufferGeometry): number {
+    const n = state.map.nodes[id - 1];
+    if (n.rot !== undefined) return n.rot;
+    if (n.kind === 'deco_boat') return mooredYaw(n.x, n.y, geo, id);
+    // the bench model's seat faces +z, which is +y on the map
+    const look = n.kind === 'deco_bench' ? benchFacing(state.map, n.x, n.y) : null;
+    if (look) return Math.atan2(look.dx, look.dy);
+    return n.kind.startsWith('deco_') && !vis.free ? (Math.round(hash2(id, 7, 1) * 4) * Math.PI) / 2 : hash2(id, 5, 2) * Math.PI * 2;
   }
 
   private hideNode(id: number) {
@@ -3462,6 +3484,10 @@ export class World3D implements SceneApi {
       const fog = this.scene.fog as THREE.Fog;
       fog.near = FOG_NEAR * (1 - 0.35 * Math.min(1, wet) - 0.72 * this.fogK);
       fog.far = FOG_FAR * (1 - 0.22 * Math.min(1, wet) - 0.42 * this.fogK);
+      if (this.editMode) {
+        fog.near = Math.max(fog.near, this.camDist * 1.4);
+        fog.far = Math.max(fog.far, this.camDist * 2.8 + 16);
+      }
     }
     const k = (cave ? 0.45 : 1) * gloom;
     this.sun.intensity = (0.7 + 1.5 * day) * k;
@@ -3540,11 +3566,14 @@ export class World3D implements SceneApi {
     this.guard('tracers', () => this.updateTracers(dt));
     this.guard('ents', () => this.updateEnts(dt, now));
     const me = state.myEnt();
-    if (me) {
+    if (this.editMode) {
+      this.myX = this.editFocus.x;
+      this.myZ = this.editFocus.y;
+    } else if (me) {
       this.myX = px2w(me.rx);
       this.myZ = px2w(me.ry);
     }
-    const myView = this.ents.get(state.myId);
+    const myView = this.editMode ? undefined : this.ents.get(state.myId);
     const gy = myView?.ry ?? groundAt(state.map, this.myX * TILE, this.myZ * TILE);
     if (this.jumped) {
       this.jumped = false;
@@ -3564,7 +3593,7 @@ export class World3D implements SceneApi {
       }
     }
     if (!this.interior) {
-      this.terrain.update(this.camTarget.x, this.camTarget.z, 34);
+      this.terrain.update(this.camTarget.x, this.camTarget.z, this.viewR(34), this.editMode ? 10 : 4);
       this.grass.update(this.myX, this.myZ, now / 1000);
     }
     if (!this.interior) this.updateNodes();
@@ -3929,19 +3958,243 @@ export class World3D implements SceneApi {
     return best;
   }
 
+  // ---------------------------------------------------------------- map editor
+  /** Looking round the island in the map editor: no character to follow, the camera looks at a spot one moves by hand. */
+  editMode = false;
+  editFocus = new THREE.Vector2();
+  private editLayer: THREE.Group | null = null;
+  private editMeshes = new Map<string, THREE.Mesh>();
+
+  /** How far round the camera spot things are drawn: further when looking down from high in the editor. */
+  private viewR(base: number): number {
+    return this.editMode ? Math.max(base, this.camDist * 1.25) : base;
+  }
+
+  /** Into the editor (looking down at x,z) or back to playing. */
+  setEditMode(on: boolean, x?: number, z?: number) {
+    this.editMode = on;
+    if (x !== undefined && z !== undefined) this.editFocus.set(x, z);
+    if (!this.editLayer) {
+      this.editLayer = new THREE.Group();
+      this.scene.add(this.editLayer);
+    }
+    this.editLayer.visible = on;
+    // the blades hide the ground's colour and edges that the editor works on
+    if (this.grass) this.grass.group.visible = this.grassOn && !on;
+    if (on) {
+      this.camPitch = 1.05;
+      this.camDistTarget = 22;
+    } else {
+      this.camPitch = 0.38;
+      this.camDistTarget = 4.6 / this.zoomMul;
+      this.jumped = true;
+    }
+    this.camDistTarget = Math.max(this.distMin, Math.min(this.distMax, this.camDistTarget));
+    this.camPitch = Math.max(this.pitchMin, Math.min(this.pitchMax, this.camPitch));
+  }
+
+  /** The point of the ground (or the water) under a point of the screen, in tiles. */
+  editPick(clientX: number, clientY: number): { x: number; z: number } | null {
+    const r = this.renderer.domElement.getBoundingClientRect();
+    const ndc = new THREE.Vector2(((clientX - r.left) / r.width) * 2 - 1, -((clientY - r.top) / r.height) * 2 + 1);
+    const ray = new THREE.Raycaster();
+    ray.setFromCamera(ndc, this.camera);
+    const o = ray.ray.origin;
+    const d = ray.ray.direction;
+    const m = state.map;
+    const surf = (x: number, z: number) => Math.max(WATER_Y, groundAt(m, x * TILE, z * TILE));
+    const below = (t: number) => o.y + d.y * t <= surf(o.x + d.x * t, o.z + d.z * t);
+    // walk along the ray until it goes under the ground, then narrow it down
+    const step = 0.2;
+    let prev = 0;
+    for (let t = step; t < 600; t += step) {
+      if (!below(t)) {
+        prev = t;
+        continue;
+      }
+      let lo = prev;
+      let hi = t;
+      for (let k = 0; k < 14; k++) {
+        const mid = (lo + hi) / 2;
+        if (below(mid)) hi = mid;
+        else lo = mid;
+      }
+      const x = o.x + d.x * hi;
+      const z = o.z + d.z * hi;
+      if (x < 0 || z < 0 || x >= m.w || z >= Math.min(m.h, SURFACE_H)) return null;
+      return { x, z };
+    }
+    return null;
+  }
+
+  /** Move the camera spot so the ground follows a finger dragged by (dx, dy) screen pixels. */
+  editPan(dx: number, dy: number) {
+    const h = this.renderer.domElement.clientHeight || 1;
+    const s = (2 * this.camDist * Math.tan((this.camera.fov * Math.PI) / 360)) / h;
+    const sp = Math.max(0.4, Math.sin(this.camPitch));
+    const cy = Math.cos(this.camYaw);
+    const sy = Math.sin(this.camYaw);
+    // the screen's right on the ground is (cos, -sin) of the yaw, its up (-sin, -cos)
+    const fx = this.editFocus.x - cy * dx * s - (sy * dy * s) / sp;
+    const fz = this.editFocus.y + sy * dx * s - (cy * dy * s) / sp;
+    const m = state.map;
+    this.editFocus.set(Math.max(0, Math.min(m.w, fx)), Math.max(0, Math.min(Math.min(m.h, SURFACE_H), fz)));
+  }
+
+  /** Closer (f > 1) or further away. */
+  editZoom(f: number) {
+    this.camDistTarget = Math.max(this.distMin, Math.min(this.distMax, this.camDistTarget / f));
+  }
+
+  editTurn(da: number) {
+    this.camYaw += da;
+  }
+
+  editTilt(dp: number) {
+    this.camPitch = Math.max(this.pitchMin, Math.min(this.pitchMax, this.camPitch + dp));
+  }
+
+  get editDist(): number {
+    return this.camDistTarget;
+  }
+
+  /** Draw again what changed on tiles x0..x1, y0..y1: the ground, its grass and
+   * the props on it. `done` (a stroke has ended) also redoes the water's shore
+   * shading and the posts under the piers. */
+  editRefresh(x0: number, y0: number, x1: number, y1: number, done = false) {
+    this.terrain.refresh(x0, y0, x1, y1);
+    this.grass.refresh(x0, y0, x1, y1);
+    this.editProps(x0 - 1, y0 - 1, x1 + 1, y1 + 1);
+    if (done) {
+      this.terrain.refreshShore(x0, y0, x1, y1);
+      this.addPierPosts();
+    }
+  }
+
+  /** Show again the props on tiles x0..x1, y0..y1 (added, moved, turned, taken away, or the ground under them changed). */
+  editProps(x0: number, y0: number, x1: number, y1: number) {
+    chunkIndex = null;
+    // everything shown there goes first, then what is there now comes back (a
+    // prop moved from one chunk to another must not be hidden by the old one)
+    const keys: [string, number, number][] = [];
+    for (let cz = Math.floor(y0 / NODE_CHUNK); cz <= Math.floor(y1 / NODE_CHUNK); cz++) {
+      for (let cx = Math.floor(x0 / NODE_CHUNK); cx <= Math.floor(x1 / NODE_CHUNK); cx++) {
+        const k = cx + ',' + cz;
+        const ids = this.nodeChunks.get(k);
+        if (!ids) continue;
+        for (const id of ids) this.hideNode(id);
+        keys.push([k, cx, cz]);
+      }
+    }
+    for (const [k, cx, cz] of keys) {
+      const now = nodesInChunk(cx, cz);
+      for (const id of now) this.showNode(id);
+      this.nodeChunks.set(k, now);
+    }
+  }
+
+  /**
+   * Coloured tiles over the ground in the editor, one set per name (the
+   * brush, the problems): [tile index, colour] pairs. An empty list clears it.
+   */
+  editTiles(name: string, tiles: number[], colors: number[] | number, opacity = 0.4, order = 5) {
+    const layer = this.editLayer;
+    if (!layer) return;
+    let mesh = this.editMeshes.get(name);
+    if (mesh) {
+      layer.remove(mesh);
+      mesh.geometry.dispose();
+    }
+    if (!tiles.length) {
+      this.editMeshes.delete(name);
+      return;
+    }
+    const m = state.map;
+    const pos = new Float32Array(tiles.length * 18);
+    const col = new Float32Array(tiles.length * 18);
+    const c = new THREE.Color();
+    tiles.forEach((i, k) => {
+      const tx = i % m.w;
+      const ty = (i - tx) / m.w;
+      const water = isWaterTile(m.tiles[i]);
+      const [nw, ne, se, sw] = water ? [WATER_Y, WATER_Y, WATER_Y, WATER_Y] : tileCorners(m, tx, ty);
+      const lift = 0.05;
+      const v = [tx, nw, ty, tx, sw, ty + 1, tx + 1, se, ty + 1, tx, nw, ty, tx + 1, se, ty + 1, tx + 1, ne, ty];
+      for (let j = 0; j < 18; j += 3) {
+        pos[k * 18 + j] = v[j];
+        pos[k * 18 + j + 1] = Math.max(WATER_Y, v[j + 1]) + lift;
+        pos[k * 18 + j + 2] = v[j + 2];
+      }
+      c.setHex(typeof colors === 'number' ? colors : colors[k] ?? 0xffffff);
+      for (let j = 0; j < 18; j += 3) {
+        col[k * 18 + j] = c.r;
+        col[k * 18 + j + 1] = c.g;
+        col[k * 18 + j + 2] = c.b;
+      }
+    });
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+    mesh = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, opacity, depthWrite: false, side: THREE.DoubleSide, fog: false }));
+    mesh.renderOrder = order;
+    mesh.frustumCulled = false;
+    layer.add(mesh);
+    this.editMeshes.set(name, mesh);
+  }
+
+  /** Which way prop `id` faces now (to turn it from there in the editor). */
+  editYaw(id: number): number {
+    const n = state.map.nodes[id - 1];
+    const vis = n ? nodeVisual(n.kind, false, id) : null;
+    const inst = vis ? this.instancer(vis.key) : null;
+    return vis && inst ? this.nodeYaw(id, vis, inst.mesh.geometry) : n?.rot ?? 0;
+  }
+
+  /** The fishing spots changed in the editor: room for them all. */
+  editFishSpots() {
+    const n = state.map.fishSpots.length;
+    if (!this.fishFx || this.fishFx.capacity >= n) return;
+    this.fishGroup.remove(this.fishFx.group);
+    this.fishFx = new FishSpots(n + 64, WATER_Y);
+    this.fishGroup.add(this.fishFx.group);
+  }
+
+  /** A ring round the prop picked in the editor (map px), or none. */
+  editRing(px: number | null, py = 0, r = 0.6) {
+    const layer = this.editLayer;
+    if (!layer) return;
+    let ring = this.editMeshes.get('ring');
+    if (px === null) {
+      if (ring) ring.visible = false;
+      return;
+    }
+    if (!ring) {
+      ring = new THREE.Mesh(new THREE.RingGeometry(0.7, 1, 40), new THREE.MeshBasicMaterial({ color: 0xffd54f, transparent: true, opacity: 0.95, depthWrite: false, depthTest: false, side: THREE.DoubleSide, fog: false }));
+      ring.rotation.x = -Math.PI / 2;
+      ring.renderOrder = 6;
+      layer.add(ring);
+      this.editMeshes.set('ring', ring);
+    }
+    const x = px2w(px);
+    const z = px2w(py);
+    ring.visible = true;
+    ring.scale.setScalar(r);
+    ring.position.set(x, Math.max(WATER_Y, groundAt(state.map, px, py)) + 0.08, z);
+  }
+
   // ---------------------------------------------------------------- photo mode
   photo = false;
   private get distMin() {
-    return this.photo ? 1.1 : 2.2;
+    return this.editMode ? 6 : this.photo ? 1.1 : 2.2;
   }
   private get distMax() {
-    return this.photo ? 18 : 10;
+    return this.editMode ? 70 : this.photo ? 18 : 10;
   }
   private get pitchMin() {
-    return this.photo ? -0.3 : -0.15;
+    return this.editMode ? 0.55 : this.photo ? -0.3 : -0.15;
   }
   private get pitchMax() {
-    return this.photo ? 1.5 : 1.2;
+    return this.editMode ? 1.45 : this.photo ? 1.5 : 1.2;
   }
   setPhotoMode(on: boolean) {
     this.photo = on;

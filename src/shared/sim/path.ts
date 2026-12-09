@@ -41,6 +41,11 @@ function getScratch(w: World): Scratch {
   return s;
 }
 
+/** Forget what was worked out from the map (the map editor changed it). */
+export function forgetPaths(w: World) {
+  scratch.delete(w);
+}
+
 export interface PathOpts {
   swim: boolean;
   maxNodes?: number;

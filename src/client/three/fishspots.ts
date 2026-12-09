@@ -235,6 +235,11 @@ export class FishSpots {
   private readonly waterY: { value: number };
   private shown = 0;
 
+  /** how many spots can be shown at once */
+  get capacity(): number {
+    return this.spots.count;
+  }
+
   constructor(capacity: number, waterY: number) {
     this.waterY = { value: waterY };
     this.spots = new THREE.InstancedBufferAttribute(new Float32Array(Math.max(1, capacity) * 4), 4);

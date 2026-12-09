@@ -1277,6 +1277,10 @@ export function openMap() {
 }
 
 let baseMap: HTMLCanvasElement | null = null;
+/** The map was changed (the map editor): draw its picture again when next asked. */
+export function forgetMapImage() {
+  baseMap = null;
+}
 export function mapImage(): HTMLCanvasElement {
   if (baseMap) return baseMap;
   const m = state.map;

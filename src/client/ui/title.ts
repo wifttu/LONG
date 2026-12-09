@@ -19,6 +19,8 @@ export interface TitleHooks {
   /** remember the prefs on this device */
   save(): void;
   startSolo(fresh: boolean): void;
+  /** the map editor (for making the island) */
+  startEditor(): void;
   startOnline(password: string): void;
 }
 
@@ -89,6 +91,8 @@ export function showTitle(host: HTMLElement, hooks: TitleHooks) {
     h('div', { class: 't-ver' }, `노르빅 섬 테스트 버전 · ${buildLabel()}`),
     stage,
     h('div', { class: 't-credit' }, '캐릭터 이미지: Higgsfield로 생성 · 게임 시스템: Longvinter에서 영감'),
+    // for making the island (testing builds only)
+    h('button', { class: 't-dev', onclick: () => hooks.startEditor() }, '맵 편집 (개발용)'),
   );
   host.append(root);
   initPopups(host);
