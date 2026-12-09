@@ -41,10 +41,10 @@ export interface Face {
   body: THREE.MeshToonMaterial;
   plain: THREE.Texture | null;
   eyeless: THREE.Texture;
-  /** the body and outline meshes, their usual shape and the flat-eyed one */
+  /** the outline meshes, and the body mesh whose shape they follow (a store
+   * character's shape changes under a hat: wear.ts presses its own headwear in) */
   meshes: THREE.SkinnedMesh[];
-  shape: THREE.BufferGeometry;
-  flat: THREE.BufferGeometry;
+  bodyMesh: THREE.SkinnedMesh;
   /** when it was last drawn (s), so it is redrawn a few times a second only */
   drawnAt: number;
 }
@@ -52,7 +52,17 @@ export interface Face {
 /** Built once per model: the layer's shape, the texture without eyes, and the
  * model with the raised eye discs pressed flat, for the cartoon outline (or it
  * would still ring where the eyes were). */
-const shared = new Map<string, { geo: THREE.BufferGeometry; eyeless: THREE.Texture; flat: THREE.BufferGeometry }>();
+const shared = new Map<string, { geo: THREE.BufferGeometry; eyeless: THREE.Texture }>();
+const flats = new Map<string, THREE.BufferGeometry>();
+/** the shape with its eye discs pressed flat, once per shape */
+function flatFor(shape: THREE.BufferGeometry): THREE.BufferGeometry {
+  let g = flats.get(shape.uuid);
+  if (!g) {
+    g = flatEyes(shape);
+    flats.set(shape.uuid, g);
+  }
+  return g;
+}
 
 function flatEyes(src: THREE.BufferGeometry): THREE.BufferGeometry {
   const geo = src.clone();
@@ -220,7 +230,7 @@ export function makeFace(rig: Rig): Face {
   const src = rig.body.geometry;
   let s = shared.get(src.uuid);
   if (!s) {
-    s = { geo: faceShape(src), eyeless: eyelessTexture(src, body.map!), flat: flatEyes(src) };
+    s = { geo: faceShape(src), eyeless: eyelessTexture(src, body.map!) };
     shared.set(src.uuid, s);
   }
   const cv = document.createElement('canvas');
@@ -241,12 +251,12 @@ export function makeFace(rig: Rig): Face {
   // only the cartoon outline takes the flat-eyed shape: the body keeps its own
   // (and so its own shading); the outline would otherwise ring the eye discs
   const meshes = rig.root.children.filter((c): c is THREE.SkinnedMesh => (c as THREE.SkinnedMesh).isSkinnedMesh && (c as THREE.SkinnedMesh).geometry === src && (c as THREE.SkinnedMesh).material !== body);
-  return { group, cv, g, tex, mat, body, plain: body.map, eyeless: s.eyeless, meshes, shape: src, flat: s.flat, drawnAt: -1 };
+  return { group, cv, g, tex, mat, body, plain: body.map, eyeless: s.eyeless, meshes, bodyMesh: rig.body, drawnAt: -1 };
 }
 
 export function disposeFace(f: Face) {
   f.body.map = f.plain;
-  for (const m of f.meshes) m.geometry = f.shape;
+  for (const m of f.meshes) m.geometry = f.bodyMesh.geometry;
   f.group.parent?.remove(f.group);
   f.tex.dispose();
   f.mat.dispose();
@@ -257,7 +267,8 @@ export function drawFace(f: Face, kind: FaceKind, t: number, k: number) {
   const on = k > 0.02;
   f.group.visible = on;
   f.body.map = on ? f.eyeless : f.plain;
-  for (const m of f.meshes) m.geometry = on ? f.flat : f.shape;
+  const shape = f.bodyMesh.geometry;
+  for (const m of f.meshes) m.geometry = on ? flatFor(shape) : shape;
   f.mat.opacity = Math.min(1, k * 1.6);
   if (!on || Math.abs(t - f.drawnAt) < 0.06) return;
   f.drawnAt = t;

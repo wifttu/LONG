@@ -1340,3 +1340,16 @@ body.editing #ui > *:not(.toasts):not(.pop-host):not(.sheet-host):not(.ed) { dis
 .ed-back[hidden] { display: none; }
 .ed-more .row { gap: 8px; margin-top: 10px; }
 .pop-host .confirm-text { white-space: pre-line; }
+
+/* ---------------------------------------------------------------- a rod in hand: the attack button casts */
+.tps-attack .atk-tag { position: absolute; left: 50%; bottom: calc(100% + 7px); transform: translateX(-50%); white-space: nowrap; font-size: 12.5px; font-weight: 800; line-height: 1;
+  padding: 5px 10px; border-radius: 11px; pointer-events: none; background: var(--c-cream); color: var(--c-ink); box-shadow: 0 2px 0 rgba(0,0,0,.22); }
+.tps-attack.fish-ok { background: var(--c-orange); animation: fishok 1.5s ease-in-out infinite; }
+.tps-attack.fish-ok .atk-tag { background: var(--c-orange); color: #fff; box-shadow: 0 2px 0 var(--c-orange-d); }
+.tps-attack.fish-no { background: rgba(96, 96, 96, .62); }
+.tps-attack.fish-no .atk-art, .tps-attack.fish-no .ui-art { filter: grayscale(1) brightness(1.05) opacity(.65); }
+.tps-attack.fish-no .atk-tag { background: rgba(38, 38, 38, .74); color: #eee; box-shadow: none; }
+@keyframes fishok { 0%, 100% { box-shadow: 0 4px 0 var(--c-orange-d), 0 0 0 0 rgba(255, 178, 74, .7); } 60% { box-shadow: 0 4px 0 var(--c-orange-d), 0 0 0 12px rgba(255, 178, 74, 0); } }
+/* in a boat: the big button gets you out; dimmed until there is land to step onto */
+.act-btn.dim { background: rgba(120, 120, 120, .8); box-shadow: 0 4px 0 rgba(0,0,0,.25); }
+.act-btn.dim .act-icon { filter: grayscale(1) opacity(.75); }

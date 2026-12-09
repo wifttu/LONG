@@ -442,7 +442,7 @@ describe('climbing rocks', () => {
     // a rock with open level ground for three tiles on its west side and nothing else close by
     const rock = m.nodes.find((n, i) => {
       const k = NODE_KINDS[n.kind];
-      if (!k.climb || !w.nodeAlive(i + 1) || !flat(n.x, n.y) || !flat(n.x + 48, n.y)) return false;
+      if (!k.climb || k.tool !== 'pickaxe' || !w.nodeAlive(i + 1) || !flat(n.x, n.y) || !flat(n.x + 48, n.y)) return false;
       return !m.nodes.some((o, j) => j !== i && NODE_KINDS[o.kind].radius && Math.abs(o.y - n.y) < 40 && o.x > n.x - 130 && o.x < n.x + 70);
     })!;
     expect(rock).toBeTruthy();
@@ -470,6 +470,53 @@ describe('climbing rocks', () => {
     expect(NODE_KINDS.deco_lamp.climb).toBeFalsy();
     const lamp = w.map.nodes.find((o) => o.kind === 'deco_lamp')!;
     expect(w.blocked(lamp.x, lamp.y, p.radius, p, false, { x: lamp.x - 4, y: lamp.y })).toBe(true);
+  });
+
+  it('crates and drums are not climbed straight off the ground, only from something beside them', () => {
+    const { w, p } = setup();
+    const m = w.map;
+    const flat = (x: number, y: number) => {
+      const t = w.tileAt(x, y);
+      return !isWaterTile(t) && t !== TT.CLIFF && t !== TT.WALL && t !== TT.PLANK && Math.abs(groundAt(m, x, y) - groundAt(m, x - 96, y)) < 0.05;
+    };
+    expect(NODE_KINDS.deco_crate.tall && NODE_KINDS.deco_barrel.tall).toBe(true);
+    expect(NODE_KINDS.deco_bench.tall || NODE_KINDS.deco_picnic.tall || NODE_KINDS.rock.tall).toBeFalsy();
+    // a crate with open level ground on its west side and nothing else close by
+    const crate = m.nodes.find((n, i) => {
+      if (n.kind !== 'deco_crate' || !w.nodeAlive(i + 1) || !flat(n.x, n.y) || !flat(n.x + 48, n.y)) return false;
+      if ([...w.structs.values()].some((s) => Math.abs(s.x - n.x) < 160 && Math.abs(s.y - n.y) < 80)) return false;
+      return !m.nodes.some((o, j) => j !== i && NODE_KINDS[o.kind].radius && Math.abs(o.y - n.y) < 50 && o.x > n.x - 130 && o.x < n.x + 70);
+    })!;
+    expect(crate).toBeTruthy();
+    const walkEast = () => {
+      p.x = crate.x - 90;
+      p.y = crate.y;
+      let closest = Infinity;
+      w.handle(p.id, { t: 'in', mx: 1, my: 0, ax: 1, ay: 0, fire: false, run: false } as never);
+      for (let k = 0; k < 20 * 4; k++) {
+        w.step(TICK_DT);
+        closest = Math.min(closest, Math.hypot(p.x - crate.x, p.y - crate.y));
+      }
+      w.handle(p.id, { t: 'in', mx: 0, my: 0, ax: 1, ay: 0, fire: false, run: false } as never);
+      return closest;
+    };
+    // from the ground: stopped at its side
+    expect(walkEast()).toBeGreaterThan(p.radius + NODE_KINDS.deco_crate.radius - 2);
+    expect(w.blocked(crate.x - 18, crate.y, p.radius, p, false, { x: crate.x - 26, y: crate.y })).toBe(true);
+    // a bench put beside it is the step up: onto the bench, then the crate
+    const bench = { id: w.newId(), kind: 'bench', x: crate.x - 34, y: crate.y, rot: 0, owner: p.pid, ownerName: p.name, team: '', hp: 100, maxHp: 100 } as Struct;
+    w.addStruct(bench);
+    expect(walkEast()).toBeLessThan(6);
+    // standing on it, one walks about on top and off the far side
+    expect(w.blocked(crate.x + 3, crate.y, p.radius, p, false, { x: crate.x, y: crate.y })).toBe(false);
+    w.removeStruct(bench.id);
+    // higher ground beside a drum is as good as a bench; a drum on the ground is not
+    const drum = m.nodes.find((n) => n.kind === 'deco_barrel')!;
+    const k = NODE_KINDS.deco_barrel;
+    const beside = { x: drum.x - (k.radius + p.radius + 4), y: drum.y };
+    const feet = w.feetAt(beside.x, beside.y, p.radius);
+    const top = standHeight(m, drum.x, drum.y) + k.height!;
+    expect(w.blocked(drum.x - (k.radius + p.radius - 3), drum.y, p.radius, p, false, beside)).toBe(top - feet > 0.65);
   });
 });
 
@@ -1096,6 +1143,54 @@ describe('placing things', () => {
     expect(boat).toBeTruthy();
     w.handle(p.id, { t: 'act', a: 'pickup', id: boat.id });
     expect(p.inv.some((s) => s?.id === 'boat')).toBe(true);
+  });
+
+  it('a boat is never lost, however its rower comes off the water', () => {
+    const { w, p } = setup();
+    let pair: { land: { x: number; y: number }; water: { x: number; y: number } } | null = null;
+    for (let y = 5; y < w.map.h - 5 && !pair; y++) for (let x = 5; x < w.map.w - 5 && !pair; x++) {
+      const i = y * w.map.w + x;
+      if (w.map.tiles[i] !== 1 || w.map.tiles[i + 1] !== 1 || w.map.tiles[i + 2] !== 1 || ![2, 3].includes(w.map.tiles[i - 1])) continue;
+      const land = { x: (x - 1) * 32 + 16, y: y * 32 + 16 };
+      if (w.townAt(land.x, land.y) || w.blocked(land.x, land.y, 10, p)) continue;
+      pair = { land, water: { x: x * 32 + 16, y: y * 32 + 16 } };
+    }
+    expect(pair).not.toBeNull();
+    const { land, water } = pair!;
+    const mine = () => [...w.structs.values()].filter((s) => s.kind === 'boat' && !s.pub && s.owner === p.pid);
+    const board = () => {
+      p.x = water.x; p.y = water.y;
+      w.handle(p.id, { t: 'act', a: 'board', id: mine()[0].id });
+      expect(p.inBoat).toBe(true);
+      expect(mine().length).toBe(0);
+    };
+    p.x = land.x; p.y = land.y;
+    w.give(p, 'boat', 1);
+    w.handle(p.id, { t: 'act', a: 'place', slot: p.inv.findIndex((s) => s?.id === 'boat'), x: water.x, y: water.y, rot: 0 });
+    expect(mine().length).toBe(1);
+    // rowed out a little, then taken straight onto land (a flight, a door, a cheat)
+    board();
+    p.x = water.x + 40;
+    w.step();
+    p.x = land.x; p.y = land.y;
+    w.step();
+    expect(p.inBoat).toBe(false);
+    expect(mine().length).toBe(1);
+    expect(Math.hypot(mine()[0].x - (water.x + 40), mine()[0].y - water.y)).toBeLessThan(1);
+    // the ghost cheat rows straight up the beach: the boat stays at the water's edge
+    board();
+    p.ghost = true;
+    w.handle(p.id, { t: 'in', mx: -1, my: 0, run: false, ax: 0, ay: 0, fire: false });
+    for (let i = 0; i < 40 && p.inBoat; i++) w.step();
+    w.handle(p.id, { t: 'in', mx: 0, my: 0, run: false, ax: 0, ay: 0, fire: false });
+    expect(p.inBoat).toBe(false);
+    expect(mine().length).toBe(1);
+    expect(w.map.tiles[Math.floor(mine()[0].y / 32) * w.map.w + Math.floor(mine()[0].x / 32)]).toBe(1);
+    p.ghost = false;
+    // going down in it: the boat floats on where it was
+    board();
+    w.killPlayer(p, 'test', null);
+    expect(mine().length).toBe(1);
   });
 
   it('houses and vending machines are unbreakable, turrets get stunned, chests break at 100', () => {
@@ -2264,11 +2359,13 @@ describe('player characters', () => {
 
   it('look codes round-trip and random looks are valid', async () => {
     const { LOOK_KEYS, LOOK_SIZES, OFFERED, DEFAULT_LOOK, decodeLook, encodeLook, randomLook } = await import('../src/shared/data/looks');
-    // only neat, swept and bob hair, the dot eyes and three mouths are offered;
-    // a saved look in a retired one gets the first offered choice
-    expect(OFFERED).toEqual({ hair: [0, 1, 4], eyes: [0], mouth: [0, 2, 3] });
+    // only neat, swept and bob hair, the dot eyes, three mouths and two outfits
+    // (the parka and the tee) are offered; a saved look in a retired one gets the
+    // first offered choice
+    expect(OFFERED).toEqual({ hair: [0, 1, 4], eyes: [0], mouth: [0, 2, 3], outfit: [0, 2] });
     const old = decodeLook(encodeLook({ ...DEFAULT_LOOK, hair: 2, eyes: 3, mouth: 1, outfit: 2 }))!;
     expect([old.hair, old.eyes, old.mouth, old.outfit]).toEqual([0, 0, 0, 2]);
+    expect([1, 3].map((outfit) => decodeLook(encodeLook({ ...DEFAULT_LOOK, outfit }))!.outfit)).toEqual([0, 0]); // hoodie, overalls
     let seed = 7;
     const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
     for (let i = 0; i < 200; i++) {
@@ -2277,7 +2374,7 @@ describe('player characters', () => {
       expect(parts).not.toBeNull();
       expect(encodeLook(parts)).toBe(code);
       for (const k of LOOK_KEYS) expect(parts[k]).toBeLessThan(LOOK_SIZES[k]);
-      for (const k of ['hair', 'eyes', 'mouth'] as const) expect(OFFERED[k]).toContain(parts[k]);
+      for (const k of ['hair', 'eyes', 'mouth', 'outfit'] as const) expect(OFFERED[k]).toContain(parts[k]);
       expect(parts.accent).not.toBe(parts.top);
     }
   });

@@ -340,18 +340,11 @@ function toggleBoat(w: World, p: Player) {
       const x = p.x + Math.cos(ang) * d;
       const y = p.y + Math.sin(ang) * d;
       if (!isWaterTile(w.tileAt(x, y)) && !w.blocked(x, y, p.radius, p)) {
-        const pub = p.boatPub;
-        if (!pub) {
-          const boat: Struct = { id: w.newId(), kind: 'boat', x: p.x, y: p.y, rot: 0, owner: p.boatOwner || p.pid, ownerName: p.boatOwnerName || p.name, team: p.team, hp: 100, maxHp: 100, face: p.face };
-          w.addStruct(boat);
-        } else if (![...w.structs.values()].some((s) => s.pub === pub)) {
-          // a public boat stays out here for the next one (unless it is somehow back at its pier already)
-          w.addStruct(publicBoat(w, { x: p.x, y: p.y, face: p.face }, pub));
-        }
-        p.inBoat = false;
-        p.boatOwner = '';
-        p.boatOwnerName = '';
-        p.boatPub = 0;
+        // the boat is tied up right here (a public one waits for the next rower)
+        p.boatX = p.x;
+        p.boatY = p.y;
+        p.fishing = null;
+        w.leaveBoat(p);
         p.x = x;
         p.y = y;
         p.dirty = true;
@@ -376,6 +369,8 @@ function boardBoat(w: World, p: Player, id: number) {
   p.boatPub = b.pub ?? 0;
   p.x = b.x;
   p.y = b.y;
+  p.boatX = b.x;
+  p.boatY = b.y;
   p.face = b.face ?? p.face;
   p.dirty = true;
 }
@@ -385,7 +380,7 @@ export const PUBLIC_BOAT_RETURN = 120; // s
 
 /** A public boat (pub: 1 + the index of its pier in map.boats) tied up at `at`. */
 export function publicBoat(w: World, at: { x: number; y: number; face: number }, pub: number): Struct {
-  return { id: w.newId(), kind: 'boat', x: at.x, y: at.y, rot: 0, owner: '', ownerName: '공용', team: '', hp: 100, maxHp: 100, face: at.face, pub, leftAt: w.time };
+  return w.publicBoat(at, pub);
 }
 
 /** Public boats: one waits at each of the map's boat piers. One left out on the
@@ -798,9 +793,10 @@ function travel(w: World, p: Player, dockId: string) {
   if (p.mk < dest.fare) return w.notice(p, '뱃삯이 부족합니다.', 'bad');
   p.mk -= dest.fare;
   const d = w.map.docks.find((x) => x.id === dockId)!;
+  // a boat being rowed stays tied up here
+  w.leaveBoat(p);
   p.x = d.x;
   p.y = d.y;
-  p.inBoat = false;
   p.riding = false;
   p.fishing = null;
   p.dirty = true;

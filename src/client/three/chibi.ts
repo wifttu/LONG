@@ -71,6 +71,11 @@ const LEG_X = 0.064;
  * neck joint it turns on, the shoulders, the arms' outward tilt at rest, and
  * the hand (its centre down the arm from the shoulder, its radius). */
 export const CHIBI_SHAPE = { headY: 0.68, headR: [0.24, 0.215, 0.225] as const, neckY: 0.45, shoulder: [0.128, 0.445] as const, armTilt: ARM_TILT, handDown: 0.185, handR: 0.046 };
+/** The ellipsoid that holds the head with its hair pressed under a hat, for
+ * fitting hats (head-bone space: the middle's height and the radii). Pressed
+ * hair stands at most 1.046 times the head's size off it, and the head is 5%
+ * taller on the crown (crownK). */
+export const HAT_HOLD = { y: HY - NECK, r: [RX * 1.05, RY * 1.05 * 1.05, RZ * 1.05] as [number, number, number] };
 const JOINTS = [
   new THREE.Vector3(0, 0, 0),
   new THREE.Vector3(0, CROTCH, 0),
@@ -437,6 +442,10 @@ interface Locks {
   slant?: boolean;
   /** round ends (curls) instead of points */
   round?: boolean;
+  /** past this turn round the head (either way) the tips stop and the edge stays
+   * at their depth: the last tip runs on into the hairline down the side instead
+   * of turning back up into a notch (which showed as a little spike at the temple) */
+  hold?: number;
 }
 
 interface ShellOpts {
@@ -524,7 +533,9 @@ function edgeHeight(o: ShellOpts, th: number): number {
     const a = th * l.freq + (l.phase ?? 0);
     const x = (((a / Math.PI) % 1) + 1) % 1;
     // slanted: a long slope down to the tip, then a short one back up; round: curls
-    const f = l.slant ? (x < 0.72 ? x / 0.72 : (1 - x) / 0.28) : l.round ? Math.sqrt(Math.abs(Math.cos(a))) : 1 - Math.abs(Math.sin(a));
+    let f = l.slant ? (x < 0.72 ? x / 0.72 : (1 - x) / 0.28) : l.round ? Math.sqrt(Math.abs(Math.cos(a))) : 1 - Math.abs(Math.sin(a));
+    // (and eased into it: no sharp corner where the fringe meets the side)
+    if (l.hold !== undefined) f = Math.abs(th) >= l.hold ? 1 : Math.max(f, smooth(l.hold - 0.3, l.hold, Math.abs(th)));
     b -= l.amp * f ** 2 * lockWhere(l, th);
   }
   return Math.min(0.96, Math.max(-0.96, b));
@@ -701,8 +712,9 @@ function hairPieces(look: Look, hat: boolean, q: Quality, out: Piece[]) {
   const add = (geo: THREE.BufferGeometry, ink = true) => out.push({ geo, color: null, bone: 3, ink });
   const tie = new THREE.Color(look.accent);
   const P = Math.PI;
-  // edges: front fringe, temples, above the ears, back
-  const shortEdge: [number, number][] = [[-P, -0.5], [-2.3, -0.3], [-1.6, 0.1], [-1.15, 0.22], [-0.55, 0.42], [0, 0.4], [0.55, 0.36], [1.15, 0.2], [1.6, 0.1], [2.3, -0.3], [P, -0.5]];
+  // the short cut's edge (before its fringe points are cut in): front, temples,
+  // above the ears, down behind them to the nape
+  const shortEdge = both([[0, 0.41], [0.6, 0.37], [1.15, 0.3], [1.6, 0.22], [2.3, -0.18], [P, -0.38]]);
   let shell: ShellOpts | null;
   switch (look.hair) {
     case 'swept':
@@ -714,7 +726,7 @@ function hairPieces(look: Look, hat: boolean, q: Quality, out: Piece[]) {
         curve: true,
         swell: [[0.1, 0.58, 0.75, 0.065], [-0.35, 0.78, 0.45, 0.03]],
         grooveTilt: 9,
-        locks: [{ amp: 0.2, freq: 2.7, at: [-0.45, 1.3], phase: 0.4, slant: true }, { amp: 0.05, freq: 5, from: 1.9 }],
+        locks: [{ amp: 0.2, freq: 2.7, at: [-0.45, 1.3], phase: 0.4, slant: true }],
       };
       break;
     case 'buzz':
@@ -729,7 +741,7 @@ function hairPieces(look: Look, hat: boolean, q: Quality, out: Piece[]) {
         puff: 0.05,
         curve: true,
         grooves: 0.009,
-        locks: [{ amp: 0.05, freq: 6, range: 0.85, phase: P / 2 }, { amp: 0.035, freq: 4, from: 1.0, round: true }],
+        locks: [{ amp: 0.05, freq: 6, range: 0.85, phase: P / 2 }, { amp: 0.02, freq: 4, from: 1.0, round: true }],
       };
       break;
     case 'spiky': {
@@ -810,7 +822,10 @@ function hairPieces(look: Look, hat: boolean, q: Quality, out: Piece[]) {
       break;
     }
     default:
-      shell = { edge: shortEdge, scale: 1.08, locks: [{ amp: 0.13, freq: 4, range: 1.35 }, { amp: 0.06, freq: 5, range: P + 1, phase: 0.6 }] };
+      // three soft points across the fringe, the outer two running on into the
+      // hairline down the sides (no stray points at the temples), and the back
+      // one clean line round the nape
+      shell = { edge: shortEdge, scale: 1.08, curve: true, locks: [{ amp: 0.11, freq: 4, hold: P / 4 }] };
   }
   if (!shell) return;
   if (hat) shell = { ...shell, scale: Math.min(shell.scale, shell.bumps ? 1.03 : 1.04), puff: (shell.puff ?? 0) * 0.7, swell: undefined, bumps: shell.bumps && { ...shell.bumps, amp: 0.015 } };

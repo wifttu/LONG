@@ -51,3 +51,23 @@ export function savePrefs(p: Prefs) {
     /* ignore */
   }
 }
+
+const TIPS_KEY = 'nordvik-tips-seen';
+
+/** Whether a one-time explanation (the public boat's, say) was already shown on this device. */
+export function tipSeen(id: string): boolean {
+  try {
+    return (JSON.parse(localStorage.getItem(TIPS_KEY) ?? '[]') as string[]).includes(id);
+  } catch {
+    return false;
+  }
+}
+
+export function markTipSeen(id: string) {
+  try {
+    const seen = JSON.parse(localStorage.getItem(TIPS_KEY) ?? '[]') as string[];
+    if (!seen.includes(id)) localStorage.setItem(TIPS_KEY, JSON.stringify([...seen, id]));
+  } catch {
+    /* ignore */
+  }
+}

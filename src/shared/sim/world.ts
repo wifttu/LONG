@@ -17,7 +17,7 @@ import { MYSTERY_POOL, TRAVELER_POOL, VAULT_SLOTS } from '../data/shops';
 import { Rng } from '../rng';
 import { EMOTE_BY_ID } from '../data/emotes';
 import { Biome, NODE_KINDS, T, fruitPicks, generateWorld, isSolidTile, isWaterTile, type WorldMap } from '../world/mapgen';
-import { MAX_STEP, climbTooHigh } from '../world/height';
+import { MAX_STEP, climbTooHigh, standHeight } from '../world/height';
 import { addItem, emptySlots, room } from './inventory';
 import type {
   Buff, ClientMsg, CookJob, CrateState, EntSnap, Equip, FishingState, GameEvent, MeState, PlayerSave,
@@ -164,6 +164,9 @@ export class Player {
   boatOwnerName = '';
   /** rowing a public boat: which one (see Struct.pub); 0 for a boat of one's own */
   boatPub = 0;
+  /** where the boat last floated (it is moored there if its rower ends up off the water) */
+  boatX = 0;
+  boatY = 0;
   hasMount = false;
   fishing: FishingState | null = null;
   cooking: CookJob | null = null;
@@ -490,6 +493,8 @@ export class World {
     p.boatPub = p.inBoat ? s.boatPub ?? 0 : 0;
     p.x = s.x;
     p.y = s.y;
+    p.boatX = s.x;
+    p.boatY = s.y;
     p.energy = s.energy;
     p.mk = s.mk;
     p.inv = s.inv;
@@ -614,8 +619,9 @@ export class World {
       // low things (pallets) are stepped onto, not walked around
       if ((kind.height ?? 3) <= MAX_STEP) continue;
       // players walking about climb up onto rocks; animals, and spots looked
-      // for to put someone or something down, still go round them
-      if (kind.climb && who && from) continue;
+      // for to put someone or something down, still go round them. Crates and
+      // drums are climbed only from something beside them high enough
+      if (kind.climb && who && from && (!kind.tall || this.mountsFrom(n, from, r))) continue;
       const dx = n.x - x;
       const dy = n.y - y;
       const rr = kind.radius + r;
@@ -678,6 +684,35 @@ export class World {
     return furnitureTopAt(this.gridQuery(this.structGrid, x, y, 60).map((id) => this.structs.get(id)), x, y, room, margin);
   }
 
+  /**
+   * Height (tiles) a walker of radius r at (x,y) stands at: the ground, or the
+   * top of what it is standing on: placed furniture, or a map prop (a pallet,
+   * bench, crate, drum or picnic table, or a rock's shoulder).
+   */
+  feetAt(x: number, y: number, r: number): number {
+    let top = standHeight(this.map, x, y) + this.furnTop(x, y, 0, r);
+    // (on a prop: the body's middle over it, give or take a little)
+    const m = r * 0.6;
+    for (const id of this.gridQuery(this.nodeGrid, x, y, r + 24)) {
+      const n = this.map.nodes[id - 1];
+      const k = NODE_KINDS[n.kind];
+      if (!k.radius || !(k.climb || (k.height ?? 3) <= MAX_STEP) || !this.nodeAlive(id)) continue;
+      const d = Math.hypot(n.x - x, n.y - y);
+      if (d > k.radius + m) continue;
+      // rocks are domes: high in the middle, low at the rim
+      const h = (k.height ?? 0) * (k.tool === 'pickaxe' ? Math.min(1, Math.max(0, 1 - (d - m) / k.radius)) : 1);
+      top = Math.max(top, standHeight(this.map, n.x, n.y) + h);
+    }
+    return top;
+  }
+
+  /** A walker coming from `from` can get up onto this tall prop (crate, drum): it is on it already, or stands high enough beside it. */
+  private mountsFrom(n: WorldMap['nodes'][number], from: { x: number; y: number }, r: number): boolean {
+    const k = NODE_KINDS[n.kind];
+    if (Math.hypot(from.x - n.x, from.y - n.y) < k.radius + r) return true;
+    return standHeight(this.map, n.x, n.y) + (k.height ?? 0) - this.feetAt(from.x, from.y, r) <= FURN_STEP;
+  }
+
   /** A walker coming from `from` stands high enough to step up onto this furniture, or over this thing. */
   private overIt(s: Struct, room: number, r: number, from?: { x: number; y: number }): boolean {
     if (!from || s.house) return false;
@@ -729,6 +764,34 @@ export class World {
   updateStruct(s: Struct) {
     this.emitAll({ k: 'struct', s });
   }
+
+  /**
+   * Out of the boat, however that came about: the boat is moored where it last
+   * floated, in its owner's name (a public one waits there and goes back to its
+   * pier after a while). Nothing happens if the player isn't in one.
+   */
+  leaveBoat(p: Player) {
+    if (!p.inBoat) return;
+    const x = p.boatX || p.x;
+    const y = p.boatY || p.y;
+    const pub = p.boatPub;
+    if (pub) {
+      // one boat per public pier: left here, unless it is somehow back already
+      if (![...this.structs.values()].some((s) => s.pub === pub)) this.addStruct(this.publicBoat({ x, y, face: p.face }, pub));
+    } else {
+      this.addStruct({ id: this.newId(), kind: 'boat', x, y, rot: 0, owner: p.boatOwner || p.pid, ownerName: p.boatOwnerName || p.name, team: p.team, hp: 100, maxHp: 100, face: p.face });
+    }
+    p.inBoat = false;
+    p.boatOwner = '';
+    p.boatOwnerName = '';
+    p.boatPub = 0;
+    p.dirty = true;
+  }
+
+  /** A public boat (pub: 1 + the index of its pier in map.boats) tied up at `at`. */
+  publicBoat(at: { x: number; y: number; face: number }, pub: number): Struct {
+    return { id: this.newId(), kind: 'boat', x: at.x, y: at.y, rot: 0, owner: '', ownerName: '공용', team: '', hp: 100, maxHp: 100, face: at.face, pub, leftAt: this.time };
+  }
   removeStruct(id: number) {
     const s = this.structs.get(id);
     if (!s) return;
@@ -760,9 +823,11 @@ export class World {
     p.buffs = p.buffs.filter((b) => b.until > now);
     const tile = this.tileAt(p.x, p.y);
     const water = isWaterTile(tile) && !p.inside;
+    // taken off the water some other way (a flight, a door, a cheat): the boat
+    // stays where it last floated instead of going with its rower
+    if (p.inBoat && !water) this.leaveBoat(p);
     p.swimming = water && !p.inBoat;
     if (p.riding && (water || p.inBoat)) p.riding = false;
-    if (p.inBoat && !water) p.inBoat = false;
 
     // movement
     let mx = p.input.mx;
@@ -807,6 +872,10 @@ export class World {
         if (!this.blocked(p.x, ny, p.radius, p, p.inBoat, p)) p.y = ny;
       }
       if (!p.input.fire) p.face = Math.atan2(my, mx);
+    }
+    if (p.inBoat && isWaterTile(this.tileAt(p.x, p.y))) {
+      p.boatX = p.x;
+      p.boatY = p.y;
     }
     if (p.input.fire || Math.hypot(p.input.ax, p.input.ay) > 0.1) {
       if (p.input.fire) p.face = Math.atan2(p.input.ay, p.input.ax);
@@ -931,7 +1000,8 @@ export class World {
     p.deadAt = this.time;
     p.fishing = null;
     p.cooking = null;
-    p.inBoat = false;
+    // the boat is left floating where it was (a public one goes back to its pier in time)
+    this.leaveBoat(p);
     p.riding = false;
     p.lowEnergyFlag = false;
     // drop everything into a bag

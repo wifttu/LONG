@@ -182,6 +182,10 @@ export interface NodeKind {
   height?: number;
   /** rocks and veins: players climb up onto them (animals still go round) */
   climb?: boolean;
+  /** climbable but too tall to step straight up onto from the ground (crates,
+   * drums): only from something high enough beside it (a bench, a pallet, a
+   * rock, a stack of furniture, higher ground) */
+  tall?: boolean;
   plant?: boolean;      // harvestable plant (counts for compendium)
   extra?: { item: string; p: number; min: number; max: number }; // bonus drop
   /** fruit picked by hand without felling the tree, one at a time: each tree
@@ -241,6 +245,8 @@ for (const k of Object.values(NODE_KINDS)) if (k.radius && k.height === undefine
 for (const k of Object.values(NODE_KINDS)) if (k.tool === 'pickaxe' && k.radius) k.climb = true;
 // and so are the props one would clamber onto: benches, crates, drums, picnic tables
 for (const id of ['deco_bench', 'deco_crate', 'deco_barrel', 'deco_picnic']) NODE_KINDS[id].climb = true;
+// ...though a crate or a drum is nearly as tall as a person: up from something beside it
+for (const id of ['deco_crate', 'deco_barrel']) NODE_KINDS[id].tall = true;
 
 // Fish tables: which fish can bite at a spot, by rarity weight.
 export const FISH_TABLES: Record<string, string[]> = {

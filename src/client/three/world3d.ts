@@ -2375,7 +2375,7 @@ export class World3D implements SceneApi {
         v.fxNext = now + (def.face === 'hearts' ? 320 : 230);
         const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: def.face === 'hearts' ? fxTexture('heart') : fxTexture('puff'), transparent: true, depthWrite: false }));
         const side = def.face === 'rage' ? ((v.fx?.length ?? 0) % 2 ? 1 : -1) : Math.random() * 2 - 1;
-        s.position.set(x + side * 0.28, y + v.size * 0.92, z);
+        s.position.set(x + side * 0.28, y + v.size * Math.max(0.92, (v.worn?.top ?? 0) + 0.02), z);
         s.scale.setScalar(def.face === 'hearts' ? 0.26 : 0.3);
         this.scene.add(s);
         (v.fx ??= []).push({ s, t0: now, vx: side * 0.25, vz: (Math.random() - 0.5) * 0.2, life: def.face === 'hearts' ? 1300 : 900 });
@@ -2394,7 +2394,8 @@ export class World3D implements SceneApi {
       v.angerMark.visible = angry;
       if (angry) {
         const pop = 1 + 0.18 * Math.abs(Math.sin(t * 7));
-        v.angerMark.position.set(x + 0.32 * Math.cos(this.camYaw), y + v.size * 0.98, z - 0.32 * Math.sin(this.camYaw));
+        // beside the head, or over a tall hat
+        v.angerMark.position.set(x + 0.32 * Math.cos(this.camYaw), y + v.size * Math.max(0.98, (v.worn?.top ?? 0) + 0.06), z - 0.32 * Math.sin(this.camYaw));
         v.angerMark.scale.setScalar(0.22 * pop);
       }
     }
@@ -2626,6 +2627,8 @@ export class World3D implements SceneApi {
           v.emoteKey = em[1] + ':' + em[2];
           v.emoteT0 = now;
         } else if (!em) v.emoteKey = undefined;
+        // fishing from a boat: the oars are let go and the rod held out over the water
+        const boatFish = boat && (!!(st & EntFlags.FISHING) || (id === state.myId && !!state.me?.fishing));
         animateRig(v.rig, {
           emote: em ? em[1] : undefined,
           emoteT: em ? (now - (v.emoteT0 ?? now)) / 1000 : undefined,
@@ -2641,7 +2644,8 @@ export class World3D implements SceneApi {
           strikeLow: hid === 'pickaxe' || hid === 'e_pickaxe',
           gun: boat ? 0 : gunKind, aim: gunKind > 0 && now < (v.aimUntil ?? 0),
           power: front && !boat ? { use: !!v.powerOn, k: v.powerK ?? 0, jack: hid === 'e_pickaxe' } : undefined,
-          row: boat ? v.rowT ?? 0 : undefined, rowing: boat && v.speed > 0.3,
+          row: boat && !boatFish ? v.rowT ?? 0 : undefined, rowing: boat && !boatFish && v.speed > 0.3,
+          rodOut: boatFish,
         }, dt);
       } else {
         if (moving && !dead) v.walkT += dt * (st & EntFlags.RUN ? 15 : 10);
@@ -2740,10 +2744,13 @@ export class World3D implements SceneApi {
     }
     if (v.held) {
       const face = (e.f ?? 0) / 100;
-      v.held.visible = !!heldId && !dead && !swim && !boat && !v.gun;
+      // in a boat both hands are on the oars, except while fishing from it
+      const fishing = !!(st & EntFlags.FISHING) || (e.id === state.myId && !!state.me?.fishing);
+      const handsFree = !boat || fishing;
+      v.held.visible = !!heldId && !dead && !swim && handsFree && !v.gun;
       if (v.gun && v.rig) {
         // grip in the right hand, barrel along the facing; tilted down when carried
-        v.gun.visible = !dead && !swim && !boat; // both hands on the oars in a boat
+        v.gun.visible = !dead && !swim && handsFree;
         v.root.updateMatrixWorld(true);
         const hand = v.rig.b[7].localToWorld(this.tmpV.copy(v.rig.hand));
         v.body.worldToLocal(hand);
@@ -2796,6 +2803,12 @@ export class World3D implements SceneApi {
             reachFor(v.rig, 7, v.gun.localToWorld(this.tmpV.copy(grips.r)));
             if (wk > 0.5) reachFor(v.rig, 6, v.gun.localToWorld(this.tmpV.copy(grips.l)));
           }
+        } else if (v.gun.userData.tool && boat && fishing && v.gun.userData.tip) {
+          // fishing from a boat: the rod held out over the water ahead, tipped up above
+          // the rim (clear of the hull and the oars), the left hand a little up the butt
+          v.gun.rotation.set(0.95, 0, 0);
+          v.gun.updateMatrixWorld(true);
+          reachFor(v.rig, 6, v.gun.localToWorld(this.tmpV.set(0, 0.26, 0)));
         } else if (v.gun.userData.tool) {
           // tools ride the forearm: the handle runs on from the fist, so swings chop
           const bq = v.rig.b[7].getWorldQuaternion(this.tmpQ);

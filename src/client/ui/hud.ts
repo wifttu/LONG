@@ -10,9 +10,10 @@ import { ACHIEVEMENTS } from '../../shared/data/progress';
 import { SHOPS } from '../../shared/data/shops';
 import type { GameEvent, Struct } from '../../shared/sim/types';
 import { doorOutside, roomRect, structShape, COOK_STATIONS } from '../../shared/sim/world';
-import { Biome, NODE_KINDS, isWaterTile } from '../../shared/world/mapgen';
+import { Biome, NODE_KINDS, isSolidTile, isWaterTile } from '../../shared/world/mapgen';
 import { controls } from '../controls';
 import { ctx } from '../ctx';
+import { markTipSeen, tipSeen } from '../prefs';
 import { sfx } from '../sound';
 import { state } from '../state';
 import { art, closePopup, closeSheet, currentSheet, drawArt, h, icon, iconArt, initPopups, initSheets, initToasts, itemName, mk, openSheet, popup, rarityLabel, sheetOpen, toast } from './core';
@@ -152,7 +153,6 @@ export function initHud(root: HTMLElement) {
     h('button', { class: 'round', onclick: () => toggleChat(true), title: '채팅' }, art('ui_chat')),
     h('button', { class: 'round', id: 'btn-emote', onclick: () => emoteMenu(), title: '감정 표현' }, art('ui_emote')),
     h('button', { class: 'round', id: 'btn-mount', onclick: () => act('mount'), title: '탈것' }, art('ui_mount')),
-    h('button', { class: 'round', id: 'btn-boat', onclick: () => act('boat'), title: '보트에서 내리기' }, art('boat')),
     h('button', { class: 'round cheat-btn', onclick: () => cheatMenu(), title: '치트 (테스트용)' }, art('ui_tools')),
     h('button', { class: 'round', id: 'btn-people', onclick: () => (sheetOpen('people') ? closeSheet() : openPeople()), title: '사람들 (팀·거래)' }, art('ui_wave')),
     h('button', { class: 'round', id: 'btn-photo', onclick: () => photoMode(true), title: '사진 모드' }, cameraIcon()),
@@ -164,6 +164,14 @@ export function initHud(root: HTMLElement) {
   attackBtn.addEventListener('pointerdown', (e) => {
     if (state.me?.fishing) {
       act('reel');
+      e.preventDefault();
+      return;
+    }
+    // a rod in hand: the button casts when there is a fishing spot in reach
+    const fish = fishTarget();
+    if (fish) {
+      if ('spot' in fish) act('fishCast', { spot: fish.spot });
+      else toast(fish.why, 'bad');
       e.preventDefault();
       return;
     }
@@ -217,7 +225,7 @@ export function initHud(root: HTMLElement) {
   const releaseAttack = (e: PointerEvent) => {
     controls.setFireHold(false);
     // a quick tap: make sure the press reaches the game even if it was shorter than a frame
-    if (e.type === 'pointerup' && performance.now() - atkDownAt < 160 && !ctx.scene?.throwAiming && !state.me?.fishing) controls.tapFire();
+    if (e.type === 'pointerup' && performance.now() - atkDownAt < 160 && !ctx.scene?.throwAiming && !state.me?.fishing && !holdsRod()) controls.tapFire();
     if (ctx.scene?.throwAiming) {
       const d = ctx.scene.throwDir();
       const f = ctx.scene.throwFrac;
@@ -286,7 +294,6 @@ export function initHud(root: HTMLElement) {
     quick,
     cookBar,
     mount: side.querySelector('#btn-mount') as HTMLElement,
-    boat: side.querySelector('#btn-boat') as HTMLElement,
   };
   (top.querySelector('#minimap') as HTMLElement).addEventListener('click', () => openMap());
   setChatShown(chatShown);
@@ -331,6 +338,7 @@ export function initHud(root: HTMLElement) {
   state.on('catch', (ev) => catchPopup((ev as { fish: string }).fish));
   setInterval(() => {
     updateInteract();
+    updateFishButton();
     drawMinimap();
     updateOverlays();
   }, 120);
@@ -674,8 +682,6 @@ function updateStats() {
   els.clock.classList.toggle('night', phase === '밤' || phase === '저녁');
   els.mount.style.display = me.hasMount ? '' : 'none';
   els.mount.classList.toggle('on', me.riding);
-  els.boat.style.display = me.inBoat ? '' : 'none';
-  els.boat.classList.toggle('on', me.inBoat);
 }
 
 /** Each buff shows the picture of the thing that gives it. */
@@ -732,24 +738,32 @@ function updateInteract() {
     els.actionBtn.classList.add('hidden');
     return;
   }
-  const list = findInteractables(ent.rx, ent.ry);
-  // what the character faces comes first: distance, plus a penalty for things
-  // to the side or behind, plus a little for the kind of thing
-  const face = (ent.snap.f ?? 0) / 100;
-  const fx = Math.cos(face);
-  const fy = Math.sin(face);
-  const score = (it: Interactable) => {
-    let s = it.d + it.pri * 6;
-    if (it.x !== undefined && it.y !== undefined) {
-      const dx = it.x - ent.rx;
-      const dy = it.y - ent.ry;
-      const L = Math.hypot(dx, dy);
-      if (L > 6) s += (1 - (dx * fx + dy * fy) / L) * 32;
-    }
-    return s;
-  };
-  list.sort((a, b) => score(a) - score(b));
-  current = list[0] ?? null;
+  if (me.inBoat) {
+    // in a boat the big button gets you out, dimmed until there is land to step onto
+    const land = landNear(ent.rx, ent.ry);
+    current = { label: '내리기', icon: 'boat', d: 0, pri: 0, run: () => act('boat'), hint: land ? undefined : '육지 가까이에서' };
+    els.actionBtn.classList.toggle('dim', !land);
+  } else {
+    els.actionBtn.classList.remove('dim');
+    const list = findInteractables(ent.rx, ent.ry);
+    // what the character faces comes first: distance, plus a penalty for things
+    // to the side or behind, plus a little for the kind of thing
+    const face = (ent.snap.f ?? 0) / 100;
+    const fx = Math.cos(face);
+    const fy = Math.sin(face);
+    const score = (it: Interactable) => {
+      let s = it.d + it.pri * 6;
+      if (it.x !== undefined && it.y !== undefined) {
+        const dx = it.x - ent.rx;
+        const dy = it.y - ent.ry;
+        const L = Math.hypot(dx, dy);
+        if (L > 6) s += (1 - (dx * fx + dy * fy) / L) * 32;
+      }
+      return s;
+    };
+    list.sort((a, b) => score(a) - score(b));
+    current = list[0] ?? null;
+  }
   els.actionBtn.classList.toggle('hidden', !current || !!me.fishing || placing);
   if (current) {
     if (els.actIcon.dataset.k !== current.icon) {
@@ -837,21 +851,6 @@ function findInteractables(x: number, y: number): Interactable[] {
     const d = dist(n.x, n.y);
     if (d < 58) out.push({ label: '채집: ' + itemName(f.item), icon: f.item, d, pri: 4, x: n.x, y: n.y, run: () => act('gather', { id: n.id }) });
   }
-  // fishing (from the shore or a boat, not while swimming)
-  const rod = me.equip.hand ? ITEMS[me.equip.hand.id]?.rod : undefined;
-  const swimming = !me.inBoat && isWaterTile(state.map.tiles[Math.floor(y / TILE) * state.map.w + Math.floor(x / TILE)]);
-  if (rod && !me.fishing && !swimming) {
-    let best: { id: number; d: number; table: string } | null = null;
-    for (const f of state.map.fishSpots) {
-      const d = dist(f.x, f.y);
-      if (d < rod.range + 10 && (!best || d < best.d)) best = { id: f.id, d, table: f.table };
-    }
-    if (best) {
-      const left = state.fishLeft.get(best.id) ?? 6;
-      const hat = me.equip.hat?.id === 'hat_fishing';
-      out.push({ label: left > 0 || rod.noDeplete ? '낚시하기' + (hat ? ' · ' + tableHint(best.table) : '') : '물고기 없음', icon: me.equip.hand?.id ?? 'rod', d: best.d, pri: 0, run: () => act('fishCast', { spot: best!.id }) });
-    }
-  }
   // research tables
   state.map.researchTables.forEach((r, i) => {
     const d = dist(r.x, r.y);
@@ -874,12 +873,76 @@ function findInteractables(x: number, y: number): Interactable[] {
   return out;
 }
 
+/** Holding a fishing rod. */
+function holdsRod(): boolean {
+  const id = state.me?.equip.hand?.id;
+  return !!id && !!ITEMS[id]?.rod;
+}
+
+type FishTarget = { spot: number; label: string } | { why: string; short: string };
+
+/**
+ * With a rod in hand the attack button casts: at the nearest fishing spot in
+ * reach, or (none near, swimming, fished out) it says why not. Null without a
+ * rod, or while already fishing.
+ */
+function fishTarget(): FishTarget | null {
+  const me = state.me;
+  const ent = state.myEnt();
+  const rod = me?.equip.hand ? ITEMS[me.equip.hand.id]?.rod : undefined;
+  if (!me || !ent || !rod || me.fishing || me.dead) return null;
+  const x = ent.rx;
+  const y = ent.ry;
+  if (!me.inBoat && isWaterTile(state.map.tiles[Math.floor(y / TILE) * state.map.w + Math.floor(x / TILE)])) return { why: '헤엄치면서는 낚시할 수 없어요. 물가나 보트에서 던지세요.', short: '헤엄치는 중' };
+  let best: { id: number; d: number; table: string } | null = null;
+  for (const f of state.map.fishSpots) {
+    const d = Math.hypot(f.x - x, f.y - y);
+    if (d < rod.range + 10 && (!best || d < best.d)) best = { id: f.id, d, table: f.table };
+  }
+  if (!best) return { why: '근처에 낚시터가 없어요. 물고기가 노는 물결 가까이 가세요.', short: '낚시터 없음' };
+  if ((state.fishLeft.get(best.id) ?? 6) <= 0 && !rod.noDeplete) return { why: '이 낚시터엔 물고기가 없어요. 잠시 뒤에 다시 와요.', short: '물고기 없음' };
+  const hat = me.equip.hat?.id === 'hat_fishing';
+  return { spot: best.id, label: '낚시하기' + (hat ? ' · ' + tableHint(best.table) : '') };
+}
+
+/** The attack button with a rod in hand: bright with "낚시하기" when a cast would work, greyed with the reason when not. */
+function updateFishButton() {
+  const btn = document.querySelector('.tps-attack') as HTMLElement | null;
+  if (!btn) return;
+  const f = fishTarget();
+  const ok = !!f && 'spot' in f;
+  btn.classList.toggle('fish-ok', ok);
+  btn.classList.toggle('fish-no', !!f && !ok);
+  let tag = btn.querySelector('.atk-tag') as HTMLElement | null;
+  if (!f) {
+    tag?.remove();
+    return;
+  }
+  if (!tag) btn.append((tag = h('span', { class: 'atk-tag' })));
+  const text = 'spot' in f ? f.label : f.short;
+  if (tag.textContent !== text) tag.textContent = text;
+}
+
+/** Land to step out onto from a boat here (the same places the game tries). */
+function landNear(x: number, y: number): boolean {
+  const m = state.map;
+  for (let a = 0; a < 16; a++) {
+    const ang = (a / 16) * Math.PI * 2;
+    for (const d of [36, 60]) {
+      const t = m.tiles[Math.floor((y + Math.sin(ang) * d) / TILE) * m.w + Math.floor((x + Math.cos(ang) * d) / TILE)];
+      if (t !== undefined && !isWaterTile(t) && !isSolidTile(t)) return true;
+    }
+  }
+  return false;
+}
+
 function tableHint(table: string): string {
   const T: Record<string, string> = { lake: '호수', lake_heart: '호수 한가운데 (좋은 물고기↑)', coast: '연안', cold: '찬 바다', warm: '따뜻한 바다', swamp: '늪', cave: '동굴', deep: '먼 바다' };
   return T[table] ?? '';
 }
 
 function boatMenu(s: Struct, mine: boolean) {
+  if (s.pub) markTipSeen('pubBoat');
   popup(
     h(
       'div',
@@ -887,7 +950,7 @@ function boatMenu(s: Struct, mine: boolean) {
       h('div', { class: 'pop-title' }, s.pub ? '공용 보트' : mine ? '내 보트' : `${s.ownerName}의 보트`),
       h('div', { class: 'muted' }, s.pub
         ? '누구나 탈 수 있는 보트예요. 호수 한가운데 낚시터는 보트로만 갈 수 있어요. 내리면 그 자리에 남고, 2분 동안 아무도 안 타면 동쪽 부두로 돌아가요.'
-        : '타고 나서 육지 가까이에서 보트 버튼을 누르면 내립니다. 보트는 그 자리에 묶여 있어요.'),
+        : '타고 나서 육지 가까이에서 내리기 버튼을 누르면 내립니다. 보트는 그 자리에 묶여 있어요.'),
       h('div', { class: 'row end' },
         mine ? h('button', { class: 'btn ghost', onclick: () => { closePopup(); act('pickup', { id: s.id }); } }, '회수') : null,
         h('button', { class: 'btn', onclick: () => { closePopup(); act('board', { id: s.id }); } }, '타기')),
@@ -919,7 +982,10 @@ function structInteract(s: Struct, d: number): Interactable {
     return { label, icon: ic, d, pri: 3, run: () => (ready ? act('harvest', { id: s.id, plot: 0 }) : act('open', { kind: 'struct', id: s.id })) };
   }
   if (COOK_STATIONS.includes(s.kind)) return { label: '요리하기', icon: 'ui_cook', d, pri: 3, run: () => openCook(s.id, name) };
-  if (s.kind === 'boat') return { label: s.pub ? '공용 보트' : mine ? '내 보트' : `${s.ownerName}의 보트`, icon: 'boat', d, pri: 2, run: () => boatMenu(s, mine) };
+  if (s.kind === 'boat') {
+    if (s.pub && tipSeen('pubBoat')) return { label: '공용 보트 타기', icon: 'boat', d, pri: 2, run: () => act('board', { id: s.id }) };
+    return { label: s.pub ? '공용 보트' : mine ? '내 보트' : `${s.ownerName}의 보트`, icon: 'boat', d, pri: 2, run: () => boatMenu(s, mine) };
+  }
   if (s.house) return { label: name + ' 들어가기', icon: s.house.stage === 'house' ? 'ui_house' : 'tent', d, pri: 2, run: () => act('enter', { id: s.id }) };
   if (s.kind === 'gate' || s.kind === 'lock_door') {
     // tap: open or shut it; hold: the owner's panel (move, pick up)

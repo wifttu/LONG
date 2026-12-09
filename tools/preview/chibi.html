@@ -56,7 +56,8 @@ if (set === 'hair') {
   ];
 } else if (set === 'turn') {
   const look = L({ ...(params.get('pink') ? pink : orange), hair: params.get('hair') || 'neat', hairColor: params.get('color') || '#5a3a26' });
-  sections = [{ title: '', cols: 4, cw: 340, ch: 420, cards: [0, -0.8, -1.6, -2.6].map((yaw) => ({ look, label: '', view: params.get('view') || 'face', yaw })) }];
+  const yaws = (params.get('yaws') || '0,-0.8,-1.6,-2.6').split(',').map(Number);
+  sections = [{ title: '', cols: Math.min(4, yaws.length), cw: 340, ch: 420, cards: yaws.map((yaw) => ({ look, label: '', view: params.get('view') || 'face', yaw, wear: params.get('wear') || undefined })) }];
 } else if (set === 'turns') {
   // each hair style from four sides (&hairs=swept,bob to pick some), close enough to see the back
   const names = { neat: '단정한 머리', swept: '옆으로 넘긴 앞머리', spiky: '삐죽 머리', buzz: '스포츠머리', bob: '단발머리', ponytail: '포니테일', bun: '똥머리', curly: '곱슬머리' };

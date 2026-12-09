@@ -139,8 +139,8 @@ export function customizeView(hooks: CustomizeHooks): CustomizeView {
       img.hidden = false;
     });
   };
-  /** the choices of a part on offer (all outfits; only some hair and mouths) */
-  const offered = (key: 'hair' | 'mouth' | 'outfit'): readonly number[] => (key === 'outfit' ? OUTFITS.map((_, i) => i) : OFFERED[key]);
+  /** the choices of a part on offer (only some hair, mouths and clothes) */
+  const offered = (key: 'hair' | 'mouth' | 'outfit'): readonly number[] => OFFERED[key];
   const partTiles = (key: 'hair' | 'mouth' | 'outfit', view: ThumbView) =>
     offered(key).map((i) => tile(NAMES[key][i], !skinSel && parts[key] === i, () => pick(key, i), thumbOf(encodeLook({ ...parts, [key]: i }), view)));
   const swatches = (key: keyof LookParts, colors: readonly string[]) =>
@@ -208,8 +208,7 @@ export function customizeView(hooks: CustomizeHooks): CustomizeView {
       return;
     }
     sub.hidden = false;
-    const overalls = OUTFITS[parts.outfit] === 'overalls';
-    const labels: Record<ColorPart, string> = { top: overalls ? '멜빵' : '윗옷', accent: overalls ? '셔츠' : '포인트', pants: '바지', shoes: '신발' };
+    const labels: Record<ColorPart, string> = { top: '윗옷', accent: '포인트', pants: '바지', shoes: '신발' };
     sub.replaceChildren(
       ...(Object.keys(labels) as ColorPart[]).map((p) =>
         h('button', { class: 'cz-chip' + (p === colorPart ? ' on' : ''), onclick: () => { colorPart = p; drawGrid(); } }, h('span', { class: 'cz-dot', style: `--c:${CLOTH_COLORS[parts[p]]}` }), labels[p]),

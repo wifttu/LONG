@@ -9,13 +9,14 @@ export const EYE_STYLES = ['dot', 'sparkle', 'happy', 'sleepy', 'wink'] as const
 export const MOUTH_STYLES = ['smile', 'open', 'cat', 'flat'] as const;
 export const OUTFITS = ['parka', 'hoodie', 'tee', 'overalls'] as const;
 
-/** The hair, eyes and mouths on offer (indices into the lists above). The
- * others are retired: a saved look that used one gets the first of these. */
+/** The hair, eyes, mouths and clothes on offer (indices into the lists above).
+ * The others are retired: a saved look that used one gets the first of these. */
 export const OFFERED = {
   hair: [0, 1, 4], // neat, swept, bob
   eyes: [0], // dot
   mouth: [0, 2, 3], // smile, cat, flat
-} as const satisfies Partial<Record<'hair' | 'eyes' | 'mouth', readonly number[]>>;
+  outfit: [0, 2], // the padded parka, the short-sleeved tee
+} as const satisfies Partial<Record<'hair' | 'eyes' | 'mouth' | 'outfit', readonly number[]>>;
 
 export const SKIN_TONES = ['#ffe3c8', '#f8d0aa', '#eab68a', '#cf9567', '#a06a45', '#704632'];
 export const HAIR_COLORS = ['#2a1f1a', '#3a2a22', '#5a3a26', '#7a4a2a', '#9a5f2e', '#b9803f', '#d9a35a', '#ecd08a', '#c4462e', '#e58fb0', '#8a8f99', '#ece6da', '#5b6ccf', '#3f8f6a'];
@@ -68,7 +69,7 @@ export function decodeLook(code: unknown): LookParts | null {
     if (!(v >= 0 && v < LOOK_SIZES[LOOK_KEYS[i]])) return null;
     out[LOOK_KEYS[i]] = v;
   }
-  for (const k of ['hair', 'eyes', 'mouth'] as const) if (!(OFFERED[k] as readonly number[]).includes(out[k])) out[k] = OFFERED[k][0];
+  for (const k of ['hair', 'eyes', 'mouth', 'outfit'] as const) if (!(OFFERED[k] as readonly number[]).includes(out[k])) out[k] = OFFERED[k][0];
   return out;
 }
 
@@ -97,7 +98,7 @@ export function randomLook(rnd: () => number): string {
     eyes: pick(OFFERED.eyes),
     mouth: pick(OFFERED.mouth),
     skin: Math.floor(rnd() * SKIN_TONES.length),
-    outfit: Math.floor(rnd() * OUTFITS.length),
+    outfit: pick(OFFERED.outfit),
     top,
     accent,
     pants: pick([ci('#3d4a63'), ci('#4a4060'), ci('#2f2a2a'), ci('#3f6fb5'), ci('#5a3a26'), ci('#9aa3ad')]),

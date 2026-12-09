@@ -1,0 +1,89 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><style>html,body{margin:0;background:#e9f3ee}canvas{display:block}</style></head>
+<body><script type="module">
+// Hat fitting sheet: every hat on the parts-made player and the store characters,
+// from the front and the back, close on the head.
+//   ?hats=hat_fishing,hat_chef  (default: all, and none)
+//   &who=c:neat,c:bob,player_orange,player_pink  (c:<hair> is the parts-made player)
+//   &yaws=-0.5,2.6
+//   &up=0.3&dist=2.8  (frame higher / further back, for tall hats)
+import * as THREE from 'three';
+import { makeChibiRig, DEFAULT_LOOK } from '../../src/client/three/chibi.ts';
+import { getModel, hasAsset, loadModelManifest } from '../../src/client/three/models.ts';
+import { animateRig, makeRig } from '../../src/client/three/rig.ts';
+import { inkUniforms } from '../../src/client/three/toon.ts';
+import { wear } from '../../src/client/three/wear.ts';
+const q = new URLSearchParams(location.search);
+const ALL = ['hat_fishing', 'hat_farming', 'hat_hunting', 'hat_speed', 'hat_lumberjack', 'hat_combat', 'hat_mining', 'hat_heavy', 'hat_strawberry', 'hat_merchant', 'hat_navigator', 'hat_lucky', 'hat_chef'];
+const hats = (q.get('hats') || ['', ...ALL].join(',')).split(',');
+const who = (q.get('who') || 'c:neat,c:bob,c:swept,player_orange,player_pink,player_blue,player_grey').split(',');
+const yaws = (q.get('yaws') || '-0.5,2.6').split(',').map(Number);
+const CW = Number(q.get('cw') || 150);
+const CH = Number(q.get('ch') || 150);
+const UP = q.get('up');
+const DIST = Number(q.get('dist') || 2.3);
+const pink = { top: '#ee86ad', accent: '#7a4fa0', pants: '#4a4060', shoes: '#6b3f4f' };
+await loadModelManifest('/assets/models/');
+
+const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true });
+renderer.setPixelRatio(1);
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.setClearColor(0x000000, 0);
+renderer.setSize(CW * 2, CH * 2, false);
+inkUniforms.uInkRes.value.set(CW * 2, CH * 2);
+inkUniforms.uInkPx.value = 2.2;
+const scene = new THREE.Scene();
+scene.add(new THREE.HemisphereLight(0xeaf6ff, 0x8fae7a, 1.25));
+const sun = new THREE.DirectionalLight(0xfff1d9, 2.1);
+sun.position.set(-3, 7, 6);
+scene.add(sun);
+const cam = new THREE.PerspectiveCamera(20, CW / CH, 0.05, 50);
+
+const cols = who.length * yaws.length;
+const sheet = document.createElement('canvas');
+const LW = 120;
+sheet.width = LW + cols * (CW + 4);
+sheet.height = 30 + hats.length * (CH + 4);
+document.body.appendChild(sheet);
+const g2 = sheet.getContext('2d');
+g2.fillStyle = '#e6f1ec';
+g2.fillRect(0, 0, sheet.width, sheet.height);
+g2.fillStyle = '#234';
+g2.font = '600 13px sans-serif';
+who.forEach((w, i) => g2.fillText(w.replace('player_', ''), LW + i * yaws.length * (CW + 4) + 6, 18));
+
+function figure(w) {
+  if (w.startsWith('c:')) {
+    const hair = w.slice(2);
+    const girl = ['bob', 'ponytail', 'bun', 'curly'].includes(hair);
+    return makeChibiRig({ ...DEFAULT_LOOK, ...(girl ? pink : {}), hair, hairColor: q.get('color') || (girl ? '#5a3a26' : '#2a1f1a') }, 1, 'high');
+  }
+  return hasAsset(w) ? makeRig(w, 1, 0, true) : makeRig('player_orange', 1, 0, true);
+}
+
+for (let r = 0; r < hats.length; r++) {
+  g2.fillStyle = '#234';
+  g2.fillText(hats[r] ? hats[r].replace('hat_', '') : '(none)', 8, 30 + r * (CH + 4) + CH / 2);
+  for (let i = 0; i < who.length; i++) {
+    const rig = figure(who[i]);
+    if (!rig) continue;
+    animateRig(rig, { speed: 0, walk: 1.5, run: 3.5, sprint: 6, t: 0.4 }, 1 / 60);
+    if (hats[r]) wear(rig, hats[r] + '|');
+    scene.add(rig.root);
+    rig.root.updateMatrixWorld(true);
+    // the head: its bone, and the middle of the head a little above it
+    const head = rig.b[3].getWorldPosition(new THREE.Vector3());
+    const c = head.clone().add(new THREE.Vector3(0, UP ? Number(UP) : rig.chibi ? 0.25 : 0.22, 0));
+    for (let j = 0; j < yaws.length; j++) {
+      rig.root.rotation.y = yaws[j];
+      rig.root.updateMatrixWorld(true);
+      cam.position.set(c.x, c.y + 0.32 * (DIST / 2.3), c.z + DIST);
+      cam.lookAt(c.x, c.y + 0.02, c.z);
+      renderer.render(scene, cam);
+      g2.drawImage(renderer.domElement, LW + (i * yaws.length + j) * (CW + 4), 26 + r * (CH + 4), CW, CH);
+    }
+    scene.remove(rig.root);
+  }
+}
+document.title = 'done';
+</script></body></html>

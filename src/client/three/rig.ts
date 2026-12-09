@@ -39,6 +39,8 @@ export interface Rig {
   swimPh?: number;
   /** the parts-made player (chibi.ts): flattens the hair under a hat, and puts on an emote's face */
   chibi?: { hatHair(on: boolean): void; face(kind: string | null, t: number): void };
+  /** the model a rig made from a GLB was made from (its key) */
+  model?: string;
 }
 
 const smooth = (a: number, b: number, x: number) => {
@@ -522,7 +524,7 @@ export function makeRig(key: string, height: number, hue = 0, withOutline = true
     }
     if (n) hand.set(acc.x / n - j.x, lowY + 0.025 - j.y, acc.z / n - j.z);
   }
-  return { kind, root: group, body, mats: [bodyMat], b: bones, restY: bones[1].position.y, height, phase: Math.random() * 6, lean: 0, swing: 0, armLen, hand };
+  return { kind, root: group, body, mats: [bodyMat], b: bones, restY: bones[1].position.y, height, phase: Math.random() * 6, lean: 0, swing: 0, armLen, hand, model: key };
 }
 
 export interface AnimInput {
@@ -543,6 +545,8 @@ export interface AnimInput {
   /** rowing a boat: stroke phase (radians) */
   row?: number;
   rowing?: boolean;
+  /** seated in a boat with a fishing rod held out in front (the oars let go) */
+  rodOut?: boolean;
   /** one swing of an axe or pickaxe: 0..1 through wind-up, blow and recovery */
   strike?: number;
   /** the blow lands low (pickaxe on a rock) rather than at trunk height (axe) */
@@ -740,6 +744,12 @@ function animateBiped(r: Rig, a: AnimInput, dt: number) {
     armL.rotation.z = damp(armL.rotation.z, -0.45, 12, dt);
     armR.rotation.z = damp(armR.rotation.z, 0.45, 12, dt);
     spine.rotation.x = r.lean + st * 0.16 * k;
+  } else if (a.rodOut && !a.dead) {
+    // the rod out over the bow: right hand forward on the grip, left hand under it
+    armR.rotation.x = damp(armR.rotation.x, -0.95, 12, dt);
+    armR.rotation.z = damp(armR.rotation.z, 0.18, 12, dt);
+    armL.rotation.x = damp(armL.rotation.x, -0.7, 12, dt);
+    armL.rotation.z = damp(armL.rotation.z, -0.42, 12, dt);
   } else if (a.gun && !a.swim && !a.dead) {
     // weapon poses: raised to the shoulder when shooting, carried low otherwise
     const two = a.gun === 2;
