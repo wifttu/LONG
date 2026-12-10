@@ -11,7 +11,8 @@ import { EntFlags, type EntSnap, type GameEvent, type Struct } from '../../share
 import { doorDir, roomRect, structShape, furnitureTopAt, structTop } from '../../shared/sim/world';
 import { ANYWHERE, footprint, placeProblem, stackOnto } from '../../shared/sim/placement';
 import { throwDistance, throwMinDistance } from '../../shared/sim/combat';
-import { Biome, NODE_KINDS, T, TABLE_LUCK, fruitPicks, isWaterTile, type WorldMap } from '../../shared/world/mapgen';
+import { spotToward } from '../../shared/sim/fishing';
+import { Biome, NODE_KINDS, T, TABLE_LUCK, fruitPicks, isWaterTile, onSquareTop, type WorldMap } from '../../shared/world/mapgen';
 import { MAX_STEP, WATER_Y, footLift, groundAt, standHeight, tileCorners } from '../../shared/world/height';
 import { benchFacing } from '../../shared/world/facing';
 import { hash2 } from '../../shared/rng';
@@ -494,6 +495,10 @@ export interface SceneApi {
   setThrowFrac(f: number): void;
   /** Direction (sim x,y, unit) a throw goes: where the camera looks. */
   throwDir(): { x: number; y: number };
+  /** The fishing spot my cast would go to, ringed on the water (null: none). */
+  setFishAim(spotId: number | null): void;
+  /** the fishing spot picked by tapping its ripples (0: none, the one ahead is used) */
+  fishPick: number;
   /** Pictures of my character doing each emote (data URLs), for the emote wheel. */
   emotePreviews(ids: string[]): Map<string, string>;
   /** My character standing in what I wear, for the equipment window (the same canvas each call). */
@@ -1254,7 +1259,8 @@ export class World3D implements SceneApi {
       if (canvasFiring) controls.setFireHold(false);
       canvasFiring = false;
       if (p && !p.drag && performance.now() - p.t < 220 && e.type === 'pointerup') {
-        if (!state.me?.fishing && !this.photo) controls.tapFire();
+        // (a rod in hand: tapping a fishing spot's ripples picks it to cast at)
+        if (!state.me?.fishing && !this.photo && !this.tapFishSpot(e.clientX, e.clientY)) controls.tapFire();
       }
     };
     el.addEventListener('pointerup', end);
@@ -1674,6 +1680,69 @@ export class World3D implements SceneApi {
 
   throwDir(): { x: number; y: number } {
     return { x: -Math.sin(this.camYaw), y: -Math.cos(this.camYaw) };
+  }
+
+  // ---------------------------------------------------------------- fishing aim
+  /** a ring of four arcs on the water round the spot my cast would go to */
+  private fishAim: THREE.Group | null = null;
+  fishPick = 0;
+
+  /** A tap on the view with a rod in hand: the fishing spot in reach drawn nearest the finger (within a thumb's width) is picked. */
+  private tapFishSpot(cx: number, cy: number): boolean {
+    const me = state.me;
+    const ent = state.myEnt();
+    const rod = me?.equip.hand ? ITEMS[me.equip.hand.id]?.rod : undefined;
+    if (!me || !ent || !rod || me.inside) return false;
+    const r = this.renderer.domElement.getBoundingClientRect();
+    let pick = 0;
+    let best = 60;
+    for (const f of state.map.fishSpots) {
+      if (Math.hypot(f.x - ent.rx, f.y - ent.ry) >= rod.range + 10) continue;
+      if (!rod.noDeplete && (state.fishLeft.get(f.id) ?? FISH_SPOT_MAX) <= 0) continue;
+      const v = this.tmpV.set(px2w(f.x), WATER_Y, px2w(f.y)).project(this.camera);
+      if (v.z > 1) continue; // behind the camera
+      const d = Math.hypot(r.left + ((v.x + 1) / 2) * r.width - cx, r.top + ((1 - v.y) / 2) * r.height - cy);
+      if (d < best) {
+        best = d;
+        pick = f.id;
+      }
+    }
+    if (!pick) return false;
+    this.fishPick = pick;
+    this.setFishAim(pick);
+    return true;
+  }
+  setFishAim(spotId: number | null) {
+    const spot = spotId && !this.photo ? state.map.fishSpots.find((s) => s.id === spotId) : undefined;
+    if (!spot) {
+      if (this.fishAim) this.fishAim.visible = false;
+      return;
+    }
+    if (!this.fishAim) {
+      const g = new THREE.Group();
+      const gold = new THREE.MeshBasicMaterial({ color: 0xffd54f, transparent: true, opacity: 0.95, depthWrite: false, side: THREE.DoubleSide, fog: false });
+      for (let i = 0; i < 4; i++) {
+        const arc = new THREE.Mesh(new THREE.RingGeometry(0.86, 1.02, 14, 1, (i * Math.PI) / 2 + 0.2, Math.PI / 2 - 0.4), gold);
+        arc.rotation.x = -Math.PI / 2;
+        g.add(arc);
+      }
+      const inner = new THREE.Mesh(new THREE.RingGeometry(0.54, 0.6, 40), new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.6, depthWrite: false, side: THREE.DoubleSide, fog: false }));
+      inner.rotation.x = -Math.PI / 2;
+      g.add(inner);
+      this.scene.add(g);
+      this.fishAim = g;
+    }
+    this.fishAim.visible = true;
+    this.fishAim.position.set(px2w(spot.x), WATER_Y + 0.04, px2w(spot.y));
+  }
+
+  /** The aim ring breathes and turns slowly, so it reads as "this one". */
+  private pulseFishAim(now: number) {
+    const g = this.fishAim;
+    if (!g?.visible) return;
+    const t = now / 1000;
+    g.scale.setScalar(1 + 0.06 * Math.sin(t * 3.4));
+    g.rotation.y = t * 0.5;
   }
   setThrowAim(on: boolean, thrown = false) {
     if (on && !this.throwAim) {
@@ -2987,13 +3056,7 @@ export class World3D implements SceneApi {
           if (!k.radius || (k.height ?? 3) > MAX_STEP) continue;
           if (k.half) {
             // a square deck (pallet): its whole top, plus a shoe's reach past the edge so no foot sinks into it
-            const a = n.rot ?? 0; // undo the model's turn about y (map y is world z)
-            const dx = px - n.x;
-            const dy = py - n.y;
-            const lx = dx * Math.cos(a) - dy * Math.sin(a);
-            const ly = dx * Math.sin(a) + dy * Math.cos(a);
-            const edge = k.half + (player ? 3 : 0);
-            if (Math.abs(lx) < edge && Math.abs(ly) < edge) top = Math.max(top, groundAt(state.map, n.x, n.y) + (k.height ?? 0));
+            if (onSquareTop(n, px, py, player ? 3 : 0)) top = Math.max(top, groundAt(state.map, n.x, n.y) + (k.height ?? 0));
             continue;
           }
           if (Math.hypot(n.x - px, n.y - py) < k.radius) top = Math.max(top, groundAt(state.map, n.x, n.y) + (k.height ?? 0));
@@ -3762,6 +3825,7 @@ export class World3D implements SceneApi {
     });
     this.guard('lighting', () => this.updateLighting(now));
     this.guard('fish spots', () => this.cullFishSpots());
+    this.guard('fish aim', () => this.pulseFishAim(now));
     this.guard('ghost', () => this.updateGhost());
     this.guard('throw', () => this.updateThrowAim());
     this.guard('input', () => this.sendInput());
@@ -3770,7 +3834,7 @@ export class World3D implements SceneApi {
   }
 
   // ---------------------------------------------------------------- other players fishing
-  /** Line and bobber for every other player who is fishing (their snapshot says so; the spot is the nearest one). */
+  /** Line and bobber for every other player who is fishing (their snapshot says so; the spot is the one they face). */
   private otherFishing = new Map<number, { line: THREE.Mesh; bob: THREE.Mesh }>();
   private updateOthersFishing(now: number) {
     const seen = new Set<number>();
@@ -3778,12 +3842,9 @@ export class World3D implements SceneApi {
       const e = state.ents.get(id)?.snap;
       if (!e || e.k !== 'p' || id === state.myId || !((e.st ?? 0) & EntFlags.FISHING) || !v.root.visible) continue;
       const ent = state.ents.get(id)!;
-      let spot: { x: number; y: number } | null = null;
-      let best = 400;
-      for (const s of state.map.fishSpots) {
-        const d = Math.hypot(s.x - ent.rx, s.y - ent.ry);
-        if (d < best) { best = d; spot = s; }
-      }
+      // the spot they cast at: casting turns them to face it (no rod reaches past 170 px)
+      const face = (e.f ?? 0) / 100;
+      const spot = spotToward(state.map.fishSpots, ent.rx, ent.ry, Math.cos(face), Math.sin(face), 180);
       if (!spot) continue;
       seen.add(id);
       let f = this.otherFishing.get(id);

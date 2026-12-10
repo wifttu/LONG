@@ -397,6 +397,8 @@ export function tendPublicBoats(w: World) {
       return;
     }
     const away = Math.hypot(boat.x - home.x, boat.y - home.y) > 4;
+    // someone on a deck out in the water beside it could only get off by boat: it waits for them
+    if (away) for (const p of w.players.values()) if (!p.dead && Math.hypot(p.x - boat.x, p.y - boat.y) < 200 && w.onDeck(p.x, p.y)) boat.leftAt = w.time;
     if (away && w.time - (boat.leftAt ?? 0) >= PUBLIC_BOAT_RETURN) {
       w.removeStruct(boat.id);
       w.addStruct(publicBoat(w, home, pub));

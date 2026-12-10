@@ -19,3 +19,27 @@ export const FIGHT = {
   /** fighters lose less on their own (the pulling is the hard part), and you get longer */
   decayK: 0.35, time: 25,
 };
+
+/**
+ * The fishing spot a cast from (x,y) towards (dx,dy) goes to: of the spots
+ * nearer than `reach` that `ok` lets through, the one lying most nearly that
+ * way (a nearer one wins a close call). With several in reach, the angler
+ * picks one by turning to it.
+ */
+export function spotToward<S extends { x: number; y: number }>(spots: Iterable<S>, x: number, y: number, dx: number, dy: number, reach: number, ok?: (s: S) => boolean): S | null {
+  const look = Math.atan2(dy, dx);
+  let best: S | null = null;
+  let bestScore = Infinity;
+  for (const s of spots) {
+    const d = Math.hypot(s.x - x, s.y - y);
+    if (d >= reach || (ok && !ok(s))) continue;
+    const a = Math.atan2(s.y - y, s.x - x) - look;
+    // how far off the line it lies (0..pi), plus 0.05 for every 100 px away
+    const score = (d < 1 ? 0 : Math.abs(Math.atan2(Math.sin(a), Math.cos(a)))) + d * 0.0005;
+    if (score < bestScore) {
+      best = s;
+      bestScore = score;
+    }
+  }
+  return best;
+}

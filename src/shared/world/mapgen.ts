@@ -254,6 +254,24 @@ for (const id of ['deco_crate', 'deco_barrel']) NODE_KINDS[id].tall = true;
 // a pallet is a square deck about 37 px a side (the model is 1.15 tiles): walk on it to its very edge
 NODE_KINDS.deco_pallet.half = 18.5;
 
+/**
+ * How far (x,y) lies from the middle of prop n, measured square to its sides
+ * (the larger of the two distances along them). One not turned by hand lies
+ * square to the map (the quarter turns props get change nothing for a square).
+ */
+export function squareReach(n: NodeSpawn, x: number, y: number): number {
+  const a = n.rot ?? 0; // undo the model's turn about y (map y is world z)
+  const dx = x - n.x;
+  const dy = y - n.y;
+  return Math.max(Math.abs(dx * Math.cos(a) - dy * Math.sin(a)), Math.abs(dx * Math.sin(a) + dy * Math.cos(a)));
+}
+
+/** Is (x,y) on the square top of prop n (a kind with `half`, such as a pallet), widened by `pad` px? */
+export function onSquareTop(n: NodeSpawn, x: number, y: number, pad = 0): boolean {
+  const half = NODE_KINDS[n.kind]?.half;
+  return !!half && squareReach(n, x, y) < half + pad;
+}
+
 // Fish tables: which fish can bite at a spot, by rarity weight.
 export const FISH_TABLES: Record<string, string[]> = {
   lake: ['perch', 'pike', 'catfish', 'trout', 'rainbow_trout', 'whitefish'],

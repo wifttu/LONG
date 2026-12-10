@@ -16,7 +16,7 @@ import { LOOT, fameHouseBonus } from '../data/progress';
 import { MYSTERY_POOL, TRAVELER_POOL, VAULT_SLOTS } from '../data/shops';
 import { Rng } from '../rng';
 import { EMOTE_BY_ID } from '../data/emotes';
-import { Biome, NODE_KINDS, T, fruitPicks, generateWorld, isSolidTile, isWaterTile, type WorldMap } from '../world/mapgen';
+import { Biome, NODE_KINDS, T, fruitPicks, generateWorld, isSolidTile, isWaterTile, squareReach, type WorldMap } from '../world/mapgen';
 import { MAX_STEP, climbTooHigh, standHeight } from '../world/height';
 import { addItem, emptySlots, room } from './inventory';
 import type {
@@ -637,11 +637,43 @@ export class World {
       if (Math.abs(g.x - x) > 80 || Math.abs(g.y - y) > 80) continue;
       if (circleRect(x, y, r, g.x - g.w / 2, g.y - g.h / 2, g.w, g.h) && !(who && this.gatePasses(who, g.req))) return true;
     }
+    // a deck out in the water (pallets laid on land) stands too high to climb
+    // onto from a swim: one gets off a boat onto it (a boat rows up to its
+    // edge, not in under it)
+    if (from && this.deckFromWater(from, x, y, r)) return true;
     // terraces: climbing a step taller than MAX_STEP is blocked (use ramps);
     // walking off an edge is allowed and the walker falls down
     // (standing on furniture counts: benches make steps)
     if (from && !boat && climbTooHigh(this.map, from.x, from.y, x, y, r, (px, py) => this.furnTop(px, py, 0, r))) return true;
     return false;
+  }
+
+  /** Land under a deck: the square top of a pallet (or another prop with `half`). */
+  onDeck(x: number, y: number): boolean {
+    return !isWaterTile(this.tileAt(x, y)) && this.deckDepth(x, y, 0) > 0;
+  }
+
+  /** How far (px) a point lies inside a deck widened by `pad`; 0 or less outside them all. Only decks laid on land count. */
+  private deckDepth(x: number, y: number, pad: number): number {
+    let depth = -Infinity;
+    for (const id of this.gridQuery(this.nodeGrid, x, y, 32 + pad)) {
+      const n = this.map.nodes[id - 1];
+      const half = NODE_KINDS[n.kind]?.half;
+      if (!half || !this.nodeAlive(id) || isWaterTile(this.tileAt(n.x, n.y))) continue;
+      depth = Math.max(depth, half + pad - squareReach(n, x, y));
+    }
+    return depth;
+  }
+
+  /**
+   * A swimmer moving in onto a deck: its body (radius r) would go further in
+   * over it than it is now. So a swimmer stays off it, while one who stepped
+   * off its edge into the water can still swim away along it or out.
+   */
+  private deckFromWater(from: { x: number; y: number }, x: number, y: number, r: number): boolean {
+    if (!isWaterTile(this.tileAt(from.x, from.y))) return false;
+    const d = this.deckDepth(x, y, r);
+    return d > 0 && d > this.deckDepth(from.x, from.y, r) + 1e-6;
   }
 
   gatePasses(p: Player, req: WorldMap['gates'][number]['req']): boolean {

@@ -15,6 +15,7 @@ import { HOUSE_COLORS } from '../src/shared/sim/actions';
 import { roomRect } from '../src/shared/sim/world';
 import { Biome, FISH_TABLES, NODE_KINDS, TABLE_LUCK, T as TT, fruitPicks, generateWorld, isWaterTile, officialEdits, trappedAreas } from '../src/shared/world/mapgen';
 import { benchFacing } from '../src/shared/world/facing';
+import { spotToward } from '../src/shared/sim/fishing';
 
 function setup(bots = 0) {
   const w = createWorld({ ...DEFAULT_CONFIG, Bots: bots }, undefined, { bots });
@@ -429,6 +430,108 @@ describe('piers', () => {
     const { plank, water } = pair!;
     expect(w.blocked(water.x, water.y, 4, null, false, plank)).toBe(false);
     expect(w.blocked(plank.x, plank.y, 4, null, false, water)).toBe(true);
+  });
+});
+
+describe('a deck out in the water', () => {
+  it('is reached by boat only: no climbing on from a swim, off by boat or into the water, and the public boat waits', () => {
+    const { w, p } = setup();
+    const m = w.map;
+    const W = m.w;
+    const region = m.regions.find((r) => r.id === 'main_lake')!;
+    // open lake water: 11x11 tiles with nothing standing on or near them
+    let at: { tx: number; ty: number } | null = null;
+    const cx = Math.floor(region.x / 32);
+    const cy = Math.floor(region.y / 32);
+    for (let r = 0; r < 40 && !at; r++) for (let dy = -r; dy <= r && !at; dy++) for (let dx = -r; dx <= r && !at; dx++) {
+      const tx = cx + dx;
+      const ty = cy + dy;
+      let ok = true;
+      for (let y = ty - 5; y <= ty + 5 && ok; y++) for (let x = tx - 5; x <= tx + 5 && ok; x++) if (m.tiles[y * W + x] !== TT.WATER) ok = false;
+      if (ok && m.nodes.some((n) => NODE_KINDS[n.kind].radius && Math.abs(n.x - tx * 32) < 260 && Math.abs(n.y - ty * 32) < 260)) ok = false;
+      if (ok) at = { tx, ty };
+    }
+    expect(at).not.toBeNull();
+    const { tx, ty } = at!;
+    const x0 = tx * 32 + 16;
+    const y0 = ty * 32 + 16;
+    // the map is shared by every world made in this file: put it back afterwards
+    const tiles: [number, number][] = [];
+    const nodes = m.nodes.length;
+    const added: number[] = [];
+    try {
+      // a rock islet of 3x3 tiles under 3x3 pallets, like the one in the main lake
+      for (let y = ty - 1; y <= ty + 1; y++) for (let x = tx - 1; x <= tx + 1; x++) {
+        tiles.push([y * W + x, m.tiles[y * W + x]]);
+        m.tiles[y * W + x] = TT.ROCK;
+      }
+      for (const oy of [-37, 0, 37]) for (const ox of [-37, 0, 37]) {
+        const n = { id: m.nodes.length + 1, kind: 'deco_pallet', x: x0 + ox, y: y0 + oy, rot: 0, added: true };
+        m.nodes.push(n);
+        w.nodeGrid[w.cellOf(n.x, n.y)].push(n.id);
+        added.push(n.id);
+      }
+      expect(w.onDeck(x0, y0)).toBe(true);
+      expect(w.onDeck(x0 + 54, y0)).toBe(false);
+
+      // swimming at it from each side (and at a corner, sliding along it): the
+      // swimmer's body never goes in over it; straight at it, it stops right at its edge
+      const outside = 55.5 + p.radius - 0.01;
+      for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1], [0.7, 0.7], [-0.7, 0.7]]) {
+        p.x = x0 - dx * 150;
+        p.y = y0 - dy * 150;
+        p.input.mx = dx;
+        p.input.my = dy;
+        for (let i = 0; i < 4 * 20; i++) {
+          w.step();
+          expect(Math.max(Math.abs(p.x - x0), Math.abs(p.y - y0)), `from ${dx},${dy}`).toBeGreaterThan(outside);
+          expect(p.swimming).toBe(true);
+        }
+        if (dx === 0 || dy === 0) expect(Math.hypot(p.x - x0, p.y - y0), `from ${dx},${dy}`).toBeLessThan(outside + 4);
+      }
+      p.input.mx = p.input.my = 0;
+
+      // by the public boat: row up to it and step off onto it
+      const home = m.boats[0];
+      const pubs = () => [...w.structs.values()].filter((s) => s.pub === 1);
+      p.x = home.x;
+      p.y = home.y - 32;
+      w.handle(p.id, { t: 'act', a: 'board', id: pubs()[0].id });
+      expect(p.inBoat).toBe(true);
+      p.x = x0 - 150;
+      p.y = y0;
+      p.input.mx = 1;
+      for (let i = 0; i < 4 * 20; i++) w.step();
+      p.input.mx = 0;
+      expect(p.inBoat).toBe(true);
+      expect(Math.abs(p.x - x0)).toBeLessThan(80);
+      w.handle(p.id, { t: 'act', a: 'boat' });
+      expect(p.inBoat).toBe(false);
+      expect(w.onDeck(p.x, p.y)).toBe(true);
+      // fishing out there for a long while: the boat waits beside the deck instead of going home
+      for (let t = 0; t < 150 * 20; t++) w.step();
+      expect(pubs().length).toBe(1);
+      const boat = pubs()[0];
+      expect(Math.hypot(boat.x - home.x, boat.y - home.y)).toBeGreaterThan(100);
+      // and takes its rower back off the deck
+      w.handle(p.id, { t: 'act', a: 'board', id: boat.id });
+      expect(p.inBoat).toBe(true);
+      // stepping off again, then walking off the edge into the water is fine
+      w.handle(p.id, { t: 'act', a: 'boat' });
+      expect(w.onDeck(p.x, p.y)).toBe(true);
+      p.input.mx = 1;
+      for (let i = 0; i < 4 * 20; i++) w.step();
+      p.input.mx = 0;
+      expect(p.swimming).toBe(true);
+      expect(p.x - x0).toBeGreaterThan(54);
+    } finally {
+      for (const id of added) {
+        const cell = w.nodeGrid[w.cellOf(m.nodes[id - 1].x, m.nodes[id - 1].y)];
+        cell.splice(cell.indexOf(id), 1);
+      }
+      m.nodes.length = nodes;
+      for (const [i, t] of tiles) m.tiles[i] = t;
+    }
   });
 });
 
@@ -1972,6 +2075,62 @@ describe('daily', () => {
     expect((p as { daily: { streak: number } }).daily.streak).toBe(1);
     // the same player and day always get the same tasks
     expect(rollTasks('x', '2026-12-09', {})).toEqual(rollTasks('x', '2026-12-09', {}));
+  });
+});
+
+describe('choosing a fishing spot', () => {
+  const spots = [
+    { id: 1, x: 100, y: 0 }, // east
+    { id: 2, x: 0, y: 90 }, // south, the nearest
+    { id: 3, x: -120, y: 0 }, // west
+    { id: 4, x: 300, y: 0 }, // east, out of reach
+  ];
+  it('casts at the spot in reach the angler looks most nearly towards, not just the nearest', () => {
+    expect(spotToward(spots, 0, 0, 1, 0, 150)?.id).toBe(1);
+    expect(spotToward(spots, 0, 0, 0, 1, 150)?.id).toBe(2);
+    expect(spotToward(spots, 0, 0, -1, 0.3, 150)?.id).toBe(3);
+    expect(spotToward(spots, 0, 0, 0.8, 0.6, 150)?.id).toBe(1);
+    // looking away from them all: still one in reach
+    expect([1, 2, 3]).toContain(spotToward(spots, 0, 0, 0, -1, 150)?.id);
+    // out of reach, or left out (fished out): never
+    expect(spotToward(spots, 0, 0, 1, 0, 150, (s) => s.id !== 1)?.id).not.toBe(4);
+    expect(spotToward([spots[3]], 0, 0, 1, 0, 150)).toBeNull();
+  });
+  it('a nearer spot wins a close call', () => {
+    // the far one lies a little more nearly ahead, but only just
+    const line = [{ id: 1, x: 140, y: 4 }, { id: 2, x: 60, y: 3 }];
+    expect(spotToward(line, 0, 0, 1, 0, 150)?.id).toBe(2);
+  });
+  it('the game casts at the chosen spot even when another is nearer', () => {
+    const { w, p } = setup();
+    const lake = w.map.fishSpots.filter((f) => f.table === 'lake');
+    // two lake spots near each other, and a place on dry land within a rod's reach of both
+    let pick: { a: (typeof lake)[number]; b: (typeof lake)[number]; x: number; y: number } | null = null;
+    for (const a of lake) {
+      for (const b of lake) {
+        if (a === b || Math.hypot(a.x - b.x, a.y - b.y) > 150) continue;
+        for (let k = 0; k < 64 && !pick; k++) {
+          const ang = (k / 64) * Math.PI * 2;
+          const x = (a.x + b.x) / 2 + Math.cos(ang) * 50;
+          const y = (a.y + b.y) / 2 + Math.sin(ang) * 50;
+          const da = Math.hypot(a.x - x, a.y - y);
+          const db = Math.hypot(b.x - x, b.y - y);
+          if (isWaterTile(w.tileAt(x, y)) || w.blocked(x, y, p.radius, p) || da >= db - 10 || db > ITEMS.rod.rod!.range) continue;
+          pick = { a, b, x, y };
+        }
+        if (pick) break;
+      }
+      if (pick) break;
+    }
+    expect(pick).not.toBeNull();
+    const { b, x, y } = pick!;
+    p.x = x;
+    p.y = y;
+    p.equip.hand = { id: 'rod', n: 1 };
+    // turned to the further one, that is the one picked, and the cast goes there
+    expect(spotToward(w.map.fishSpots, x, y, b.x - x, b.y - y, ITEMS.rod.rod!.range + 10)).toBe(b);
+    w.handle(p.id, { t: 'act', a: 'fishCast', spot: b.id });
+    expect(p.fishing?.spot).toBe(b.id);
   });
 });
 

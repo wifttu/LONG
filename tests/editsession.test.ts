@@ -40,6 +40,9 @@ describe('the map editor session', () => {
   const baseSize = patchSize(s.patch());
   const baseCells = (base?.cells.length ?? 0) / 4;
   const baseAdded = base?.added ?? [];
+  const baseGone = base?.gone ?? [];
+  const baseFishAdded = base?.fishAdded ?? [];
+  const baseFishGone = base?.fishGone ?? [];
   const at = flatSpot(m, 4);
   const centre = at.y * m.w + at.x;
   const e0 = m.elev[centre];
@@ -81,7 +84,7 @@ describe('the map editor session', () => {
     s.end();
     const p = s.patch();
     expect(p.added).toEqual([...baseAdded, ['deco_bench', px + 40, py, 1]]);
-    expect(p.gone).toEqual([['oak', tree.x, tree.y]]);
+    expect(p.gone).toEqual([...baseGone, ['oak', tree.x, tree.y]]);
     // (placed and moved props sit on whole pixels)
     expect(p.moved).toEqual([['rock', rx, ry, Math.round(rx + 6), Math.round(ry), null]]);
     const fresh = buildWorld(m.seed);
@@ -117,8 +120,8 @@ describe('the map editor session', () => {
     s.removeSpot(gen);
     s.end();
     const p = s.patch();
-    if (spot) expect(p.fishAdded).toEqual([['lake', spot.x, spot.y]]);
-    expect(p.fishGone).toEqual([[gen.x, gen.y]]);
+    if (spot) expect(p.fishAdded).toEqual([...baseFishAdded, ['lake', spot.x, spot.y]]);
+    expect(p.fishGone).toEqual([...baseFishGone, [gen.x, gen.y]]);
     const fresh = buildWorld(m.seed);
     expect(applyPatch(fresh, p)).toBe(0);
     expect(spots(fresh)).toEqual(spots(m));

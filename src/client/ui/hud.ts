@@ -1,7 +1,7 @@
 // Always-on HUD: energy, money, clock, minimap, action buttons, chat,
 // fishing and placement overlays, death screen. Also routes server UI events.
 
-import { SURFACE_H, TILE } from '../../shared/constants';
+import { FISH_SPOT_MAX, SURFACE_H, TILE } from '../../shared/constants';
 import { ownedItems } from '../store';
 import { EMOTES } from '../../shared/data/emotes';
 import { CREATURES } from '../../shared/data/creatures';
@@ -9,6 +9,7 @@ import { ITEMS } from '../../shared/data/items';
 import { ACHIEVEMENTS } from '../../shared/data/progress';
 import { SHOPS } from '../../shared/data/shops';
 import type { GameEvent, Struct } from '../../shared/sim/types';
+import { spotToward } from '../../shared/sim/fishing';
 import { doorOutside, roomRect, structShape, COOK_STATIONS } from '../../shared/sim/world';
 import { Biome, NODE_KINDS, isSolidTile, isWaterTile } from '../../shared/world/mapgen';
 import { controls } from '../controls';
@@ -882,27 +883,43 @@ function holdsRod(): boolean {
 type FishTarget = { spot: number; label: string } | { why: string; short: string };
 
 /**
- * With a rod in hand the attack button casts: at the nearest fishing spot in
- * reach, or (none near, swimming, fished out) it says why not. Null without a
- * rod, or while already fishing.
+ * With a rod in hand the attack button casts at a fishing spot in reach,
+ * ringed on the water: the one picked by tapping its ripples, else the one the
+ * camera looks most nearly towards (turn the view to pick another). Or (none
+ * near, swimming, fished out) it says why not. Null without a rod, or while
+ * already fishing.
  */
 function fishTarget(): FishTarget | null {
   const me = state.me;
   const ent = state.myEnt();
   const rod = me?.equip.hand ? ITEMS[me.equip.hand.id]?.rod : undefined;
+  const scene = ctx.scene;
+  if (!rod && scene) scene.fishPick = 0;
   if (!me || !ent || !rod || me.fishing || me.dead) return null;
   const x = ent.rx;
   const y = ent.ry;
   if (!me.inBoat && isWaterTile(state.map.tiles[Math.floor(y / TILE) * state.map.w + Math.floor(x / TILE)])) return { why: '헤엄치면서는 낚시할 수 없어요. 물가나 보트에서 던지세요.', short: '헤엄치는 중' };
-  let best: { id: number; d: number; table: string } | null = null;
-  for (const f of state.map.fishSpots) {
-    const d = Math.hypot(f.x - x, f.y - y);
-    if (d < rod.range + 10 && (!best || d < best.d)) best = { id: f.id, d, table: f.table };
+  const reach = rod.range + 10;
+  const near = state.map.fishSpots.filter((f) => Math.hypot(f.x - x, f.y - y) < reach);
+  // fished-out spots aren't drawn, so they aren't picked either
+  const has = (f: { id: number }) => !!rod.noDeplete || (state.fishLeft.get(f.id) ?? FISH_SPOT_MAX) > 0;
+  // a tapped spot holds until it is out of reach or fished out
+  let spot = scene?.fishPick ? near.find((f) => f.id === scene.fishPick && has(f)) : undefined;
+  if (!spot && scene) scene.fishPick = 0;
+  if (!near.length) return { why: '근처에 낚시터가 없어요. 물고기가 노는 물결 가까이 가세요.', short: '낚시터 없음' };
+  if (!spot) {
+    const face = (ent.snap.f ?? 0) / 100;
+    const look = scene?.throwDir() ?? { x: Math.cos(face), y: Math.sin(face) };
+    spot = spotToward(near, x, y, look.x, look.y, reach, has) ?? undefined;
   }
-  if (!best) return { why: '근처에 낚시터가 없어요. 물고기가 노는 물결 가까이 가세요.', short: '낚시터 없음' };
-  if ((state.fishLeft.get(best.id) ?? 6) <= 0 && !rod.noDeplete) return { why: '이 낚시터엔 물고기가 없어요. 잠시 뒤에 다시 와요.', short: '물고기 없음' };
+  if (!spot) return { why: '이 낚시터엔 물고기가 없어요. 잠시 뒤에 다시 와요.', short: '물고기 없음' };
+  // two or more to choose from: say how, once
+  if (!tipSeen('fishPick') && near.filter(has).length > 1) {
+    markTipSeen('fishPick');
+    toast('노란 고리가 있는 낚시터에 던져요. 다른 물결을 톡 누르거나 화면을 돌려서 바꿀 수 있어요.', 'info');
+  }
   const hat = me.equip.hat?.id === 'hat_fishing';
-  return { spot: best.id, label: '낚시하기' + (hat ? ' · ' + tableHint(best.table) : '') };
+  return { spot: spot.id, label: '낚시하기' + (hat ? ' · ' + tableHint(spot.table) : '') };
 }
 
 /** The attack button with a rod in hand: bright with "낚시하기" when a cast would work, greyed with the reason when not. */
@@ -911,6 +928,8 @@ function updateFishButton() {
   if (!btn) return;
   const f = fishTarget();
   const ok = !!f && 'spot' in f;
+  // the spot a cast would go to: ringed on the water
+  ctx.scene?.setFishAim(f && 'spot' in f ? f.spot : null);
   btn.classList.toggle('fish-ok', ok);
   btn.classList.toggle('fish-no', !!f && !ok);
   let tag = btn.querySelector('.atk-tag') as HTMLElement | null;
@@ -949,7 +968,7 @@ function boatMenu(s: Struct, mine: boolean) {
       null,
       h('div', { class: 'pop-title' }, s.pub ? '공용 보트' : mine ? '내 보트' : `${s.ownerName}의 보트`),
       h('div', { class: 'muted' }, s.pub
-        ? '누구나 탈 수 있는 보트예요. 호수 한가운데 낚시터는 보트로만 갈 수 있어요. 내리면 그 자리에 남고, 2분 동안 아무도 안 타면 동쪽 부두로 돌아가요.'
+        ? '누구나 탈 수 있는 보트예요. 호수 한가운데 낚시터와 팔레트 갑판은 보트로만 갈 수 있어요. 내리면 그 자리에 남고, 2분 동안 아무도 안 타면 동쪽 부두로 돌아가요. 갑판 위에 사람이 있으면 기다려요.'
         : '타고 나서 육지 가까이에서 내리기 버튼을 누르면 내립니다. 보트는 그 자리에 묶여 있어요.'),
       h('div', { class: 'row end' },
         mine ? h('button', { class: 'btn ghost', onclick: () => { closePopup(); act('pickup', { id: s.id }); } }, '회수') : null,
