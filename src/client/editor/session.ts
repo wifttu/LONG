@@ -8,6 +8,7 @@ import { forgetPaths } from '../../shared/sim/path';
 import type { World } from '../../shared/sim/world';
 import {
   GONE,
+  boatOnlyTiles,
   copyGround,
   diffCells,
   findProblems,
@@ -20,6 +21,7 @@ import {
   propFits,
   spotFits,
   type CellWriter,
+  type DraftEdits,
   type Ground,
   type MapPatch,
   type Problems,
@@ -485,6 +487,9 @@ export class EditSession {
     if (this.pathsAt === this.version) return;
     this.pathsAt = this.version;
     forgetPaths(this.world);
+    // the islands only a boat reaches, as the ground now lies
+    const isles = boatOnlyTiles(this.map, this.base?.boatOnly).tiles;
+    this.map.boatOnly = isles.size ? isles : undefined;
   }
 }
 
@@ -492,22 +497,24 @@ export class EditSession {
 
 const KEY = 'nordvik-map-edits-v1';
 
-/** The edits kept in this browser for a seed, if any. */
-export function loadLocalEdits(seed: number): { patch: MapPatch; at: number } | null {
+/** The edits kept in this browser for a seed, if any, with what they were made on (when known). */
+export function loadLocalEdits(seed: number): (DraftEdits & { at: number }) | null {
   try {
     const raw = localStorage.getItem(KEY);
     if (!raw) return null;
-    const d = JSON.parse(raw) as { seed: number; at: number; patch: MapPatch };
+    const d = JSON.parse(raw) as { seed: number; at: number; patch: MapPatch; base?: MapPatch | null };
     if (d.seed !== seed || d.patch?.v !== 1 || !Array.isArray(d.patch.cells)) return null;
-    return { patch: d.patch, at: d.at };
+    const base = d.base === null || (d.base?.v === 1 && Array.isArray(d.base.cells)) ? d.base : undefined;
+    return base === undefined ? { patch: d.patch, at: d.at } : { patch: d.patch, base, at: d.at };
   } catch {
     return null;
   }
 }
 
-export function saveLocalEdits(seed: number, patch: MapPatch): boolean {
+/** Keep the edits in this browser, with what they were made on (`base`; left out when not known). */
+export function saveLocalEdits(seed: number, patch: MapPatch, base?: MapPatch | null): boolean {
   try {
-    localStorage.setItem(KEY, JSON.stringify({ seed, at: Date.now(), patch }));
+    localStorage.setItem(KEY, JSON.stringify(base === undefined ? { seed, at: Date.now(), patch } : { seed, at: Date.now(), patch, base }));
     return true;
   } catch {
     return false;

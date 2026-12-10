@@ -10,13 +10,16 @@
 //   - the play-test page's stored documents: { "mapSends/<id>": {...}, "mapParts/<id>_0": { "data": "..." }, ... }
 //     (the latest send, or the one named with --id)
 // The sent patch holds every hand edit (the official ones it was opened with
-// included), so it takes the place of that seed's official edits.
+// included), so it takes the place of that seed's official edits. The
+// fingerprints of the official edits before and of this patch are kept with
+// it (`merged`), and the islands only a boat reaches stay named (`boatOnly`).
+// A file holding a patch itself also serves to lay a patch adjusted by hand.
 
 import { readFileSync, writeFileSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
 import { DEFAULT_CONFIG } from '../src/shared/config';
 import { SURFACE_H } from '../src/shared/constants';
-import { applyPatch, findProblems, patchSize, type MapPatch } from '../src/shared/world/mapedit';
+import { applyPatch, boatOnlyTiles, findProblems, patchKey, patchSize, type MapPatch } from '../src/shared/world/mapedit';
 import { buildWorld } from '../src/shared/world/mapgen';
 
 const EDITS = 'src/shared/world/mapedits.json';
@@ -88,8 +91,19 @@ if (probs.thin.length || probs.ramps.length || probs.trapped.length) {
   console.log(`[mapedits] problems near the edits: thin ${probs.thin.length} ${probs.thin.slice(0, 6).map(at).join(' ')}, ramps ${probs.ramps.length} ${probs.ramps.slice(0, 6).map(at).join(' ')}, trapped ${probs.trapped.length}`);
 } else console.log('[mapedits] no problems near the edits');
 
-if (dry) process.exit(0);
 const all = JSON.parse(readFileSync(EDITS, 'utf8')) as Record<string, MapPatch>;
+const old = all[String(seed)];
+// small islands only a boat reaches stay so: a copy opened from before one was
+// named doesn't carry the name (take one away by hand in the json)
+const boats = new Map<string, [number, number]>();
+for (const [x, y] of [...(old?.boatOnly ?? []), ...(patch.boatOnly ?? [])]) boats.set(x + ',' + y, [x, y]);
+if (boats.size) patch.boatOnly = [...boats.values()];
+const isles = boatOnlyTiles(map, patch.boatOnly);
+if (patch.boatOnly?.length) console.log(`[mapedits] boat-only islands: ${patch.boatOnly.length} named, ${isles.tiles.size} tiles${isles.missed ? `, ${isles.missed} name no small island any more (water or big land there)` : ''}`);
+// what the official edits hold from now on: the ones before and this patch, so
+// the editor on a phone can tell its copy is in the official map already
+patch.merged = [...new Set([...(old?.merged ?? []), patchKey(old), patchKey(patch)])].slice(-40);
+if (dry) process.exit(0);
 if (patchSize(patch)) all[String(seed)] = patch;
 else delete all[String(seed)];
 writeFileSync(EDITS, JSON.stringify(all) + '\n');

@@ -30,7 +30,17 @@ export interface MapPatch {
   fishGone?: [number, number][];
   /** fishing spots placed by hand: fish table, x, y */
   fishAdded?: [string, number, number][];
+  /** small islands only a boat reaches (no climbing out onto them from a
+   * swim): a tile (x, y) on each, the island being the land around it */
+  boatOnly?: [number, number][];
+  /** only on the official edits: the fingerprints (patchKey) of the patches
+   * laid into them so far, the sends merged and the official edits before,
+   * so the editor can tell a copy on a phone that is in the official map already */
+  merged?: string[];
 }
+
+/** Biggest island (tiles) `boatOnly` can name: anything larger is no small island. */
+export const BOAT_ONLY_MAX = 64;
 
 /** Highest terrain level the editor builds up to. */
 export const MAX_LEVEL = 4;
@@ -136,7 +146,45 @@ export function applyPatch(map: WorldMap, patch: MapPatch | null | undefined): n
   }
   map.fishSpots = spots.filter((_, i) => spotAlive[i]);
   map.fishSpots.forEach((f, i) => (f.id = i + 1));
-  return missed;
+  const isles = boatOnlyTiles(map, patch.boatOnly);
+  map.boatOnly = isles.tiles.size ? isles.tiles : undefined;
+  return missed + isles.missed;
+}
+
+/**
+ * The tiles of the small islands only a boat reaches: the land joined to each
+ * tile named (sides touching), when it is land and no bigger than
+ * BOAT_ONLY_MAX. A name on water or on bigger land is missed.
+ */
+export function boatOnlyTiles(map: WorldMap, at: readonly (readonly [number, number])[] | undefined): { tiles: Set<number>; missed: number } {
+  const tiles = new Set<number>();
+  let missed = 0;
+  const w = map.w;
+  const H = Math.min(map.h, SURFACE_H);
+  for (const [x, y] of at ?? []) {
+    const start = y * w + x;
+    if (!Number.isInteger(x) || !Number.isInteger(y) || x < 0 || y < 0 || x >= w || y >= H || isWaterTile(map.tiles[start])) {
+      missed++;
+      continue;
+    }
+    if (tiles.has(start)) continue;
+    const isle = new Set([start]);
+    const todo = [start];
+    while (todo.length && isle.size <= BOAT_ONLY_MAX) {
+      const i = todo.pop()!;
+      const tx = i % w;
+      const ty = (i - tx) / w;
+      for (const [nx, ny] of [[tx + 1, ty], [tx - 1, ty], [tx, ty + 1], [tx, ty - 1]]) {
+        const j = ny * w + nx;
+        if (nx < 0 || ny < 0 || nx >= w || ny >= H || isle.has(j) || isWaterTile(map.tiles[j])) continue;
+        isle.add(j);
+        todo.push(j);
+      }
+    }
+    if (isle.size > BOAT_ONLY_MAX) missed++;
+    else for (const i of isle) tiles.add(i);
+  }
+  return { tiles, missed };
 }
 
 /** The ground of a map, to tell later what changed. */
@@ -174,9 +222,10 @@ export function mergeCells(first: number[], later: number[]): number[] {
  * ground (worked out by the caller) and, from the notes applyPatch and the
  * editor leave on them, the props and spots. What was taken away before
  * (`earlier`: the patch the map was made with) is no longer on the map to
- * read, so it is carried over, with the generated spots the editor took away.
+ * read, so it is carried over, with the generated spots the editor took away
+ * (and the islands only a boat reaches, which the editor doesn't change).
  */
-export function patchOf(map: WorldMap, cells: number[], earlier?: Pick<MapPatch, 'gone' | 'fishGone'> | null, fishTaken: [number, number][] = []): MapPatch {
+export function patchOf(map: WorldMap, cells: number[], earlier?: Pick<MapPatch, 'gone' | 'fishGone' | 'boatOnly'> | null, fishTaken: [number, number][] = []): MapPatch {
   const gone: [string, number, number][] = [...(earlier?.gone ?? [])];
   const fishGone: [number, number][] = [...(earlier?.fishGone ?? []), ...fishTaken];
   const moved: [string, number, number, number, number, number | null][] = [];
@@ -197,7 +246,123 @@ export function patchOf(map: WorldMap, cells: number[], earlier?: Pick<MapPatch,
   if (added.length) p.added = added;
   if (fishGone.length) p.fishGone = fishGone;
   if (fishAdded.length) p.fishAdded = fishAdded;
+  if (earlier?.boatOnly?.length) p.boatOnly = earlier.boatOnly.map(([x, y]) => [x, y]);
   return p;
+}
+
+// ---------------------------------------------------------------- copies kept on a phone
+
+/** 53-bit string hash (cyrb53): a fingerprint, not a secret. */
+function hash53(s: string): string {
+  let h1 = 0xdeadbeef;
+  let h2 = 0x41c6ce57;
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i);
+    h1 = Math.imul(h1 ^ c, 2654435761);
+    h2 = Math.imul(h2 ^ c, 1597334677);
+  }
+  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+  return (4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(36);
+}
+
+/**
+ * A fingerprint of the hand edits a patch makes: two patches that change the
+ * map the same way have the same one, however their lists are ordered. (What
+ * only the official edits carry, `merged` and `boatOnly`, doesn't count.)
+ */
+export function patchKey(p: MapPatch | null | undefined): string {
+  const sorted = (a?: readonly unknown[]) => (a ?? []).map((e) => JSON.stringify(e)).sort();
+  return hash53(JSON.stringify([mergeCells([], p?.cells ?? []), sorted(p?.gone), sorted(p?.moved), sorted(p?.added), sorted(p?.fishGone), sorted(p?.fishAdded)]));
+}
+
+/** `a` without the entries of `b` (each entry of `b` takes away one equal entry of `a`). */
+function without<E>(a: readonly E[] = [], b: readonly E[] = []): E[] {
+  const left = new Map<string, number>();
+  for (const e of b) left.set(JSON.stringify(e), (left.get(JSON.stringify(e)) ?? 0) + 1);
+  return a.filter((e) => {
+    const k = JSON.stringify(e);
+    const n = left.get(k) ?? 0;
+    if (!n) return true;
+    left.set(k, n - 1);
+    return false;
+  });
+}
+
+/**
+ * The edits that turned patch `from` into patch `to`, made again on top of
+ * `onto` (newer official edits that already hold `from`): the tiles changed
+ * since then, and the props and fishing spots put down or taken away since.
+ * Something taken away that `onto` no longer has (it was changed there) is
+ * left as `onto` has it.
+ */
+export function rebasePatch(onto: MapPatch | null, from: MapPatch | null, to: MapPatch): MapPatch {
+  const was = new Map<number, string>();
+  const fc = from?.cells ?? [];
+  for (let k = 0; k + 3 < fc.length; k += 4) was.set(fc[k], fc[k + 1] + ',' + fc[k + 2] + ',' + fc[k + 3]);
+  const changed: number[] = [];
+  const tc = to.cells ?? [];
+  for (let k = 0; k + 3 < tc.length; k += 4) if (was.get(tc[k]) !== tc[k + 1] + ',' + tc[k + 2] + ',' + tc[k + 3]) changed.push(tc[k], tc[k + 1], tc[k + 2], tc[k + 3]);
+  // put in what `to` has beyond `from`, take out of `onto` what `from` had beyond `to`
+  const redo = <E>(o?: readonly E[], f?: readonly E[], t?: readonly E[]): E[] => [...without(o, without(f, t)), ...without(without(t, f), o)];
+  const p: MapPatch = { v: 1, cells: mergeCells(onto?.cells ?? [], changed) };
+  const gone = redo(onto?.gone, from?.gone, to.gone);
+  // a generated prop moved again: the last place it was put wins
+  const movedAt = new Map<string, [string, number, number, number, number, number | null]>();
+  for (const m of redo(onto?.moved, from?.moved, to.moved)) {
+    movedAt.delete(nodeKey(m[0], m[1], m[2]));
+    movedAt.set(nodeKey(m[0], m[1], m[2]), m);
+  }
+  const added = redo(onto?.added, from?.added, to.added);
+  const fishGone = redo(onto?.fishGone, from?.fishGone, to.fishGone);
+  const fishAdded = redo(onto?.fishAdded, from?.fishAdded, to.fishAdded);
+  if (gone.length) p.gone = gone;
+  if (movedAt.size) p.moved = [...movedAt.values()];
+  if (added.length) p.added = added;
+  if (fishGone.length) p.fishGone = fishGone;
+  if (fishAdded.length) p.fishAdded = fishAdded;
+  const boats = new Map<string, [number, number]>();
+  for (const [x, y] of [...(onto?.boatOnly ?? []), ...(to.boatOnly ?? [])]) boats.set(x + ',' + y, [x, y]);
+  if (boats.size) p.boatOnly = [...boats.values()];
+  return p;
+}
+
+/** A copy of the edits kept on a phone: the edits, and the patch they were made on when known. */
+export interface DraftEdits {
+  patch: MapPatch;
+  /** what the copy builds on: the official edits it was opened with, or the
+   * patch last sent from it (null: none; left out: not known, an older copy) */
+  base?: MapPatch | null;
+}
+
+export interface EditorPick {
+  /** the edits to open the map editor with */
+  base: MapPatch | null;
+  /** what the copy kept from now on builds on (undefined: not known) */
+  draftBase: MapPatch | null | undefined;
+  /** official: the official edits (a copy kept was in them already); draft: the copy as it is;
+   * rebased: the official edits with what was changed on the copy since laid on top */
+  from: 'official' | 'draft' | 'rebased';
+}
+
+/**
+ * What the map editor opens with. The copy on this phone, unless the official
+ * edits hold it already (it was sent and laid in): then the official ones,
+ * with whatever was changed on the copy since it was sent laid on top. A copy
+ * that was sent and is still waiting, or one that can't be told, opens as it is.
+ */
+export function pickEditorBase(official: MapPatch | null | undefined, draft: DraftEdits | null | undefined): EditorPick {
+  const off = official ?? null;
+  if (!draft) return { base: off, draftBase: off, from: 'official' };
+  const offKey = patchKey(off);
+  const holds = new Set([...(off?.merged ?? []), offKey]);
+  if (holds.has(patchKey(draft.patch))) return { base: off, draftBase: off, from: 'official' };
+  if (draft.base !== undefined) {
+    const k = patchKey(draft.base);
+    if (k === offKey) return { base: draft.patch, draftBase: draft.base, from: 'draft' };
+    if (holds.has(k)) return { base: rebasePatch(off, draft.base, draft.patch), draftBase: off, from: 'rebased' };
+  }
+  return { base: draft.patch, draftBase: draft.base, from: 'draft' };
 }
 
 // ---------------------------------------------------------------- editing the ground

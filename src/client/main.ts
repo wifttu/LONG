@@ -12,9 +12,9 @@ import { state } from './state';
 import { toast } from './ui/core';
 import { applyCss } from './settings';
 import { loadBakedMap } from './mapload';
-import { applyPatch } from '../shared/world/mapedit';
+import { applyPatch, pickEditorBase } from '../shared/world/mapedit';
 import { generateWorld, officialEdits } from '../shared/world/mapgen';
-import { loadLocalEdits } from './editor/session';
+import { clearLocalEdits, loadLocalEdits } from './editor/session';
 import { openEditor, type EditorStart } from './editor/editor';
 applyCss();
 import { initHud } from './ui/hud';
@@ -89,11 +89,15 @@ async function startEditor() {
   unlockAudio();
   showLoading('섬 지도를 펼치는 중…');
   const seed = DEFAULT_CONFIG.Seed;
+  // this phone's copy, unless the official map holds it already (sent and laid in)
   const local = loadLocalEdits(seed);
-  const base = local?.patch ?? officialEdits(seed) ?? null;
+  const pick = pickEditorBase(officialEdits(seed), local);
+  // a copy that is all in the official map is done with
+  if (local && pick.from === 'official') clearLocalEdits();
+  const base = pick.base;
   const map = (await loadBakedMap(seed, null)) ?? generateWorld(seed, null);
   const missed = applyPatch(map, base);
-  editing = { base, missed, local: !!local };
+  editing = { base, missed, from: pick.from, hadCopy: !!local, draftBase: pick.draftBase };
   const cfg: ServerConfig = { ...DEFAULT_CONFIG, Bots: 0, PVP: false, ServerName: '맵 편집기', ServerMOTD: '' };
   const conn = new LocalConnection(cfg, undefined, { noSave: true });
   startGame(conn);

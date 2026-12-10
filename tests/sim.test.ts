@@ -535,6 +535,103 @@ describe('a deck out in the water', () => {
   });
 });
 
+describe('a small island only a boat reaches', () => {
+  it('the grass islet by the east pier: no climbing on from a swim or off the pier; on and off by boat, and the public boat waits', () => {
+    const { w, p } = setup();
+    const m = w.map;
+    const W = m.w;
+    // named in the official edits: the grass islet north of the east pier and the rock under the lake deck
+    expect(m.boatOnly?.size).toBe(18);
+    for (let y = 422; y <= 424; y++) for (let x = 487; x <= 489; x++) expect(m.boatOnly!.has(y * W + x), `${x},${y}`).toBe(true);
+    for (let y = 427; y <= 429; y++) for (let x = 464; x <= 466; x++) expect(m.boatOnly!.has(y * W + x), `${x},${y}`).toBe(true);
+    const x0 = 488 * 32 + 16;
+    const y0 = 423 * 32 + 16;
+    expect(w.onBoatIsland(x0, y0)).toBe(true);
+    expect(w.boatOnlyLand(x0, y0)).toBe(true);
+    expect(w.onBoatIsland(x0, y0 + 64)).toBe(false);
+    // the walled-in way: from the water onto it is blocked, over it and off it is not
+    expect(w.blocked(x0 - 47, y0, p.radius, p, false, { x: x0 - 49, y: y0 })).toBe(true);
+    expect(w.blocked(x0 - 49, y0, p.radius, p, false, { x: x0 - 47, y: y0 })).toBe(false);
+    expect(w.blocked(x0, y0, p.radius, p, false, { x: x0 - 4, y: y0 })).toBe(false);
+
+    // swimming at it from every side but the pier's: it stops at the shore, in the water
+    const west = 487 * 32;
+    const east = 490 * 32;
+    const north = 422 * 32;
+    for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0.7, 0.7], [-0.7, 0.7], [0.7, -0.7]]) {
+      p.x = x0 - dx * 150;
+      p.y = y0 - dy * 150;
+      expect(isWaterTile(w.tileAt(p.x, p.y)), `start ${dx},${dy}`).toBe(true);
+      p.input.mx = dx;
+      p.input.my = dy;
+      for (let i = 0; i < 5 * 20; i++) {
+        w.step();
+        expect(w.onBoatIsland(p.x, p.y), `from ${dx},${dy}`).toBe(false);
+        expect(p.swimming, `from ${dx},${dy}`).toBe(true);
+      }
+      if (dx === 1 && dy === 0) expect(west - p.x).toBeLessThan(8);
+      if (dx === -1 && dy === 0) expect(p.x - east).toBeLessThan(8);
+      if (dx === 0 && dy === 1) expect(north - p.y).toBeLessThan(8);
+    }
+    // off the pier beside it: into the water, and no further
+    p.x = x0;
+    p.y = 426 * 32 + 20;
+    expect(w.tileAt(p.x, p.y)).toBe(TT.PLANK);
+    p.input.mx = 0;
+    p.input.my = -1;
+    for (let i = 0; i < 5 * 20; i++) {
+      w.step();
+      expect(w.onBoatIsland(p.x, p.y)).toBe(false);
+    }
+    expect(p.swimming).toBe(true);
+    expect(p.y).toBeGreaterThan(425 * 32);
+    p.input.my = 0;
+
+    // by the public boat: row up to it and step off onto it
+    const home = m.boats[0];
+    const pubs = () => [...w.structs.values()].filter((s) => s.pub === 1);
+    p.x = home.x;
+    p.y = home.y - 32;
+    w.handle(p.id, { t: 'act', a: 'board', id: pubs()[0].id });
+    expect(p.inBoat).toBe(true);
+    p.x = x0 - 150;
+    p.y = y0;
+    p.input.mx = 1;
+    for (let i = 0; i < 4 * 20; i++) w.step();
+    p.input.mx = 0;
+    expect(p.inBoat).toBe(true);
+    expect(west - p.x).toBeLessThan(30);
+    w.handle(p.id, { t: 'act', a: 'boat' });
+    expect(p.inBoat).toBe(false);
+    expect(w.onBoatIsland(p.x, p.y)).toBe(true);
+    const left = pubs()[0];
+    const at = { x: left.x, y: left.y };
+    expect(Math.hypot(at.x - home.x, at.y - home.y)).toBeGreaterThan(100);
+    // a long while on the islet: the boat waits beside it instead of going home
+    for (let t = 0; t < 150 * 20; t++) w.step();
+    expect(pubs().length).toBe(1);
+    const boat = pubs()[0];
+    expect(Math.hypot(boat.x - at.x, boat.y - at.y)).toBeLessThan(1);
+    // and takes its rower back off
+    w.handle(p.id, { t: 'act', a: 'board', id: boat.id });
+    expect(p.inBoat).toBe(true);
+    // stepping off again, walking off the shore into the water is fine, but there is no way back up
+    w.handle(p.id, { t: 'act', a: 'boat' });
+    expect(w.onBoatIsland(p.x, p.y)).toBe(true);
+    p.x = x0;
+    p.y = y0;
+    p.input.my = -1;
+    for (let i = 0; i < 3 * 20; i++) w.step();
+    expect(p.swimming).toBe(true);
+    expect(p.y).toBeLessThan(north);
+    p.input.my = 1;
+    for (let i = 0; i < 3 * 20; i++) w.step();
+    p.input.my = 0;
+    expect(p.swimming).toBe(true);
+    expect(w.onBoatIsland(p.x, p.y)).toBe(false);
+  });
+});
+
 describe('climbing rocks', () => {
   it('players walk up over rocks and veins; animals still go round them', () => {
     const { w, p } = setup();

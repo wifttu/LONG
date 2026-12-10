@@ -2,8 +2,10 @@ import { describe, expect, it } from 'vitest';
 import { TILE } from '../src/shared/constants';
 import { Biome, T, generateWorld, trappedAreas, type WorldMap } from '../src/shared/world/mapgen';
 import {
+  BOAT_ONLY_MAX,
   GONE,
   applyPatch,
+  boatOnlyTiles,
   copyGround,
   diffCells,
   findProblems,
@@ -12,9 +14,12 @@ import {
   liftTiles,
   mergeCells,
   paintTiles,
+  patchKey,
   patchOf,
+  pickEditorBase,
   propFits,
   rampColumn,
+  rebasePatch,
   type CellWriter,
   type MapPatch,
 } from '../src/shared/world/mapedit';
@@ -232,5 +237,92 @@ describe('map edits: the real map', () => {
     expect(copy.nodes.length).toBe(n);
     expect(copy.nodes.at(-1)).toMatchObject({ id: n, kind: 'deco_bench', rot: Math.PI });
     expect(copy.nodes.every((nd, i) => nd.id === i + 1)).toBe(true);
+  });
+});
+
+describe('map edits: small islands only a boat reaches', () => {
+  /** open sea with a 3x3 islet at (5..7, 5..7) and a 10x10 island at (15..24, 5..14) */
+  const sea = (): WorldMap => {
+    const w = 30;
+    const h = 20;
+    const m = { seed: 1, w, h, tiles: new Uint8Array(w * h).fill(T.WATER), biome: new Uint8Array(w * h), elev: new Uint8Array(w * h), ramp: new Uint8Array(w * h), nodes: [], fishSpots: [] } as unknown as WorldMap;
+    for (let y = 5; y <= 7; y++) for (let x = 5; x <= 7; x++) m.tiles[y * w + x] = T.GRASS;
+    for (let y = 5; y <= 14; y++) for (let x = 15; x <= 24; x++) m.tiles[y * w + x] = T.SAND;
+    return m;
+  };
+
+  it('finds the land round each tile named, but not water or big land', () => {
+    const m = sea();
+    expect(10 * 10).toBeGreaterThan(BOAT_ONLY_MAX);
+    const one = boatOnlyTiles(m, [[6, 6]]);
+    expect(one.missed).toBe(0);
+    expect([...one.tiles].sort((a, b) => a - b)).toEqual([5, 6, 7].flatMap((y) => [5, 6, 7].map((x) => y * 30 + x)));
+    // named twice, still one islet; water and the big island are missed
+    expect(boatOnlyTiles(m, [[6, 6], [5, 7]]).tiles.size).toBe(9);
+    expect(boatOnlyTiles(m, [[1, 1]])).toEqual({ tiles: new Set(), missed: 1 });
+    expect(boatOnlyTiles(m, [[20, 10]])).toEqual({ tiles: new Set(), missed: 1 });
+  });
+
+  it('a patch marks them on the map, and the editor carries them on', () => {
+    const m = sea();
+    expect(applyPatch(m, { v: 1, cells: [], boatOnly: [[6, 6], [20, 10]] })).toBe(1);
+    expect(m.boatOnly?.size).toBe(9);
+    expect(patchOf(m, [], { boatOnly: [[6, 6]] }).boatOnly).toEqual([[6, 6]]);
+    expect(patchOf(m, []).boatOnly).toBeUndefined();
+  });
+});
+
+describe('map edits: the copy kept on a phone', () => {
+  // what was sent from a phone: two pallets, one a little off, and a fishing spot
+  const sent: MapPatch = { v: 1, cells: [10, T.GRASS, 0, 0, 11, T.GRASS, 0, 0], added: [['deco_pallet', 100, 100, 0], ['deco_pallet', 137.4, 100, 0]], fishAdded: [['lake', 50, 50]] };
+  // laid into the official edits, the pallets put straight by hand
+  const official: MapPatch = { v: 1, cells: [10, T.GRASS, 0, 0, 11, T.GRASS, 0, 0], added: [['deco_pallet', 100, 100, 0], ['deco_pallet', 137, 100, 0]], fishAdded: [['lake', 50, 50]], boatOnly: [[6, 6]], merged: [patchKey(null), patchKey(sent)] };
+  // changed on the phone after sending: a tile painted, a crate put down, the spot taken away
+  const later: MapPatch = { v: 1, cells: [10, T.GRASS, 0, 0, 11, T.GRASS, 0, 0, 12, T.SAND, 0, 0], added: [['deco_pallet', 100, 100, 0], ['deco_pallet', 137.4, 100, 0], ['deco_crate', 300, 300, null]] };
+
+  it('a fingerprint tells what a patch changes, not how it is written down', () => {
+    const shuffled: MapPatch = { v: 1, cells: [11, T.GRASS, 0, 0, 10, T.GRASS, 0, 0], fishAdded: [['lake', 50, 50]], added: [['deco_pallet', 137.4, 100, 0], ['deco_pallet', 100, 100, 0]], merged: ['x'], boatOnly: [[1, 1]] };
+    expect(patchKey(shuffled)).toBe(patchKey(sent));
+    expect(patchKey(official)).not.toBe(patchKey(sent));
+    expect(patchKey(null)).toBe(patchKey({ v: 1, cells: [] }));
+  });
+
+  it('opens the official edits when the copy is in them already, the copy while it is still waiting', () => {
+    expect(pickEditorBase(official, null)).toEqual({ base: official, draftBase: official, from: 'official' });
+    // sent and laid in (an older copy that doesn't know what it was made on, too)
+    expect(pickEditorBase(official, { patch: sent, base: sent }).from).toBe('official');
+    expect(pickEditorBase(official, { patch: { ...sent } }).base).toBe(official);
+    // made on the official edits as they are now: the copy as it is
+    expect(pickEditorBase(official, { patch: later, base: official })).toEqual({ base: later, draftBase: official, from: 'draft' });
+    // sent and not laid in yet, or not to be told: the copy as it is
+    expect(pickEditorBase(official, { patch: later, base: later })).toEqual({ base: later, draftBase: later, from: 'draft' });
+    expect(pickEditorBase(official, { patch: later })).toEqual({ base: later, draftBase: undefined, from: 'draft' });
+    // no official edits at all, and a copy made on none
+    expect(pickEditorBase(undefined, { patch: later, base: null })).toEqual({ base: later, draftBase: null, from: 'draft' });
+    expect(pickEditorBase(undefined, null)).toEqual({ base: null, draftBase: null, from: 'official' });
+  });
+
+  it('lays what was changed on the copy after sending on the newer official edits', () => {
+    const pick = pickEditorBase(official, { patch: later, base: sent });
+    expect(pick.from).toBe('rebased');
+    expect(pick.draftBase).toBe(official);
+    const p = pick.base!;
+    expect(p.cells).toEqual([10, T.GRASS, 0, 0, 11, T.GRASS, 0, 0, 12, T.SAND, 0, 0]);
+    // the pallets as the official edits have them (the one off is not brought back), and the crate
+    expect(p.added).toEqual([['deco_pallet', 100, 100, 0], ['deco_pallet', 137, 100, 0], ['deco_crate', 300, 300, null]]);
+    // the spot taken away on the phone is gone; the boat-only islet stays named
+    expect(p.fishAdded).toBeUndefined();
+    expect(p.boatOnly).toEqual([[6, 6]]);
+    // nothing changed after sending: just the official edits' content
+    expect(patchKey(rebasePatch(official, sent, sent))).toBe(patchKey(official));
+  });
+
+  it('a generated prop moved again after sending ends up where it was put last', () => {
+    const from: MapPatch = { v: 1, cells: [], moved: [['oak', 1, 1, 5, 5, null]], gone: [['rock', 3, 3]] };
+    const onto: MapPatch = { v: 1, cells: [], moved: [['oak', 1, 1, 6, 6, null]], gone: [['rock', 3, 3]] };
+    const to: MapPatch = { v: 1, cells: [], moved: [['oak', 1, 1, 9, 9, 0.5]], gone: [['rock', 3, 3], ['oak', 7, 7]] };
+    const p = rebasePatch(onto, from, to);
+    expect(p.moved).toEqual([['oak', 1, 1, 9, 9, 0.5]]);
+    expect(p.gone).toEqual([['rock', 3, 3], ['oak', 7, 7]]);
   });
 });

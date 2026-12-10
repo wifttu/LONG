@@ -164,6 +164,8 @@ export interface WorldMap {
   buildings: { x: number; y: number; w: number; h: number }[];
   /** cave mouths and their ways out underground */
   caves: CaveLink[];
+  /** tiles of the small islands only a boat reaches (named in the hand edits, set by applyPatch) */
+  boatOnly?: Set<number>;
 }
 
 // Resource node kinds and what they give.

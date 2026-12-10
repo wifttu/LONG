@@ -5,7 +5,7 @@
 
 import { SURFACE_H, TILE } from '../../shared/constants';
 import { ITEMS } from '../../shared/data/items';
-import { defaultTable, patchSize, walkable, type MapPatch } from '../../shared/world/mapedit';
+import { defaultTable, patchSize, walkable, type EditorPick, type MapPatch } from '../../shared/world/mapedit';
 import { NODE_KINDS, T, isWaterTile } from '../../shared/world/mapgen';
 import type { LocalConnection } from '../net';
 import { state } from '../state';
@@ -86,8 +86,13 @@ export interface EditorStart {
   base: MapPatch | null;
   /** how many of them found nothing to change */
   missed: number;
-  /** they came from this browser's copy (not the official map) */
-  local: boolean;
+  /** official: the official edits; draft: this browser's copy; rebased: the
+   * official edits with what was changed on the copy since it was sent on top */
+  from: EditorPick['from'];
+  /** this browser had a copy when the editor opened */
+  hadCopy: boolean;
+  /** what the copy kept from now on builds on (undefined: not known) */
+  draftBase: MapPatch | null | undefined;
 }
 
 export function openEditor(view: World3D, conn: LocalConnection, ui: HTMLElement, start: EditorStart) {
@@ -127,6 +132,8 @@ export function openEditor(view: World3D, conn: LocalConnection, ui: HTMLElement
   /** the ground coloured by its level (with the height and ramp tools) */
   let levelTint = false;
   let saved = session.version;
+  /** what the copy kept on this phone builds on: the official edits it opened with, or what was last sent */
+  let draftBase = start.draftBase;
   let counts = patchCounts(start.base ?? { v: 1, cells: [] });
 
   // ---------------------------------------------------------------- the screen
@@ -292,7 +299,7 @@ export function openEditor(view: World3D, conn: LocalConnection, ui: HTMLElement
     if (saved === session.version) return;
     const p = session.patch();
     counts = patchCounts(p);
-    if (!saveLocalEdits(seed, p)) toast('이 기기에 저장하지 못했어요 (저장 공간)', 'bad');
+    if (!saveLocalEdits(seed, p, draftBase)) toast('이 기기에 저장하지 못했어요 (저장 공간)', 'bad');
     saved = session.version;
     drawStatus();
   }
@@ -641,8 +648,14 @@ export function openEditor(view: World3D, conn: LocalConnection, ui: HTMLElement
     confirmBox(`지금까지의 편집본을 Claude에게 보낼까요?\n고친 칸 ${c.cells.toLocaleString('ko-KR')} · 소품 +${c.added} −${c.gone} ↔${c.moved} · 낚시터 +${c.fishAdded} −${c.fishGone}`, () => {
       toast('보내는 중…');
       void sendEdits(seed, p).then((r) => {
-        if (r.ok) toast('보냈어요! Claude에게 "맵 편집 보냈어"라고 말해 주세요', 'good');
-        else toast(r.error, 'bad');
+        if (r.ok) {
+          // the copy now builds on what was sent: once that is in the official
+          // map, the editor opens the official map (with anything changed since)
+          draftBase = p;
+          saved = -1;
+          saveNow();
+          toast('보냈어요! Claude에게 "맵 편집 보냈어"라고 말해 주세요', 'good');
+        } else toast(r.error, 'bad');
       });
     }, '보내기');
   }
@@ -705,5 +718,13 @@ export function openEditor(view: World3D, conn: LocalConnection, ui: HTMLElement
   setTool('height');
   drawStatus();
   if (start.missed) toast(`편집 ${start.missed}개는 지금 지도와 맞지 않아 빠졌어요`, 'bad');
-  toast(start.local ? '이 기기에 저장된 편집본을 열었어요' : '맵 편집기: 한 손가락은 도구, 두 손가락은 이동·확대·회전');
+  toast(
+    start.from === 'draft'
+      ? '이 기기에 저장된 편집본을 열었어요'
+      : start.from === 'rebased'
+        ? '새 정식 맵에, 이 기기에서 보낸 뒤에 고친 것을 얹어 열었어요'
+        : start.hadCopy
+          ? '보낸 편집본이 정식 맵에 들어가 있어서 정식 맵으로 열었어요'
+          : '맵 편집기: 한 손가락은 도구, 두 손가락은 이동·확대·회전',
+  );
 }

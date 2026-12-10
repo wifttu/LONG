@@ -641,11 +641,26 @@ export class World {
     // onto from a swim: one gets off a boat onto it (a boat rows up to its
     // edge, not in under it)
     if (from && this.deckFromWater(from, x, y, r)) return true;
+    // a small island only a boat reaches (named in the hand edits): no
+    // climbing out onto it from the water either; one gets off a boat onto it
+    if (from && this.map.boatOnly && isWaterTile(this.tileAt(from.x, from.y)) && this.onBoatIsland(x, y)) return true;
     // terraces: climbing a step taller than MAX_STEP is blocked (use ramps);
     // walking off an edge is allowed and the walker falls down
     // (standing on furniture counts: benches make steps)
     if (from && !boat && climbTooHigh(this.map, from.x, from.y, x, y, r, (px, py) => this.furnTop(px, py, 0, r))) return true;
     return false;
+  }
+
+  /** Land only a boat reaches: a deck out in the water, or a small island named so in the hand edits. */
+  boatOnlyLand(x: number, y: number): boolean {
+    return this.onBoatIsland(x, y) || this.onDeck(x, y);
+  }
+
+  /** On the land of a small island only a boat reaches. */
+  onBoatIsland(x: number, y: number): boolean {
+    const isles = this.map.boatOnly;
+    if (!isles || x < 0 || y < 0 || x >= this.map.w * TILE) return false;
+    return isles.has(Math.floor(y / TILE) * this.map.w + Math.floor(x / TILE));
   }
 
   /** Land under a deck: the square top of a pallet (or another prop with `half`). */

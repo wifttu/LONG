@@ -968,7 +968,7 @@ function boatMenu(s: Struct, mine: boolean) {
       null,
       h('div', { class: 'pop-title' }, s.pub ? '공용 보트' : mine ? '내 보트' : `${s.ownerName}의 보트`),
       h('div', { class: 'muted' }, s.pub
-        ? '누구나 탈 수 있는 보트예요. 호수 한가운데 낚시터와 팔레트 갑판은 보트로만 갈 수 있어요. 내리면 그 자리에 남고, 2분 동안 아무도 안 타면 동쪽 부두로 돌아가요. 갑판 위에 사람이 있으면 기다려요.'
+        ? '누구나 탈 수 있는 보트예요. 호수 한가운데 낚시터, 팔레트 갑판, 부두 옆 풀밭 섬은 보트로만 갈 수 있어요. 내리면 그 자리에 남고, 2분 동안 아무도 안 타면 동쪽 부두로 돌아가요. 갑판이나 섬 위에 사람이 있으면 기다려요.'
         : '타고 나서 육지 가까이에서 내리기 버튼을 누르면 내립니다. 보트는 그 자리에 묶여 있어요.'),
       h('div', { class: 'row end' },
         mine ? h('button', { class: 'btn ghost', onclick: () => { closePopup(); act('pickup', { id: s.id }); } }, '회수') : null,
