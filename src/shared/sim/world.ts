@@ -16,7 +16,7 @@ import { LOOT, fameHouseBonus } from '../data/progress';
 import { MYSTERY_POOL, TRAVELER_POOL, VAULT_SLOTS } from '../data/shops';
 import { Rng } from '../rng';
 import { EMOTE_BY_ID } from '../data/emotes';
-import { Biome, NODE_KINDS, T, fruitPicks, generateWorld, isSolidTile, isWaterTile, squareReach, type WorldMap } from '../world/mapgen';
+import { Biome, DECK_EDGE, NODE_KINDS, T, fruitPicks, generateWorld, isSolidTile, isWaterTile, squareReach, type WorldMap } from '../world/mapgen';
 import { MAX_STEP, climbTooHigh, standHeight } from '../world/height';
 import { addItem, emptySlots, room } from './inventory';
 import type {
@@ -643,7 +643,7 @@ export class World {
     if (from && this.deckFromWater(from, x, y, r)) return true;
     // a small island only a boat reaches (named in the hand edits): no
     // climbing out onto it from the water either; one gets off a boat onto it
-    if (from && this.map.boatOnly && isWaterTile(this.tileAt(from.x, from.y)) && this.onBoatIsland(x, y)) return true;
+    if (from && this.map.boatOnly && this.onBoatIsland(x, y) && this.inWater(from.x, from.y)) return true;
     // terraces: climbing a step taller than MAX_STEP is blocked (use ramps);
     // walking off an edge is allowed and the walker falls down
     // (standing on furniture counts: benches make steps)
@@ -663,9 +663,18 @@ export class World {
     return isles.has(Math.floor(y / TILE) * this.map.w + Math.floor(x / TILE));
   }
 
-  /** Land under a deck: the square top of a pallet (or another prop with `half`). */
+  /**
+   * On a deck (pallets laid on land): on the square top of one of its pallets,
+   * or a shoe's reach past its edge, also where the pallets stick out over the
+   * water beside the land under them. One stands there; past it, one falls in.
+   */
   onDeck(x: number, y: number): boolean {
-    return !isWaterTile(this.tileAt(x, y)) && this.deckDepth(x, y, 0) > 0;
+    return this.deckDepth(x, y, DECK_EDGE) > 0;
+  }
+
+  /** In the water: on a water tile, and not standing on a deck over it. */
+  inWater(x: number, y: number): boolean {
+    return isWaterTile(this.tileAt(x, y)) && !this.onDeck(x, y);
   }
 
   /** How far (px) a point lies inside a deck widened by `pad`; 0 or less outside them all. Only decks laid on land count. */
@@ -686,7 +695,7 @@ export class World {
    * off its edge into the water can still swim away along it or out.
    */
   private deckFromWater(from: { x: number; y: number }, x: number, y: number, r: number): boolean {
-    if (!isWaterTile(this.tileAt(from.x, from.y))) return false;
+    if (!this.inWater(from.x, from.y)) return false;
     const d = this.deckDepth(x, y, r);
     return d > 0 && d > this.deckDepth(from.x, from.y, r) + 1e-6;
   }
@@ -869,7 +878,8 @@ export class World {
     }
     p.buffs = p.buffs.filter((b) => b.until > now);
     const tile = this.tileAt(p.x, p.y);
-    const water = isWaterTile(tile) && !p.inside;
+    // over the water, unless standing on a deck's pallets where they stick out over it
+    const water = isWaterTile(tile) && !p.inside && !this.onDeck(p.x, p.y);
     // taken off the water some other way (a flight, a door, a cheat): the boat
     // stays where it last floated instead of going with its rower
     if (p.inBoat && !water) this.leaveBoat(p);

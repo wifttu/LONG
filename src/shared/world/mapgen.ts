@@ -268,6 +268,9 @@ export function squareReach(n: NodeSpawn, x: number, y: number): number {
   return Math.max(Math.abs(dx * Math.cos(a) - dy * Math.sin(a)), Math.abs(dx * Math.sin(a) + dy * Math.cos(a)));
 }
 
+/** How far past the edge of a square deck (pallets) one still stands on it (px): a shoe's reach. */
+export const DECK_EDGE = 4;
+
 /** Is (x,y) on the square top of prop n (a kind with `half`, such as a pallet), widened by `pad` px? */
 export function onSquareTop(n: NodeSpawn, x: number, y: number, pad = 0): boolean {
   const half = NODE_KINDS[n.kind]?.half;

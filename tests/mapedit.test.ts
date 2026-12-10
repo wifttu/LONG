@@ -292,11 +292,16 @@ describe('map edits: the copy kept on a phone', () => {
     // sent and laid in (an older copy that doesn't know what it was made on, too)
     expect(pickEditorBase(official, { patch: sent, base: sent }).from).toBe('official');
     expect(pickEditorBase(official, { patch: { ...sent } }).base).toBe(official);
-    // made on the official edits as they are now: the copy as it is
-    expect(pickEditorBase(official, { patch: later, base: official })).toEqual({ base: later, draftBase: official, from: 'draft' });
+    // made on the official edits as they are now: the copy as it is (with the
+    // boat-only islands the official edits name, which the editor doesn't change)
+    const asIs = { ...later, boatOnly: [[6, 6]] };
+    expect(pickEditorBase(official, { patch: later, base: official })).toEqual({ base: asIs, draftBase: official, from: 'draft' });
     // sent and not laid in yet, or not to be told: the copy as it is
-    expect(pickEditorBase(official, { patch: later, base: later })).toEqual({ base: later, draftBase: later, from: 'draft' });
-    expect(pickEditorBase(official, { patch: later })).toEqual({ base: later, draftBase: undefined, from: 'draft' });
+    expect(pickEditorBase(official, { patch: later, base: later })).toEqual({ base: asIs, draftBase: later, from: 'draft' });
+    expect(pickEditorBase(official, { patch: later })).toEqual({ base: asIs, draftBase: undefined, from: 'draft' });
+    // an island the official edits no longer name doesn't come back from a copy
+    expect(pickEditorBase({ ...official, boatOnly: undefined }, { patch: { ...later, boatOnly: [[6, 6]] }, base: later }).base?.boatOnly).toBeUndefined();
+    expect(rebasePatch({ ...official, boatOnly: [[9, 9]] }, sent, { ...later, boatOnly: [[6, 6]] }).boatOnly).toEqual([[9, 9]]);
     // no official edits at all, and a copy made on none
     expect(pickEditorBase(undefined, { patch: later, base: null })).toEqual({ base: later, draftBase: null, from: 'draft' });
     expect(pickEditorBase(undefined, null)).toEqual({ base: null, draftBase: null, from: 'official' });

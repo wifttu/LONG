@@ -296,9 +296,9 @@ add({ id: 'machete', name: '마체테', icon: '🔪', cat: 'tool', value: 400, s
 add({ id: 'chainsaw', name: '전기톱', icon: '🪚', cat: 'tool', value: 1600, stack: 1, equip: 'hand', tool: 'axe', weapon: { kind: 'melee', dmg: 14, rate: 5, range: 42, chop: 1, structDmg: 3 }, desc: '나무를 빠르게 벤다. 울타리를 부술 수 있다.' });
 add({ id: 'pickaxe', name: '곡괭이', icon: '⛏️', cat: 'tool', value: 300, stack: 1, equip: 'hand', tool: 'pickaxe', weapon: { kind: 'melee', dmg: 5, rate: 1.2, range: 38, mine: 1 }, desc: '돌과 광석을 캔다.' });
 add({ id: 'e_pickaxe', name: '전기 곡괭이', icon: '⛏️', cat: 'tool', value: 3000, stack: 1, equip: 'hand', tool: 'pickaxe', tint: '#4aa3df', weapon: { kind: 'melee', dmg: 7, rate: 3, range: 40, mine: 1 }, desc: '돌과 광석을 빠르게 캔다.' });
-add({ id: 'rod', name: '낚싯대', icon: '🎣', cat: 'tool', value: 60, stack: 1, equip: 'hand', tool: 'rod', rod: { speed: 1, range: 96 } });
-add({ id: 'rod_tele', name: '텔레스코픽 릴 낚싯대', icon: '🎣', cat: 'tool', value: 600, stack: 1, equip: 'hand', tool: 'rod', tint: '#3f7fd1', rod: { speed: 1.2, range: 150 } });
-add({ id: 'rod_bait', name: '베이트 버스터', icon: '🎣', cat: 'tool', value: 1500, stack: 1, equip: 'hand', tool: 'rod', tint: '#9b51e0', rod: { speed: 1.5, range: 110 } });
+add({ id: 'rod', name: '낚싯대', icon: '🎣', cat: 'tool', value: 60, stack: 1, equip: 'hand', tool: 'rod', rod: { speed: 1, range: 192 } });
+add({ id: 'rod_tele', name: '텔레스코픽 릴 낚싯대', icon: '🎣', cat: 'tool', value: 600, stack: 1, equip: 'hand', tool: 'rod', tint: '#3f7fd1', rod: { speed: 1.2, range: 225 } });
+add({ id: 'rod_bait', name: '베이트 버스터', icon: '🎣', cat: 'tool', value: 1500, stack: 1, equip: 'hand', tool: 'rod', tint: '#9b51e0', rod: { speed: 1.5, range: 220 } });
 add({ id: 'rod_fortune', name: '행운의 릴', icon: '🎣', cat: 'tool', value: 4000, stack: 1, equip: 'hand', tool: 'rod', tint: '#e2a400', rod: { speed: 0.85, range: 110, noDeplete: true }, desc: '낚시터가 고갈되지 않지만 15% 느리다.' });
 
 const gun = (id: string, name: string, value: number, w: Omit<WeaponDef, 'kind'>, extra: Partial<ItemDef> = {}) =>

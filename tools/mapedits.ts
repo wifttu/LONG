@@ -12,7 +12,8 @@
 // The sent patch holds every hand edit (the official ones it was opened with
 // included), so it takes the place of that seed's official edits. The
 // fingerprints of the official edits before and of this patch are kept with
-// it (`merged`), and the islands only a boat reaches stay named (`boatOnly`).
+// it (`merged`), and the islands only a boat reaches stay as the official edits
+// name them (`boatOnly`: add or take one away by hand in the json).
 // A file holding a patch itself also serves to lay a patch adjusted by hand.
 
 import { readFileSync, writeFileSync } from 'node:fs';
@@ -93,11 +94,10 @@ if (probs.thin.length || probs.ramps.length || probs.trapped.length) {
 
 const all = JSON.parse(readFileSync(EDITS, 'utf8')) as Record<string, MapPatch>;
 const old = all[String(seed)];
-// small islands only a boat reaches stay so: a copy opened from before one was
-// named doesn't carry the name (take one away by hand in the json)
-const boats = new Map<string, [number, number]>();
-for (const [x, y] of [...(old?.boatOnly ?? []), ...(patch.boatOnly ?? [])]) boats.set(x + ',' + y, [x, y]);
-if (boats.size) patch.boatOnly = [...boats.values()];
+// the islands only a boat reaches are named here, in the official edits (the
+// editor doesn't change them; a send carries the ones it was opened with)
+if (old?.boatOnly?.length) patch.boatOnly = old.boatOnly;
+else delete patch.boatOnly;
 const isles = boatOnlyTiles(map, patch.boatOnly);
 if (patch.boatOnly?.length) console.log(`[mapedits] boat-only islands: ${patch.boatOnly.length} named, ${isles.tiles.size} tiles${isles.missed ? `, ${isles.missed} name no small island any more (water or big land there)` : ''}`);
 // what the official edits hold from now on: the ones before and this patch, so

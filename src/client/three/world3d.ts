@@ -12,7 +12,7 @@ import { doorDir, roomRect, structShape, furnitureTopAt, structTop } from '../..
 import { ANYWHERE, footprint, placeProblem, stackOnto } from '../../shared/sim/placement';
 import { throwDistance, throwMinDistance } from '../../shared/sim/combat';
 import { spotToward } from '../../shared/sim/fishing';
-import { Biome, NODE_KINDS, T, TABLE_LUCK, fruitPicks, isWaterTile, onSquareTop, type WorldMap } from '../../shared/world/mapgen';
+import { Biome, DECK_EDGE, NODE_KINDS, T, TABLE_LUCK, fruitPicks, isWaterTile, onSquareTop, type WorldMap } from '../../shared/world/mapgen';
 import { MAX_STEP, WATER_Y, footLift, groundAt, standHeight, tileCorners } from '../../shared/world/height';
 import { benchFacing } from '../../shared/world/facing';
 import { hash2 } from '../../shared/rng';
@@ -2573,8 +2573,9 @@ export class World3D implements SceneApi {
       } else if (e.k === 'b') y = e.n !== undefined ? e.n / 100 : y + 0.75;
       let falling = false;
       if (e.k === 'p' || e.k === 'c') {
-        // stand on low objects such as pallets, and on furniture (benches, stacks of them)
-        if (!onWater) {
+        // stand on low objects such as pallets, and on furniture (benches, stacks of them);
+        // a player over the water who isn't swimming stands on a deck's pallets sticking out over it
+        if (!onWater || (e.k === 'p' && !swim && !boat)) {
           // on a slope, high enough that no shoe sinks into the uphill side
           if (!this.interior && !swim) y += footLift(m, es.rx, es.ry, (e.f ?? 0) / 100, y, v.size);
           const base = y;
@@ -3056,7 +3057,8 @@ export class World3D implements SceneApi {
           if (!k.radius || (k.height ?? 3) > MAX_STEP) continue;
           if (k.half) {
             // a square deck (pallet): its whole top, plus a shoe's reach past the edge so no foot sinks into it
-            if (onSquareTop(n, px, py, player ? 3 : 0)) top = Math.max(top, groundAt(state.map, n.x, n.y) + (k.height ?? 0));
+            // (as far as the game lets one stand on it before falling in)
+            if (onSquareTop(n, px, py, player ? DECK_EDGE : 0)) top = Math.max(top, groundAt(state.map, n.x, n.y) + (k.height ?? 0));
             continue;
           }
           if (Math.hypot(n.x - px, n.y - py) < k.radius) top = Math.max(top, groundAt(state.map, n.x, n.y) + (k.height ?? 0));
@@ -3842,9 +3844,9 @@ export class World3D implements SceneApi {
       const e = state.ents.get(id)?.snap;
       if (!e || e.k !== 'p' || id === state.myId || !((e.st ?? 0) & EntFlags.FISHING) || !v.root.visible) continue;
       const ent = state.ents.get(id)!;
-      // the spot they cast at: casting turns them to face it (no rod reaches past 170 px)
+      // the spot they cast at: casting turns them to face it (no rod reaches further than ROD_REACH)
       const face = (e.f ?? 0) / 100;
-      const spot = spotToward(state.map.fishSpots, ent.rx, ent.ry, Math.cos(face), Math.sin(face), 180);
+      const spot = spotToward(state.map.fishSpots, ent.rx, ent.ry, Math.cos(face), Math.sin(face), ROD_REACH);
       if (!spot) continue;
       seen.add(id);
       let f = this.otherFishing.get(id);
@@ -5075,6 +5077,9 @@ function angleDiff(a: number, b: number): number {
   return d;
 }
 
+/** The furthest any rod casts (px), with the server's leeway. */
+const ROD_REACH = Math.max(...Object.values(ITEMS).map((d) => d.rod?.range ?? 0)) + 20;
+
 /** What's underfoot at a point (sim pixels), for footsteps. */
 function groundKind(px: number, py: number): string {
   const m = state.map;
@@ -5086,6 +5091,7 @@ function groundKind(px: number, py: number): string {
   if (t === T.PLANK || t === T.FLOOR) return 'wood';
   if (t === T.GRASS || t === T.FOREST || t === T.AUTUMN || t === T.SWAMP) return 'grass';
   if (t === T.ROAD) return 'dirt';
-  if (isWaterTile(t)) return 'water';
+  // walking (not swimming) over the water: on a deck's pallets where they stick out over it
+  if (isWaterTile(t)) return 'wood';
   return 'stone';
 }

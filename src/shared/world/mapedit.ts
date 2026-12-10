@@ -321,9 +321,8 @@ export function rebasePatch(onto: MapPatch | null, from: MapPatch | null, to: Ma
   if (added.length) p.added = added;
   if (fishGone.length) p.fishGone = fishGone;
   if (fishAdded.length) p.fishAdded = fishAdded;
-  const boats = new Map<string, [number, number]>();
-  for (const [x, y] of [...(onto?.boatOnly ?? []), ...(to.boatOnly ?? [])]) boats.set(x + ',' + y, [x, y]);
-  if (boats.size) p.boatOnly = [...boats.values()];
+  // the editor doesn't change which islands only a boat reaches: the official edits say
+  if (onto?.boatOnly?.length) p.boatOnly = onto.boatOnly.map(([x, y]) => [x, y]);
   return p;
 }
 
@@ -359,10 +358,18 @@ export function pickEditorBase(official: MapPatch | null | undefined, draft: Dra
   if (holds.has(patchKey(draft.patch))) return { base: off, draftBase: off, from: 'official' };
   if (draft.base !== undefined) {
     const k = patchKey(draft.base);
-    if (k === offKey) return { base: draft.patch, draftBase: draft.base, from: 'draft' };
+    if (k === offKey) return { base: withOfficialIslands(draft.patch, off), draftBase: draft.base, from: 'draft' };
     if (holds.has(k)) return { base: rebasePatch(off, draft.base, draft.patch), draftBase: off, from: 'rebased' };
   }
-  return { base: draft.patch, draftBase: draft.base, from: 'draft' };
+  return { base: withOfficialIslands(draft.patch, off), draftBase: draft.base, from: 'draft' };
+}
+
+/** A copy with the boat-only islands the official edits name now (a copy only carries what it was opened with). */
+function withOfficialIslands(p: MapPatch, official: MapPatch | null): MapPatch {
+  const q: MapPatch = { ...p };
+  if (official?.boatOnly?.length) q.boatOnly = official.boatOnly.map(([x, y]) => [x, y]);
+  else delete q.boatOnly;
+  return q;
 }
 
 // ---------------------------------------------------------------- editing the ground
