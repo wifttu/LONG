@@ -1353,3 +1353,42 @@ body.editing #ui > *:not(.toasts):not(.pop-host):not(.sheet-host):not(.ed) { dis
 /* in a boat: the big button gets you out; dimmed until there is land to step onto */
 .act-btn.dim { background: rgba(120, 120, 120, .8); box-shadow: 0 4px 0 rgba(0,0,0,.25); }
 .act-btn.dim .act-icon { filter: grayscale(1) opacity(.75); }
+
+/* ---------------------------------------------------------------- readability pass (phone screens)
+   Darker secondary text, readable headings on cream, outlined white text on orange, no 11px text. */
+:root { --c-ink2: #755a40; --c-orange: #e8862a; --c-orange-d: #b8621a; --c-green-t: #2a7d4c; --c-orange-t: #a65a14; }
+.sub-title { color: var(--c-teal-d); font-size: 14px; }
+.reward-note { color: var(--c-ink2); background: rgba(216, 191, 138, .18); border-color: var(--c-edge); }
+.howto b { color: var(--c-teal-d); }
+.tab { color: #fff; }
+/* white text on orange: a soft brown outline so it reads on any phone */
+.btn, .act-btn, .t-btn.play, .t-big, .cz-btn.apply, .ed-b.on, .ed-c.on, .tps-attack.fish-ok .atk-tag,
+.sheet .cheat-cats .chip.on, .sheet .cheat-qty .chip.on {
+  text-shadow: 0 1px 0 rgba(110, 50, 0, .55), 0 0 2px rgba(110, 50, 0, .45);
+}
+.t-big.gold, .t-big.plain, .btn.ghost, .btn.gold { text-shadow: none; }
+.btn.danger { background: #c9443f; }
+/* green and orange words on cream */
+.objs li.done, .qcard .objs li.done, .daily-row.done .daily-main > div:first-child, .store-buy.owned { color: var(--c-green-t); }
+.amount-val, .cz-item.on .cz-cap { color: var(--c-orange-t); }
+/* nothing under 12px */
+.t-ver, .t-credit { font-size: 12.5px; opacity: 1; text-shadow: 0 1px 2px rgba(0, 0, 0, .75), 0 0 6px rgba(0, 0, 0, .45); }
+.store-note { font-size: 12.5px; }
+.sdot, .gs-slot .tile-name, .gs-chips .stat-k, .gs-line span { font-size: 12px; }
+.daily-row.done .chk::after { font-size: 12px; }
+/* equipment status: the star is painted like the other icons; the two effect lists sit side by side */
+.stat-ic .ui-art-wrap { display: inline-flex; width: 18px; height: 18px; }
+.stat-ic .ui-art-wrap .ui-art { width: 100%; height: 100%; }
+.gs-fx2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.gs-fx2 .sub-title { margin: 10px 2px 5px; }
+.gs-none { font-size: 13px; color: var(--c-ink2); padding: 6px 10px; border-radius: 10px; background: var(--c-paper); box-shadow: inset 0 0 0 2px var(--c-edge); }
+/* top buttons in small groups (bag·map | chat·emote·people | ride | photo·fullscreen | test) instead of one long run */
+@media (min-aspect-ratio: 4/3) {
+  .side-btns { gap: 5px; }
+  .side-btns .round.grp { margin-left: 9px; }
+}
+/* quests: a single card takes the whole row */
+.quest-grid { grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); }
+/* purple gem buttons and rare badges: a deeper purple so the white words stand out */
+.t-btn.gemshop, .t-big.gemshop, .cz-btn.shop, .store-open, .btn.store-open { background: linear-gradient(90deg, #6f3bd6, #9256ec); }
+.store-grade, .ew-rare { background: linear-gradient(90deg, #6c35d0, #8a4de8); }

@@ -280,9 +280,18 @@ function prog(pct: number, cls = ''): HTMLElement {
   return h('div', { class: 'prog ' + cls }, h('i', { style: `width:${Math.max(0, Math.min(100, pct))}%` }));
 }
 
-/** A record or status number on a small card. pic: a picture from the icon atlas, or a plain symbol. */
+/** A painted gold star in the same outlined style as the atlas icons (for fame). */
+const STAR_SVG = '<svg viewBox="0 0 48 48" class="ui-art" aria-hidden="true"><path d="M24 4.5l5.9 12.2 13.3 1.8-9.7 9.3 2.4 13.2L24 34.6 12.1 41l2.4-13.2-9.7-9.3 13.3-1.8z" fill="#4a3626" stroke="#4a3626" stroke-width="4" stroke-linejoin="round"/><path d="M24 8.6l4.9 10.1 11 1.5-8 7.7 2 10.9L24 33.5l-9.9 5.3 2-10.9-8-7.7 11-1.5z" fill="#f6cf55"/><path d="M24 8.6l4.9 10.1 11 1.5-3.4 3.3C31 21 26 20 21.6 16.2z" fill="#fde58f"/><circle cx="19.5" cy="20.5" r="2" fill="#fff" opacity=".8"/></svg>';
+function starArt(): HTMLElement {
+  const s = h('span', { class: 'ui-art-wrap' });
+  s.innerHTML = STAR_SVG;
+  return s;
+}
+
+/** A record or status number on a small card. pic: a picture from the icon atlas, 'star', or a plain symbol. */
 function statCard(pic: string, k: string, v: string | number): HTMLElement {
-  return h('div', { class: 'stat-card' }, h('div', { class: 'stat-ic' }, /^[a-z_]+$/.test(pic) ? art(pic) : h('span', { class: 'star' }, pic)), h('div', { class: 'stat-v' }, String(v)), h('div', { class: 'stat-k' }, k));
+  const ic = pic === 'star' ? starArt() : /^[a-z_]+$/.test(pic) ? art(pic) : h('span', { class: 'star' }, pic);
+  return h('div', { class: 'stat-card' }, h('div', { class: 'stat-ic' }, ic), h('div', { class: 'stat-v' }, String(v)), h('div', { class: 'stat-k' }, k));
 }
 
 /** What my equipment does, as short lines. */
@@ -357,13 +366,17 @@ function gearTab(me: MeState): HTMLElement {
     pane('상태', null,
       h('div', { class: 'gs-energy' }, h('span', { class: 'gs-k' }, '기력'), bolts, h('b', null, `${Math.round(e)}/100`)),
       h('div', { class: 'gs-chips' },
-        statCard('★', '명성', '★'.repeat(me.fame) || '0'), statCard('ui_house', '집 슬롯', `${me.houseSlots}/${me.houseMax}`),
+        statCard('star', '명성', '★'.repeat(me.fame) || '0'), statCard('ui_house', '집 슬롯', `${me.houseSlots}/${me.houseMax}`),
         statCard('ui_mount', '탈것', me.hasMount ? '순록' : '없음'), statCard('ui_chat', '팀', me.team || '없음')),
-      h('div', { class: 'sub-title' }, '장비 효과'),
-      fx.length ? h('div', { class: 'gs-fx' }, ...fx.map((t) => h('div', null, t))) : h('div', { class: 'hint' }, '장비로 받는 효과가 없어요.'),
       h('div', { class: 'gs-lines' }, line('가방', `${me.inv.length}칸`), line('탄약', `${me.ammo}/${me.ammoMax}`), line('화살', `${me.arrows}/${ARROW_MAX}`)),
-      h('div', { class: 'sub-title' }, '받고 있는 효과'),
-      buffs.length ? h('div', { class: 'buffs' }, ...buffs) : h('div', { class: 'hint' }, '지금 받고 있는 효과가 없어요.'),
+      // the two effect lists side by side, so both fit without scrolling
+      h('div', { class: 'gs-fx2' },
+        h('div', null,
+          h('div', { class: 'sub-title' }, '장비 효과'),
+          fx.length ? h('div', { class: 'gs-fx' }, ...fx.map((t) => h('div', null, t))) : h('div', { class: 'gs-none' }, '없음')),
+        h('div', null,
+          h('div', { class: 'sub-title' }, '받고 있는 효과'),
+          buffs.length ? h('div', { class: 'buffs' }, ...buffs) : h('div', { class: 'gs-none' }, '없음'))),
     ),
   );
 }

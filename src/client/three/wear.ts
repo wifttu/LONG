@@ -1107,15 +1107,16 @@ function hatParts(id: string, E: number): Hat | null {
     case 'hat_chef': {
       // a chef's hat: a pleated white band and a big soft puff on top
       const r0 = rimR(0.06, E);
-      const bandTop = E + 0.46;
+      const bandTop = E + 0.36;
       const pleat = (th: number) => 1 + 0.025 * Math.cos(th * 22);
       h.add(slab(SEG * 2, 4, (u, v) => {
         const th = u * TAU;
         const r = (r0 + v * 0.03) * pleat(th);
         return V(Math.sin(th) * r, E + v * (bandTop - E), Math.cos(th) * r);
       }, 0.03, true), (p) => (Math.cos(Math.atan2(p.x, p.z) * 22) < -0.6 ? '#e7e2d6' : '#fbfaf6'));
-      const top = Math.max(1.42, bandTop + 1.0);
-      const puff = holding([[r0 - 0.02, bandTop - 0.04], [r0 + 0.16, bandTop + 0.06], [1.3, bandTop + 0.22], [1.36, bandTop + 0.42], [1.3, top - 0.32], [1.1, top - 0.1], [0.7, top - 0.01], [0, top]], 0.06);
+      // kept close to the head: a modest puff, not a balloon (it read as too big on store characters)
+      const top = Math.max(1.22, bandTop + 0.74);
+      const puff = holding([[r0 - 0.02, bandTop - 0.04], [r0 + 0.1, bandTop + 0.05], [1.1, bandTop + 0.17], [1.15, bandTop + 0.33], [1.1, top - 0.24], [0.94, top - 0.07], [0.6, top - 0.01], [0, top]], 0.06);
       const pc = new Crown(puff);
       h.add(slab(SEG * 2, 20, (u, v) => {
         const th = u * TAU;

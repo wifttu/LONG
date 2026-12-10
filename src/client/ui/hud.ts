@@ -150,13 +150,13 @@ export function initHud(root: HTMLElement) {
     { class: 'side-btns' },
     h('button', { class: 'round', id: 'bag-btn', onclick: () => (sheetOpen('inv') ? closeSheet() : openInventory('bag')), title: '가방' }, art('ui_bag')),
     h('button', { class: 'round', onclick: () => openMap(), title: '지도' }, art('ui_map')),
-    h('button', { class: 'round', onclick: () => toggleChat(true), title: '채팅' }, art('ui_chat')),
+    h('button', { class: 'round grp', onclick: () => toggleChat(true), title: '채팅' }, art('ui_chat')),
     h('button', { class: 'round', id: 'btn-emote', onclick: () => emoteMenu(), title: '감정 표현' }, art('ui_emote')),
-    h('button', { class: 'round', id: 'btn-mount', onclick: () => act('mount'), title: '탈것' }, art('ui_mount')),
-    h('button', { class: 'round cheat-btn', onclick: () => cheatMenu(), title: '치트 (테스트용)' }, art('ui_tools')),
+    h('button', { class: 'round grp', id: 'btn-mount', onclick: () => act('mount'), title: '탈것' }, art('ui_mount')),
     h('button', { class: 'round', id: 'btn-people', onclick: () => (sheetOpen('people') ? closeSheet() : openPeople()), title: '사람들 (팀·거래)' }, art('ui_wave')),
-    h('button', { class: 'round', id: 'btn-photo', onclick: () => photoMode(true), title: '사진 모드' }, cameraIcon()),
+    h('button', { class: 'round grp', id: 'btn-photo', onclick: () => photoMode(true), title: '사진 모드' }, cameraIcon()),
     h('button', { class: 'round', id: 'btn-full', onclick: () => toggleFullscreen(), title: '전체 화면' }, art('ui_fullscreen')),
+    h('button', { class: 'round grp cheat-btn', onclick: () => cheatMenu(), title: '치트 (테스트용)' }, art('ui_tools')),
   );
   const quick = h('div', { class: 'quickbar', id: 'quickbar' });
   // third-person: hold to attack / use the held tool, and a jump button
