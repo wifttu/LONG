@@ -2985,6 +2985,17 @@ export class World3D implements SceneApi {
             continue;
           }
           if (!k.radius || (k.height ?? 3) > MAX_STEP) continue;
+          if (k.half) {
+            // a square deck (pallet): its whole top, plus a shoe's reach past the edge so no foot sinks into it
+            const a = n.rot ?? 0; // undo the model's turn about y (map y is world z)
+            const dx = px - n.x;
+            const dy = py - n.y;
+            const lx = dx * Math.cos(a) - dy * Math.sin(a);
+            const ly = dx * Math.sin(a) + dy * Math.cos(a);
+            const edge = k.half + (player ? 3 : 0);
+            if (Math.abs(lx) < edge && Math.abs(ly) < edge) top = Math.max(top, groundAt(state.map, n.x, n.y) + (k.height ?? 0));
+            continue;
+          }
           if (Math.hypot(n.x - px, n.y - py) < k.radius) top = Math.max(top, groundAt(state.map, n.x, n.y) + (k.height ?? 0));
         }
       }

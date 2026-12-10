@@ -4,7 +4,7 @@ import { TILE } from '../src/shared/constants';
 import { DEFAULT_CONFIG } from '../src/shared/config';
 import { createWorld } from '../src/shared/sim';
 import { GONE, applyPatch, patchSize, propFits } from '../src/shared/world/mapedit';
-import { T, buildWorld, isWaterTile, type WorldMap } from '../src/shared/world/mapgen';
+import { T, buildWorld, isWaterTile, officialEdits, type WorldMap } from '../src/shared/world/mapgen';
 
 const view: EditView = { editRefresh() {}, editProps() {}, editFishSpots() {} };
 
@@ -33,7 +33,13 @@ const spots = (m: WorldMap) => m.fishSpots.map((f) => `${f.table}@${f.x},${f.y}`
 describe('the map editor session', () => {
   const w = createWorld({ ...DEFAULT_CONFIG, Bots: 0 }, undefined, { bots: 0 });
   const m = w.map;
-  const s = new EditSession(m, w, null, view);
+  // the map opens with the official hand edits already on it, as in the game; every
+  // patch the session makes holds those too, so 'nothing new' means just them
+  const base = officialEdits(m.seed) ?? null;
+  const s = new EditSession(m, w, base, view);
+  const baseSize = patchSize(s.patch());
+  const baseCells = (base?.cells.length ?? 0) / 4;
+  const baseAdded = base?.added ?? [];
   const at = flatSpot(m, 4);
   const centre = at.y * m.w + at.x;
   const e0 = m.elev[centre];
@@ -45,10 +51,10 @@ describe('the map editor session', () => {
     s.end();
     expect(m.elev[centre]).toBe(e0 + 1);
     const p = s.patch();
-    expect(p.cells.length / 4).toBe(9);
+    expect(p.cells.length / 4).toBe(9 + baseCells);
     expect(s.undo()).toBe(true);
     expect(m.elev[centre]).toBe(e0);
-    expect(patchSize(s.patch())).toBe(0);
+    expect(patchSize(s.patch())).toBe(baseSize);
     expect(s.redo()).toBe(true);
     expect(s.patch()).toEqual(p);
     s.undo();
@@ -74,7 +80,7 @@ describe('the map editor session', () => {
     expect(s.moveProp(rock.id, rx + 6, ry)).toBe(true);
     s.end();
     const p = s.patch();
-    expect(p.added).toEqual([['deco_bench', px + 40, py, 1]]);
+    expect(p.added).toEqual([...baseAdded, ['deco_bench', px + 40, py, 1]]);
     expect(p.gone).toEqual([['oak', tree.x, tree.y]]);
     // (placed and moved props sit on whole pixels)
     expect(p.moved).toEqual([['rock', rx, ry, Math.round(rx + 6), Math.round(ry), null]]);
@@ -83,7 +89,7 @@ describe('the map editor session', () => {
     expect(live(fresh)).toEqual(live(m));
     // all undone, nothing is left to send
     while (s.undo());
-    expect(patchSize(s.patch())).toBe(0);
+    expect(patchSize(s.patch())).toBe(baseSize);
     expect(m.nodes[tree.id - 1].kind).toBe('oak');
     expect([rock.x, rock.y, rock.from]).toEqual([rx, ry, undefined]);
     expect(m.nodes[id - 1].kind).toBe(GONE);
@@ -101,7 +107,7 @@ describe('the map editor session', () => {
     s.undo();
     expect(m.tiles[i]).toBe(was);
     expect(tree.kind).toBe('pine');
-    expect(patchSize(s.patch())).toBe(0);
+    expect(patchSize(s.patch())).toBe(baseSize);
   });
 
   it('adds and takes away fishing spots', () => {
@@ -118,7 +124,7 @@ describe('the map editor session', () => {
     expect(spots(fresh)).toEqual(spots(m));
     s.undo();
     expect(m.fishSpots.includes(gen)).toBe(true);
-    expect(patchSize(s.patch())).toBe(0);
+    expect(patchSize(s.patch())).toBe(baseSize);
   });
 
   it('finds what a one-tile wall leaves wrong', () => {

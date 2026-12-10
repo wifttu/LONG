@@ -186,6 +186,10 @@ export interface NodeKind {
    * drums): only from something high enough beside it (a bench, a pallet, a
    * rock, a stack of furniture, higher ground) */
   tall?: boolean;
+  /** low props one walks onto with a square top (pallets): half its side in
+   * pixels, turned with the prop; stood on over that whole square instead of
+   * only within `radius` */
+  half?: number;
   plant?: boolean;      // harvestable plant (counts for compendium)
   extra?: { item: string; p: number; min: number; max: number }; // bonus drop
   /** fruit picked by hand without felling the tree, one at a time: each tree
@@ -247,6 +251,8 @@ for (const k of Object.values(NODE_KINDS)) if (k.tool === 'pickaxe' && k.radius)
 for (const id of ['deco_bench', 'deco_crate', 'deco_barrel', 'deco_picnic']) NODE_KINDS[id].climb = true;
 // ...though a crate or a drum is nearly as tall as a person: up from something beside it
 for (const id of ['deco_crate', 'deco_barrel']) NODE_KINDS[id].tall = true;
+// a pallet is a square deck about 37 px a side (the model is 1.15 tiles): walk on it to its very edge
+NODE_KINDS.deco_pallet.half = 18.5;
 
 // Fish tables: which fish can bite at a spot, by rarity weight.
 export const FISH_TABLES: Record<string, string[]> = {
@@ -331,7 +337,8 @@ export function generateWorld(seed: number, edits: MapPatch | null | undefined =
 
 /** The hand edits made in the map editor that belong to the map for a seed. */
 export function officialEdits(seed: number): MapPatch | undefined {
-  return (MAP_EDITS as Record<string, MapPatch | undefined>)[String(seed)];
+  // JSON imports type tuples as loose arrays; applyPatch checks every entry anyway
+  return (MAP_EDITS as unknown as Record<string, MapPatch | undefined>)[String(seed)];
 }
 
 /** Use a map loaded from a baked file (it's the one this seed would make). */

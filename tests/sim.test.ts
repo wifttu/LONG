@@ -13,7 +13,7 @@ import { STRUCT_HP } from '../src/shared/sim/combat';
 import type { Struct } from '../src/shared/sim/types';
 import { HOUSE_COLORS } from '../src/shared/sim/actions';
 import { roomRect } from '../src/shared/sim/world';
-import { Biome, FISH_TABLES, NODE_KINDS, TABLE_LUCK, T as TT, fruitPicks, generateWorld, isWaterTile, trappedAreas } from '../src/shared/world/mapgen';
+import { Biome, FISH_TABLES, NODE_KINDS, TABLE_LUCK, T as TT, fruitPicks, generateWorld, isWaterTile, officialEdits, trappedAreas } from '../src/shared/world/mapgen';
 import { benchFacing } from '../src/shared/world/facing';
 
 function setup(bots = 0) {
@@ -304,7 +304,8 @@ describe('trees and rocks', () => {
       const ay = Math.floor(a.y / T);
       for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) {
         for (const b of grid.get(ax + dx + ',' + (ay + dy)) ?? []) {
-          if (b.id <= a.id) continue;
+          // (props placed by hand in the map editor sit where the designer wants them)
+          if (b.id <= a.id || a.added || b.added) continue;
           // the gap between the two edges is wider than a player
           const gap = Math.hypot(a.x - b.x, a.y - b.y) - NODE_KINDS[a.kind].radius - NODE_KINDS[b.kind].radius;
           if (gap < 22) tight++;
@@ -541,11 +542,15 @@ describe('the main lake', () => {
     const j = i + oy * W + ox;
     if (!isWaterTile(m.tiles[j])) edge.add(j);
   }
-  const shore = [...edge];
+  // tiles changed by hand in the map editor are the designer's (an islet built out in the lake, say)
+  const hand = new Set<number>();
+  const cells = officialEdits(m.seed)?.cells ?? [];
+  for (let k = 0; k < cells.length; k += 4) hand.add(cells[k]);
+  const shore = [...edge].filter((i) => !hand.has(i));
   const spots = m.fishSpots.filter((f) => lake.has(Math.floor(f.y / 32) * W + Math.floor(f.x / 32)) && f.table === 'lake');
   const reach = ITEMS.rod.rod!.range;
   const near = (x: number, y: number, r: number) => spots.some((s) => Math.hypot(s.x - x, s.y - y) <= r);
-  const props = (kind: string) => m.nodes.filter((n) => n.kind === kind && Math.hypot(n.x - region.x, n.y - region.y) < region.r + 6 * 32);
+  const props = (kind: string) => m.nodes.filter((n) => n.kind === kind && !n.added && Math.hypot(n.x - region.x, n.y - region.y) < region.r + 6 * 32);
 
   it('is reached from low ground all the way round: no wall over the water', () => {
     expect(shore.length).toBeGreaterThan(200);
