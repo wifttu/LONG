@@ -2653,7 +2653,7 @@ export class World3D implements SceneApi {
           v.stepAcc = (v.stepAcc ?? 0) + v.speed * dt;
           if (v.stepAcc > 0.85) {
             v.stepAcc = 0;
-            footstep(this.interior ? 'wood' : swim ? 'water' : groundKind(e.x, e.y), Math.min(1, v.speed / 4));
+            footstep(this.interior ? 'wood' : swim ? 'water' : this.onWoodProp(e.x, e.y) ? 'wood' : groundKind(e.x, e.y), Math.min(1, v.speed / 4));
           }
         }
         if (st & EntFlags.JUMP && v.jumpT === undefined) v.jumpT = 0;
@@ -3033,6 +3033,26 @@ export class World3D implements SceneApi {
   }
   private climbM = new THREE.Matrix4();
   private climbV = new THREE.Vector3();
+
+  /**
+   * Standing on a low wooden prop: a deck's pallets (to the same edge the game
+   * lets one stand on them) or a stump. Its footsteps are wood, whatever the ground under it.
+   */
+  private onWoodProp(px: number, py: number): boolean {
+    const cx = Math.floor(px / TILE / NODE_CHUNK);
+    const cz = Math.floor(py / TILE / NODE_CHUNK);
+    for (let dz = -1; dz <= 1; dz++) {
+      for (let dx = -1; dx <= 1; dx++) {
+        for (const id of nodesInChunk(cx + dx, cz + dz)) {
+          const n = state.map.nodes[id - 1];
+          if (!WOOD_PROPS.has(n.kind)) continue;
+          const k = NODE_KINDS[n.kind];
+          if (k.half ? onSquareTop(n, px, py, DECK_EDGE) : Math.hypot(n.x - px, n.y - py) < (k.radius ?? 0)) return true;
+        }
+      }
+    }
+    return false;
+  }
 
   /** Top of a low walkable object (pallet) under a point, or `ground`;
    * players also stand on the rocks they climbed. */
@@ -5080,6 +5100,9 @@ function angleDiff(a: number, b: number): number {
 /** The furthest any rod casts (px), with the server's leeway. */
 const ROD_REACH = Math.max(...Object.values(ITEMS).map((d) => d.rod?.range ?? 0)) + 20;
 
+/** Low props one stands on that are wood: their footsteps knock like planks. */
+const WOOD_PROPS = new Set(['deco_pallet', 'deco_stump']);
+
 /** What's underfoot at a point (sim pixels), for footsteps. */
 function groundKind(px: number, py: number): string {
   const m = state.map;
@@ -5091,7 +5114,6 @@ function groundKind(px: number, py: number): string {
   if (t === T.PLANK || t === T.FLOOR) return 'wood';
   if (t === T.GRASS || t === T.FOREST || t === T.AUTUMN || t === T.SWAMP) return 'grass';
   if (t === T.ROAD) return 'dirt';
-  // walking (not swimming) over the water: on a deck's pallets where they stick out over it
-  if (isWaterTile(t)) return 'wood';
+  if (isWaterTile(t)) return 'water';
   return 'stone';
 }
