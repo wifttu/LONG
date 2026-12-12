@@ -3,7 +3,7 @@
 import { AGGRO_TIME, CLAIM_RADIUS, ENERGY_CHOP, ENERGY_SHOT, TICK_DT, TICK_RATE, TILE, TOWN_TURRET_RANGE, TURRET_DISABLE_TIME, TURRET_STUN_DMG } from '../constants';
 import { CREATURES } from '../data/creatures';
 import { ITEMS, POWER_TOOLS, type WeaponDef } from '../data/items';
-import { NODE_KINDS, T } from '../world/mapgen';
+import { NODE_KINDS, NODE_REACH, T, boxClosest, nodeGap } from '../world/mapgen';
 import { MAX_STEP, groundAt } from '../world/height';
 import { hash2 } from '../rng';
 import { QUESTS } from '../data/progress';
@@ -548,11 +548,11 @@ function rockTop(w: World, id: number): number {
 /** Where a bomb aimed at (x,y) comes to rest: the ground, or the top of a rock there. */
 function throwSurface(w: World, x: number, y: number): number {
   let z = groundAt(w.map, x, y);
-  for (const id of w.gridQuery(w.nodeGrid, x, y, 40)) {
+  for (const id of w.gridQuery(w.nodeGrid, x, y, Math.max(40, NODE_REACH))) {
     const n = w.map.nodes[id - 1];
     const k = NODE_KINDS[n.kind];
     if (!k.radius || k.tool === 'axe' || !w.nodeAlive(id) || (k.height ?? 3) <= MAX_STEP) continue;
-    if (Math.hypot(n.x - x, n.y - y) > k.radius - 2) continue;
+    if (nodeGap(n, x, y) > -2) continue;
     z = Math.max(z, rockTop(w, id));
   }
   return z;
@@ -593,7 +593,7 @@ function throwObstacle(w: World, b: Proj, x: number, y: number, z: number): Thro
     return { side: true, nx: -b.vx / v, ny: -b.vy / v };
   }
   let rest: ThrowHit = null;
-  for (const id of w.gridQuery(w.nodeGrid, x, y, 40)) {
+  for (const id of w.gridQuery(w.nodeGrid, x, y, Math.max(40, NODE_REACH + 4))) {
     const n = w.map.nodes[id - 1];
     const k = NODE_KINDS[n.kind];
     if (!k.radius || !w.nodeAlive(id) || (k.height ?? 3) <= MAX_STEP) continue;
@@ -605,10 +605,14 @@ function throwObstacle(w: World, b: Proj, x: number, y: number, z: number): Thro
       if (d <= reach && z < zg + Math.max(k.height ?? 3, 3.6)) return away(n.x, n.y);
       continue;
     }
-    if (d > k.radius + 4) continue;
+    if (k.box ? nodeGap(n, x, y) > 4 : d > k.radius + 4) continue;
     const top = rockTop(w, id);
     if (z >= top - 0.3) rest = { side: false, top }; // coming down on top of it
-    else return away(n.x, n.y); // its side
+    else if (k.box) {
+      // off a wall of a hut or a rack, square to it
+      const c = boxClosest(n, x, y);
+      return away(c.x, c.y);
+    } else return away(n.x, n.y); // its side
   }
   for (const id of w.gridQuery(w.structGrid, x, y, 120)) {
     const s = w.structs.get(id);

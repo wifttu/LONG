@@ -12,7 +12,7 @@ import { doorDir, roomRect, structShape, furnitureTopAt, structTop } from '../..
 import { ANYWHERE, footprint, placeProblem, stackOnto } from '../../shared/sim/placement';
 import { throwDistance, throwMinDistance } from '../../shared/sim/combat';
 import { spotToward } from '../../shared/sim/fishing';
-import { Biome, DECK_EDGE, NODE_KINDS, T, TABLE_LUCK, fruitPicks, isWaterTile, onSquareTop, type WorldMap } from '../../shared/world/mapgen';
+import { Biome, DECK_EDGE, NODE_KINDS, T, TABLE_LUCK, fruitPicks, isWaterTile, nodeGap, onSquareTop, type WorldMap } from '../../shared/world/mapgen';
 import { MAX_STEP, WATER_Y, footLift, groundAt, standHeight, tileCorners } from '../../shared/world/height';
 import { benchFacing } from '../../shared/world/facing';
 import { hash2 } from '../../shared/rng';
@@ -336,6 +336,9 @@ function nodeVisual(kind: string, down: boolean, id: number): NodeVisual | null 
     // by the lake
     if (d === 'flatrock') return { key: 'flatrock', scale: 1, exact: true, free: true };
     if (d === 'stump') return { key: 'stump', scale: 1, exact: true, free: true };
+    if (d === 'hut') return { key: 'fishhut', scale: 1, exact: true };
+    if (d === 'fishrack') return { key: 'fishrack', scale: 1, exact: true };
+    if (d === 'logbench') return { key: 'logbench', scale: 1, exact: true };
     if (d === 'boat') return { key: 'boat', scale: 1, exact: true, float: -0.12 };
     if (d === 'reed') return { key: 'reed', scale: 0.85 + hash2(id, 4, 1) * 0.35, free: true };
     if (d === 'lily') return { key: 'lily', scale: 0.8 + hash2(id, 4, 2) * 0.5, exact: true, free: true, float: 0.012 };
@@ -1428,10 +1431,14 @@ export class World3D implements SceneApi {
   private nodeYaw(id: number, vis: { free?: boolean }, geo: THREE.BufferGeometry): number {
     const n = state.map.nodes[id - 1];
     if (n.rot !== undefined) return n.rot;
+    // a hut, a rack, a log: as the map code laid its rectangle
+    if (n.face !== undefined) return n.face;
     if (n.kind === 'deco_boat') return mooredYaw(n.x, n.y, geo, id);
     // the bench model's seat faces +z, which is +y on the map
     const look = n.kind === 'deco_bench' ? benchFacing(state.map, n.x, n.y) : null;
     if (look) return Math.atan2(look.dx, look.dy);
+    // one not turned by the map code: along the map's x
+    if (NODE_KINDS[n.kind]?.box) return 0;
     return n.kind.startsWith('deco_') && !vis.free ? (Math.round(hash2(id, 7, 1) * 4) * Math.PI) / 2 : hash2(id, 5, 2) * Math.PI * 2;
   }
 
@@ -3101,7 +3108,7 @@ export class World3D implements SceneApi {
           const n = state.map.nodes[id - 1];
           if (!WOOD_PROPS.has(n.kind)) continue;
           const k = NODE_KINDS[n.kind];
-          if (k.half ? onSquareTop(n, px, py, DECK_EDGE) : Math.hypot(n.x - px, n.y - py) < (k.radius ?? 0)) return true;
+          if (k.half ? onSquareTop(n, px, py, DECK_EDGE) : nodeGap(n, px, py) < 0) return true;
         }
       }
     }
@@ -3135,7 +3142,8 @@ export class World3D implements SceneApi {
             if (onSquareTop(n, px, py, player ? DECK_EDGE : 0)) top = Math.max(top, groundAt(state.map, n.x, n.y) + (k.height ?? 0));
             continue;
           }
-          if (Math.hypot(n.x - px, n.y - py) < k.radius) top = Math.max(top, groundAt(state.map, n.x, n.y) + (k.height ?? 0));
+          // (a log bench: along its whole length)
+          if (nodeGap(n, px, py) < 0) top = Math.max(top, groundAt(state.map, n.x, n.y) + (k.height ?? 0));
         }
       }
     }
@@ -5298,7 +5306,7 @@ function angleDiff(a: number, b: number): number {
 const ROD_REACH = Math.max(...Object.values(ITEMS).map((d) => d.rod?.range ?? 0)) + 20;
 
 /** Low props one stands on that are wood: their footsteps knock like planks. */
-const WOOD_PROPS = new Set(['deco_pallet', 'deco_stump']);
+const WOOD_PROPS = new Set(['deco_pallet', 'deco_stump', 'deco_logbench']);
 
 /** What's underfoot at a point (sim pixels), for footsteps. */
 function groundKind(px: number, py: number): string {

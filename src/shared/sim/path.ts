@@ -3,7 +3,7 @@
 // budget the path leads to the closest tile found, so chasers still close in.
 
 import { TILE } from '../constants';
-import { NODE_KINDS, T, isSolidTile, isWaterTile } from '../world/mapgen';
+import { NODE_KINDS, T, boxTiles, isSolidTile, isWaterTile } from '../world/mapgen';
 import { MAX_STEP, stepOk } from '../world/height';
 import type { World } from './world';
 
@@ -26,7 +26,8 @@ function getScratch(w: World): Scratch {
   for (const node of w.map.nodes) {
     const k = NODE_KINDS[node.kind];
     if (!k.radius || (k.height ?? 3) <= MAX_STEP) continue;
-    s.heavy[Math.floor(node.y / TILE) * w.map.w + Math.floor(node.x / TILE)] = 1;
+    // (a hut or a drying rack: every tile under it)
+    for (const [tx, ty] of boxTiles(node)) if (tx >= 0 && ty >= 0 && tx < w.map.w && ty < w.map.h) s.heavy[ty * w.map.w + tx] = 1;
   }
   for (const t of w.map.towns) {
     const r = Math.ceil(t.r / TILE) + 1;

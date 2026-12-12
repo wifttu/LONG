@@ -11,9 +11,10 @@ import { LEVEL_H, footLift, groundAt, standHeight, tileCorners } from '../src/sh
 import * as combat from '../src/shared/sim/combat';
 import { STRUCT_HP } from '../src/shared/sim/combat';
 import type { Struct } from '../src/shared/sim/types';
-import { HOUSE_COLORS } from '../src/shared/sim/actions';
+import { HOUSE_COLORS, placeCtx } from '../src/shared/sim/actions';
+import { placeProblem } from '../src/shared/sim/placement';
 import { roomRect } from '../src/shared/sim/world';
-import { Biome, DECK_EDGE, FISH_TABLES, NODE_KINDS, TABLE_LUCK, T as TT, fruitPicks, generateWorld, isWaterTile, officialEdits, trappedAreas, type WorldMap } from '../src/shared/world/mapgen';
+import { Biome, DECK_EDGE, FISH_TABLES, NODE_KINDS, TABLE_LUCK, T as TT, boxTiles, fruitPicks, generateWorld, isWaterTile, nodeGap, nodeTurn, officialEdits, trappedAreas, type NodeSpawn, type WorldMap } from '../src/shared/world/mapgen';
 import { boatOnlyTiles } from '../src/shared/world/mapedit';
 import { benchFacing } from '../src/shared/world/facing';
 import { spotToward } from '../src/shared/sim/fishing';
@@ -800,6 +801,13 @@ describe('the main lake', () => {
   const reach = ITEMS.rod.rod!.range;
   const near = (x: number, y: number, r: number) => spots.some((s) => Math.hypot(s.x - x, s.y - y) <= r);
   const props = (kind: string) => m.nodes.filter((n) => n.kind === kind && !n.added && Math.hypot(n.x - region.x, n.y - region.y) < region.r + 6 * 32);
+  /** the hut, the rack and the log benches stand a little further back from the water */
+  const byLake = (kind: string) => m.nodes.filter((n) => n.kind === kind && !n.added && Math.hypot(n.x - region.x, n.y - region.y) < region.r + 10 * 32);
+  /** the map point at (lx, lz) px in prop n's own frame (x along it, z across it) */
+  const local = (n: NodeSpawn, lx: number, lz: number) => {
+    const a = nodeTurn(n);
+    return { x: n.x + lx * Math.cos(a) + lz * Math.sin(a), y: n.y - lx * Math.sin(a) + lz * Math.cos(a) };
+  };
 
   it('is reached from low ground all the way round: no wall over the water', () => {
     expect(shore.length).toBeGreaterThan(200);
@@ -962,6 +970,90 @@ describe('the main lake', () => {
     const spot = spots.reduce((a, b) => (Math.hypot(b.x - p.x, b.y - p.y) < Math.hypot(a.x - p.x, a.y - p.y) ? b : a));
     w2.handle(p.id, { t: 'act', a: 'fishCast', spot: spot.id });
     expect(p.fishing?.phase).toBe('wait');
+  });
+
+  it('has a fishing hut, a drying rack and log benches on dry, level ground, with nothing growing inside them', () => {
+    const huts = byLake('deco_hut');
+    const racks = byLake('deco_fishrack');
+    const logs = byLake('deco_logbench');
+    expect(huts.length).toBe(1);
+    expect(racks.length).toBe(1);
+    expect(logs.length).toBeGreaterThanOrEqual(3);
+    for (const n of [...huts, ...racks, ...logs]) {
+      const e = m.elev[Math.floor(n.y / 32) * W + Math.floor(n.x / 32)];
+      for (const [x, y] of boxTiles(n)) {
+        const i = y * W + x;
+        expect(isWaterTile(m.tiles[i]) || [TT.PLANK, TT.ROAD, TT.CLIFF, TT.WALL].includes(m.tiles[i]), `${n.kind} on ${x},${y}`).toBe(false);
+        expect(m.elev[i]).toBe(e);
+        expect(m.ramp[i]).toBe(0);
+      }
+      for (const o of m.nodes) if (o !== n && NODE_KINDS[o.kind].radius && nodeGap(n, o.x, o.y) < 0) expect.fail(`${o.kind} inside the ${n.kind}`);
+    }
+    // turned by the map code, which is not an edit of the map
+    expect(logs.some((n) => n.face && Math.abs(Math.sin(n.face)) > 0.9)).toBe(true);
+    for (const n of logs) expect(n.rot).toBeUndefined();
+  });
+
+  it('the hut and the rack are solid along all their length, for walkers and animals alike', () => {
+    const { w: w2, p } = setup();
+    const r = p.radius;
+    for (const n of [...byLake('deco_hut'), ...byLake('deco_fishrack')]) {
+      const [hx, hz] = NODE_KINDS[n.kind].box!;
+      for (const [lx, lz] of [[0, 0], [hx - 3, 0], [3 - hx, 0], [0, hz - 3], [hx - 3, 3 - hz]]) {
+        const q = local(n, lx, lz);
+        const from = local(n, lx + Math.sign(lx || 1) * (hx + 40), lz);
+        expect(w2.blocked(q.x, q.y, r, p, false, from), `${n.kind} at ${lx},${lz}`).toBe(true);
+        expect(w2.blocked(q.x, q.y, 12, null), `${n.kind} at ${lx},${lz} (an animal)`).toBe(true);
+      }
+      // well past an end it stops nobody (the rack's own circle is only ${NODE_KINDS.deco_fishrack.radius} px)
+      expect(nodeGap(n, local(n, hx + r + 2, 0).x, local(n, hx + r + 2, 0).y)).toBeGreaterThan(r);
+    }
+  });
+
+  it('one steps up onto a log bench anywhere along it, and stands on top', () => {
+    const { w: w2, p } = setup();
+    const k = NODE_KINDS.deco_logbench;
+    for (const n of byLake('deco_logbench')) {
+      const top = standHeight(w2.map, n.x, n.y) + k.height!;
+      for (const lx of [0, k.box![0] - 4, 4 - k.box![0]]) {
+        const q = local(n, lx, 0);
+        expect(w2.blocked(q.x, q.y, p.radius, p, false, local(n, lx, k.box![1] + p.radius + 4))).toBe(false);
+        expect(w2.feetAt(q.x, q.y, p.radius)).toBeCloseTo(top, 3);
+      }
+      // past its end: back on the ground
+      const off = local(n, k.box![0] + p.radius + 6, 0);
+      expect(w2.feetAt(off.x, off.y, p.radius)).toBeLessThan(standHeight(w2.map, off.x, off.y) + 0.2);
+    }
+  });
+
+  it('nothing is put down inside the hut or the rack', () => {
+    const { w: w2, p } = setup();
+    for (const n of [...byLake('deco_hut'), ...byLake('deco_fishrack')]) {
+      const [hx, hz] = NODE_KINDS[n.kind].box!;
+      const at = local(n, 0, hz + 30);
+      p.x = at.x;
+      p.y = at.y;
+      for (const lx of [0, hx - 6, 6 - hx]) {
+        const q = local(n, lx, 0);
+        expect(placeProblem(placeCtx(w2, p), 'bonfire', q.x, q.y, 0), `${n.kind} at ${lx}`).toBe('나무나 바위와 겹칩니다.');
+      }
+    }
+  });
+
+  it('the hut hides what is behind it', () => {
+    const { w: w2 } = setup();
+    const hut = byLake('deco_hut')[0];
+    const [hx, hz] = NODE_KINDS.deco_hut.box!;
+    let looked = 0;
+    for (const [ax, az] of [[hx + 40, 0], [0, hz + 40]]) {
+      const a = local(hut, ax, az);
+      const b = local(hut, -ax, -az);
+      if (w2.blocked(a.x, a.y, 10, null) || w2.blocked(b.x, b.y, 10, null) || Math.abs(groundAt(w2.map, a.x, a.y) - groundAt(w2.map, b.x, b.y)) > 0.1) continue;
+      looked++;
+      expect(canSee(w2, a.x, a.y, b.x, b.y)).toBe(false);
+      expect(shotClear(w2, a.x, a.y, b.x, b.y)).toBe(false);
+    }
+    expect(looked).toBeGreaterThan(0);
   });
 });
 

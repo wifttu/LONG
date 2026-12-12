@@ -3,7 +3,7 @@
 
 import { CLAIM_RADIUS, TILE } from '../constants';
 import { MAX_STEP, groundAt } from '../world/height';
-import { NODE_KINDS, T, isWaterTile, type WorldMap } from '../world/mapgen';
+import { NODE_KINDS, T, isWaterTile, nodeGap, type WorldMap } from '../world/mapgen';
 import type { Struct } from './types';
 import { STACKABLE, onStruct, roomRect, structShape } from './world';
 
@@ -150,12 +150,14 @@ export function placeProblem(c: PlaceCtx, kind: string, x: number, y: number, ro
       }
       // trees, rocks and other solid things in the way
       for (const n of c.map.nodes) {
-        if (Math.abs(n.x - x) > 60 || Math.abs(n.y - y) > 60) continue;
         const k = NODE_KINDS[n.kind];
+        // (a hut or a rack reaches further from its middle)
+        const lim = 60 + (k?.box ? Math.max(k.box[0], k.box[1]) : 0);
+        if (Math.abs(n.x - x) > lim || Math.abs(n.y - y) > lim) continue;
         if (!k.radius || (k.height ?? 3) <= MAX_STEP || !c.nodeAlive(n.id)) continue;
         const cx = Math.max(fp.x0, Math.min(n.x, fp.x1));
         const cy = Math.max(fp.y0, Math.min(n.y, fp.y1));
-        if (Math.hypot(n.x - cx, n.y - cy) < k.radius) return '나무나 바위와 겹칩니다.';
+        if (nodeGap(n, cx, cy) < 0) return '나무나 바위와 겹칩니다.';
       }
     }
   }

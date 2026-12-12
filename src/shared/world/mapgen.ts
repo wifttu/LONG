@@ -52,6 +52,9 @@ export interface NodeSpawn {
   y: number;
   /** turned by hand in the map editor (radians); otherwise the usual way for its kind */
   rot?: number;
+  /** turned this way by the map code itself (radians), for a prop laid as a
+   * rectangle (`box`); a turn by hand (`rot`) wins. Not an edit. */
+  face?: number;
   /** moved in the map editor: where the map code put it (map px) */
   from?: [number, number];
   /** placed by hand in the map editor */
@@ -192,6 +195,11 @@ export interface NodeKind {
    * pixels, turned with the prop; stood on over that whole square instead of
    * only within `radius` */
   half?: number;
+  /** a footprint that is a rectangle, not the circle of `radius`: half its
+   * length and half its depth (px) along the model's own x and z, turned with
+   * the prop (nodeTurn). A hut, a drying rack, a log bench: solid over that
+   * whole rectangle, or stood on over it if low. */
+  box?: [number, number];
   plant?: boolean;      // harvestable plant (counts for compendium)
   extra?: { item: string; p: number; min: number; max: number }; // bonus drop
   /** fruit picked by hand without felling the tree, one at a time: each tree
@@ -244,6 +252,12 @@ for (const [kind, name, radius, height] of [['deco_barrel', '드럼통', 9, 0.95
 for (const [kind, name, radius, height] of [['deco_flatrock', '넓적 바위', 17, 0.42], ['deco_stump', '그루터기', 12, 0.45], ['deco_reed', '갈대', 0, 0], ['deco_lily', '수련잎', 0, 0]] as const) {
   nk({ kind, name, regrow: 0, radius, height });
 }
+// and on the shore: a fisher's hut by the north pier (a decoration: shut, not
+// gone into), a rack of fish drying beside it, split logs to sit on by the
+// water. Rectangles, turned the way the map lays them (rot)
+nk({ kind: 'deco_hut', name: '낚시 오두막', regrow: 0, radius: 30, height: 2.1, box: [30, 30] });
+nk({ kind: 'deco_fishrack', name: '생선 건조대', regrow: 0, radius: 8, height: 1.45, box: [30, 8] });
+nk({ kind: 'deco_logbench', name: '통나무 의자', regrow: 0, radius: 9, height: 0.42, box: [29, 9] });
 // a prop taken away in the map editor while it is open (see mapedit.ts)
 nk({ kind: 'gone', name: '', regrow: 0, radius: 0 });
 // trees, rocks and veins are all far taller than a step
@@ -256,13 +270,16 @@ for (const id of ['deco_crate', 'deco_barrel']) NODE_KINDS[id].tall = true;
 // a pallet is a square deck about 37 px a side (the model is 1.15 tiles): walk on it to its very edge
 NODE_KINDS.deco_pallet.half = 18.5;
 
+/** Which way prop n is turned (radians, about the up axis): by hand in the map editor, else as the map code laid it, else not at all. */
+export const nodeTurn = (n: NodeSpawn): number => n.rot ?? n.face ?? 0;
+
 /**
  * How far (x,y) lies from the middle of prop n, measured square to its sides
  * (the larger of the two distances along them). One not turned by hand lies
  * square to the map (the quarter turns props get change nothing for a square).
  */
 export function squareReach(n: NodeSpawn, x: number, y: number): number {
-  const a = n.rot ?? 0; // undo the model's turn about y (map y is world z)
+  const a = nodeTurn(n); // undo the model's turn about y (map y is world z)
   const dx = x - n.x;
   const dy = y - n.y;
   return Math.max(Math.abs(dx * Math.cos(a) - dy * Math.sin(a)), Math.abs(dx * Math.sin(a) + dy * Math.cos(a)));
@@ -276,6 +293,53 @@ export function onSquareTop(n: NodeSpawn, x: number, y: number, pad = 0): boolea
   const half = NODE_KINDS[n.kind]?.half;
   return !!half && squareReach(n, x, y) < half + pad;
 }
+
+/**
+ * How far (px) (x,y) lies outside the footprint of prop n (below 0: inside
+ * it, by as much): the circle of its kind's radius, or its turned rectangle
+ * (`box`; one not turned by the map or by hand lies along the map's x).
+ */
+export function nodeGap(n: NodeSpawn, x: number, y: number): number {
+  const k = NODE_KINDS[n.kind];
+  const dx = x - n.x;
+  const dy = y - n.y;
+  if (!k?.box) return Math.hypot(dx, dy) - (k?.radius ?? 0);
+  const a = nodeTurn(n); // undo the model's turn, as in squareReach
+  const ox = Math.abs(dx * Math.cos(a) - dy * Math.sin(a)) - k.box[0];
+  const oy = Math.abs(dx * Math.sin(a) + dy * Math.cos(a)) - k.box[1];
+  return ox > 0 || oy > 0 ? Math.hypot(Math.max(ox, 0), Math.max(oy, 0)) : Math.max(ox, oy);
+}
+
+/** The point of a rectangular prop's footprint (`box`) nearest (x,y): (x,y) itself inside it; the middle of a round one. */
+export function boxClosest(n: NodeSpawn, x: number, y: number): { x: number; y: number } {
+  const b = NODE_KINDS[n.kind]?.box;
+  if (!b) return { x: n.x, y: n.y };
+  const a = nodeTurn(n);
+  const c = Math.cos(a);
+  const s = Math.sin(a);
+  const dx = x - n.x;
+  const dy = y - n.y;
+  const lx = Math.max(-b[0], Math.min(b[0], dx * c - dy * s));
+  const ly = Math.max(-b[1], Math.min(b[1], dx * s + dy * c));
+  return { x: n.x + lx * c + ly * s, y: n.y - lx * s + ly * c };
+}
+
+/** The tiles [x, y] a rectangular prop (`box`) stands on: those whose middle lies within it, or within `pad` px of it. */
+export function boxTiles(n: NodeSpawn, pad = 0): [number, number][] {
+  const b = NODE_KINDS[n.kind]?.box;
+  if (!b) return [[Math.floor(n.x / TILE), Math.floor(n.y / TILE)]];
+  const r = Math.hypot(b[0], b[1]) + pad;
+  const out: [number, number][] = [];
+  for (let ty = Math.floor((n.y - r) / TILE); ty <= Math.floor((n.y + r) / TILE); ty++) {
+    for (let tx = Math.floor((n.x - r) / TILE); tx <= Math.floor((n.x + r) / TILE); tx++) {
+      if (nodeGap(n, (tx + 0.5) * TILE, (ty + 0.5) * TILE) < pad) out.push([tx, ty]);
+    }
+  }
+  return out;
+}
+
+/** The furthest (px) any prop's footprint reaches from its middle: how far round a point to look for props touching it. */
+export const NODE_REACH = Math.max(20, ...Object.values(NODE_KINDS).map((k) => (k.box ? Math.ceil(Math.hypot(k.box[0], k.box[1])) : k.radius)));
 
 // Fish tables: which fish can bite at a spot, by rarity weight.
 export const FISH_TABLES: Record<string, string[]> = {
@@ -733,13 +797,32 @@ export function buildWorld(seed: number): WorldMap {
       if (n <= 1) set(x, y, T.SAND);
     }
 
-    const props: { kind: string; x: number; y: number }[] = [];
+    const props: { kind: string; x: number; y: number; rot?: number }[] = [];
     const spots: { x: number; y: number }[] = [];
     /** places nothing else goes near: [x, y, r] (tiles) */
     const busy: [number, number, number][] = [];
     const prop = (kind: string, p: { x: number; y: number }) => {
       props.push({ kind, x: p.x, y: p.y });
       busy.push([p.x, p.y, 1]);
+    };
+    /**
+     * A prop longer than it is wide (a hut, a drying rack, a log bench) at
+     * (x, y) (tiles), turned `rot` (0: along the map's x): only on dry, level
+     * ground clear of the planks, the road and anything laid already.
+     */
+    const longProp = (kind: string, p: { x: number; y: number }, rot: number) => {
+      const n = { id: 0, kind, x: (p.x + 0.5) * TILE, y: (p.y + 0.5) * TILE, face: rot };
+      const under = boxTiles(n, 6);
+      const level = elev[idx(Math.round(p.x), Math.round(p.y))];
+      for (const [x, y] of under) {
+        const t = get(x, y);
+        if (!inb(x, y) || isWaterTile(t) || t === T.PLANK || t === T.ROAD || t === T.CLIFF || t === T.WALL || elev[idx(x, y)] !== level) return;
+      }
+      // nothing laid already within its reach of the rectangle
+      if (busy.some(([bx, by, br]) => nodeGap(n, (bx + 0.5) * TILE, (by + 0.5) * TILE) < br * TILE)) return;
+      const b = NODE_KINDS[kind].box!;
+      props.push({ kind, x: p.x, y: p.y, rot });
+      busy.push([p.x, p.y, Math.hypot(b[0], b[1]) / TILE]);
     };
     const clear = (x: number, y: number, r: number) => !busy.some(([bx, by, br]) => Math.hypot(x - bx, y - by) < r + br);
     /** a fishing spot here, if it is open water and not too near another */
@@ -848,6 +931,17 @@ export function buildWorld(seed: number): WorldMap {
     stand('deco_stump', 0, 100);
     stand('deco_stump', 0, 300);
     stand('deco_stump', 1, 130);
+
+    // on the grass east of the north pier, its door to the lake: a fisher's
+    // hut, and fish drying on a rack in front of it
+    longProp('deco_hut', N.at(-5.5, 6.5), 0);
+    longProp('deco_fishrack', N.at(-4, 3.5), 0);
+    // split logs to sit on, back from the water: west of the north pier, by
+    // the fire on the south beach (looking past it to the lake), and in the
+    // west cove (along the shore)
+    longProp('deco_logbench', N.at(-1.8, -4.5), 0);
+    longProp('deco_logbench', { x: 470.5, y: 452.9 }, 0);
+    longProp('deco_logbench', { x: 444.3, y: 425 }, Math.PI / 2);
 
     /** points round the shore, `inset` tiles out on the water, every `step` tiles:
      * [x, y, n, ux, uy] (n: a number for each; u: the way to the shore) */
@@ -1878,8 +1972,14 @@ export function buildWorld(seed: number): WorldMap {
     const t = get(tx, ty);
     const wet = pr.kind === 'deco_reed' || pr.kind === 'deco_lily';
     if (wet ? t !== T.WATER : isWaterTile(t) || t === T.CLIFF || t === T.WALL || ramp[idx(tx, ty)]) continue;
+    const nd: NodeSpawn = { id: 0, kind: pr.kind, x: (pr.x + 0.5) * TILE, y: (pr.y + 0.5) * TILE };
+    if (pr.rot !== undefined) nd.face = pr.rot;
+    // a hut, a rack, a log: all of it on dry, level ground (no ramp under one end)
+    if (NODE_KINDS[pr.kind].box && boxTiles(nd).some(([x, y]) => !inb(x, y) || isWaterTile(get(x, y)) || get(x, y) === T.CLIFF || get(x, y) === T.WALL || ramp[idx(x, y)] || elev[idx(x, y)] !== elev[idx(tx, ty)])) continue;
     if (!wet) for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) if (inb(tx + dx, ty + dy)) occupiedDeco[idx(tx + dx, ty + dy)] = 1;
-    decoNodes.push({ id: 0, kind: pr.kind, x: (pr.x + 0.5) * TILE, y: (pr.y + 0.5) * TILE });
+    // a hut, a rack, a log: nothing grows on it or right up against it
+    if (NODE_KINDS[pr.kind].box) for (const [x, y] of boxTiles(nd, TILE)) if (inb(x, y)) occupied[idx(x, y)] = occupiedDeco[idx(x, y)] = 1;
+    decoNodes.push(nd);
   }
   {
     const [x0, y0, x1, y1] = mainLake.box;
@@ -1894,6 +1994,8 @@ export function buildWorld(seed: number): WorldMap {
     const j = idx(Math.floor(n.x / TILE), Math.floor(n.y / TILE));
     occupied[j] = 1;
     if (NODE_KINDS[n.kind].radius > 0) solid[j] = 1;
+    // (all the tiles under a hut, a rack or a log)
+    if (NODE_KINDS[n.kind].box) for (const [x, y] of boxTiles(n)) if (inb(x, y)) solid[idx(x, y)] = occupied[idx(x, y)] = 1;
   }
   /** room for a solid node at (x, y): nothing solid within two tiles, and no
    * cliff, wall or ramp right beside it to pinch the way */

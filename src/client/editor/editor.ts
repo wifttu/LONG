@@ -58,7 +58,7 @@ const PROP_GROUPS: [string, string[]][] = [
   ['나무', ['oak', 'pine', 'snowpine', 'juniper', 'appletree', 'autumntree', 'deadtree']],
   ['바위·광맥', ['rock', 'ore', 'titanium']],
   ['덤불·꽃', Object.keys(NODE_KINDS).filter((k) => k.startsWith('bush_') || k.startsWith('plant_'))],
-  ['장식', ['deco_bench', 'deco_picnic', 'deco_lamp', 'deco_crate', 'deco_barrel', 'deco_pallet', 'deco_flatrock', 'deco_stump', 'deco_reed', 'deco_lily']],
+  ['장식', ['deco_bench', 'deco_picnic', 'deco_lamp', 'deco_crate', 'deco_barrel', 'deco_pallet', 'deco_flatrock', 'deco_stump', 'deco_logbench', 'deco_fishrack', 'deco_hut', 'deco_reed', 'deco_lily']],
 ];
 
 const TABLES: [string, string][] = [
@@ -385,7 +385,10 @@ export function openEditor(view: World3D, conn: LocalConnection, ui: HTMLElement
   function showRing() {
     const n = picked ? map.nodes[picked - 1] : null;
     if (!n || n.kind === 'gone') return view.editRing(null);
-    view.editRing(n.x, n.y, Math.max(0.85, (NODE_KINDS[n.kind]?.radius ?? 10) / TILE + 0.45));
+    // (round a hut, a rack or a log: its corners)
+    const k = NODE_KINDS[n.kind];
+    const r = k?.box ? Math.hypot(k.box[0], k.box[1]) : k?.radius ?? 10;
+    view.editRing(n.x, n.y, Math.max(0.85, r / TILE + 0.45));
   }
   function pick(id: number | null) {
     picked = id;

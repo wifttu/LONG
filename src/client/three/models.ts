@@ -166,37 +166,303 @@ const BUILDERS: Record<string, () => Part[]> = {
   shooting_plate: () => [box(1.0, 1.0, 0.1, '#607d8b'), box(0.1, 0.2, 0.3, '#455a64', -0.4), box(0.1, 0.2, 0.3, '#455a64', 0.4)],
   sprout: () => [cone(0.08, 0.28, '#7cb342', -0.05), cone(0.07, 0.24, '#8bc34a', 0.07, 0, 0.03)],
   // by the lake
-  flatrock: () => [flatStone()],
+  flatrock: () => flatRock(),
+  fishhut: () => fishHut(),
+  fishrack: () => fishRack(),
+  logbench: () => logBench(),
   reed: () => reeds(),
   lily: () => lilyPads(),
 };
 
-/** A low stone at the water's edge with a flat top (0.42 up) to stand on. */
-function flatStone(): Part {
-  const g = new THREE.IcosahedronGeometry(1, 3);
+/** A box of size w,h,d turned (rx, ry, rz) about its middle, the middle at (x, y, z). */
+function boxAt(w: number, h: number, d: number, color: THREE.ColorRepresentation, x: number, y: number, z: number, rx = 0, ry = 0, rz = 0): Part {
+  const g = new THREE.BoxGeometry(w, h, d);
+  g.applyMatrix4(new THREE.Matrix4().makeRotationFromEuler(new THREE.Euler(rx, ry, rz)));
+  g.translate(x, y, z);
+  return colorize(prep(g), color);
+}
+
+/** A round pole of radius r from point a to point b. */
+function pole(a: [number, number, number], b: [number, number, number], r: number, color: THREE.ColorRepresentation, seg = 6): Part {
+  const dir = new THREE.Vector3(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
+  const g = new THREE.CylinderGeometry(r, r, dir.length(), seg);
+  g.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.normalize()));
+  g.translate((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2);
+  return colorize(prep(g), color, 0.04);
+}
+
+/** A flattened lump (moss, a fish) of radii rx, ry, rz at (x, y, z), turned `turn` about y. */
+function lump(rx: number, ry: number, rz: number, color: THREE.ColorRepresentation, x: number, y: number, z: number, detail = 1, turn = 0): Part {
+  const g = new THREE.IcosahedronGeometry(1, detail);
+  g.scale(rx, ry, rz);
+  g.rotateY(turn);
+  g.translate(x, y, z);
+  return colorize(prep(g), color, 0.06);
+}
+
+/** A small steady wobble for hand-made shapes (-0.5..0.5): the same every time. */
+const wob = (i: number, k: number) => Math.sin(i * 12.9898 + k * 78.233) * 0.5;
+
+/**
+ * A low stone at the water's edge with a flat top (0.42 up) to stand on: a
+ * chunky grey rock worn flat on top, moss growing over one side of the top,
+ * the foot dark where the water wets it.
+ */
+function flatRock(): Part[] {
+  const g = new THREE.IcosahedronGeometry(1, 2);
   const p = g.attributes.position;
   for (let i = 0; i < p.count; i++) {
     let x = p.getX(i);
     let z = p.getZ(i);
     const a = Math.atan2(z, x);
-    // a lumpy outline, wider than deep
-    const k = 1 + 0.1 * Math.sin(a * 3 + 1.3) + 0.06 * Math.sin(a * 5 + 0.4);
+    // a lumpy outline, wider than deep, with a few blunt facets
+    const k = 1 + 0.1 * Math.sin(a * 3 + 1.3) + 0.06 * Math.sin(a * 5 + 0.4) + 0.03 * Math.sin(a * 9 + 2.1);
     x *= 0.68 * k;
     z *= 0.58 * k;
     // sunk into the ground, its top worn flat and only just domed
-    const top = 0.42 - 0.08 * (x * x + z * z);
-    p.setXYZ(i, x, Math.min(top, 0.08 + p.getY(i) * 0.44), z);
+    const top = 0.42 - 0.07 * (x * x + z * z);
+    p.setXYZ(i, x, Math.min(top, 0.06 + p.getY(i) * 0.46), z);
   }
-  const s = colorize(prep(g), '#a7a299', 0.07);
-  // the flat top a shade lighter (worn smooth), the sides darker near the ground
+  const s = colorize(prep(g), '#aaa79f', 0.06);
+  // light on the worn top, grey on the sides, dark and wet at the foot
   const pos = s.attributes.position;
   const col = s.attributes.color;
+  const base = new THREE.Color('#aaa79f');
+  const top = new THREE.Color('#bdbab1');
+  const side = new THREE.Color('#9b988f');
+  const wet = new THREE.Color('#5b625f');
+  const c = new THREE.Color();
   for (let i = 0; i < pos.count; i++) {
-    const t = Math.max(0, Math.min(1, (pos.getY(i) + 0.1) / 0.5));
-    const f = 0.78 + 0.3 * t;
-    col.setXYZ(i, Math.min(1, col.getX(i) * f), Math.min(1, col.getY(i) * f), Math.min(1, col.getZ(i) * f));
+    const y = pos.getY(i);
+    const j = col.getX(i) / base.r; // keep the little jitter colorize gave
+    if (y > 0.38) c.copy(top);
+    else if (y > 0.13) c.copy(side).lerp(top, ((y - 0.13) / 0.25) * 0.5);
+    else c.copy(wet).lerp(side, Math.max(0, (y - 0.02) / 0.11) * 0.35);
+    col.setXYZ(i, Math.min(1, c.r * j), Math.min(1, c.g * j), Math.min(1, c.b * j));
   }
-  return s;
+  // moss over one side of the top, spilling a little down its edge
+  return [
+    s,
+    lump(0.24, 0.05, 0.18, '#7aa83a', -0.28, 0.42, 0.12, 1, 0.4),
+    lump(0.16, 0.045, 0.14, '#6c9932', -0.08, 0.425, 0.24, 1, 1.1),
+    lump(0.11, 0.16, 0.12, '#6a9530', -0.52, 0.32, 0.16, 1, 0.2),
+    lump(0.08, 0.035, 0.08, '#8bbb46', 0.18, 0.425, -0.2, 1),
+  ];
+}
+
+/**
+ * A fisher's hut, 1.8 tiles a side (shut: a decoration): plank walls on stone
+ * feet, a plank roof sloping down to the front and back, a stovepipe. In front
+ * (+z, the side that faces the lake): the door with a step, a net hung up to
+ * dry beside it, a rod leant against the wall and a bucket. A window at the side.
+ */
+function fishHut(): Part[] {
+  const out: Part[] = [];
+  const H = 0.86; // half the walls' width
+  const WALL0 = 0.18; // the walls' foot
+  const WALL1 = 1.38; // their top
+  const RISE = 0.6; // up from there to the ridge
+  const ridge = WALL1 + RISE;
+  const slope = Math.atan2(RISE, H);
+  const corners: [number, number][] = [[-1, -1], [1, -1], [-1, 1], [1, 1]];
+  // stone feet and a dark sill
+  for (const [x, z] of corners) out.push(boxAt(0.28, 0.16, 0.28, '#7b7d78', x * 0.78, 0.06, z * 0.78, 0, 0.3 * x * z));
+  out.push(box(1.78, 0.1, 1.78, '#5e3d25', 0, 0.09));
+  // a dark core: the gaps between the boards show it
+  out.push(box(1.62, WALL1 - WALL0, 1.62, '#3d2818', 0, WALL0));
+  // the walls: boards laid one above another, in two shades
+  const boards = 6;
+  const bh = (WALL1 - WALL0) / boards;
+  const wallCols = ['#a8693d', '#9b5f36', '#a36539', '#96592f', '#a66a3c', '#9a5e34'];
+  for (let i = 0; i < boards; i++) {
+    const y = WALL0 + i * bh;
+    out.push(box(1.7, bh - 0.012, 0.07, wallCols[i], 0, y, H - 0.035));
+    out.push(box(1.7, bh - 0.012, 0.07, wallCols[i], 0, y, -H + 0.035));
+    out.push(box(0.07, bh - 0.012, 1.7, wallCols[i], H - 0.035, y, 0));
+    out.push(box(0.07, bh - 0.012, 1.7, wallCols[i], -H + 0.035, y, 0));
+  }
+  // corner posts
+  for (const [x, z] of corners) out.push(box(0.13, WALL1 - WALL0 + 0.04, 0.13, '#6b4426', x * (H - 0.02), WALL0 - 0.02, z * (H - 0.02)));
+  // the gables at the sides, under the roof
+  for (const sx of [-1, 1]) {
+    const sh = new THREE.Shape();
+    sh.moveTo(-H, 0);
+    sh.lineTo(H, 0);
+    sh.lineTo(0, RISE);
+    sh.closePath();
+    const g = new THREE.ExtrudeGeometry(sh, { depth: 0.07, bevelEnabled: false });
+    // the outline's x runs along z; the depth along x, from the wall's outer face inwards
+    g.rotateY(-Math.PI / 2);
+    g.translate(sx > 0 ? H : -H + 0.07, WALL1, 0);
+    out.push(colorize(prep(g), '#9e6238'));
+  }
+  // the roof: boards running down each slope, dark trim along the gable edges, a ridge beam
+  const eave = H + 0.24;
+  const len = eave / Math.cos(slope);
+  const roofCols = ['#c48a4e', '#b87d43', '#cc9458', '#bb8046', '#c58b50', '#b37a40'];
+  const nb = 6;
+  const bw = 2.16 / nb;
+  for (const sz of [-1, 1]) {
+    const zc = (sz * eave) / 2;
+    const yc = ridge - (eave / 2) * Math.tan(slope);
+    // lifted off the slope by half a board, along its normal
+    const ny = Math.cos(slope) * 0.035;
+    const nz = sz * Math.sin(slope) * 0.035;
+    for (let i = 0; i < nb; i++) out.push(boxAt(bw - 0.014, 0.07, len, roofCols[(i + (sz > 0 ? 0 : 3)) % nb], -1.08 + bw * (i + 0.5), yc + ny, zc + nz, sz * slope));
+    for (const sx of [-1, 1]) out.push(boxAt(0.05, 0.13, len + 0.02, '#6b4426', sx * 1.085, yc + ny, zc + nz, sz * slope));
+  }
+  out.push(boxAt(2.22, 0.1, 0.2, '#74472a', 0, ridge + 0.05, 0));
+  // a stovepipe through the back of the roof
+  const pz = -0.42;
+  const py = ridge - Math.abs(pz) * Math.tan(slope) - 0.05;
+  out.push(cyl(0.065, 0.065, 2.3 - py, '#4a4e51', 0.48, py, pz, 8));
+  out.push(cyl(0.1, 0.1, 0.05, '#36393c', 0.48, 2.28, pz, 8));
+  out.push(cone(0.13, 0.1, '#36393c', 0.48, 2.33, pz, 8));
+  // the door, a little right of the middle of the front, braced, with a step before it
+  const dx = 0.2;
+  const dz = H + 0.01;
+  out.push(boxAt(0.66, 1.06, 0.05, '#5b3920', dx, WALL0 + 0.53, dz));
+  for (const k of [-1, 0, 1]) out.push(boxAt(0.185, 0.98, 0.05, k === 0 ? '#86522c' : '#7c4a27', dx + k * 0.19, WALL0 + 0.51, dz + 0.02));
+  out.push(boxAt(0.56, 0.07, 0.03, '#5b3920', dx, WALL0 + 0.2, dz + 0.05));
+  out.push(boxAt(0.56, 0.07, 0.03, '#5b3920', dx, WALL0 + 0.85, dz + 0.05));
+  out.push(boxAt(0.07, 0.72, 0.03, '#5b3920', dx, WALL0 + 0.52, dz + 0.05, 0, 0, -0.68));
+  out.push(blob(0.035, '#2b2b2b', dx - 0.21, WALL0 + 0.52, dz + 0.08, 1, 0));
+  out.push(box(0.76, 0.1, 0.32, '#7d5232', dx, 0.02, dz + 0.17));
+  // a net hung up to dry on two pegs left of the door: a sagging diamond mesh, floats along its top
+  const nx0 = -0.78;
+  const nx1 = -0.3;
+  const ny0 = 1.2;
+  const nz0 = H + 0.03;
+  const cols = 4;
+  const rows = 4;
+  const at = (i: number, j: number): [number, number, number] => {
+    const u = i / cols;
+    const sag = 0.16 * Math.sin(Math.PI * u) * (j / rows);
+    return [nx0 + (nx1 - nx0) * u, ny0 - j * 0.16 - sag, nz0 + 0.01 * j];
+  };
+  for (let j = 0; j < rows; j++) {
+    for (let i = 0; i < cols; i++) {
+      out.push(pole(at(i, j), at(i + 1, j + 1), 0.009, '#e3d8b8', 4));
+      out.push(pole(at(i + 1, j), at(i, j + 1), 0.009, '#e3d8b8', 4));
+    }
+  }
+  out.push(pole(at(0, 0), at(cols, 0), 0.014, '#cdbf98', 4));
+  for (const i of [0, cols]) out.push(pole([at(i, 0)[0], ny0, nz0 - 0.03], [at(i, 0)[0], ny0, nz0 + 0.06], 0.025, '#5b3920', 5));
+  for (const u of [0.18, 0.5, 0.82]) out.push(lump(0.045, 0.03, 0.03, '#ec7a36', nx0 + (nx1 - nx0) * u, ny0 + 0.01, nz0 + 0.025));
+  // a rod leant against the wall right of the door: cork handle, reel, a thin dark tip
+  const foot: [number, number, number] = [0.72, 0.0, H + 0.2];
+  const tip: [number, number, number] = [0.6, 1.62, H + 0.05];
+  const mid: [number, number, number] = [foot[0] + (tip[0] - foot[0]) * 0.28, foot[1] + (tip[1] - foot[1]) * 0.28, foot[2] + (tip[2] - foot[2]) * 0.28];
+  out.push(pole(foot, mid, 0.026, '#c9a46b', 6));
+  out.push(pole(mid, tip, 0.014, '#3e3a36', 5));
+  out.push(boxAt(0.05, 0.09, 0.09, '#9aa3a8', mid[0] + 0.02, mid[1] - 0.06, mid[2] + 0.04));
+  // a bucket under the net
+  out.push(cyl(0.13, 0.11, 0.24, '#8d5a32', -0.55, 0, H + 0.2, 10));
+  out.push(cyl(0.135, 0.135, 0.03, '#5f6a70', -0.55, 0.16, H + 0.2, 10));
+  out.push(cyl(0.12, 0.12, 0.012, '#3a5f73', -0.55, 0.22, H + 0.2, 10));
+  // a window in the right-hand side wall, a sill under it
+  out.push(boxAt(0.05, 0.46, 0.52, '#ead9b6', H + 0.03, 0.82, 0));
+  out.push(boxAt(0.05, 0.36, 0.42, '#2f4b5e', H + 0.04, 0.82, 0));
+  out.push(boxAt(0.05, 0.36, 0.035, '#ead9b6', H + 0.06, 0.82, 0));
+  out.push(boxAt(0.05, 0.035, 0.42, '#ead9b6', H + 0.06, 0.82, 0));
+  out.push(boxAt(0.1, 0.05, 0.56, '#7d5232', H + 0.05, 0.57, 0));
+  return out;
+}
+
+/**
+ * Fish drying on a rack, about 2 tiles long (along x): a pole laid across two
+ * crossed-leg trestles, five fish hung from it by the tail.
+ */
+function fishRack(): Part[] {
+  const out: Part[] = [];
+  const wood = '#7a5234';
+  for (const x of [-0.82, 0.82]) {
+    out.push(pole([x, -0.02, 0.24], [x, 1.42, -0.07], 0.035, wood));
+    out.push(pole([x, -0.02, -0.24], [x, 1.42, 0.07], 0.035, wood));
+    out.push(boxAt(0.04, 0.045, 0.4, '#6b4426', x, 0.42, 0));
+  }
+  out.push(pole([-1.0, 1.3, 0], [1.0, 1.3, 0], 0.04, '#8a5a3b', 7));
+  // the fish: dried brown and gold, some still silver
+  const fish = ['#b8915e', '#a8b6bb', '#c08a55', '#9fb1b7', '#b5865a'];
+  fish.forEach((c, k) => {
+    const x = -0.6 + k * 0.3 + wob(k, 1) * 0.04;
+    const turn = wob(k, 2) * 0.9;
+    const len = 0.17 + wob(k, 3) * 0.03;
+    out.push(pole([x, 1.27, 0], [x, 1.15, 0], 0.006, '#d8cfb4', 3));
+    // the tail up at the string, the body hanging below it, head down
+    const tail = new THREE.ConeGeometry(0.06, 0.08, 4);
+    tail.rotateZ(Math.PI); // fanned out at the top, narrowing into the body
+    tail.scale(1, 1, 0.3);
+    tail.rotateY(turn);
+    tail.translate(x, 1.12, 0);
+    out.push(colorize(prep(tail), new THREE.Color(c).offsetHSL(0, 0, -0.08)));
+    out.push(lump(0.07, len, 0.032, c, x, 1.08 - len, 0, 1, turn));
+    // a darker back
+    out.push(lump(0.03, len * 0.8, 0.02, new THREE.Color(c).offsetHSL(0, 0, -0.16), x + Math.cos(turn) * 0.045, 1.08 - len, -Math.sin(turn) * 0.045, 1, turn));
+  });
+  return out;
+}
+
+/**
+ * A log split down its length to sit on, about 1.8 tiles long (along x):
+ * flat side up at 0.42 (fresh pale wood), bark round the rest, the rings
+ * showing at both ends, a branch sawn off short and some moss.
+ */
+function logBench(): Part[] {
+  const out: Part[] = [];
+  const L = 1.8;
+  const R = 0.3;
+  const AXIS = 0.28;
+  const TOP = 0.42;
+  const g = new THREE.CylinderGeometry(R, R * 1.04, L, 12, 3, true);
+  g.rotateZ(Math.PI / 2);
+  const p = g.attributes.position;
+  for (let i = 0; i < p.count; i++) {
+    // a little bend and swell along it, like a real trunk
+    const x = p.getX(i);
+    p.setY(i, p.getY(i) + AXIS + 0.015 * Math.sin(x * 2.1));
+    p.setZ(i, p.getZ(i) * (1 + 0.03 * Math.sin(x * 3.3 + 1)));
+  }
+  const bark = colorize(prep(g), '#74492b', 0.08);
+  // cut flat on top: whatever was above the cut is the pale split face
+  const bp = bark.attributes.position;
+  const bc = bark.attributes.color;
+  const seat = new THREE.Color('#d6a86f');
+  for (let i = 0; i < bp.count; i += 3) {
+    let cut = 0;
+    for (let k = 0; k < 3; k++) if (bp.getY(i + k) >= TOP) cut++;
+    for (let k = 0; k < 3; k++) {
+      if (bp.getY(i + k) > TOP) bp.setY(i + k, TOP);
+      const f = 0.96 + 0.08 * wob(i, k);
+      if (cut === 3) bc.setXYZ(i + k, seat.r * f, seat.g * f, seat.b * f);
+    }
+  }
+  bark.computeVertexNormals();
+  out.push(bark);
+  // the ends: rings, pale and darker in turn, cut flat at the top too
+  for (const sx of [-1, 1]) {
+    const ring = new THREE.RingGeometry(0.001, R * (sx > 0 ? 1.04 : 1) - 0.012, 12, 4);
+    const rp = ring.attributes.position;
+    const rc = new Float32Array(rp.count * 3);
+    const pale = new THREE.Color('#e4c08f');
+    const dark = new THREE.Color('#b9874f');
+    for (let i = 0; i < rp.count; i++) {
+      const c = Math.round((Math.hypot(rp.getX(i), rp.getY(i)) / R) * 4) % 2 ? dark : pale;
+      rc.set([c.r, c.g, c.b], i * 3);
+    }
+    ring.setAttribute('color', new THREE.BufferAttribute(rc, 3));
+    ring.rotateY((sx * Math.PI) / 2);
+    ring.translate((sx * L) / 2 + sx * 0.004, AXIS, 0);
+    for (let i = 0; i < rp.count; i++) if (rp.getY(i) > TOP) rp.setY(i, TOP);
+    out.push(prep(ring));
+  }
+  // a branch sawn off short, and moss on the shady side
+  out.push(pole([0.42, 0.24, 0.22], [0.5, 0.3, 0.4], 0.05, '#6c4327', 7));
+  out.push(lump(0.05, 0.05, 0.012, '#d9b07a', 0.505, 0.305, 0.405));
+  out.push(lump(0.2, 0.06, 0.12, '#6f9a35', -0.55, 0.26, -0.24, 1, 0.5));
+  out.push(lump(0.12, 0.05, 0.09, '#7fac3e', -0.3, 0.2, -0.28, 1, 1.2));
+  out.push(lump(0.09, 0.04, 0.07, '#6a9431', 0.7, 0.12, 0.29));
+  return out;
 }
 
 /** A clump of reeds growing up out of shallow water (its foot on the lake bed). */

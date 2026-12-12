@@ -16,7 +16,7 @@ import { LOOT, fameHouseBonus } from '../data/progress';
 import { MYSTERY_POOL, TRAVELER_POOL, VAULT_SLOTS } from '../data/shops';
 import { Rng } from '../rng';
 import { EMOTE_BY_ID } from '../data/emotes';
-import { Biome, DECK_EDGE, NODE_KINDS, T, fruitPicks, generateWorld, isSolidTile, isWaterTile, squareReach, type WorldMap } from '../world/mapgen';
+import { Biome, DECK_EDGE, NODE_KINDS, NODE_REACH, T, fruitPicks, generateWorld, isSolidTile, isWaterTile, nodeGap, squareReach, type WorldMap } from '../world/mapgen';
 import { MAX_STEP, climbTooHigh, standHeight } from '../world/height';
 import { addItem, emptySlots, room } from './inventory';
 import type {
@@ -612,7 +612,7 @@ export class World {
       }
     }
     // resource nodes
-    for (const id of this.gridQuery(this.nodeGrid, x, y, r + 20)) {
+    for (const id of this.gridQuery(this.nodeGrid, x, y, r + NODE_REACH)) {
       const n = this.map.nodes[id - 1];
       const kind = NODE_KINDS[n.kind];
       if (!kind.radius || !this.nodeAlive(id)) continue;
@@ -622,6 +622,11 @@ export class World {
       // for to put someone or something down, still go round them. Crates and
       // drums are climbed only from something beside them high enough
       if (kind.climb && who && from && (!kind.tall || this.mountsFrom(n, from, r))) continue;
+      // a hut or a drying rack: solid over its whole rectangle
+      if (kind.box) {
+        if (nodeGap(n, x, y) < r) return true;
+        continue;
+      }
       const dx = n.x - x;
       const dy = n.y - y;
       const rr = kind.radius + r;
@@ -749,12 +754,13 @@ export class World {
     let top = standHeight(this.map, x, y) + this.furnTop(x, y, 0, r);
     // (on a prop: the body's middle over it, give or take a little)
     const m = r * 0.6;
-    for (const id of this.gridQuery(this.nodeGrid, x, y, r + 24)) {
+    for (const id of this.gridQuery(this.nodeGrid, x, y, r + Math.max(24, NODE_REACH))) {
       const n = this.map.nodes[id - 1];
       const k = NODE_KINDS[n.kind];
       if (!k.radius || !(k.climb || (k.height ?? 3) <= MAX_STEP) || !this.nodeAlive(id)) continue;
       const d = Math.hypot(n.x - x, n.y - y);
-      if (d > k.radius + m) continue;
+      // (a log bench: over its whole length)
+      if (k.box ? nodeGap(n, x, y) > m : d > k.radius + m) continue;
       // rocks are domes: high in the middle, low at the rim
       const h = (k.height ?? 0) * (k.tool === 'pickaxe' ? Math.min(1, Math.max(0, 1 - (d - m) / k.radius)) : 1);
       top = Math.max(top, standHeight(this.map, n.x, n.y) + h);

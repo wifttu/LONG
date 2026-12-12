@@ -3,7 +3,7 @@
 // tree trunks or rocks stop them, and they only hit bodies standing on about
 // the same level. Sight uses the same blockers between two pairs of eyes.
 
-import { NODE_KINDS, isSolidTile } from '../world/mapgen';
+import { NODE_KINDS, NODE_REACH, isSolidTile, nodeTurn, type NodeSpawn } from '../world/mapgen';
 import { groundAt, standHeight } from '../world/height';
 import { structShape, type World } from './world';
 
@@ -32,6 +32,37 @@ function segCircle(x1: number, y1: number, x2: number, y2: number, cx: number, c
   const px = x1 + dx * t;
   const py = y1 + dy * t;
   return (px - cx) ** 2 + (py - cy) ** 2 <= r * r ? t : -1;
+}
+
+/** Where (0..1 along it) a segment first enters the turned rectangle of prop n (its `box`, times `k`), or -1 if it misses it. */
+function segBox(x1: number, y1: number, x2: number, y2: number, n: NodeSpawn, k: number): number {
+  const b = NODE_KINDS[n.kind].box!;
+  const a = nodeTurn(n);
+  const c = Math.cos(a);
+  const s = Math.sin(a);
+  // both ends in the prop's own frame (as nodeGap turns them)
+  const ax = (x1 - n.x) * c - (y1 - n.y) * s;
+  const ay = (x1 - n.x) * s + (y1 - n.y) * c;
+  const bx = (x2 - n.x) * c - (y2 - n.y) * s;
+  const by = (x2 - n.x) * s + (y2 - n.y) * c;
+  let t0 = 0;
+  let t1 = 1;
+  const d = [bx - ax, by - ay];
+  const o = [ax, ay];
+  const h = [b[0] * k, b[1] * k];
+  for (let i = 0; i < 2; i++) {
+    if (Math.abs(d[i]) < 1e-9) {
+      if (Math.abs(o[i]) > h[i]) return -1;
+      continue;
+    }
+    let lo = (-h[i] - o[i]) / d[i];
+    let hi = (h[i] - o[i]) / d[i];
+    if (lo > hi) [lo, hi] = [hi, lo];
+    t0 = Math.max(t0, lo);
+    t1 = Math.min(t1, hi);
+    if (t0 > t1) return -1;
+  }
+  return t0;
 }
 
 function segRect(x1: number, y1: number, x2: number, y2: number, cx: number, cy: number, hw: number, hh: number): boolean {
@@ -75,11 +106,12 @@ export function rayBlock(w: World, x1: number, y1: number, z1: number, x2: numbe
   // trunks and rocks
   const mx = (x1 + x2) / 2;
   const my = (y1 + y2) / 2;
-  for (const id of w.gridQuery(w.nodeGrid, mx, my, len / 2 + 30)) {
+  for (const id of w.gridQuery(w.nodeGrid, mx, my, len / 2 + Math.max(30, NODE_REACH))) {
     const n = w.map.nodes[id - 1];
     const kind = NODE_KINDS[n.kind];
     if (!kind.radius || !w.nodeAlive(id)) continue;
-    const t = segCircle(x1, y1, x2, y2, n.x, n.y, kind.radius * 0.8);
+    // (a hut's or a rack's walls: its rectangle, a little inside its edge)
+    const t = kind.box ? segBox(x1, y1, x2, y2, n, 0.9) : segCircle(x1, y1, x2, y2, n.x, n.y, kind.radius * 0.8);
     if (t < 0) continue;
     const top = groundAt(w.map, n.x, n.y) + (kind.height ?? 3);
     if (z1 + (z2 - z1) * t < top) return { x: x1 + (x2 - x1) * t, y: y1 + (y2 - y1) * t };
