@@ -382,6 +382,8 @@ interface EntView {
   lastX?: number;
   lastZ?: number;
   jumpT?: number;
+  /** when its last hop started (ms) */
+  jumpAt?: number;
   /** rendered height and vertical speed (gravity) */
   ry?: number;
   vy?: number;
@@ -2676,8 +2678,11 @@ export class World3D implements SceneApi {
             footstep(this.interior ? 'wood' : swim ? 'water' : this.onWoodProp(e.x, e.y) ? 'wood' : groundKind(e.x, e.y), Math.min(1, v.speed / 4));
           }
         }
-        if (st & EntFlags.JUMP && v.jumpT === undefined) {
+        // the jump mark stays in the snapshots 0.5 or 0.6 s; a hop is 0.55 s, so don't start another
+        // off the same mark (the sim allows the next jump 0.6 s after the last)
+        if (st & EntFlags.JUMP && v.jumpT === undefined && now - (v.jumpAt ?? -1e9) > 700) {
           v.jumpT = 0;
+          v.jumpAt = now;
           if (e.k === 'p') playClip('jump', this.volAt(e.x, e.y, 600));
         }
         let hop = 0;
