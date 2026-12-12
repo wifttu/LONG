@@ -71,20 +71,21 @@ const lastStart = new Map<string, number>();
 /** the last clips played, newest last (for debugging: window.__nordvik.sounds.played) */
 export const playedLog: string[] = [];
 
-/** How loud each clip sits in the mix (the clips themselves were all evened out to one loudness).
+/** How loud each clip sits in the mix, set so each kind of sound comes out about as loud as it
+ *  should on a phone speaker (the clips differ in how much of them is deep sound a phone can't play).
  *  A calm, quiet mix: footsteps and handling barely there, fishing a little clearer, and guns,
  *  explosions and animal calls kept well under real life. */
 const LEVEL: Record<string, number> = {
-  gun_pistol: 0.45, gun_smg: 0.4, gun_rifle: 0.5, gun_shotgun: 0.56, gun_mg: 0.5, gun_sniper: 0.63, crossbow: 0.32,
-  explosion: 0.71, hit: 0.35, swing: 0.25, throw: 0.25, ricochet: 0.2, chainsaw: 0.5,
-  axe: 0.4, pickaxe: 0.35, tree_fall: 0.45, rock_break: 0.45, dig: 0.32,
-  fish_cast: 0.35, fish_plop: 0.32, fish_bite: 0.4, fish_reel: 0.25, fish_drag: 0.32, fish_tension: 0.28, fish_catch: 0.45, fish_escape: 0.32, fish_snap: 0.35,
-  jump: 0.16, land: 0.2, water_in: 0.4, boat_board: 0.32, oar: 0.25, mount: 0.28,
-  step_grass: 0.22, step_dirt: 0.22, step_sand: 0.22, step_snow: 0.22, step_wood: 0.24, step_stone: 0.22, step_water: 0.25,
-  fall_person: 0.32, fall_animal: 0.32, ghost_wail: 0.32, ghost_vanish: 0.35,
-  place: 0.35, chest: 0.35, door: 0.35, struct_hit: 0.35, struct_break: 0.45, plant: 0.25, equip: 0.25, drop: 0.28,
-  eat: 0.28, sizzle: 0.2, pickup: 0.28, coin: 0.38, done: 0.4, ui_click: 0.22, ui_bad: 0.28,
-  travel: 0.4, respawn: 0.4, airdrop: 0.5, heli: 0.56, gen_start: 0.32, gen_loop: 0.4,
+  gun_pistol: 0.49, gun_smg: 0.47, gun_rifle: 0.54, gun_shotgun: 0.6, gun_mg: 0.52, gun_sniper: 0.62, crossbow: 0.25,
+  explosion: 0.56, hit: 0.41, swing: 0.53, throw: 0.63, ricochet: 0.2, chainsaw: 0.5,
+  axe: 0.37, pickaxe: 0.65, tree_fall: 0.57, rock_break: 0.52, dig: 0.3,
+  fish_cast: 0.41, fish_plop: 0.47, fish_bite: 0.41, fish_reel: 0.31, fish_drag: 0.2, fish_tension: 0.17, fish_catch: 0.31, fish_escape: 0.3, fish_snap: 0.35,
+  jump: 0.15, land: 0.26, water_in: 0.38, boat_board: 0.34, oar: 0.25, mount: 0.22,
+  step_grass: 0.17, step_dirt: 0.28, step_sand: 0.15, step_snow: 0.19, step_wood: 0.32, step_stone: 0.16, step_water: 0.19, step_swim: 0.28,
+  fall_person: 0.32, fall_animal: 0.32, ghost_wail: 0.2, ghost_vanish: 0.2,
+  place: 0.34, chest: 0.5, door: 0.25, struct_hit: 0.7, struct_break: 0.3, plant: 0.25, equip: 0.6, drop: 0.39,
+  eat: 0.27, sizzle: 0.2, pickup: 0.42, coin: 0.47, done: 0.59, ach: 0.77, ui_click: 0.42, ui_bad: 0.39,
+  travel: 0.4, respawn: 0.4, airdrop: 0.5, heli: 0.59, gen_start: 0.25, gen_loop: 0.22,
   an_bear: 0.4, an_boar: 0.35, an_wolf: 0.35, an_lynx: 0.3, an_deer: 0.3, an_goat: 0.3, an_duck: 0.3, an_seal: 0.3,
   an_hare: 0.25, an_grouse: 0.28, an_peacock: 0.28, an_fox: 0.28,
 };

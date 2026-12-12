@@ -420,8 +420,9 @@ interface EntView {
   /** the face a rare emote puts on, and the hearts / steam rising from it */
   face?: Face;
   fx?: { s: THREE.Sprite; t0: number; vx: number; vz: number; life: number }[];
-  /** distance walked since the last footstep (tiles) */
-  stepAcc?: number;
+  /** which half of the walk cycle (or of the swim stroke) my last footstep or stroke fell in */
+  stepK?: number;
+  strokeK?: number;
   /** hat and backpack on the rig */
   worn?: Worn;
   /** the red anger mark popping beside an angry head */
@@ -2670,14 +2671,6 @@ export class World3D implements SceneApi {
         v.lastX = x;
         v.lastZ = z;
         v.speed = (v.speed ?? 0) + (Math.min(sp, 12) - (v.speed ?? 0)) * Math.min(1, dt * 10);
-        // my footsteps: one per stride, by what's underfoot
-        if (id === state.myId && !boat && !mount && !dead && v.speed > 0.8) {
-          v.stepAcc = (v.stepAcc ?? 0) + v.speed * dt;
-          if (v.stepAcc > 0.85) {
-            v.stepAcc = 0;
-            footstep(this.interior ? 'wood' : swim ? 'water' : this.onWoodProp(e.x, e.y) ? 'wood' : groundKind(e.x, e.y), Math.min(1, v.speed / 4));
-          }
-        }
         // the jump mark stays in the snapshots 0.5 or 0.6 s; a hop is 0.55 s, so don't start another
         // off the same mark (the sim allows the next jump 0.6 s after the last)
         if (st & EntFlags.JUMP && v.jumpT === undefined && now - (v.jumpAt ?? -1e9) > 700) {
@@ -2748,6 +2741,7 @@ export class World3D implements SceneApi {
           row: boat && !boatFish ? v.rowT ?? 0 : undefined, rowing: boat && !boatFish && v.speed > 0.3,
           rodOut: boatFish,
         }, dt);
+        if (id === state.myId) this.stepSounds(v, e, swim && !boat && !dead, !boat && !mount && !dead && hop <= 0.03 && !falling);
       } else {
         if (moving && !dead) v.walkT += dt * (st & EntFlags.RUN ? 15 : 10);
         const bob = moving && !dead ? Math.abs(Math.sin(v.walkT)) * 0.09 : Math.sin(now / 600 + id) * 0.012;
@@ -3068,6 +3062,31 @@ export class World3D implements SceneApi {
   }
   private climbM = new THREE.Matrix4();
   private climbV = new THREE.Vector3();
+
+  /**
+   * My footsteps, in time with the walk on screen. The legs swing as one stride and
+   * the body comes down onto the feet each time they pass under it (the rig's walk
+   * phase crossing 0 and pi): that's when a step sounds, by what's underfoot. None in
+   * the air. Swimming, a splash each time an arm comes over into the water (the
+   * stroke phase crossing 0 and pi).
+   */
+  private stepSounds(v: EntView, e: EntSnap, swim: boolean, onFoot: boolean) {
+    const r = v.rig!;
+    const vol = Math.min(1, (v.speed ?? 0) / 4);
+    if (swim) {
+      const k = Math.floor((r.swimPh ?? 0) / Math.PI);
+      if (v.strokeK !== undefined && k !== v.strokeK && (r.crawlW ?? 0) > 0.5) footstep('swim', Math.max(0.5, vol));
+      v.strokeK = k;
+      v.stepK = undefined;
+      return;
+    }
+    v.strokeK = undefined;
+    const k = Math.floor(r.phase / Math.PI);
+    if (v.stepK !== undefined && k !== v.stepK && onFoot && (v.speed ?? 0) > 0.8) {
+      footstep(this.interior ? 'wood' : this.onWoodProp(e.x, e.y) ? 'wood' : groundKind(e.x, e.y), vol);
+    }
+    v.stepK = k;
+  }
 
   /**
    * Standing on a low wooden prop: a deck's pallets (to the same edge the game

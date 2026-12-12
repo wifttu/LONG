@@ -1,18 +1,20 @@
-# Turn the raw generated sounds into game-ready clips:
+# Turn the sound takes into game-ready clips:
 #  one-shots: cut to the part that matters, fade the edges, even out the loudness;
-#  footsteps: cut each walking clip into single steps;
-#  loops: cut a steady stretch and crossfade its end into its start so it repeats seamlessly.
+#  footsteps: single steps, a few takes per ground (older generated takes: one walking clip cut into steps);
+#  loops: crossfade the end into the start so it repeats seamlessly.
 # Every clip is also softened so it sits quietly in a calm, cozy mix: the harsh top is taken off,
 # ringing tails are shortened, cracks and clicks are tamed, and small handling sounds are pitched a
 # little higher and lighter (see GROUPS). How loud each clip plays is set in src/client/sound.ts (LEVEL).
-# raw/ holds the chosen generated takes (prompts in list.tsv). Rebuild the game's pack:
-#   python3 -I tools/sfx/process.py tools/sfx/raw <out-dir>
+# cc0/ holds takes cut from free CC0 recordings (gather.py, credits in SOURCES.md); a clip found there is
+# made from it (FREE, STEP_FREE, FREE_LOOPS). raw/ holds the older generated takes (prompts in list.tsv),
+# still used for the sounds no free recording fit (ONE, LOOPS). Rebuild the game's pack:
+#   python3 -I tools/sfx/process.py tools/sfx/cc0 tools/sfx/raw <out-dir>
 #   python3 -I tools/sfx/pack.py <out-dir> public/assets/sfx/pack.json
 import json, os, subprocess, sys
 import numpy as np
 
 SR = 44100
-RAW, OUT = sys.argv[1], sys.argv[2]
+FREE_DIR, RAW, OUT = sys.argv[1], sys.argv[2], sys.argv[3]
 os.makedirs(OUT, exist_ok=True)
 
 # How each kind of sound is softened.
@@ -34,8 +36,35 @@ GROUPS = {
 # name: options. g=group above (any of its settings can be overridden here); cut=[t0, t1] seconds;
 # peak=(pre, post) around the loudest moment; max=longest length; segs=[[t0,t1],...] joined with
 # short crossfades; hp=high-pass Hz; rev=play backwards; decay=seconds - die away from the loudest
-# moment on (a lingering splash becomes a short plop).
-# (no 'ach': the synth jingle fits better - the take was nearly all hiss above 4 kHz)
+# moment on (a lingering splash becomes a short plop); verb=(seconds, dB) - a soft, dark tail of that
+# length that much under the peak (a dry shot rings out like it does outdoors).
+# Free recordings in cc0/ (already cut by gather.py, so mostly just how long and how soft):
+FREE = {
+    'fish_cast': {'g': 'fish', 'max': 0.5, 'hp': 200}, 'fish_plop': {'g': 'fish', 'max': 0.3, 'lp': 4000},
+    'fish_bite': {'g': 'fish', 'max': 0.3}, 'fish_reel': {'g': 'small', 'max': 0.35, 'st': 3},
+    'fish_drag': {'g': 'fish', 'max': 0.7, 'st': -2, 'lp': 4000}, 'fish_tension': {'g': 'fish', 'max': 0.32},
+    'fish_catch': {'g': 'fish', 'max': 0.8}, 'fish_escape': {'g': 'fish', 'max': 0.7},
+    'jump': {'g': 'small', 'max': 0.25}, 'land': {'g': 'small', 'max': 0.25, 'st': 0, 'lp': 3500},
+    'water_in': {'g': 'fish', 'max': 0.8, 'lp': 4500, 'hp': 150}, 'boat_board': {'g': 'heavy', 'max': 0.6},
+    'oar': {'g': 'fish', 'max': 0.7, 'lp': 3500}, 'mount': {'g': 'small', 'max': 0.5},
+    'axe': {'g': 'heavy', 'max': 0.25}, 'pickaxe': {'g': 'heavy', 'max': 0.3, 'hp': 120},
+    'dig': {'g': 'small', 'max': 0.42, 'st': 0, 'lp': 4000}, 'tree_fall': {'g': 'heavy', 'max': 1.25, 'hp': 80},
+    'rock_break': {'g': 'heavy', 'max': 0.85}, 'struct_hit': {'g': 'heavy', 'max': 0.22, 'hp': 120}, 'struct_break': {'g': 'heavy', 'max': 0.75},
+    'place': {'g': 'small', 'max': 0.3}, 'chest': {'g': 'small', 'max': 0.36, 'st': 0}, 'door': {'g': 'small', 'max': 0.9, 'st': 0},
+    'gen_start': {'g': 'heavy', 'max': 1.6},
+    # real shots: just the bang (their far echo comes a beat later, a separate puff), then a soft tail
+    'gun_pistol': {'g': 'gun', 'max': 0.12, 'verb': (0.4, -14)}, 'gun_smg': {'g': 'gun', 'max': 0.1, 'verb': (0.3, -15)},
+    'gun_rifle': {'g': 'gun', 'max': 0.12, 'verb': (0.5, -13)}, 'gun_mg': {'g': 'gun', 'max': 0.11, 'verb': (0.4, -14)},
+    'gun_shotgun': {'g': 'gun', 'max': 0.14, 'verb': (0.6, -12)}, 'gun_sniper': {'g': 'gun', 'max': 0.14, 'verb': (0.9, -11)},
+    'crossbow': {'g': 'small', 'max': 0.42, 'hp': 150, 'st': 0}, 'swing': {'g': 'small', 'max': 0.14, 'st': 0, 'hp': 200},
+    'throw': {'g': 'small', 'max': 0.17, 'st': 0, 'hp': 200}, 'hit': {'g': 'heavy', 'max': 0.3}, 'explosion': {'g': 'blast', 'max': 1.2},
+    'ghost_wail': {'g': 'animal', 'max': 1.35}, 'ghost_vanish': {'g': 'animal', 'rev': True, 'max': 0.6},
+    'eat': {'g': 'small', 'max': 0.55, 'st': 0}, 'equip': {'g': 'small', 'max': 0.27}, 'drop': {'g': 'small', 'max': 0.35, 'st': 0},
+    'pickup': {'g': 'small', 'max': 0.3}, 'coin': {'g': 'ui', 'max': 0.55, 'lp': 6000}, 'done': {'g': 'ui', 'max': 0.46},
+    'ach': {'g': 'ui', 'max': 0.8}, 'ui_click': {'g': 'ui', 'max': 0.09}, 'ui_bad': {'g': 'ui', 'max': 0.57},
+    'heli': {'g': 'heavy', 'max': 2.2},
+}
+# Older generated takes in raw/, for the sounds not in FREE.
 ONE = {
     'fish_cast': {'g': 'fish', 'max': 0.7}, 'fish_plop': {'g': 'fish', 'peak': (0.03, 0.3), 'lp': 2500, 'shelf': (-3, 1200), 'decay': 0.07},
     'fish_bite': {'g': 'fish', 'max': 0.7}, 'fish_reel': {'g': 'fish', 'cut': [0.1, 0.45], 'lp': 3000, 'shelf': (-3, 1500)},
@@ -85,20 +114,55 @@ LOOPS = {
     'gen_loop': ([0.3, 4.0, 0.4], dict(lp=3500, shelf=(-3, 2000))),
     'chainsaw': ([0.35, 2.0, 0.25], dict(lp=3500, shelf=(-4, 2000))),
 }
-STEPS = ['grass', 'dirt', 'sand', 'snow', 'wood', 'stone', 'water']
+# free loops (the whole take): crossfade seconds, and how the loop is softened
+FREE_LOOPS = {
+    'amb_wind': (1.5, dict(lp=3000)),
+    'amb_waves': (1.0, dict(lp=5000, shelf=(-3, 2500))),
+    'amb_rain': (1.0, dict(lp=6000, shelf=(-4, 3000))),
+    'amb_birds': (1.5, dict(lp=10000)),
+    'amb_night': (0.3, dict(lp=8000)),
+    'amb_cave': (1.0, dict(lp=6000)),
+    'gen_loop': (0.3, dict(lp=3500, shelf=(-3, 2000))),
+}
+STEPS = ['grass', 'dirt', 'sand', 'snow', 'wood', 'stone', 'water', 'swim']
+# free single steps per ground: hp/lp/shelf as above, max=longest step, decay as above (a steady crunch
+# becomes a step that lands and dies away)
+STEP_FREE = {
+    'grass': dict(hp=100, lp=6000, shelf=(-4, 3500), max=0.24, decay=0.07),
+    'sand': dict(hp=120, lp=6000, shelf=(-4, 3000), max=0.26, decay=0.08),
+    'dirt': dict(hp=90, lp=3200, shelf=(-3, 1800), max=0.26),
+    'wood': dict(hp=120, lp=4500, max=0.25),
+    'stone': dict(hp=120, lp=5500, shelf=(-4, 3000), max=0.22, decay=0.06),
+    'snow': dict(hp=150, lp=7000, max=0.28, decay=0.09),
+    'water': dict(hp=100, lp=5000, max=0.3, decay=0.09),
+    'swim': dict(hp=100, lp=4000, shelf=(-3, 2000), max=0.5, decay=0.15),
+}
 
 
-def load(name, hp=40, lp=None, shelf=None):
+def load(path, hp=40, lp=None, shelf=None):
     af = [f'highpass=f={hp}']
     if lp: af.append(f'lowpass=f={lp}:p=2')
     if shelf: af.append(f'highshelf=g={shelf[0]}:f={shelf[1]}')
-    raw = subprocess.run(['ffmpeg', '-v', 'error', '-i', f'{RAW}/{name}.mp3', '-af', ','.join(af), '-ac', '1', '-ar', str(SR), '-f', 'f32le', '-'],
+    raw = subprocess.run(['ffmpeg', '-v', 'error', '-i', path, '-af', ','.join(af), '-ac', '1', '-ar', str(SR), '-f', 'f32le', '-'],
                          capture_output=True, check=True).stdout
     return np.frombuffer(raw, dtype=np.float32).copy()
 
 
+def free(name):
+    """The free take for this clip, if there is one."""
+    p = f'{FREE_DIR}/{name}.mp3'
+    return p if os.path.exists(p) else None
+
+
+def decay(x, sec):
+    """Die away from the loudest moment on."""
+    k = int(np.argmax(env(x)[0])) * int(SR * 0.01)
+    return (x * np.exp(-np.maximum(0, np.arange(len(x)) - k) / (SR * sec))).astype(np.float32)
+
+
 def env(x, win=0.01):
     w = int(SR * win)
+    if len(x) < w: x = np.pad(x, (0, w - len(x)))  # a click shorter than the window
     n = max(1, len(x) // w)
     return 20 * np.log10(np.sqrt((x[: n * w].reshape(n, w) ** 2).mean(axis=1) + 1e-12)), w
 
@@ -189,6 +253,18 @@ def peak_cut(x, pre, post):
     return x[max(0, k - int(SR * pre)): min(len(x), k + int(SR * post))]
 
 
+def verb(x, sec, db):
+    """Add a soft, dark tail: the sound rings out for `sec` seconds, `db` under its peak."""
+    n = int(SR * sec)
+    ir = np.random.default_rng(7).standard_normal(n) * np.exp(-np.arange(n) / SR * 6.9 / sec)
+    L = 1 << int(np.ceil(np.log2(len(x) + 2 * n)))
+    f = np.fft.rfftfreq(L, 1 / SR)
+    wet = np.fft.irfft(np.fft.rfft(x, L) * np.fft.rfft(ir, L) / (1 + (f / 2500) ** 2), L)[: len(x) + n]
+    wet *= 10 ** (db / 20) * np.abs(x).max() / (np.abs(wet).max() + 1e-9)
+    wet[: len(x)] += x
+    return wet.astype(np.float32)
+
+
 def xfade_join(parts, xf=0.05):
     n = int(SR * xf)
     out = parts[0]
@@ -199,19 +275,16 @@ def xfade_join(parts, xf=0.05):
     return out
 
 
-def save(name, x, q=6):
+def save(name, x, q=6, sr=SR):
     pcm = (np.clip(x, -1, 1) * 32767).astype(np.int16).tobytes()
-    subprocess.run(['ffmpeg', '-v', 'error', '-y', '-f', 's16le', '-ar', str(SR), '-ac', '1', '-i', '-', '-c:a', 'libmp3lame', '-q:a', str(q), f'{OUT}/{name}.mp3'],
-                   input=pcm, check=True)
+    subprocess.run(['ffmpeg', '-v', 'error', '-y', '-f', 's16le', '-ar', str(SR), '-ac', '1', '-i', '-', '-ar', str(sr), '-c:a', 'libmp3lame',
+                    '-q:a', str(q), f'{OUT}/{name}.mp3'], input=pcm, check=True)
     return len(x) / SR
 
 
-report = {}
-for name, o in ONE.items():
-    if not os.path.exists(f'{RAW}/{name}.mp3'):
-        print('missing', name); continue
+def one_shot(path, o):
     s = {**GROUPS[o['g']], **{k: v for k, v in o.items() if k in ('lp', 'shelf', 'st', 'tight', 'crest')}}
-    x = load(name, o.get('hp', 40), s.get('lp'), s.get('shelf'))
+    x = load(path, o.get('hp', 40), s.get('lp'), s.get('shelf'))
     if 'segs' in o:
         x = xfade_join([x[int(SR * a): int(SR * b)] for a, b in o['segs']])
     elif 'cut' in o:
@@ -223,20 +296,49 @@ for name, o in ONE.items():
         x = auto_cut(x, o.get('max'))
     if o.get('rev'): x = x[::-1].copy()
     if o.get('max'): x = x[: int(SR * o['max'])]
-    if o.get('decay'):
-        k = int(np.argmax(env(x)[0])) * int(SR * 0.01)
-        x = (x * np.exp(-np.maximum(0, np.arange(len(x)) - k) / (SR * o['decay']))).astype(np.float32)
+    if o.get('decay'): x = decay(x, o['decay'])
     if s.get('tight'): x = tighten(x, *s['tight'])
     x = pitch(x, s.get('st', 0))
-    x = level(tame(fade(x), s['crest']))
+    if o.get('verb'): x = verb(x, *o['verb'])
+    return level(tame(fade(x), s['crest']))
+
+
+def make_loop(x, xf):
+    n = int(SR * xf)
+    r = np.linspace(0, 1, n)
+    head = x[-n:] * np.cos(r * np.pi / 2) + x[:n] * np.sin(r * np.pi / 2)
+    loop = np.concatenate([head, x[n:-n]])
+    rms = 20 * np.log10(np.sqrt((loop ** 2).mean()) + 1e-12)
+    loop = loop * 10 ** ((-20 - rms) / 20)
+    pk = np.abs(loop).max()
+    return loop * (0.89 / pk) if pk > 0.89 else loop
+
+
+report = {}
+for name in {**ONE, **FREE}:
+    if name in FREE and free(name):
+        x = one_shot(free(name), FREE[name])
+    elif name in ONE and os.path.exists(f'{RAW}/{name}.mp3'):
+        x = one_shot(f'{RAW}/{name}.mp3', ONE[name])
+    else:
+        print('missing', name); continue
     report[name] = round(save(name, x), 2)
 
 st = GROUPS['step']
 for g in STEPS:
     name = f'step_{g}'
+    takes = [free(f'{name}_{k}') for k in range(1, 7) if free(f'{name}_{k}')]
+    if takes:
+        o = STEP_FREE[g]
+        for k, path in enumerate(takes):
+            x = auto_cut(load(path, o['hp'], o.get('lp'), o.get('shelf')), o['max'])
+            if o.get('decay'): x = decay(x, o['decay'])
+            x = level(tame(fade(x, 0.002, 0.06), st['crest']))
+            report[f'{name}_{k + 1}'] = round(save(f'{name}_{k + 1}', x), 2)
+        continue
     if not os.path.exists(f'{RAW}/{name}.mp3'):
         print('missing', name); continue
-    x = load(name, 60, st['lp'], st['shelf'])
+    x = load(f'{RAW}/{name}.mp3', 60, st['lp'], st['shelf'])
     e, w = env(x, 0.005)
     pk = e.max()
     sm = np.convolve(e, np.ones(3) / 3, mode='same')
@@ -257,20 +359,18 @@ for g in STEPS:
         y = level(tame(fade(pitch(sl, st['st']), 0.002, 0.06), st['crest']))
         report[f'{name}_{k + 1}'] = round(save(f'{name}_{k + 1}', y), 2)
 
-for name, ((a, b, xf), s) in LOOPS.items():
-    if not os.path.exists(f'{RAW}/{name}.mp3'):
+# loops are kept at 32 kHz: nothing in them is that high, and the pack stays small
+for name in {**LOOPS, **FREE_LOOPS}:
+    if name in FREE_LOOPS and free(name):
+        xf, s = FREE_LOOPS[name]
+        x = load(free(name), 30, s.get('lp'), s.get('shelf'))
+    elif name in LOOPS and os.path.exists(f'{RAW}/{name}.mp3'):
+        (a, b, xf), s = LOOPS[name]
+        x = load(f'{RAW}/{name}.mp3', 30, s.get('lp'), s.get('shelf'))
+        x = x[int(SR * a): int(SR * min(b, len(x) / SR))]
+    else:
         print('missing', name); continue
-    x = load(name, 30, s.get('lp'), s.get('shelf'))
-    x = x[int(SR * a): int(SR * min(b, len(x) / SR))]
-    n = int(SR * xf)
-    r = np.linspace(0, 1, n)
-    head = x[-n:] * np.cos(r * np.pi / 2) + x[:n] * np.sin(r * np.pi / 2)
-    loop = np.concatenate([head, x[n:-n]])
-    rms = 20 * np.log10(np.sqrt((loop ** 2).mean()) + 1e-12)
-    loop = loop * 10 ** ((-20 - rms) / 20)
-    pk = np.abs(loop).max()
-    if pk > 0.89: loop *= 0.89 / pk
-    report[name] = round(save(name, loop, 5), 2)
+    report[name] = round(save(name, make_loop(x, xf), 5, 32000), 2)
 
 json.dump(report, open(f'{OUT}/lengths.json', 'w'), indent=0)
 print(len(report), 'clips,', round(sum(report.values()), 1), 's total')

@@ -154,8 +154,8 @@ function noiseLoop(ctx: AudioContext, out: AudioNode, type: BiquadFilterType, fr
 }
 
 /** The recorded ambience loops and how loud each plays for the same setting as its noise stand-in
- *  (kept soft, in the background under the game sounds). */
-const AMB_LOOPS = { wind: ['amb_wind', 0.75], waves: ['amb_waves', 1], rain: ['amb_rain', 1], rumble: ['amb_cave', 0.8], birds: ['amb_birds', 0.6], night: ['amb_night', 0.55] } as const;
+ *  (kept soft, in the background under the game sounds; the cave is mostly quiet between drips). */
+const AMB_LOOPS = { wind: ['amb_wind', 0.45], waves: ['amb_waves', 1.3], rain: ['amb_rain', 1.4], rumble: ['amb_cave', 1.2], birds: ['amb_birds', 0.43], night: ['amb_night', 0.5] } as const;
 type AmbKey = keyof typeof AMB_LOOPS;
 
 class Ambience {
@@ -265,14 +265,15 @@ export function updateSoundscape(pl: Place) {
 
 let lastStep = '';
 
-/** A footstep on the given ground ('grass', 'dirt', 'sand', 'snow', 'wood', 'stone', 'water'). */
+/** A footstep on the given ground ('grass', 'dirt', 'sand', 'snow', 'wood', 'stone', 'water'), or 'swim': an arm stroke. */
 export function footstep(ground: string, vol = 1) {
-  // a recorded step for that ground, not the same one twice in a row
-  const steps = [1, 2, 3].map((i) => `step_${ground}_${i}`).filter((n) => hasClip(n));
+  if (ground === 'swim' && !hasClip('step_swim_1')) ground = 'water'; // no strokes recorded: a splashy step
+  // a recorded step for that ground, not the same one twice in a row, each a touch louder or softer
+  const steps = [1, 2, 3, 4, 5, 6].map((i) => `step_${ground}_${i}`).filter((n) => hasClip(n));
   if (steps.length) {
     const pick = steps.filter((n) => n !== lastStep);
     lastStep = (pick.length ? pick : steps)[Math.floor(Math.random() * (pick.length || steps.length))];
-    playClip(lastStep, vol);
+    playClip(lastStep, vol * (0.85 + Math.random() * 0.15));
     return;
   }
   const a = audio('sfx');
