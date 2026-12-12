@@ -1,8 +1,8 @@
 // Test sheet for the recorded sounds (from the cheat menu): every sound by
 // group with its name, tap to hear it. Loops (engines, nature) play until
-// tapped again. The file name under each one is what to say to have it redone.
+// tapped again. The file name under each one is what to say to have it changed.
 
-import { clipNames, playClip, startLoop, unlockAudio, type ClipLoop } from '../sound';
+import { clipNames, playClip, sfx, startLoop, unlockAudio, type ClipLoop } from '../sound';
 import { h, openSheet } from './core';
 
 const GROUPS: [string, [string, string][]][] = [
@@ -16,6 +16,8 @@ const GROUPS: [string, [string, string][]][] = [
   ['자연', [['amb_wind', '바람'], ['amb_waves', '파도'], ['amb_rain', '비'], ['amb_birds', '낮 새소리'], ['amb_night', '밤 귀뚜라미'], ['amb_cave', '동굴']]],
 ];
 const LOOPS = new Set(['gen_loop', 'chainsaw', 'amb_wind', 'amb_waves', 'amb_rain', 'amb_birds', 'amb_night', 'amb_cave']);
+/** sounds the game makes with its own little synth (no recording fit better) */
+const SYNTH = new Set(['ach']);
 
 let playing: { loop: ClipLoop; btn: HTMLElement } | null = null;
 
@@ -30,17 +32,22 @@ export function soundBoard() {
   const have = new Set(clipNames());
   const body = h('div', { class: 'sound-board' });
   if (!have.size) body.append(h('div', { class: 'muted' }, '소리를 불러오는 중입니다. 잠시 뒤에 다시 열어 주세요.'));
-  else body.append(h('div', { class: 'muted' }, '눌러서 들어 보세요. 반복되는 소리(🔁)는 한 번 더 누르면 멈춥니다. 다시 만들고 싶은 소리는 아래 영어 이름으로 알려 주세요. 안 들리면 설정의 효과음 볼륨을 확인하세요.'));
+  else body.append(h('div', { class: 'muted' }, '눌러서 들어 보세요. 반복되는 소리(🔁)는 한 번 더 누르면 멈춥니다. 바꾸고 싶은 소리는 아래 영어 이름으로 알려 주세요. 안 들리면 설정의 효과음 볼륨을 확인하세요.'));
   for (const [title, list] of GROUPS) {
     const grid = h('div', { class: 'sb-grid' });
     for (const [name, label] of list) {
       // footsteps come as a few single steps: each tap plays the next one
       const takes = have.has(name) ? [name] : [1, 2, 3].map((i) => `${name}_${i}`).filter((n) => have.has(n));
-      if (!takes.length) continue;
+      const synth = SYNTH.has(name);
+      if (!takes.length && !synth) continue;
       const loop = LOOPS.has(name);
       const btn = h('button', { class: 'btn ghost sb-btn' }, h('b', null, (loop ? '🔁 ' : '') + label), h('small', null, name));
       let k = 0;
       btn.onclick = () => {
+        if (synth) {
+          sfx(name);
+          return;
+        }
         if (!loop) {
           playClip(takes[k++ % takes.length], 1);
           return;

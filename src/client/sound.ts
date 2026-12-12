@@ -71,18 +71,22 @@ const lastStart = new Map<string, number>();
 /** the last clips played, newest last (for debugging: window.__nordvik.sounds.played) */
 export const playedLog: string[] = [];
 
-/** How loud each clip sits in the mix (the clips themselves were all evened out to one loudness). */
+/** How loud each clip sits in the mix (the clips themselves were all evened out to one loudness).
+ *  A calm, quiet mix: footsteps and handling barely there, fishing a little clearer, and guns,
+ *  explosions and animal calls kept well under real life. */
 const LEVEL: Record<string, number> = {
-  gun_pistol: 0.85, gun_smg: 0.8, gun_rifle: 0.9, gun_shotgun: 1, gun_mg: 0.85, gun_sniper: 1, crossbow: 0.7,
-  explosion: 1, hit: 0.7, swing: 0.45, throw: 0.5, ricochet: 0.3, chainsaw: 1.4,
-  axe: 0.8, pickaxe: 0.75, tree_fall: 0.9, rock_break: 0.8, dig: 0.6,
-  fish_cast: 0.6, fish_plop: 0.5, fish_bite: 0.8, fish_reel: 0.4, fish_drag: 0.55, fish_tension: 0.55, fish_catch: 0.8, fish_escape: 0.6, fish_snap: 0.8,
-  jump: 0.3, land: 0.4, water_in: 0.7, boat_board: 0.6, oar: 0.4, mount: 0.6,
-  step_grass: 0.42, step_dirt: 0.42, step_sand: 0.42, step_snow: 0.42, step_wood: 0.45, step_stone: 0.42, step_water: 0.4,
-  fall_person: 0.7, fall_animal: 0.7, ghost_wail: 0.55, ghost_vanish: 0.7,
-  place: 0.6, chest: 0.6, door: 0.6, struct_hit: 0.55, struct_break: 0.8, plant: 0.5, equip: 0.4, drop: 0.5,
-  eat: 0.6, sizzle: 0.45, pickup: 0.5, coin: 0.6, done: 0.6, ach: 0.7, ui_click: 0.35, ui_bad: 0.6,
-  travel: 0.6, respawn: 0.6, airdrop: 0.9, heli: 0.9, gen_start: 0.6, gen_loop: 0.9,
+  gun_pistol: 0.45, gun_smg: 0.4, gun_rifle: 0.5, gun_shotgun: 0.56, gun_mg: 0.5, gun_sniper: 0.63, crossbow: 0.32,
+  explosion: 0.71, hit: 0.35, swing: 0.25, throw: 0.25, ricochet: 0.2, chainsaw: 0.5,
+  axe: 0.4, pickaxe: 0.35, tree_fall: 0.45, rock_break: 0.45, dig: 0.32,
+  fish_cast: 0.35, fish_plop: 0.32, fish_bite: 0.4, fish_reel: 0.25, fish_drag: 0.32, fish_tension: 0.28, fish_catch: 0.45, fish_escape: 0.32, fish_snap: 0.35,
+  jump: 0.16, land: 0.2, water_in: 0.4, boat_board: 0.32, oar: 0.25, mount: 0.28,
+  step_grass: 0.22, step_dirt: 0.22, step_sand: 0.22, step_snow: 0.22, step_wood: 0.24, step_stone: 0.22, step_water: 0.25,
+  fall_person: 0.32, fall_animal: 0.32, ghost_wail: 0.32, ghost_vanish: 0.35,
+  place: 0.35, chest: 0.35, door: 0.35, struct_hit: 0.35, struct_break: 0.45, plant: 0.25, equip: 0.25, drop: 0.28,
+  eat: 0.28, sizzle: 0.2, pickup: 0.28, coin: 0.38, done: 0.4, ui_click: 0.22, ui_bad: 0.28,
+  travel: 0.4, respawn: 0.4, airdrop: 0.5, heli: 0.56, gen_start: 0.32, gen_loop: 0.4,
+  an_bear: 0.4, an_boar: 0.35, an_wolf: 0.35, an_lynx: 0.3, an_deer: 0.3, an_goat: 0.3, an_duck: 0.3, an_seal: 0.3,
+  an_hare: 0.25, an_grouse: 0.28, an_peacock: 0.28, an_fox: 0.28,
 };
 /** The synth's old names for the sounds the clips replace. */
 const ALIAS: Record<string, string> = {
@@ -150,7 +154,7 @@ export function playClip(name: string, vol = 1, o: { rate?: number; delay?: numb
   const base = name.replace(/_\d$/, '');
   src.playbackRate.value = o.rate ?? (VARY.test(name) ? 0.94 + Math.random() * 0.12 : 1);
   const g = ctx.createGain();
-  g.gain.value = Math.min(1.5, vol * (LEVEL[name] ?? LEVEL[base] ?? 0.6));
+  g.gain.value = Math.min(1.5, vol * (LEVEL[name] ?? LEVEL[base] ?? 0.35));
   src.connect(g).connect(buses[o.bus ?? 'sfx']);
   voices++;
   src.onended = () => {

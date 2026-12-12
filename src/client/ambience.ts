@@ -153,8 +153,9 @@ function noiseLoop(ctx: AudioContext, out: AudioNode, type: BiquadFilterType, fr
   return { f, g };
 }
 
-/** The recorded ambience loops and how loud each plays for the same setting as its noise stand-in. */
-const AMB_LOOPS = { wind: ['amb_wind', 1.2], waves: ['amb_waves', 1.6], rain: ['amb_rain', 1.6], rumble: ['amb_cave', 1.2], birds: ['amb_birds', 1], night: ['amb_night', 1] } as const;
+/** The recorded ambience loops and how loud each plays for the same setting as its noise stand-in
+ *  (kept soft, in the background under the game sounds). */
+const AMB_LOOPS = { wind: ['amb_wind', 0.75], waves: ['amb_waves', 1], rain: ['amb_rain', 1], rumble: ['amb_cave', 0.8], birds: ['amb_birds', 0.6], night: ['amb_night', 0.55] } as const;
 type AmbKey = keyof typeof AMB_LOOPS;
 
 class Ambience {
