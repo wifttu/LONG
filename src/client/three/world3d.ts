@@ -19,7 +19,7 @@ import { hash2 } from '../../shared/rng';
 import type { Connection } from '../net';
 import { state } from '../state';
 import { controls } from '../controls';
-import { sfx } from '../sound';
+import { hasClip, playClip, sfx, startLoop, type ClipLoop } from '../sound';
 import { LabelLayer, type Label } from './labels';
 import { Terrain } from './terrain';
 import { GrassField } from './grass';
@@ -399,6 +399,13 @@ interface EntView {
   aimUntil?: number;
   /** a power tool counts as running until then (ms) */
   powerUntil?: number;
+  /** its engine sound while it runs */
+  powerLoop?: ClipLoop | null;
+  /** sounds: the flags last frame (to hear changes), when this animal calls next and called last (ms), the oar stroke count */
+  sndSt?: number;
+  callAt?: number;
+  callLast?: number;
+  oarK?: number;
   /** a power tool running now, and how far into the two-handed work stance (0..1) */
   powerOn?: boolean;
   powerK?: number;
@@ -565,6 +572,12 @@ export class World3D implements SceneApi {
   private fogK = 0;
   private weatherT = 0;
   private wasPulling = false;
+  /** fishing sounds: was my line out, was it near snapping */
+  private fishOn = false;
+  private wasTight = false;
+  /** a fuelled generator nearby: its engine loop, and when to look again (ms) */
+  private genLoop: ClipLoop | null = null;
+  private genCheckAt = 0;
   private tmpBox = new THREE.Box3();
   private tmpV3 = new THREE.Vector3();
   private billboardMats = new Set<THREE.MeshBasicMaterial>();
@@ -683,7 +696,11 @@ export class World3D implements SceneApi {
     this.buildStatic();
     for (const s of state.structs.values()) this.upsertStruct(s);
     for (const c of state.crates.values()) this.upsertCrate(c.id);
-    this.unsub.push(state.on('struct', (s) => this.upsertStruct(s as Struct)));
+    this.unsub.push(state.on('struct', (s) => {
+      const st = s as Struct;
+      if (!this.structs.has(st.id)) this.placedSound(st);
+      this.upsertStruct(st);
+    }));
     this.unsub.push(state.on('unstruct', (id) => this.removeStruct(id as number)));
     this.unsub.push(state.on('node', (id) => this.refreshNode(id as number)));
     this.unsub.push(state.on('crate', (id) => this.upsertCrate(id as number)));
@@ -1865,7 +1882,7 @@ export class World3D implements SceneApi {
       // chunks and dust
       this.burst(pos.x, pos.y + 0.5, pos.z, 0x8d8d8d, 14);
       this.burst(pos.x, pos.y + 0.4, pos.z, 0xbdb5a6, 8);
-      sfx('mine', 0.8);
+      if (!playClip('rock_break', this.volAtW(pos.x, pos.z))) sfx('mine', 0.8);
     }
   }
 
@@ -1929,7 +1946,7 @@ export class World3D implements SceneApi {
         const tip = this.tmpV2.set(0, 2.2 * f.s.y, 0).applyQuaternion(f.obj.quaternion).add(f.obj.position);
         this.burst(tip.x, tip.y + 0.2, tip.z, 0x6d8b3a, 10);
         this.burst(f.obj.position.x, f.obj.position.y + 0.3, f.obj.position.z, 0xa1887f, 6);
-        sfx('chop', 0.9);
+        if (!playClip('tree_fall', this.volAtW(f.obj.position.x, f.obj.position.z))) sfx('chop', 0.9);
       }
       if (t > 1.6) f.obj.position.y -= 0.02;
       if (t > 2.4) {
@@ -2488,6 +2505,8 @@ export class World3D implements SceneApi {
   }
 
   private disposeEnt(v: EntView) {
+    v.powerLoop?.stop();
+    v.powerLoop = null;
     if (v.face) disposeFace(v.face);
     if (v.angerMark) this.scene.remove(v.angerMark);
     for (const p of v.fx ?? []) this.scene.remove(p.s);
@@ -2620,6 +2639,7 @@ export class World3D implements SceneApi {
       }
       // ---- characters
       const moving = !!es.prev && Math.hypot(e.x - es.prev.x, e.y - es.prev.y) > 0.5;
+      this.entSounds(v, e, st, boat, now);
       let face = (e.f ?? 0) / 100;
       if (id === state.myId && this.throwAim) {
         const td = this.throwDir();
@@ -2656,13 +2676,18 @@ export class World3D implements SceneApi {
             footstep(this.interior ? 'wood' : swim ? 'water' : this.onWoodProp(e.x, e.y) ? 'wood' : groundKind(e.x, e.y), Math.min(1, v.speed / 4));
           }
         }
-        if (st & EntFlags.JUMP && v.jumpT === undefined) v.jumpT = 0;
+        if (st & EntFlags.JUMP && v.jumpT === undefined) {
+          v.jumpT = 0;
+          if (e.k === 'p') playClip('jump', this.volAt(e.x, e.y, 600));
+        }
         let hop = 0;
         if (v.jumpT !== undefined) {
           v.jumpT += dt;
           const T = 0.55;
-          if (v.jumpT >= T) v.jumpT = undefined;
-          else hop = 3.4 * (v.jumpT / T) * (1 - v.jumpT / T);
+          if (v.jumpT >= T) {
+            v.jumpT = undefined;
+            if (e.k === 'p' && !swim && !boat) playClip('land', this.volAt(e.x, e.y, 600));
+          } else hop = 3.4 * (v.jumpT / T) * (1 - v.jumpT / T);
         }
         v.body.position.y = hop + (mount ? 0.55 : 0);
         v.body.rotation.z = dead ? 1.45 : 0;
@@ -2675,6 +2700,7 @@ export class World3D implements SceneApi {
         v.powerOn = front && (id === state.myId ? controls.firing() && !state.me?.fishing : now < (v.powerUntil ?? 0));
         // 0 carried in one hand .. 1 held to work with both
         v.powerK = (v.powerK ?? 0) + ((v.powerOn ? 1 : 0) - (v.powerK ?? 0)) * Math.min(1, dt * 14);
+        this.powerSound(v, !!v.powerOn && !boat && !dead, hid, e.x, e.y);
         const gunKind = front ? 0 : hasGunModel(hid) ? (hid === 'pistol' || hid === 'auto_pistol' ? 1 : 2) : 0;
         if (gunKind && !front && st & EntFlags.ATTACK) v.aimUntil = now + 1400;
         const strikeK = v.strikeT0 !== undefined && STRIKE_TOOLS.has(hid) ? (now - v.strikeT0) / (v.strikeDur ?? 700) : -1;
@@ -2785,6 +2811,10 @@ export class World3D implements SceneApi {
       const rowing = (v.speed ?? 0) > 0.3;
       v.rowT = (v.rowT ?? 0) + (rowing ? Math.min(0.1, (now - (v.rowLast ?? now)) / 1000) * 5.2 : 0);
       v.rowLast = now;
+      // a splash and pull each time the oars dip
+      const stroke = Math.floor((v.rowT - Math.PI) / (Math.PI * 2));
+      if (rowing && v.oarK !== undefined && stroke !== v.oarK) playClip('oar', this.volAt(e.x, e.y, 600));
+      v.oarK = stroke;
       const ph = v.rowT;
       for (const oar of v.under.userData.oars as THREE.Object3D[]) {
         const side = oar.userData.side as number;
@@ -3368,6 +3398,96 @@ export class World3D implements SceneApi {
     this.tracers.push({ l, life: 0.15 });
   }
 
+  // ---------------------------------------------------------------- sounds
+
+  /** How loud a sound at (x, y) in sim px is for me: full up close, silent at `range`. */
+  private volAt(x: number, y: number, range = 900): number {
+    const me = state.myEnt();
+    const d = me ? Math.hypot(x - me.rx, y - me.ry) : 0;
+    return Math.max(0, Math.min(1, 1 - d / range));
+  }
+
+  /** The same for a point in world units. */
+  private volAtW(x: number, z: number, range = 900): number {
+    return Math.max(0, Math.min(1, 1 - (Math.hypot(x - this.myX, z - this.myZ) * TILE) / range));
+  }
+
+  /** What a character's changes sound like: into the water, into or out of a boat, onto a mount; animals call. */
+  private entSounds(v: EntView, e: EntSnap, st: number, boat: boolean, now: number) {
+    const was = v.sndSt;
+    v.sndSt = st;
+    if (e.k === 'c') return this.creatureCall(v, e, st, was ?? st, now);
+    if (e.k !== 'p' || was === undefined) return;
+    const on = (f: number) => !!(st & f) && !(was & f);
+    if (!on(EntFlags.SWIM) && !on(EntFlags.BOAT) && !(was & EntFlags.BOAT && !boat) && !on(EntFlags.MOUNT)) return;
+    const vol = this.volAt(e.x, e.y, 700);
+    if (on(EntFlags.SWIM) && !boat) playClip('water_in', vol);
+    if (on(EntFlags.BOAT) || (was & EntFlags.BOAT && !boat)) playClip('boat_board', vol);
+    if (on(EntFlags.MOUNT)) playClip('mount', vol);
+  }
+
+  /** Animals and ghosts call now and then (more often when angry) and cry out when hit. */
+  private creatureCall(v: EntView, e: EntSnap, st: number, was: number, now: number) {
+    const clip = CALLS[e.s ?? ''];
+    if (!clip || st & EntFlags.DEAD) return;
+    const hurt = !!(st & EntFlags.HURT) && !(was & EntFlags.HURT) && now - (v.callLast ?? 0) > 1200;
+    v.callAt ??= now + 2000 + Math.random() * 10000;
+    if (!hurt && now < v.callAt) return;
+    v.callLast = now;
+    v.callAt = now + (st & EntFlags.AGGRO ? 3500 + Math.random() * 3500 : 9000 + Math.random() * 14000);
+    const vol = this.volAt(e.x, e.y, 650);
+    if (vol > 0.02) playClip(clip, vol, { rate: (CALL_RATE[e.s!] ?? 1) * (0.95 + Math.random() * 0.1) });
+  }
+
+  /** A running chainsaw (or electric pickaxe) hums for as long as it runs. */
+  private powerSound(v: EntView, on: boolean, held: string, x: number, y: number) {
+    if (on && !v.powerLoop) v.powerLoop = startLoop('chainsaw', 'sfx', held === 'e_pickaxe' ? 0.75 : 1);
+    else if (!on && v.powerLoop) {
+      v.powerLoop.stop();
+      v.powerLoop = null;
+    }
+    v.powerLoop?.vol(this.volAt(x, y, 700), 0.05);
+  }
+
+  /** Is a power tool running right by (x, y) in sim px? */
+  private powerNear(x: number, y: number): boolean {
+    for (const [id, v] of this.ents) {
+      if (!v.powerLoop) continue;
+      const s = state.ents.get(id);
+      if (s && Math.hypot(s.rx - x, s.ry - y) < 110) return true;
+    }
+    return false;
+  }
+
+  /** Something new was built or set down: a crop goes in with a soft dig, the rest with a thunk. */
+  private placedSound(s: Struct) {
+    if (s.kind === 'boat') return; // a boat left at the shore has its own sound
+    const vol = this.volAt(s.x, s.y, 700);
+    if (s.kind === 'crop') playClip('plant', vol);
+    else playClip('place', vol);
+  }
+
+  /** A fuelled portable generator nearby putters away. */
+  private updateGenSound(now: number) {
+    if (now < this.genCheckAt) return;
+    this.genCheckAt = now + 400;
+    const me = state.myEnt();
+    let near = 0;
+    if (me && !this.interior) {
+      for (const s of state.structs.values()) {
+        if (s.kind !== 'portable_gen' || (s.fuelUntil ?? 0) <= state.serverTime) continue;
+        near = Math.max(near, 1 - Math.hypot(s.x - me.rx, s.y - me.ry) / 450);
+      }
+    }
+    if (near > 0) {
+      this.genLoop ??= startLoop('gen_loop', 'sfx');
+      this.genLoop?.vol(near, 0.4);
+    } else if (this.genLoop) {
+      this.genLoop.stop();
+      this.genLoop = null;
+    }
+  }
+
   private fx(ev: Extract<GameEvent, { k: 'fx' }>) {
     const m = state.map;
     const x = px2w(ev.x);
@@ -3424,20 +3544,21 @@ export class World3D implements SceneApi {
         const go = () => {
           this.burst(x, y + 0.8, z, fx === 'chop' ? 0xa1887f : 0x9e9e9e, 8);
           if (nodeId) this.hitNode(nodeId);
-          sfx(fx, vol);
+          // a running chainsaw is heard already: no axe blow on top of it
+          if (!this.powerNear(ev.x, ev.y)) sfx(fx, vol);
         };
         if (delay > 0) setTimeout(go, delay);
         else go();
         break;
       }
       case 'door':
-        sfx('pick', vol);
+        if (!playClip('door', vol)) sfx('pick', vol);
         break;
       case 'toss': {
         const v = ev.id ? this.ents.get(ev.id) : undefined;
         // my own throw already started when I let go
         if (v && !(v.tossT0 !== undefined && performance.now() - v.tossT0 < 600)) v.tossT0 = performance.now();
-        sfx('swing', vol);
+        if (!playClip('throw', vol)) sfx('swing', vol);
         break;
       }
       case 'swing':
@@ -3449,7 +3570,8 @@ export class World3D implements SceneApi {
           v.strikeT0 = performance.now();
           v.strikeDur = Math.min(800, 920 / rate);
           setTimeout(() => sfx('swing', vol), v.strikeDur * STRIKE_HIT * 0.8);
-        } else sfx(ev.fx, vol);
+        } else if (!(FRONT_TOOLS.has(held) || ev.fx === 'saw') || !hasClip('chainsaw')) sfx(ev.fx, vol);
+        // (a power tool's engine runs as a loop while it's used: see powerSound)
         break;
       }
       case 'boom': {
@@ -3466,9 +3588,14 @@ export class World3D implements SceneApi {
         break;
       }
       case 'death':
-      case 'cdeath':
+      case 'cdeath': {
         this.burst(x, y + 0.6, z, 0xffffff, 10);
+        // a body falls; a ghost fades away
+        const def = ev.fx === 'cdeath' ? CREATURES[state.ents.get(ev.id ?? -1)?.snap.s ?? ''] : undefined;
+        const b = def?.behavior;
+        playClip(b === 'ghost' ? 'ghost_vanish' : !def || b === 'soldier' || b === 'boss' ? 'fall_person' : 'fall_animal', vol);
         break;
+      }
       case 'cast':
         sfx('cast', vol);
         break;
@@ -3508,22 +3635,45 @@ export class World3D implements SceneApi {
           this.stopTracers(ev.x, ev.y);
           this.bulletHole(x, hy, z);
           this.burst(x, hy, z, 0xd7ccc8, 4);
+          playClip('ricochet', vol * 0.8);
         } else this.burst(x, y + 0.6, z, 0xfff176, 3);
         break;
       case 'shit':
         this.burst(x, y + 0.6, z, 0xfff176, 3);
+        playClip('struct_hit', vol);
         break;
       case 'break':
         this.burst(x, y + 0.5, z, 0x8d6e63, 12);
-        sfx('chop', vol);
+        if (!playClip('struct_break', vol)) sfx('chop', vol);
         break;
       case 'airdrop':
       case 'heli':
         this.burst(x, y + 1, z, ev.fx === 'heli' ? 0x424242 : 0x90caf9, 20);
+        // heard from further off than most things
+        playClip(ev.fx, Math.max(0, 1 - dist / 2400));
         break;
       case 'travel':
       case 'respawn':
-        if (ev.id === undefined || ev.id === state.myId) this.flash();
+        if (ev.id === undefined || ev.id === state.myId) {
+          this.flash();
+          playClip(ev.fx, 1);
+        } else playClip(ev.fx, vol);
+        break;
+      // things the sim only sounds: digging, cooking, planting, gear, dropping, a generator, a fish getting away
+      case 'dig':
+      case 'sizzle':
+      case 'plant':
+      case 'equip':
+      case 'drop':
+        playClip(ev.fx, vol);
+        break;
+      case 'gen_start':
+        playClip(ev.fx, vol);
+        // the engine catches after the pull cord, not under it
+        if (!this.genLoop) this.genCheckAt = performance.now() + 900;
+        break;
+      case 'escape':
+        playClip('fish_escape', 1);
         break;
     }
   }
@@ -3588,6 +3738,7 @@ export class World3D implements SceneApi {
     const wet = outside ? this.weatherFx.rainK + (fall === 'snow' ? 0.4 : 0) * (state.weather === 'rain' ? 1 : 0) : 0;
     const gloom = 1 - 0.38 * Math.min(1, wet) - 0.22 * this.fogK;
     // the soundscape follows where I am
+    this.updateGenSound(performance.now());
     updateSoundscape({ day, cave, indoors: !!this.interior, cold: me?.climate === Biome.COLD, water: this.waterNear(), rain: state.weather === 'rain' && !cave ? Math.max(this.weatherFx.rainK, fall === 'snow' ? 1 : 0) : 0, snow: fall === 'snow' });
     if (outside) {
       const fog = this.scene.fog as THREE.Fog;
@@ -3797,6 +3948,9 @@ export class World3D implements SceneApi {
       }
       stretchLine(this.fishLine, this.tmpV, this.tmpV2.set(bx, WATER_Y + 0.05, bz));
       this.fishLine.visible = true;
+      // the bobber lands a moment after the cast
+      if (!this.fishOn) playClip('fish_plop', 1, { delay: 0.35 });
+      this.fishOn = true;
       this.bobber.visible = true;
       const dunk = f.phase === 'bite' ? -0.08 + Math.abs(Math.sin(now / 90)) * -0.06 : 0.04;
       this.bobber.position.set(bx, WATER_Y + dunk, bz);
@@ -3815,10 +3969,19 @@ export class World3D implements SceneApi {
         (tb.firstChild as HTMLElement).style.left = Math.min(100, f.tension ?? 0) + '%';
         this.reelGauge.el.classList.toggle('pull', pulling);
         this.reelGauge.el.classList.toggle('tight', (f.tension ?? 0) > 85);
-        if (pulling && !this.wasPulling) buzz([30, 40, 30]);
+        if (pulling && !this.wasPulling) {
+          buzz([30, 40, 30]);
+          playClip('fish_drag', 1);
+        }
         this.wasPulling = pulling;
+        // the line creaks when it's close to snapping
+        const tight = (f.tension ?? 0) > 85;
+        if (tight && !this.wasTight) playClip('fish_tension', 1);
+        this.wasTight = tight;
       }
     } else {
+      this.fishOn = false;
+      this.wasTight = false;
       for (const d of (myView?.gun?.userData.dangle ?? []) as THREE.Object3D[]) d.visible = true;
       this.fishLine.visible = false;
       this.bobber.visible = false;
@@ -4587,6 +4750,8 @@ export class World3D implements SceneApi {
   }
 
   dispose() {
+    this.genLoop?.stop();
+    for (const v of this.ents.values()) v.powerLoop?.stop();
     this.dropGear();
     this.renderer.setAnimationLoop(null);
     this.unsub.forEach((f) => f());
@@ -4803,6 +4968,14 @@ const POWER_GRIPS: Record<string, { r: THREE.Vector3; l: THREE.Vector3 }> = {
 };
 /** Power tools held out in front with both hands (no overhead swing). */
 const FRONT_TOOLS = new Set(['chainsaw', 'e_pickaxe']);
+
+/** Each animal's call (some share one, pitched up or down), and the ghosts' wail. */
+const CALLS: Record<string, string> = {
+  bear: 'an_bear', boar: 'an_boar', wolf: 'an_wolf', fox: 'an_fox', lynx: 'an_lynx', wolverine: 'an_lynx',
+  reindeer: 'an_deer', moose: 'an_deer', mount_elk: 'an_deer', goat: 'an_goat', hare: 'an_hare', duck: 'an_duck', seal: 'an_seal',
+  capercaillie: 'an_grouse', hazel_hen: 'an_grouse', ptarmigan: 'an_grouse', peacock: 'an_peacock', ghost: 'ghost_wail', ghost_big: 'ghost_wail',
+};
+const CALL_RATE: Record<string, number> = { moose: 0.82, mount_elk: 0.92, wolverine: 0.85, hazel_hen: 1.15, ptarmigan: 1.08, capercaillie: 0.9, ghost_big: 0.8 };
 
 /** How each gun shows a shot: flash size, tracer thickness/length/colour/speed, sound, camera shake, kick and shell colour. */
 interface GunFx { flash: number; core: number; len: number; color: number; speed: number; sound: string; shake: number; kick: number; shell: number }

@@ -2710,3 +2710,34 @@ describe('chat from bots', () => {
     expect(chats.find((c) => c.text.includes('쓰러졌습니다'))?.bot).toBe(true);
   });
 });
+
+describe('sounds the sim asks for', () => {
+  const fx = (w: ReturnType<typeof setup>['w'], p: ReturnType<typeof setup>['p']) =>
+    w.drainEvents(p).filter((e) => e.k === 'fx').map((e) => (e as { fx: string }).fx);
+
+  it('a fish that gets away, gear going on and off, and a drop each make their sound', () => {
+    const { w, p } = setup();
+    w.creatures.clear();
+    w.drainEvents(p);
+    // a bite nobody answers
+    p.fishing = { spot: -1, phase: 'bite', t: w.time + 0.1, progress: 0, fish: 'trout', decay: 10 };
+    for (let k = 0; k < 10 && p.fishing; k++) w.step(TICK_DT);
+    expect(p.fishing).toBeNull();
+    expect(fx(w, p)).toContain('escape');
+    // a fish lost while reeling
+    p.fishing = { spot: -1, phase: 'reel', t: w.time + 0.1, progress: 30, fish: 'trout', decay: 10 };
+    for (let k = 0; k < 10 && p.fishing; k++) w.step(TICK_DT);
+    expect(p.fishing).toBeNull();
+    expect(fx(w, p)).toContain('escape');
+    // gear on, gear off, then dropped
+    w.give(p, 'rod', 1);
+    w.handle(p.id, { t: 'act', a: 'equip', slot: p.inv.findIndex((s) => s?.id === 'rod') });
+    expect(p.equip.hand?.id).toBe('rod');
+    expect(fx(w, p)).toContain('equip');
+    w.handle(p.id, { t: 'act', a: 'unequip', slot: 'hand' });
+    expect(fx(w, p)).toContain('equip');
+    w.handle(p.id, { t: 'act', a: 'drop', slot: p.inv.findIndex((s) => s?.id === 'rod') });
+    expect(p.inv.some((s) => s?.id === 'rod')).toBe(false);
+    expect(fx(w, p)).toContain('drop');
+  });
+});

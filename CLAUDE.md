@@ -26,7 +26,7 @@
 - `src/shared/` — 클라이언트와 서버가 함께 쓰는 시뮬레이션 (`sim/`, `data/`, `world/`).
 - `src/client/` — Three.js 클라이언트. 3D는 `three/` (world3d, rig, chibi, wear 등), 화면 UI는 `ui/` (hud, panels, customize, storeui, title).
 - `server/` — 멀티플레이 웹소켓 서버. `tools/` — 맵 굽기, 모델·아이콘 처리, 미리보기 페이지(`tools/preview/*.html`).
-- 디버그 훅: 브라우저에서 `window.__nordvik = { state, ctx, world, ITEMS }`.
+- 디버그 훅: 브라우저에서 `window.__nordvik = { state, ctx, world, ITEMS, sounds }`.
 
 ## 확인 절차
 

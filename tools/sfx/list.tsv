@@ -1,0 +1,85 @@
+name	seconds	use	prompt
+fish_cast	1	낚싯대 던지기	A fishing rod cast: a fast whoosh of the rod swinging and the reel line zipping out. Single isolated sound effect, close-up, no music, no voice.
+fish_plop	1	찌가 물에 떨어짐	A small fishing bobber landing on a calm lake: a light plop with a tiny splash. Single isolated sound effect, no music.
+fish_bite	1	입질	A fish biting: the fishing float is tugged under the water twice with quick small bloops. Isolated sound effect, no music.
+fish_reel	1	릴 감기	A fishing reel being cranked fast: crisp mechanical ratchet clicking of a spinning reel. Close-up, isolated, no music.
+fish_drag	1	물고기가 줄을 끌고 감	A fishing reel's drag screaming as a big fish pulls the line out: a fast high zipping buzz. Isolated, no music.
+fish_tension	1	줄 팽팽함	A taut fishing line and a bending rod under heavy strain: wood-like creak and a thin stretched-line hum. Isolated, no music.
+fish_catch	2	물고기 낚아 올림	A fish yanked out of a lake: a burst of splashing water and a wet fish flapping. Isolated sound effect, no music.
+fish_escape	1	물고기 도망	A fish escaping the hook: the fishing line goes slack with a soft whip and a small splash as the fish swims off. Isolated, no music.
+fish_snap	1	줄 끊어짐	A fishing line snapping under tension: a sharp twang and a whip crack. Isolated sound effect, no music.
+jump	1	점프	A person jumping off the ground: a quick cloth rustle and a light shoe push-off. No voice, isolated, no music.
+land	1	착지	A person landing on the ground after a jump: a soft thud of boots and a cloth rustle. No voice, isolated, no music.
+water_in	1	물에 들어감	A person cannonball diving into a pool: one big loud splash of water. Isolated sound effect, no music.
+boat_board	1	보트 타기·내리기	Stepping into a small wooden rowboat: a hollow wooden thump and the boat rocking with water lapping on the hull. Isolated, no music.
+oar	2	노 젓기	Rowing a small wooden boat: one oar stroke swishing through water and a creak of the oarlock. Isolated, no music.
+mount	1	탈것 타기	Climbing onto a riding animal's saddle: leather creak and a soft animal snort. Isolated, no music.
+axe	1	도끼로 나무 찍기	An axe chopping into a tree trunk: a solid wooden thunk with flying wood chips. Isolated sound effect, no music.
+pickaxe	1	곡괭이로 바위 캐기	A pickaxe striking a rock: a sharp metallic clink on stone with small crumbling debris. Isolated, no music.
+tree_fall	3	나무 쓰러짐	A tree falling in a forest: the trunk cracks and creaks, then a heavy crash of the trunk and branches hitting the ground. Isolated, no music.
+rock_break	2	바위 부서짐	A large rock breaking apart: a loud crack and the rumble of stones crumbling and tumbling. Isolated, no music.
+pickup	1	아이템 줍기·얻기	Picking up a small item and tucking it into a canvas backpack: a quick soft rustle with a light pop. Cozy game sound, no music.
+ricochet	1	총알이 튕김	A bullet ricochet off a hard surface: a quick metallic ping and whiz. Isolated sound effect, no music.
+fall_person	1	사람 쓰러짐	A person collapsing onto the ground: a heavy body thud with clothes and gear rattling. No voice, isolated, no music.
+fall_animal	1	동물 쓰러짐	A large deer body falling onto a forest floor: one deep heavy thump with a short crunch of leaves, then silence. Foley, isolated, no music.
+an_bear	1.5	곰	A brown bear's short angry growl and roar. Isolated animal sound, no music.
+an_boar	1.5	멧돼지	A wild boar grunting and snorting. Isolated animal sound, no music.
+an_wolf	1.5	늑대	A wolf snarling and growling aggressively. Isolated animal sound, no music.
+an_fox	1.5	여우	A red fox's short high-pitched bark call. Isolated animal sound, no music.
+an_lynx	1.5	스라소니·울버린	A wild cat hissing and snarling, like a lynx. Isolated animal sound, no music.
+an_deer	1.5	순록·무스·야생 탈것 순록	A reindeer's low grunting call and snort. Isolated animal sound, no music.
+an_goat	1.5	산양	A mountain goat bleating. Isolated animal sound, no music.
+an_hare	1.5	북극토끼	A hare hopping quickly through grass and snow: soft rustling hops and a thump of its hind foot. Isolated, no music.
+an_duck	1.5	청둥오리	A mallard duck quacking a few times. Isolated animal sound, no music.
+an_seal	1.5	물범	A seal barking and grunting by the sea. Isolated animal sound, no music.
+an_grouse	1.5	큰뇌조·들꿩·뇌조	A forest grouse clucking and then bursting into flight with loud wing flaps. Isolated bird sound, no music.
+an_peacock	1.5	공작	A peacock's loud high wailing call. Isolated bird sound, no music.
+place	1	물건 놓기	Setting a heavy wooden object down on the ground: a solid wooden thump and a short knock. Isolated, no music.
+chest	1	상자 열기	Opening a wooden storage chest: a hinge creak and a lid thump. Isolated sound effect, no music.
+door	1	문 열고 닫기	A wooden cabin door opening: a short creak and a latch click. Isolated sound effect, no music.
+travel	1	배·비행기로 이동	A soft airy whoosh transition, like arriving somewhere after a short trip. Clean game sound, no music.
+respawn	1	다시 살아남	A gentle magical shimmer for coming back to life: a soft rising chime with airy sparkle. Clean game sound.
+airdrop	2	공중 보급 도착	A supply crate on a parachute landing: parachute fabric flapping, then a heavy wooden crate thump on the ground. Isolated, no music.
+heli	4	헬기 추락	A helicopter crashing: rotor blades sputtering, the engine failing, then a heavy metal crash impact. Isolated, no music.
+gun_pistol	1	권총	One single pistol gunshot: a sharp crack with a short outdoor tail. Only one shot, isolated, no music.
+gun_smg	1	기관단총	One single submachine gun shot: a snappy light crack. Only one shot, isolated, no music.
+gun_rifle	1	소총	One single assault rifle gunshot: a punchy crack with a short outdoor echo. Only one shot, isolated, no music.
+gun_shotgun	1	산탄총	One single shotgun blast: a deep heavy boom. Only one shot, isolated, no music.
+gun_mg	1	기관총	One single heavy machine gun shot: a deep thumping report. Only one shot, isolated, no music.
+gun_sniper	2	저격총	One single sniper rifle shot: a very loud crack followed by a long rolling echo across hills. Only one shot, no music.
+crossbow	1	석궁	A crossbow firing: a string twang and a bolt whooshing away. Isolated sound effect, no music.
+swing	1	근접 휘두르기	A fast melee weapon swing whooshing through the air. Isolated sound effect, no music.
+chainsaw	2	전기톱	A chainsaw revving and cutting wood: a loud buzzing engine. Isolated sound effect, no music.
+hit	1	맞는 소리	A blunt hit landing on a body: a short punchy thud. No voice, isolated, no music.
+explosion	2	폭발	A grenade explosion outdoors: a big boom with flying debris and a rumbling tail. Isolated, no music.
+throw	1	던지기	Throwing an object: a quick arm whoosh. Isolated sound effect, no music.
+eat	1	먹기	A person eating: two crunchy bites and chewing. Isolated sound effect, no music.
+coin	1	돈	A few metal coins clinking into a pile. Isolated sound effect, no music.
+done	1	완성 알림	A short cheerful completion chime: two bright bell notes going up. Clean game UI sound.
+ui_click	1	화면 버튼	A soft short button tap: a gentle small wooden click. Clean UI sound, isolated.
+ui_bad	1	안 될 때	A short denied sound for a game menu: two quick low soft wooden knocks, knock-knock. Clean, isolated, no music.
+ach	2	업적	A short triumphant achievement jingle: a rising sparkling bell arpeggio. Clean game UI sound.
+ghost_wail	2	늪 유령 울음	A ghost's eerie wail: a hollow ghostly moan echoing over a misty swamp. Isolated, no music.
+ghost_vanish	1	유령 사라짐	A ghost disappearing: an ethereal whoosh dissolving with a fading whisper. Isolated, no music.
+struct_hit	1	구조물 때림	Hitting a wooden wall hard with a tool: a heavy wooden knock and creak. Isolated sound effect, no music.
+struct_break	2	구조물 부서짐	A wooden structure breaking apart: planks cracking and splintering, then collapsing. Isolated, no music.
+dig	1	삽으로 파기	A shovel digging into soil: one scrape and a thud of dirt. Isolated sound effect, no music.
+sizzle	2	요리 지글지글	Food sizzling in a hot pan. Isolated sound effect, no music.
+plant	1	씨앗 심기	Planting a seed: hands patting soft soil with a short rustle. Isolated sound effect, no music.
+equip	1	장비 착용	Putting on gear: a quick cloth rustle and a buckle click. Isolated sound effect, no music.
+drop	1	아이템 버리기	Dropping a small bag on the ground: a soft thud with a rustle. Isolated sound effect, no music.
+gen_start	2	발전기 켜기	A small portable gasoline generator starting: a pull cord and the engine sputtering to life. Isolated, no music.
+gen_loop	4	발전기 돌아감	A loud gasoline generator running at a campsite: a continuous chugging engine drone, recorded up close, steady from start to end. Isolated sound effect, no music.
+step_grass	2	발소리 풀	Footsteps of one person walking on grass, five steps, close-up. Isolated, no music.
+step_dirt	2	발소리 흙	Footsteps of one person walking on a soft dirt path, five steps, close-up. Isolated, no music.
+step_sand	2	발소리 모래	Footsteps of one person walking on sand, five steps, close-up. Isolated, no music.
+step_snow	2	발소리 눈	Footsteps of one person walking on crunchy snow, five steps, close-up. Isolated, no music.
+step_wood	2	발소리 나무	Footsteps of one person walking on hollow wooden planks, five steps, close-up. Isolated, no music.
+step_stone	2	발소리 돌	Footsteps of one person walking on stone ground, five steps, close-up. Isolated, no music.
+step_water	2	헤엄	One person swimming in a lake: rhythmic arm strokes splashing, five strokes, close-up. Isolated, no music.
+amb_wind	8	바람	Steady outdoor wind blowing over an open northern island with soft gusts. Continuous ambience, no music.
+amb_waves	8	파도	Gentle sea waves washing on a rocky shore. Continuous calm ambience, no music.
+amb_rain	8	비	Steady rain falling outdoors on the ground and leaves. Continuous ambience, no music.
+amb_birds	10	낮 새소리	Daytime forest ambience with several songbirds chirping. Continuous ambience, no music.
+amb_night	10	밤 귀뚜라미	Night ambience with crickets chirping in the grass. Continuous ambience, no music.
+amb_cave	8	동굴	Cave ambience: water drips echoing in a large cave over a low rumbling hum. Continuous ambience, no music.

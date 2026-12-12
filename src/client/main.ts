@@ -7,7 +7,7 @@ import type { GameEvent } from '../shared/sim/types';
 import { controls } from './controls';
 import { ctx } from './ctx';
 import { LocalConnection, WsConnection, clearLocalSave, loadLocalSave, playerId, type Connection, type ServerMsg } from './net';
-import { unlockAudio } from './sound';
+import { clipNames, playedLog, unlockAudio } from './sound';
 import { state } from './state';
 import { toast } from './ui/core';
 import { applyCss } from './settings';
@@ -187,7 +187,7 @@ document.addEventListener('pointerdown', () => unlockAudio(), { once: true });
 }
 // debug/testing handle
 // debug handle for the preview/test scripts in tools/preview
-(window as unknown as { __nordvik: unknown }).__nordvik = { state, ctx, world: () => world, ITEMS };
+(window as unknown as { __nordvik: unknown }).__nordvik = { state, ctx, world: () => world, ITEMS, sounds: { played: playedLog, names: clipNames } };
 // "내 편집본 지우기" in the editor reloads straight back into it
 let reopen = false;
 try {

@@ -1239,6 +1239,7 @@ export class World {
       this.emitTo(p, { k: 'fx', fx: 'bite', x: p.x, y: p.y });
     } else if (f.phase === 'bite' && now >= f.t) {
       p.fishing = null;
+      this.emitTo(p, { k: 'fx', fx: 'escape', x: p.x, y: p.y });
       this.notice(p, '물고기가 도망갔습니다.', 'bad');
       p.dirty = true;
     } else if (f.phase === 'reel') {
@@ -1259,6 +1260,7 @@ export class World {
       }
       if (now >= f.t || f.progress <= 0) {
         p.fishing = null;
+        this.emitTo(p, { k: 'fx', fx: 'escape', x: p.x, y: p.y });
         this.notice(p, '줄이 풀려 물고기를 놓쳤습니다.', 'bad');
         p.dirty = true;
       }

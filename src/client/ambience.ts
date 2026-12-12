@@ -1,16 +1,18 @@
-// Background music, the sound of the place, and footsteps — all made on the
-// fly with WebAudio (no audio files). Music plays into the music bus, the
-// rest into the ambience bus, so the settings' sliders control them.
+// Background music, the sound of the place, and footsteps. Music plays into
+// the music bus, the rest into the ambience bus, so the settings' sliders
+// control them.
 //
-// Music: a slow generative tune — a soft pad on a four-chord loop, a little
-// bell melody wandering over a pentatonic scale, and a bass note per bar. It
-// changes with the time of day (bright by day, sparse and minor at night) and
-// turns to low drones and dripping plucks in caves.
+// Music: a slow generative tune made on the fly — a soft pad on a four-chord
+// loop, a little bell melody wandering over a pentatonic scale, and a bass note
+// per bar. It changes with the time of day (bright by day, sparse and minor at
+// night) and turns to low drones and dripping plucks in caves.
 //
 // Ambience: waves near the shore, wind (stronger on the cold island and in
-// snow), birds by day and crickets at night, rain, and drips in caves.
+// snow), birds by day and crickets at night, rain, and drips in caves — the
+// recorded loops once they've loaded, filtered noise and chirps until then.
+// Footsteps are recorded steps for each ground (synth stand-ins until loaded).
 
-import { audio } from './sound';
+import { audio, hasClip, playClip, startLoop, type ClipLoop } from './sound';
 
 export interface Place {
   /** 0 night .. 1 day */
@@ -151,6 +153,10 @@ function noiseLoop(ctx: AudioContext, out: AudioNode, type: BiquadFilterType, fr
   return { f, g };
 }
 
+/** The recorded ambience loops and how loud each plays for the same setting as its noise stand-in. */
+const AMB_LOOPS = { wind: ['amb_wind', 1.2], waves: ['amb_waves', 1.6], rain: ['amb_rain', 1.6], rumble: ['amb_cave', 1.2], birds: ['amb_birds', 1], night: ['amb_night', 1] } as const;
+type AmbKey = keyof typeof AMB_LOOPS;
+
 class Ambience {
   private wind;
   private waves;
@@ -158,6 +164,8 @@ class Ambience {
   private rumble;
   private nextChirp = 0;
   private nextDrip = 0;
+  /** the recorded loops, started once the sound pack has loaded */
+  private rec: Partial<Record<AmbKey, ClipLoop>> | null = null;
 
   constructor(private ctx: AudioContext, private out: GainNode) {
     this.wind = noiseLoop(ctx, out, 'bandpass', 500, 0.6);
@@ -168,6 +176,15 @@ class Ambience {
 
   private set(g: GainNode, v: number) {
     g.gain.setTargetAtTime(v, this.ctx.currentTime, 0.8);
+  }
+
+  /** A channel's level: the recorded loop if there is one (its noise stand-in goes quiet), else the noise. */
+  private level(key: AmbKey, v: number, noise?: GainNode) {
+    const r = this.rec?.[key];
+    if (r) {
+      r.vol(v * AMB_LOOPS[key][1], 0.8);
+      if (noise) this.set(noise, 0);
+    } else if (noise) this.set(noise, v);
   }
 
   private chirp(t: number, f0: number, f1: number, dur: number, vol: number) {
@@ -188,18 +205,28 @@ class Ambience {
     const now = this.ctx.currentTime;
     const t = now;
     const inside = pl.indoors;
+    // once the sound pack is in, start the recorded loops (silent until their level comes up)
+    if (!this.rec && hasClip('amb_wind')) {
+      this.rec = {};
+      for (const k of Object.keys(AMB_LOOPS) as AmbKey[]) this.rec[k] = startLoop(AMB_LOOPS[k][0], 'ambient') ?? undefined;
+    }
     const swell = 0.6 + 0.4 * Math.sin(t * 0.9) * Math.sin(t * 0.37);
     // wind: always a little outdoors, more on the cold island and in snow; a swirl in its pitch
     const wind = inside ? 0.02 : pl.cave ? 0.05 : (pl.cold ? 0.32 : 0.12) + (pl.snow ? 0.15 : 0);
-    this.set(this.wind.g, wind * (0.7 + 0.3 * swell));
+    this.level('wind', wind * (0.7 + 0.3 * swell), this.wind.g);
     this.wind.f.frequency.setTargetAtTime(380 + 260 * swell, now, 1.5);
-    // waves rise and fall near water
-    this.set(this.waves.g, inside || pl.cave ? 0 : pl.water * (0.28 + 0.22 * Math.max(0, Math.sin(t * 1.05))));
+    // waves rise and fall near water (the recording already rises and falls)
+    const waves = inside || pl.cave ? 0 : pl.water * (0.28 + 0.22 * Math.max(0, Math.sin(t * 1.05)));
+    this.level('waves', this.rec?.waves ? (inside || pl.cave ? 0 : pl.water * 0.39) : waves, this.waves.g);
     // rain (not snow) on the roof or the ground
-    this.set(this.rain.g, pl.snow ? 0 : pl.rain * (inside ? 0.08 : 0.3));
-    // a low hum underground
-    this.set(this.rumble.g, pl.cave ? 0.22 : 0);
-    // birds by day, crickets at night (outdoors, not in the rain)
+    this.level('rain', pl.snow ? 0 : pl.rain * (inside ? 0.08 : 0.3), this.rain.g);
+    // underground: a low hum (the recording: drips and a cave's hush)
+    this.level('rumble', pl.cave ? 0.22 : 0, this.rumble.g);
+    // birds by day, crickets at night (outdoors, not in the rain, not on the cold island)
+    const open = !inside && !pl.cave && pl.rain < 0.3 && !pl.cold;
+    this.level('birds', open && pl.day > 0.5 ? 0.22 : 0);
+    this.level('night', open && pl.day < 0.3 ? 0.2 : 0);
+    if (this.rec) return;
     if (!inside && !pl.cave && pl.rain < 0.3 && now > this.nextChirp) {
       if (pl.day > 0.5 && !pl.cold) {
         const f = 2200 + Math.random() * 1600;
@@ -235,8 +262,18 @@ export function updateSoundscape(pl: Place) {
   amb.update(pl);
 }
 
+let lastStep = '';
+
 /** A footstep on the given ground ('grass', 'dirt', 'sand', 'snow', 'wood', 'stone', 'water'). */
 export function footstep(ground: string, vol = 1) {
+  // a recorded step for that ground, not the same one twice in a row
+  const steps = [1, 2, 3].map((i) => `step_${ground}_${i}`).filter((n) => hasClip(n));
+  if (steps.length) {
+    const pick = steps.filter((n) => n !== lastStep);
+    lastStep = (pick.length ? pick : steps)[Math.floor(Math.random() * (pick.length || steps.length))];
+    playClip(lastStep, vol);
+    return;
+  }
   const a = audio('sfx');
   if (!a) return;
   const { ctx, out } = a;

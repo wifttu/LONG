@@ -366,6 +366,11 @@ summary { cursor: pointer; padding: 6px 0; }
 .cheat-btn { background: rgba(120, 70, 20, .75); }
 .cheat-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; margin-top: 8px; }
 .cheat-grid .btn { font-size: 14px; padding: 9px 6px; }
+.sound-board .sb-title { font-weight: 800; margin: 12px 0 6px; }
+.sound-board .sb-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 6px; }
+.sound-board .sb-btn { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: 8px 10px; text-align: left; }
+.sound-board .sb-btn small { font-size: 12px; opacity: 0.75; }
+.sound-board .sb-btn.on { outline: 3px solid var(--accent, #2bb3a3); }
 
 /* ---------------------------------------------------------------- fishing, held item, clock (right, subtle) */
 .l3d.bite-mark { font-size: 46px; color: #ffd24a; text-shadow: 0 3px 0 #7a4a00, 0 0 10px rgba(0,0,0,.6); animation: bitepop .35s ease-in-out infinite alternate; }

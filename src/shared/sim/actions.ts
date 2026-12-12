@@ -65,6 +65,7 @@ const ACTIONS: Record<string, Handler> = {
     d.lockUntil = w.time + 1.5;
     if (s.n <= 0) p.inv[i] = null;
     p.dirty = true;
+    w.emitNear(p.x, p.y, { k: 'fx', fx: 'drop', x: p.x, y: p.y, id: p.id });
   },
   dropMk: (w, p, m) => {
     const n = Math.floor(Math.max(0, Math.min(p.mk, num(m.n))));
@@ -75,6 +76,7 @@ const ACTIONS: Record<string, Handler> = {
     d.lockUntil = w.time + 1.5;
     if (p.inside) d.room = p.inside;
     p.dirty = true;
+    w.emitNear(p.x, p.y, { k: 'fx', fx: 'drop', x: p.x, y: p.y, id: p.id });
   },
   sort: (w, p) => {
     const items = p.inv.filter((s): s is NonNullable<Slot> => !!s);
@@ -202,12 +204,14 @@ const ACTIONS: Record<string, Handler> = {
     s.fuelUntil = Math.max(s.fuelUntil ?? 0, w.time) + 3600;
     p.dirty = true;
     w.updateStruct(s);
+    w.emitNear(s.x, s.y, { k: 'fx', fx: 'gen_start', x: s.x, y: s.y });
   },
   dig: (w, p) => {
     const i = p.treasure.findIndex((t) => near(p, t.x, t.y, 56));
     if (i < 0) return w.notice(p, '여기에는 보물이 없는 것 같습니다.', 'bad');
     const t = p.treasure.splice(i, 1)[0];
     w.spawnCrate('treasure', t.x, t.y, 0, w.time + 900);
+    w.emitNear(p.x, p.y, { k: 'fx', fx: 'dig', x: p.x, y: p.y, id: p.id });
     w.notice(p, '보물 상자를 파냈습니다!', 'good');
     p.dirty = true;
   },
@@ -440,6 +444,7 @@ function equipFromSlot(w: World, p: Player, i: number) {
   if (def.cat === 'weapon' || def.cat === 'explosive') w.unlockAch(p, 'pacifist');
   if (EQUIP_ACH[s.id]) w.unlockAch(p, EQUIP_ACH[s.id]);
   p.dirty = true;
+  w.emitTo(p, { k: 'fx', fx: 'equip', x: p.x, y: p.y });
 }
 
 function resizeInv(w: World, p: Player) {
@@ -465,6 +470,7 @@ function unequip(w: World, p: Player, slot: EquipSlot) {
       return w.notice(p, '가방에 빈 칸이 없습니다.', 'bad');
     }
     p.dirty = true;
+    w.emitTo(p, { k: 'fx', fx: 'equip', x: p.x, y: p.y });
     return;
   }
   if (room(p.inv, s.id) < s.n) return w.notice(p, '가방에 빈 칸이 없습니다.', 'bad');
@@ -472,6 +478,7 @@ function unequip(w: World, p: Player, slot: EquipSlot) {
   p.equip[slot] = null;
   if (slot === 'hand') p.fishing = null;
   p.dirty = true;
+  w.emitTo(p, { k: 'fx', fx: 'equip', x: p.x, y: p.y });
 }
 
 // ---------------------------------------------------------------- containers
@@ -908,6 +915,7 @@ function cook(w: World, p: Player, station: number, slots: number[], times: numb
   p.cooking = { station, until: w.time + w.cookTime(p, station), out, left: times - 1, inputs: stacks };
   w.unlockAch(p, 'salt');
   p.dirty = true;
+  w.emitNear(p.x, p.y, { k: 'fx', fx: 'sizzle', x: p.x, y: p.y, id: p.id });
 }
 
 // ---------------------------------------------------------------- building
@@ -1311,6 +1319,7 @@ function plantInPlanter(w: World, p: Player, id: number, plot: number, slot: num
   s.plots[plot] = { seed, plantedAt: w.time, grow };
   w.updateStruct(s);
   afterPlant(w, p);
+  w.emitNear(s.x, s.y, { k: 'fx', fx: 'plant', x: s.x, y: s.y });
   w.emitTo(p, { k: 'ui', ui: 'struct', data: structView(w, p, s) });
 }
 

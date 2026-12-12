@@ -1,5 +1,7 @@
-// Tiny WebAudio synth for game sounds (no audio files needed). Sounds go
-// through three volume buses (effects, music, ambience) set in the settings.
+// Game sounds. The recorded effects made for this game (tools/sfx) ship as one
+// JSON pack of mp3 clips that loads after the first tap; until it has loaded,
+// or if it can't, a tiny WebAudio synth stands in. Sounds go through three
+// volume buses (effects, music, ambience) set in the settings.
 
 import { onSettings, settings } from './settings';
 
@@ -39,6 +41,7 @@ export function unlockAudio() {
     buses.master.connect(ctx.destination);
     for (const b of [buses.sfx, buses.music, buses.ambient]) b.connect(buses.master);
     applyVolumes();
+    loadPack(ctx);
   }
   if (ctx?.state === 'suspended') void ctx.resume();
 }
@@ -56,6 +59,170 @@ onSettings(() => applyVolumes());
 export function audio(bus: 'sfx' | 'music' | 'ambient'): { ctx: AudioContext; out: GainNode } | null {
   if (!ctx || !buses) return null;
   return { ctx, out: buses[bus] };
+}
+
+// ---------------------------------------------------------------- recorded clips
+
+const clips = new Map<string, AudioBuffer>();
+let packLoad: Promise<void> | null = null;
+/** clips playing now (a cap keeps a burst of gunfire from piling up) */
+let voices = 0;
+const lastStart = new Map<string, number>();
+/** the last clips played, newest last (for debugging: window.__nordvik.sounds.played) */
+export const playedLog: string[] = [];
+
+/** How loud each clip sits in the mix (the clips themselves were all evened out to one loudness). */
+const LEVEL: Record<string, number> = {
+  gun_pistol: 0.85, gun_smg: 0.8, gun_rifle: 0.9, gun_shotgun: 1, gun_mg: 0.85, gun_sniper: 1, crossbow: 0.7,
+  explosion: 1, hit: 0.7, swing: 0.45, throw: 0.5, ricochet: 0.3, chainsaw: 1.4,
+  axe: 0.8, pickaxe: 0.75, tree_fall: 0.9, rock_break: 0.8, dig: 0.6,
+  fish_cast: 0.6, fish_plop: 0.5, fish_bite: 0.8, fish_reel: 0.4, fish_drag: 0.55, fish_tension: 0.55, fish_catch: 0.8, fish_escape: 0.6, fish_snap: 0.8,
+  jump: 0.3, land: 0.4, water_in: 0.7, boat_board: 0.6, oar: 0.4, mount: 0.6,
+  step_grass: 0.42, step_dirt: 0.42, step_sand: 0.42, step_snow: 0.42, step_wood: 0.45, step_stone: 0.42, step_water: 0.4,
+  fall_person: 0.7, fall_animal: 0.7, ghost_wail: 0.55, ghost_vanish: 0.7,
+  place: 0.6, chest: 0.6, door: 0.6, struct_hit: 0.55, struct_break: 0.8, plant: 0.5, equip: 0.4, drop: 0.5,
+  eat: 0.6, sizzle: 0.45, pickup: 0.5, coin: 0.6, done: 0.6, ach: 0.7, ui_click: 0.35, ui_bad: 0.6,
+  travel: 0.6, respawn: 0.6, airdrop: 0.9, heli: 0.9, gen_start: 0.6, gen_loop: 0.9,
+};
+/** The synth's old names for the sounds the clips replace. */
+const ALIAS: Record<string, string> = {
+  shot: 'gun_rifle', rifle: 'gun_rifle', pistol: 'gun_pistol', smg: 'gun_smg', shotgun: 'gun_shotgun', mg: 'gun_mg', sniper: 'gun_sniper', bow: 'crossbow',
+  chop: 'axe', mine: 'pickaxe', saw: 'chainsaw', boom: 'explosion', cast: 'fish_cast', snap: 'fish_snap', bite: 'fish_bite', splash: 'fish_catch',
+  ding: 'done', pick: 'pickup', click: 'ui_click', bad: 'ui_bad',
+};
+/** Sounds that come over and over get a slightly different pitch each time. */
+const VARY = /^(gun_|step_|axe|pickaxe|hit|swing|struct_hit|ricochet|oar|dig|an_)/;
+
+function loadPack(c: AudioContext) {
+  packLoad ??= (async () => {
+    try {
+      const res = await fetch('assets/sfx/pack.json');
+      if (!res.ok) return;
+      const pack = (await res.json()) as { clips?: Record<string, string> };
+      await Promise.all(
+        Object.entries(pack.clips ?? {}).map(async ([name, b64]) => {
+          try {
+            clips.set(name, await decode(c, b64));
+          } catch {
+            /* that clip keeps its synth stand-in */
+          }
+        }),
+      );
+    } catch {
+      /* no pack: the synth plays everything */
+    }
+  })();
+}
+
+function decode(c: AudioContext, b64: string): Promise<AudioBuffer> {
+  const bin = atob(b64);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  // the callback form works on older Safari too; newer browsers also return a promise
+  return new Promise((ok, fail) => {
+    const p = c.decodeAudioData(bytes.buffer, ok, fail) as Promise<AudioBuffer> | undefined;
+    p?.catch?.(() => undefined);
+  });
+}
+
+/** Is this recorded clip loaded? */
+export function hasClip(name: string): boolean {
+  return clips.has(name);
+}
+
+/** Every clip name in the pack (for the sound check page). */
+export function clipNames(): string[] {
+  return [...clips.keys()].sort();
+}
+
+/** Play a recorded clip. False if it isn't loaded (yet), so the caller can fall back. */
+export function playClip(name: string, vol = 1, o: { rate?: number; delay?: number; bus?: 'sfx' | 'ambient' } = {}): boolean {
+  const buf = clips.get(name);
+  if (!ctx || !buses || !buf) return false;
+  // paused (another app took the sound, the tab is hidden): nothing to pile up and burst out later
+  if (muted || vol <= 0.01 || ctx.state !== 'running') return true;
+  const now = ctx.currentTime;
+  // two events at once play one sound; and only so many at a time
+  if (now - (lastStart.get(name) ?? -1) < 0.03 || voices >= 24) return true;
+  lastStart.set(name, now);
+  const src = ctx.createBufferSource();
+  src.buffer = buf;
+  const base = name.replace(/_\d$/, '');
+  src.playbackRate.value = o.rate ?? (VARY.test(name) ? 0.94 + Math.random() * 0.12 : 1);
+  const g = ctx.createGain();
+  g.gain.value = Math.min(1.5, vol * (LEVEL[name] ?? LEVEL[base] ?? 0.6));
+  src.connect(g).connect(buses[o.bus ?? 'sfx']);
+  voices++;
+  src.onended = () => {
+    voices--;
+    src.disconnect();
+    g.disconnect();
+  };
+  src.start(now + (o.delay ?? 0));
+  playedLog.push(name);
+  if (playedLog.length > 60) playedLog.shift();
+  return true;
+}
+
+/** Where a looping clip really starts and ends (an mp3 decoder may pad the ends with silence). */
+const bounds = new WeakMap<AudioBuffer, [number, number]>();
+function loopBounds(buf: AudioBuffer): [number, number] {
+  let r = bounds.get(buf);
+  if (!r) {
+    const d = buf.getChannelData(0);
+    const lim = Math.min(d.length >> 2, 8192);
+    let a = 0;
+    while (a < lim && Math.abs(d[a]) < 1e-3) a++;
+    let b = d.length - 1;
+    while (b > d.length - 1 - lim && Math.abs(d[b]) < 1e-3) b--;
+    r = [a / buf.sampleRate, (b + 1) / buf.sampleRate];
+    bounds.set(buf, r);
+  }
+  return r;
+}
+
+export interface ClipLoop {
+  /** set the loop's volume (0..1 before the clip's mix level), easing over `ease` seconds */
+  vol(v: number, ease?: number): void;
+  stop(): void;
+}
+
+/** A recorded clip playing round and round (engines, ambience). Null if it isn't loaded (yet). */
+export function startLoop(name: string, bus: 'sfx' | 'ambient' = 'sfx', rate = 1): ClipLoop | null {
+  const buf = clips.get(name);
+  if (!ctx || !buses || !buf) return null;
+  const c = ctx;
+  const src = c.createBufferSource();
+  src.buffer = buf;
+  src.loop = true;
+  const [a, b] = loopBounds(buf);
+  src.loopStart = a;
+  src.loopEnd = b;
+  src.playbackRate.value = rate;
+  const g = c.createGain();
+  g.gain.value = 0;
+  src.connect(g).connect(buses[bus]);
+  // start somewhere in the loop so two of the same don't line up
+  src.start(c.currentTime, a + Math.random() * (b - a));
+  const level = LEVEL[name] ?? 1;
+  let stopped = false;
+  playedLog.push('loop:' + name);
+  if (playedLog.length > 60) playedLog.shift();
+  return {
+    vol(v: number, ease = 0.3) {
+      if (!stopped) g.gain.setTargetAtTime(Math.max(0, v) * level, c.currentTime, ease);
+    },
+    stop() {
+      if (stopped) return;
+      stopped = true;
+      g.gain.setTargetAtTime(0, c.currentTime, 0.06);
+      src.stop(c.currentTime + 0.3);
+      src.onended = () => {
+        src.disconnect();
+        g.disconnect();
+      };
+    },
+  };
 }
 
 function tone(freq: number, dur: number, type: OscillatorType, vol: number, slide = 0) {
@@ -90,7 +257,9 @@ function noise(dur: number, vol: number, hp = 800) {
   src.start();
 }
 
+/** Play a sound by name: the recorded clip if it's loaded (old synth names work too), else the synth. */
 export function sfx(name: string, vol = 1) {
+  if (playClip(ALIAS[name] ?? name, vol)) return;
   switch (name) {
     case 'shot':
     case 'rifle': noise(0.12, vol, 400); tone(140, 0.08, 'square', vol * 0.6, -80); break;

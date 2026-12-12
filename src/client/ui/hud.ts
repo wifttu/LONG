@@ -18,6 +18,7 @@ import { markTipSeen, tipSeen } from '../prefs';
 import { sfx } from '../sound';
 import { state } from '../state';
 import { art, closePopup, closeSheet, currentSheet, drawArt, h, icon, iconArt, initPopups, initSheets, initToasts, itemName, mk, openSheet, popup, rarityLabel, sheetOpen, toast } from './core';
+import { soundBoard } from './soundboard';
 import { houseSetupDialog, mapImage, openCook, openInventory, openMap, pinDialog, recipeBook, refreshOpenPanels, openPeople, showContainer, showPeople, showShop, showStruct, showTrade, showVend } from './panels';
 import { drawQuestPin, questTargets } from './questnav';
 
@@ -164,7 +165,7 @@ export function initHud(root: HTMLElement) {
   const attackBtn = h('button', { class: 'tps-attack', title: '공격 (누르고 있기)' }, art('ui_hand'));
   attackBtn.addEventListener('pointerdown', (e) => {
     if (state.me?.fishing) {
-      act('reel');
+      reel();
       e.preventDefault();
       return;
     }
@@ -242,7 +243,7 @@ export function initHud(root: HTMLElement) {
   attackBtn.addEventListener('pointerup', releaseAttack);
   attackBtn.addEventListener('pointercancel', releaseAttack);
 
-  const fishing = h('div', { class: 'fishing', id: 'fishing' }, h('div', { class: 'fish-title' }, ''), h('div', { class: 'bar big' }, h('div', { class: 'fill' })), h('button', { class: 'reel-btn', onclick: () => act('reel') }, '릴 감기!'), h('button', { class: 'btn small ghost', onclick: () => act('fishStop') }, '그만두기'));
+  const fishing = h('div', { class: 'fishing', id: 'fishing' }, h('div', { class: 'fish-title' }, ''), h('div', { class: 'bar big' }, h('div', { class: 'fill' })), h('button', { class: 'reel-btn', onclick: () => reel() }, '릴 감기!'), h('button', { class: 'btn small ghost', onclick: () => act('fishStop') }, '그만두기'));
   const placeBar = h('div', { class: 'place-bar', id: 'place-bar' }, h('button', { class: 'btn ghost', onclick: () => { if (ctx.scene?.placing) ctx.scene.placing.rot = (ctx.scene.placing.rot + 1) % 4; } }, '↻ 회전'), h('button', { class: 'btn', id: 'place-ok', onclick: () => confirmPlace() }, '✔ 설치'), h('button', { class: 'btn ghost', onclick: () => stopPlacing() }, '✕ 취소'), h('button', { class: 'btn ghost hidden', id: 'place-flip', title: '다음 울타리를 반대쪽으로', onclick: () => ctx.scene?.flipChain() }, '⇄ 반대쪽'), h('div', { class: 'place-why', id: 'place-why' }));
   const death = h('div', { class: 'death', id: 'death' });
   const cookBar = h('div', { class: 'cookbar', id: 'cookbar' });
@@ -311,7 +312,7 @@ export function initHud(root: HTMLElement) {
       if (placing) stopPlacing();
       if (ctx.scene?.photo) photoMode(false);
     }
-    if (code === 'Space' || (code === 'KeyF' && state.me?.fishing)) act('reel');
+    if (code === 'Space' || (code === 'KeyF' && state.me?.fishing)) reel();
     if (code === 'Backquote') cheatMenu();
     if (code === 'KeyR' && ctx.scene?.placing) ctx.scene.placing.rot = (ctx.scene.placing.rot + 1) % 4;
     if (code === 'KeyQ') act('mount');
@@ -466,6 +467,7 @@ function cheatMenu() {
   ];
   const tpBtn = h('button', { class: 'btn', onclick: () => cheatTeleportMap() }, '🗺️ 지도에서 골라 순간이동');
   const itemsBtn = h('button', { class: 'btn gold', onclick: () => { closePopup(); cheatItems(); } }, '📦 모든 아이템 꺼내기');
+  const soundsBtn = h('button', { class: 'btn', onclick: () => { closePopup(); soundBoard(); } }, '🔊 효과음 전부 듣기');
   popup(
     h('div', null,
       h('div', { class: 'pop-title' }, '🛠 테스트 치트'),
@@ -473,6 +475,7 @@ function cheatMenu() {
       itemsBtn,
       h('div', { class: 'cheat-grid' }, ...ops.map(([op, label]) => h('button', { class: 'btn ghost', onclick: () => act('cheat', { op }) }, label))),
       tpBtn,
+      soundsBtn,
     ),
   );
 }
@@ -1189,13 +1192,26 @@ function flyGain(id: string, n: number) {
   }, 620);
 }
 
+/** Reel in: the reel clicks once a fish is on (while the line just waits it does nothing). */
+function reel() {
+  if (state.me?.fishing && state.me.fishing.phase !== 'wait') sfx('fish_reel');
+  act('reel');
+}
+
 // ---------------------------------------------------------------- server UI events
 function routeUi(ev: Extract<GameEvent, { k: 'ui' }>) {
   const data = ev.data as Record<string, unknown>;
   switch (ev.ui) {
     case 'shop': return showShop(data);
-    case 'container': return showContainer(data as never);
-    case 'struct': return showStruct(data as never);
+    case 'container':
+      // a lid opens (not when the open window just refreshes)
+      if (data.slots && !sheetOpen('cont')) sfx('chest');
+      return showContainer(data as never);
+    case 'struct': {
+      const s = data.s as Struct | undefined;
+      if (s && (s.kind === 'container' || s.kind === 'cabinet') && !sheetOpen('struct:' + s.id)) sfx('chest');
+      return showStruct(data as never);
+    }
     case 'vend': return showVend(data as never);
     case 'pin': return pinDialog(data as never);
     case 'houseSetup': return houseSetupDialog(Number(data.id));
