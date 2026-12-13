@@ -5,8 +5,9 @@ CC0라 출처 표시 의무는 없지만, 어디서 왔는지 남겨 둔다. 여
 
 - 잘라 낸 원본 조각: `tools/sfx/cc0/` (`gather.py`가 만든다)
 - 게임용으로 다듬기: `process.py` → `pack.py` → `public/assets/sfx/pack.json`
-- 여기 없는 소리(동물 울음, 전기톱, 지글지글, 총알 튕김, 줄 끊어짐, 쓰러짐, 씨앗 심기, 이동·부활, 공중 보급)는
-  예전에 만든 `tools/sfx/raw/`의 소리를 그대로 쓴다.
+- 여기 없는 소리(곰·멧돼지·늑대 말고 동물 울음, 전기톱, 지글지글, 총알 튕김, 줄 끊어짐, 쓰러짐, 씨앗 심기,
+  이동·부활, 공중 보급)는 예전에 만든 `tools/sfx/raw/`의 소리를 그대로 쓴다.
+- 배경 음악은 `tools/music/SOURCES.md`.
 
 | 묶음 | 만든 사람 | 게임 소리 |
 |---|---|---|
@@ -41,6 +42,12 @@ CC0라 출처 표시 의무는 없지만, 어디서 왔는지 남겨 둔다. 여
 | [AMB Morning Sounds (Perfect Loop)](https://opengameart.org/content/amb-morning-sounds-perfect-loop) | Kresiek The Furry | amb_birds |
 | [Crickets Ambient Noise - loopable](https://opengameart.org/content/crickets-ambient-noise-loopable) | Wolfgang_ | amb_night |
 | [Dripping water loop](https://opengameart.org/content/dripping-water-loop) | Independent.nu | amb_cave |
+| [20 Rustles of dry leaves](https://opengameart.org/content/20-rustles-dry-leaves) | qubodup | step_leaves (풀밭 발소리 + 마른 잎 바스락, 단풍나무 둘레) |
+| [Fireplace Sound loop](https://opengameart.org/content/fireplace-sound-loop) | PagDev | amb_fire (모닥불·벽난로 곁) |
+| [Frog Croaks](https://opengameart.org/content/frog-croaks), [Ribbit Frog Sounds](https://opengameart.org/content/ribbit-frog-sounds) | EZduzziteh | frog_1 ~ frog_7 (늪섬 개구리, 사람이 흉내 낸 소리) |
+| [Bear Growls](https://opengameart.org/content/bear-growls) | AntumDeluge (원본: 미국 어류야생동물국, 퍼블릭 도메인) | an_bear |
+| [Boar](https://opengameart.org/content/boar-0) | fvcalderan | an_boar (목소리로 흉내) |
+| [Dog Snarl Grunt Grumble](https://opengameart.org/content/dog-snarl-grunt-grumble) | qubodup | an_wolf (개 으르렁을 반음 낮게) |
 
 각 묶음은 그 페이지의 파일을 받아 묶음마다 따로 풀어 두고(`gather.py` 위쪽의 폴더 이름대로),
 `python3 -I tools/sfx/gather.py <묶음들을 푼 폴더> tools/sfx/cc0`로 다시 자를 수 있다.

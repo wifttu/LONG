@@ -31,13 +31,14 @@ GROUPS = {
     'fish':   dict(lp=6500, shelf=(-3, 4000), tight=(24, 2.0), crest=9),
     'ui':     dict(lp=8000, shelf=(-3, 5000), crest=9),
     'step':   dict(lp=6500, shelf=(-4, 3500), st=2, crest=8),
+    'frog':   dict(lp=6000, crest=30),                                     # left as croaked: only the top taken off
 }
 
 # name: options. g=group above (any of its settings can be overridden here); cut=[t0, t1] seconds;
 # peak=(pre, post) around the loudest moment; max=longest length; segs=[[t0,t1],...] joined with
 # short crossfades; hp=high-pass Hz; rev=play backwards; decay=seconds - die away from the loudest
 # moment on (a lingering splash becomes a short plop); verb=(seconds, dB) - a soft, dark tail of that
-# length that much under the peak (a dry shot rings out like it does outdoors).
+# length that much under the peak (a dry shot rings out like it does outdoors); fout=fade-out seconds.
 # Free recordings in cc0/ (already cut by gather.py, so mostly just how long and how soft):
 FREE = {
     'fish_cast': {'g': 'fish', 'max': 0.5, 'hp': 200}, 'fish_plop': {'g': 'fish', 'max': 0.3, 'lp': 4000},
@@ -63,6 +64,9 @@ FREE = {
     'pickup': {'g': 'small', 'max': 0.3}, 'coin': {'g': 'ui', 'max': 0.55, 'lp': 6000}, 'done': {'g': 'ui', 'max': 0.46},
     'ach': {'g': 'ui', 'max': 0.8}, 'ui_click': {'g': 'ui', 'max': 0.09}, 'ui_bad': {'g': 'ui', 'max': 0.57},
     'heli': {'g': 'heavy', 'max': 2.2},
+    'an_bear': {'g': 'animal', 'max': 1.1, 'hp': 80}, 'an_boar': {'g': 'animal', 'max': 0.6, 'hp': 80},
+    'an_wolf': {'g': 'animal', 'max': 0.8, 'hp': 80, 'st': -1},
+    **{f'frog_{k}': {'g': 'frog', 'max': 1.2, 'hp': 120, 'fout': 0.08} for k in range(1, 8)},
 }
 # Older generated takes in raw/, for the sounds not in FREE.
 ONE = {
@@ -123,6 +127,7 @@ FREE_LOOPS = {
     'amb_night': (0.3, dict(lp=8000)),
     'amb_cave': (1.0, dict(lp=6000)),
     'gen_loop': (0.3, dict(lp=3500, shelf=(-3, 2000))),
+    'amb_fire': (0.5, dict(hp=60, lp=7000, shelf=(-3, 3500))),
 }
 STEPS = ['grass', 'dirt', 'sand', 'snow', 'wood', 'stone', 'water', 'swim']
 # free single steps per ground: hp/lp/shelf as above, max=longest step, decay as above (a steady crunch
@@ -300,7 +305,7 @@ def one_shot(path, o):
     if s.get('tight'): x = tighten(x, *s['tight'])
     x = pitch(x, s.get('st', 0))
     if o.get('verb'): x = verb(x, *o['verb'])
-    return level(tame(fade(x), s['crest']))
+    return level(tame(fade(x, 0.004, o.get('fout')), s['crest']))
 
 
 def make_loop(x, xf):
@@ -325,6 +330,7 @@ for name in {**ONE, **FREE}:
     report[name] = round(save(name, x), 2)
 
 st = GROUPS['step']
+made = {}  # the steps just made, by name (the leaf steps are laid on the grass ones)
 for g in STEPS:
     name = f'step_{g}'
     takes = [free(f'{name}_{k}') for k in range(1, 7) if free(f'{name}_{k}')]
@@ -334,6 +340,7 @@ for g in STEPS:
             x = auto_cut(load(path, o['hp'], o.get('lp'), o.get('shelf')), o['max'])
             if o.get('decay'): x = decay(x, o['decay'])
             x = level(tame(fade(x, 0.002, 0.06), st['crest']))
+            made[f'{name}_{k + 1}'] = x
             report[f'{name}_{k + 1}'] = round(save(f'{name}_{k + 1}', x), 2)
         continue
     if not os.path.exists(f'{RAW}/{name}.mp3'):
@@ -359,11 +366,26 @@ for g in STEPS:
         y = level(tame(fade(pitch(sl, st['st']), 0.002, 0.06), st['crest']))
         report[f'{name}_{k + 1}'] = round(save(f'{name}_{k + 1}', y), 2)
 
+# leaves underfoot (round the autumn trees): each grass step with a dry-leaf crunch laid on it at half
+# its loudness, 12 ms after the foot lands
+LEAF = dict(hp=300, lp=6500, shelf=(-5, 3500), max=0.2, decay=0.05)
+grass = [made[n] for n in sorted(made) if n.startswith('step_grass_')]
+for k, path in enumerate(p for p in (free(f'leaf_{i}') for i in range(1, 7)) if p):
+    if not grass: break
+    c = auto_cut(load(path, LEAF['hp'], LEAF['lp'], LEAF['shelf']), LEAF['max'])
+    c = level(tame(fade(decay(c, LEAF['decay']), 0.003, 0.05), st['crest']))
+    g = grass[k % len(grass)]
+    d = int(SR * 0.012)
+    y = np.zeros(max(len(g), d + len(c)), dtype=np.float32)
+    y[: len(g)] += g
+    y[d: d + len(c)] += 0.5 * c
+    report[f'step_leaves_{k + 1}'] = round(save(f'step_leaves_{k + 1}', level(y)), 2)
+
 # loops are kept at 32 kHz: nothing in them is that high, and the pack stays small
 for name in {**LOOPS, **FREE_LOOPS}:
     if name in FREE_LOOPS and free(name):
         xf, s = FREE_LOOPS[name]
-        x = load(free(name), 30, s.get('lp'), s.get('shelf'))
+        x = load(free(name), s.get('hp', 30), s.get('lp'), s.get('shelf'))
     elif name in LOOPS and os.path.exists(f'{RAW}/{name}.mp3'):
         (a, b, xf), s = LOOPS[name]
         x = load(f'{RAW}/{name}.mp3', 30, s.get('lp'), s.get('shelf'))

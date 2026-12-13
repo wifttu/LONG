@@ -2,17 +2,21 @@
 // the music bus, the rest into the ambience bus, so the settings' sliders
 // control them.
 //
-// Music: a slow generative tune made on the fly — a soft pad on a four-chord
-// loop, a little bell melody wandering over a pentatonic scale, and a bass note
-// per bar. It changes with the time of day (bright by day, sparse and minor at
-// night) and turns to low drones and dripping plucks in caves.
+// Music: by day and by night, free (CC0) recorded tracks take turns, streamed
+// one at a time (public/assets/music, credits in tools/music/SOURCES.md). In
+// caves, and wherever the tracks can't play, a slow generative tune made on the
+// fly — a soft pad on a four-chord loop, a little bell melody wandering over a
+// pentatonic scale, and a bass note per bar; low drones and dripping plucks in
+// caves.
 //
 // Ambience: waves near the shore, wind (stronger on the cold island and in
-// snow), birds by day and crickets at night, rain, and drips in caves — the
-// recorded loops once they've loaded, filtered noise and chirps until then.
+// snow), birds by day and crickets at night, rain, drips in caves, a fire
+// burning near a campfire or fireplace, and frogs in the swamp — the recorded
+// loops once they've loaded, filtered noise and chirps until then.
 // Footsteps are recorded steps for each ground (synth stand-ins until loaded).
 
-import { audio, hasClip, playClip, startLoop, type ClipLoop } from './sound';
+import { audio, hasClip, musicPlayer, playClip, setCaveEcho, startLoop, type ClipLoop } from './sound';
+import { settings } from './settings';
 
 export interface Place {
   /** 0 night .. 1 day */
@@ -25,6 +29,10 @@ export interface Place {
   /** 0..1 rain (or snow) falling where I am */
   rain: number;
   snow: boolean;
+  /** 0..1: how close a burning fire is (a campfire, or the fireplace in my room) */
+  fire: number;
+  /** on the swamp island */
+  swamp: boolean;
 }
 
 type Mood = 'day' | 'night' | 'cave';
@@ -87,9 +95,11 @@ class Music {
     o.stop(t + dur + 0.05);
   }
 
-  /** Schedule what falls in the next moments (called often). */
+  /** Schedule what falls in the next moments (called often while it plays). */
   tick(mood: Mood) {
     const ctx = this.ctx;
+    // back after the tracks played a while: carry on from now, not from where it stopped
+    if (this.next < ctx.currentTime - 1) this.next = ctx.currentTime + 0.3;
     if (mood !== this.mood) {
       this.mood = mood;
       this.bar = 0;
@@ -125,6 +135,112 @@ class Music {
   }
 }
 
+/** The recorded tracks for day and night, taking turns (all made the same loudness). */
+const TRACKS: Record<'day' | 'night', string[]> = {
+  day: ['town', 'meadow', 'cider'],
+  night: ['november', 'lost_meadows'],
+};
+/** How loud they play: a little over the generated tune they replace, still soft under the game. */
+const TRACK_VOL = 0.08;
+
+/**
+ * The day and night tracks, streamed one at a time through the music player: each mood's tracks
+ * in a shuffled turn (never the same one twice running), a few seconds' quiet between them. When
+ * the time of day turns, or I go underground, the track fades out. If they can't be played at all
+ * (`failed`), the generated tune plays instead.
+ */
+class Tracks {
+  failed = false;
+  /** what plays now ('' none), for which mood, and when its fade-out ends (ctx seconds) */
+  private name = '';
+  private mood: 'day' | 'night' | null = null;
+  private stopAt = 0;
+  /** the earliest the next track may start (ctx seconds) */
+  private next = 0;
+  private turn: Record<'day' | 'night', string[]> = { day: [], night: [] };
+  private last = '';
+  /** paused while the game is out of sight */
+  private hidden = false;
+  /** tracks that wouldn't load or play (a few in a row and the generated tune takes over) */
+  private errors = 0;
+
+  constructor(private ctx: AudioContext, private p: { el: HTMLAudioElement; gain: GainNode }) {
+    p.el.addEventListener('ended', () => {
+      if (!this.name) return;
+      this.name = '';
+      this.errors = 0;
+      this.next = this.ctx.currentTime + 6 + Math.random() * 6;
+    });
+    // a track that won't load or play: another in a while; if none will, the generated tune
+    p.el.addEventListener('error', () => {
+      if (!this.name) return;
+      this.name = '';
+      if (++this.errors >= 3) this.failed = true;
+      this.next = this.ctx.currentTime + 20;
+    });
+    document.addEventListener('visibilitychange', () => {
+      this.hidden = document.hidden;
+      if (document.hidden) p.el.pause();
+      else if (this.name) void p.el.play().catch(() => undefined);
+    });
+  }
+
+  private pick(mood: 'day' | 'night'): string {
+    if (!this.turn[mood].length) {
+      const all = TRACKS[mood].slice();
+      for (let i = all.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [all[i], all[j]] = [all[j], all[i]];
+      }
+      if (all.length > 1 && all[0] === this.last) all.push(all.shift()!);
+      this.turn[mood] = all;
+    }
+    return this.turn[mood].shift()!;
+  }
+
+  /** Called often: `want` is the mood to play (null: none, e.g. in a cave). */
+  update(want: 'day' | 'night' | null) {
+    const now = this.ctx.currentTime;
+    const g = this.p.gain.gain;
+    if (this.name) {
+      if (want === this.mood) {
+        // back before the fade-out ended: up again
+        if (this.stopAt) g.setTargetAtTime(TRACK_VOL, now, 0.6);
+        this.stopAt = 0;
+        return;
+      }
+      // the time of day turned, or I went underground: fade out, then stop
+      if (!this.stopAt) {
+        this.stopAt = now + 3;
+        g.setTargetAtTime(0, now, 0.8);
+      } else if (now >= this.stopAt) {
+        this.p.el.pause();
+        this.name = '';
+        this.stopAt = 0;
+        this.next = now + 1.5;
+      }
+      return;
+    }
+    if (!want || this.hidden || now < this.next) return;
+    const name = this.pick(want);
+    this.last = name;
+    this.name = name;
+    this.mood = want;
+    this.stopAt = 0;
+    const el = this.p.el;
+    el.src = `assets/music/${name}.mp3`;
+    g.cancelScheduledValues(now);
+    g.setValueAtTime(0, now);
+    g.setTargetAtTime(TRACK_VOL, now + 0.1, 0.6);
+    el.play().catch(() => {
+      // not allowed to start yet (no tap since): try again in a while
+      if (this.name !== name) return;
+      this.name = '';
+      this.next = this.ctx.currentTime + 5;
+    });
+  }
+}
+
 /** A looping noise source through a filter and its own gain. */
 function noiseLoop(ctx: AudioContext, out: AudioNode, type: BiquadFilterType, freq: number, q = 0.7) {
   const len = ctx.sampleRate * 2;
@@ -154,8 +270,14 @@ function noiseLoop(ctx: AudioContext, out: AudioNode, type: BiquadFilterType, fr
 }
 
 /** The recorded ambience loops and how loud each plays for the same setting as its noise stand-in
- *  (kept soft, in the background under the game sounds; the cave is mostly quiet between drips). */
-const AMB_LOOPS = { wind: ['amb_wind', 0.45], waves: ['amb_waves', 1.3], rain: ['amb_rain', 1.4], rumble: ['amb_cave', 1.2], birds: ['amb_birds', 0.43], night: ['amb_night', 0.5] } as const;
+ *  (kept soft, in the background under the game sounds; the cave is mostly quiet between drips).
+ *  The fire has no stand-in. */
+const AMB_LOOPS = { wind: ['amb_wind', 0.45], waves: ['amb_waves', 1.3], rain: ['amb_rain', 1.4], rumble: ['amb_cave', 1.2], birds: ['amb_birds', 0.43], night: ['amb_night', 0.5], fire: ['amb_fire', 1] } as const;
+/** Rain on the ground, and on the roof from inside (quieter than it used to be, both). */
+const RAIN_OUT = 0.18;
+const RAIN_IN = 0.045;
+/** A fire right beside me (it fades out over ten tiles): quieter than a footstep. */
+const FIRE_VOL = 0.1;
 type AmbKey = keyof typeof AMB_LOOPS;
 
 class Ambience {
@@ -165,6 +287,8 @@ class Ambience {
   private rumble;
   private nextChirp = 0;
   private nextDrip = 0;
+  private nextFrog = 0;
+  private lastFrog = 0;
   /** the recorded loops, started once the sound pack has loaded */
   private rec: Partial<Record<AmbKey, ClipLoop>> | null = null;
 
@@ -220,7 +344,18 @@ class Ambience {
     const waves = inside || pl.cave ? 0 : pl.water * (0.28 + 0.22 * Math.max(0, Math.sin(t * 1.05)));
     this.level('waves', this.rec?.waves ? (inside || pl.cave ? 0 : pl.water * 0.39) : waves, this.waves.g);
     // rain (not snow) on the roof or the ground
-    this.level('rain', pl.snow ? 0 : pl.rain * (inside ? 0.08 : 0.3), this.rain.g);
+    this.level('rain', pl.snow ? 0 : pl.rain * (inside ? RAIN_IN : RAIN_OUT), this.rain.g);
+    // a fire burning nearby: a campfire, or the fireplace in my room
+    this.level('fire', pl.fire * FIRE_VOL);
+    // frogs in the swamp, day and night: a call every second or so, some near, some further off
+    if (pl.swamp && !inside && !pl.cave && hasClip('frog_1') && now > this.nextFrog) {
+      let k = 1 + Math.floor(Math.random() * 7);
+      if (k === this.lastFrog) k = (k % 7) + 1;
+      this.lastFrog = k;
+      const far = Math.random() < 0.4;
+      playClip(`frog_${k}`, (far ? 0.35 : 1) * (0.8 + Math.random() * 0.2), { rate: 0.92 + Math.random() * 0.16, bus: 'ambient' });
+      this.nextFrog = now + 0.5 + Math.random();
+    }
     // underground: a low hum (the recording: drips and a cave's hush)
     this.level('rumble', pl.cave ? 0.22 : 0, this.rumble.g);
     // birds by day, crickets at night (outdoors, not in the rain, not on the cold island)
@@ -250,6 +385,7 @@ class Ambience {
 }
 
 let music: Music | null = null;
+let tracks: Tracks | null = null;
 let amb: Ambience | null = null;
 
 /** Called every frame or so with where I am. Starts once sound is unlocked. */
@@ -259,15 +395,23 @@ export function updateSoundscape(pl: Place) {
   if (!m || !a) return;
   music ??= new Music(m.ctx, m.out);
   amb ??= new Ambience(a.ctx, a.out);
-  music.tick(pl.cave ? 'cave' : pl.day < 0.35 ? 'night' : 'day');
+  const p = musicPlayer();
+  if (p && !tracks) tracks = new Tracks(m.ctx, p);
+  const mood: Mood = pl.cave ? 'cave' : pl.day < 0.35 ? 'night' : 'day';
+  const recorded = !!tracks && !tracks.failed;
+  // the tracks by day and night (none streamed with the music turned off); the generated tune underground
+  tracks?.update(recorded && mood !== 'cave' && settings.music > 0.01 ? mood : null);
+  if (!recorded || mood === 'cave') music.tick(mood);
+  setCaveEcho(pl.cave);
   amb.update(pl);
 }
 
 let lastStep = '';
 
-/** A footstep on the given ground ('grass', 'dirt', 'sand', 'snow', 'wood', 'stone', 'water'), or 'swim': an arm stroke. */
+/** A footstep on the given ground ('grass', 'leaves', 'dirt', 'sand', 'snow', 'wood', 'stone', 'water'), or 'swim': an arm stroke. */
 export function footstep(ground: string, vol = 1) {
   if (ground === 'swim' && !hasClip('step_swim_1')) ground = 'water'; // no strokes recorded: a splashy step
+  if (ground === 'leaves' && !hasClip('step_leaves_1')) ground = 'grass';
   // a recorded step for that ground, not the same one twice in a row, each a touch louder or softer
   const steps = [1, 2, 3, 4, 5, 6].map((i) => `step_${ground}_${i}`).filter((n) => hasClip(n));
   if (steps.length) {

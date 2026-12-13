@@ -398,6 +398,8 @@ interface EntView {
   shadow: THREE.Mesh;
   under: THREE.Object3D | null;
   underKey: string;
+  /** the ridden elk's legs */
+  underRig?: Rig | null;
   held: THREE.Sprite | null;
   heldId: string;
   gun?: THREE.Group | null;
@@ -2748,7 +2750,13 @@ export class World3D implements SceneApi {
           row: boat && !boatFish ? v.rowT ?? 0 : undefined, rowing: boat && !boatFish && v.speed > 0.3,
           rodOut: boatFish,
         }, dt);
-        if (id === state.myId) this.stepSounds(v, e, swim && !boat && !dead, !boat && !mount && !dead && hop <= 0.03 && !falling);
+        const onFoot = !boat && !mount && !dead && hop <= 0.03 && !falling;
+        if (id === state.myId) this.stepSounds(v, e, swim && !boat && !dead, onFoot);
+        else if (e.k === 'p') {
+          // other players (in my room or out with me): half as loud as mine beside me, nothing 12 tiles away
+          const d = Math.hypot(px2w(e.x) - this.myX, px2w(e.y) - this.myZ);
+          this.stepSounds(v, e, swim && !boat && !dead, onFoot, d < 12 ? 0.5 * (1 - d / 12) : 0);
+        }
       } else {
         if (moving && !dead) v.walkT += dt * (st & EntFlags.RUN ? 15 : 10);
         const bob = moving && !dead ? Math.abs(Math.sin(v.walkT)) * 0.09 : Math.sin(now / 600 + id) * 0.012;
@@ -2773,7 +2781,7 @@ export class World3D implements SceneApi {
         mm.transparent = dead || e.s === 'ghost' || e.s === 'ghost_big';
         if (e.s === 'ghost' || e.s === 'ghost_big') mm.opacity = 0.75;
       }
-      if (e.k === 'p') this.updatePlayer(v, e, x, y, z, boat, mount, swim, dead, now);
+      if (e.k === 'p') this.updatePlayer(v, e, x, y, z, boat, mount, swim, dead, now, dt);
       else if (v.bar === null && (e.h ?? 100) < 100 && !dead) {
         v.bar = this.labels.add('hpbar', '<i></i>');
       }
@@ -2793,13 +2801,14 @@ export class World3D implements SceneApi {
     }
   }
 
-  private updatePlayer(v: EntView, e: EntSnap, x: number, y: number, z: number, boat: boolean, mount: boolean, swim: boolean, dead: boolean, now: number) {
+  private updatePlayer(v: EntView, e: EntSnap, x: number, y: number, z: number, boat: boolean, mount: boolean, swim: boolean, dead: boolean, now: number, dt: number) {
     const st = e.st ?? 0;
     // vehicle
     const underKey = boat ? 'boat' : mount ? 'mount_elk' : '';
     if (underKey !== v.underKey) {
       if (v.under) v.root.remove(v.under);
       v.under = null;
+      v.underRig = null;
       v.underKey = underKey;
       if (underKey === 'boat') {
         v.under = this.makeRowboat();
@@ -2808,7 +2817,16 @@ export class World3D implements SceneApi {
         const mv = this.makeCharacter('mount_elk', 1.3);
         mv.root.remove(mv.shadow);
         v.under = mv.root;
+        v.underRig = mv.rig;
         v.root.add(v.under);
+      }
+    }
+    if (v.under && underKey === 'mount_elk') {
+      // the elk faces where its rider does, and walks, trots or gallops under them as fast as they go
+      v.under.rotation.y = v.body.rotation.y;
+      if (v.underRig) {
+        const sp = (CREATURES.mount_elk?.speed ?? 170) / TILE;
+        animateRig(v.underRig, { speed: dead ? 0 : v.speed ?? 0, walk: sp * 0.45, run: sp, sprint: sp * 1.4, dead, t: now / 1000 }, dt);
       }
     }
     if (v.under && underKey === 'boat') {
@@ -3071,28 +3089,51 @@ export class World3D implements SceneApi {
   private climbV = new THREE.Vector3();
 
   /**
-   * My footsteps, in time with the walk on screen. The legs swing as one stride and
-   * the body comes down onto the feet each time they pass under it (the rig's walk
-   * phase crossing 0 and pi): that's when a step sounds, by what's underfoot. None in
-   * the air. Swimming, a splash each time an arm comes over into the water (the
-   * stroke phase crossing 0 and pi).
+   * Footsteps (mine, or another player's at `gain`), in time with the walk on screen.
+   * The legs swing as one stride and the body comes down onto the feet each time they
+   * pass under it (the rig's walk phase crossing 0 and pi): that's when a step sounds,
+   * by what's underfoot. None in the air. Swimming, a splash each time an arm comes
+   * over into the water (the stroke phase crossing 0 and pi).
    */
-  private stepSounds(v: EntView, e: EntSnap, swim: boolean, onFoot: boolean) {
-    const r = v.rig!;
-    const vol = Math.min(1, (v.speed ?? 0) / 4);
+  private stepSounds(v: EntView, e: EntSnap, swim: boolean, onFoot: boolean, gain = 1) {
+    const r = v.rig;
+    if (!r) return;
+    const pace = Math.min(1, (v.speed ?? 0) / 4);
+    const vol = pace * gain;
     if (swim) {
       const k = Math.floor((r.swimPh ?? 0) / Math.PI);
-      if (v.strokeK !== undefined && k !== v.strokeK && (r.crawlW ?? 0) > 0.5) footstep('swim', Math.max(0.5, vol));
+      if (v.strokeK !== undefined && k !== v.strokeK && (r.crawlW ?? 0) > 0.5 && gain > 0) footstep('swim', Math.max(0.5, pace) * gain);
       v.strokeK = k;
       v.stepK = undefined;
       return;
     }
     v.strokeK = undefined;
     const k = Math.floor(r.phase / Math.PI);
-    if (v.stepK !== undefined && k !== v.stepK && onFoot && (v.speed ?? 0) > 0.8) {
-      footstep(this.interior ? 'wood' : this.onWoodProp(e.x, e.y) ? 'wood' : groundKind(e.x, e.y), vol);
+    if (v.stepK !== undefined && k !== v.stepK && onFoot && (v.speed ?? 0) > 0.8 && gain > 0) {
+      footstep(this.interior ? 'wood' : this.onWoodProp(e.x, e.y) ? 'wood' : this.underfoot(e.x, e.y), vol);
     }
     v.stepK = k;
+  }
+
+  /** The ground's footstep, but leaves where they lie fallen round an autumn tree. */
+  private underfoot(px: number, py: number): string {
+    const g = groundKind(px, py);
+    return g === 'grass' && this.onLeaves(px, py) ? 'leaves' : g;
+  }
+
+  /** Under an autumn tree (to about its canopy's edge), where its fallen leaves lie. */
+  private onLeaves(px: number, py: number): boolean {
+    const cx = Math.floor(px / TILE / NODE_CHUNK);
+    const cz = Math.floor(py / TILE / NODE_CHUNK);
+    for (let dz = -1; dz <= 1; dz++) {
+      for (let dx = -1; dx <= 1; dx++) {
+        for (const id of nodesInChunk(cx + dx, cz + dz)) {
+          const n = state.map.nodes[id - 1];
+          if (n.kind === 'autumntree' && Math.hypot(n.x - px, n.y - py) < LEAF_REACH) return true;
+        }
+      }
+    }
+    return false;
   }
 
   /**
@@ -3720,6 +3761,27 @@ export class World3D implements SceneApi {
   // ---------------------------------------------------------------- lighting
   private waterK = 0;
   private waterAt = 0;
+  private fireK = 0;
+  private fireAt = 0;
+
+  /** 0..1: how near a fire burns — a campfire of the map, a bonfire, match fire or garden fire pit
+   *  outdoors, or the fireplace in my room; full within a tile and a half, nothing past ten. */
+  private fireNear(): number {
+    const now = performance.now();
+    if (now - this.fireAt < 300) return this.fireK;
+    this.fireAt = now;
+    const room = state.me?.inside ?? 0;
+    const px = this.myX * TILE;
+    const py = this.myZ * TILE;
+    let best = Infinity;
+    if (!room && !this.inCave) for (const c of state.map.campfires) best = Math.min(best, Math.hypot(c.x - px, c.y - py));
+    for (const s of state.structs.values()) {
+      if (FIRES.has(s.kind) && (s.room ?? 0) === room) best = Math.min(best, Math.hypot(s.x - px, s.y - py));
+    }
+    const d = best / TILE;
+    this.fireK = d >= 10 ? 0 : Math.min(1, (10 - d) / 8.5) ** 2;
+    return this.fireK;
+  }
   /** How close water is to me (0..1), checked a few times a second. */
   private waterNear(): number {
     const now = performance.now();
@@ -3771,7 +3833,11 @@ export class World3D implements SceneApi {
     const gloom = 1 - 0.38 * Math.min(1, wet) - 0.22 * this.fogK;
     // the soundscape follows where I am
     this.updateGenSound(performance.now());
-    updateSoundscape({ day, cave, indoors: !!this.interior, cold: me?.climate === Biome.COLD, water: this.waterNear(), rain: state.weather === 'rain' && !cave ? Math.max(this.weatherFx.rainK, fall === 'snow' ? 1 : 0) : 0, snow: fall === 'snow' });
+    updateSoundscape({
+      day, cave, indoors: !!this.interior, cold: me?.climate === Biome.COLD, water: this.waterNear(),
+      rain: state.weather === 'rain' && !cave ? Math.max(this.weatherFx.rainK, fall === 'snow' ? 1 : 0) : 0, snow: fall === 'snow',
+      fire: this.fireNear(), swamp: me?.climate === Biome.SWAMP,
+    });
     if (outside) {
       const fog = this.scene.fog as THREE.Fog;
       fog.near = FOG_NEAR * (1 - 0.35 * Math.min(1, wet) - 0.72 * this.fogK);
@@ -5304,6 +5370,11 @@ function angleDiff(a: number, b: number): number {
 
 /** The furthest any rod casts (px), with the server's leeway. */
 const ROD_REACH = Math.max(...Object.values(ITEMS).map((d) => d.rod?.range ?? 0)) + 20;
+
+/** Fires that burn (and crackle): placed ones; the map's campfires burn too. */
+const FIRES = new Set(['bonfire', 'matches', 'garden_firepit', 'fireplace']);
+/** How far round an autumn tree its fallen leaves lie (px): about its canopy. */
+const LEAF_REACH = TILE * 1.8;
 
 /** Low props one stands on that are wood: their footsteps knock like planks. */
 const WOOD_PROPS = new Set(['deco_pallet', 'deco_stump', 'deco_logbench']);

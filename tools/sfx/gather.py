@@ -26,6 +26,9 @@ GUN = 'firearms/x/Prepared SFX Library/'
 SHADE = 'artisticdude/x/RPG Sound Pack/NPC/shade/shade'
 WJ = 'waves_jasinski/wave_0%d_cc0-18363__jasinski__alkaibeach.flac'
 WT = 'waves_transit/wave_0%d_cc0-11505__transitking__wavesound.flac'
+RU = 'leaves_qubodup/x/rustle/rustle%02d.flac'
+FROG = 'frog_ezd/croak_'
+RIB = 'ribbit_ezd/ribbit_'
 
 TAKES = {
     # footsteps: single steps, a few takes per ground
@@ -46,6 +49,10 @@ TAKES = {
     # swimming: an arm coming down into the water
     'step_swim_1': [(DUCK + 'splash_12.ogg', 0, 0.6)], 'step_swim_2': [(DUCK + 'splash_14.ogg', 0, 0.55)],
     'step_swim_3': [(DUCK + 'splash_02.ogg', 0, 0.6)],
+    # leaves underfoot (round the autumn trees): a dry-leaf crunch from where it starts to the end of
+    # the file, laid on a grass step by process.py
+    'leaf_1': [(RU % 9, 0.02, 30)], 'leaf_2': [(RU % 10, 0, 30)], 'leaf_3': [(RU % 12, 0, 30)],
+    'leaf_4': [(RU % 16, 0.24, 30)], 'leaf_5': [(RU % 17, 0, 30)], 'leaf_6': [(RU % 19, 0, 30)],
 
     # fishing
     'fish_cast': [(SW + '9.wav', 0, 0.2, 0, 0), (FISH + 'reel.wav', 2.0, 2.4, 0.08, -5)],
@@ -100,6 +107,14 @@ TAKES = {
     'ui_click': [('kenney_ui/x/click1.wav', 0, 0.09)],
     'ui_bad': [(PZ + '09.ogg', 0, 0.57)],
     'heli': [('engines/heli_0.ogg', 14.3, 16.5)],
+    # animals (whole recordings)
+    'an_bear': [('bear_antum/x/ogg/bear_02.ogg', 0, 30)],
+    'an_boar': [('boar_fvc/boar_0.ogg', 0, 30)],
+    'an_wolf': [('snarl_qubodup/x/dog/dog-snarl.flac', 0, 30)],
+    # the swamp: frogs croaking (a person croaking like one), each call whole
+    'frog_1': [(FROG + '01_0.mp3', 0, 30)], 'frog_2': [(FROG + '02.mp3', 0, 30)], 'frog_3': [(FROG + '03.mp3', 0, 30)],
+    'frog_4': [(FROG + '04.mp3', 0, 30)], 'frog_5': [(RIB + '01.mp3', 0, 30)], 'frog_6': [(RIB + '02.mp3', 0, 30)],
+    'frog_7': [(RIB + '03.mp3', 0, 30)],
 }
 
 LOOPS = {
@@ -110,6 +125,7 @@ LOOPS = {
     'amb_birds': [('birds_morning/amb_morning_0.ogg', 5, 22.5, 0, 0)],
     'amb_night': [('crickets/crickets_1.mp3', 0, 11.45, 0, 0)],
     'amb_cave': [('cave_drip/atmosbasement.mp3_.flac', 0, 20.0, 0, 0)],
+    'amb_fire': [('fire_pagdev/fire.wav', 8.0, 19.0, 0, 0)],  # logs burning in a fireplace
     'gen_loop': [('rdloops/x/machine_08.ogg', 0, 4.53, 0, 0)],  # a chugging motor (a deep hum is lost on phone speakers)
 }
 
