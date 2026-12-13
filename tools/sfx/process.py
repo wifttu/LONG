@@ -5,9 +5,10 @@
 # Every clip is also softened so it sits quietly in a calm, cozy mix: the harsh top is taken off,
 # ringing tails are shortened, cracks and clicks are tamed, and small handling sounds are pitched a
 # little higher and lighter (see GROUPS). How loud each clip plays is set in src/client/sound.ts (LEVEL).
-# cc0/ holds takes cut from free CC0 recordings (gather.py, credits in SOURCES.md); a clip found there is
-# made from it (FREE, STEP_FREE, FREE_LOOPS). raw/ holds the older generated takes (prompts in list.tsv),
-# still used for the sounds no free recording fit (ONE, LOOPS). Rebuild the game's pack:
+# cc0/ holds takes cut from free CC0 recordings (gather.py, credits in SOURCES.md) and takes made from
+# scratch in code (synth.py); a clip found there is made from it (FREE, STEP_FREE, FREE_LOOPS). raw/ holds
+# the older generated takes (prompts in list.tsv), still used for the sounds no free take fit (ONE, LOOPS).
+# Rebuild the game's pack:
 #   python3 -I tools/sfx/process.py tools/sfx/cc0 tools/sfx/raw <out-dir>
 #   python3 -I tools/sfx/pack.py <out-dir> public/assets/sfx/pack.json
 import json, os, subprocess, sys
@@ -66,6 +67,7 @@ FREE = {
     'ach': {'g': 'ui', 'max': 0.8}, 'ui_click': {'g': 'ui', 'max': 0.09}, 'ui_bad': {'g': 'ui', 'max': 0.57},
     'heli': {'g': 'heavy', 'max': 2.2},
     'travel': {'g': 'ui', 'lp': None, 'shelf': None},  # the ferry: already softened when gather.py mixed it
+    'fall_person': {'g': 'ui', 'lp': None, 'shelf': None},  # '퐁' and a puff of smoke, made and softened in synth.py
     'an_bear': {'g': 'animal', 'max': 1.1, 'hp': 80}, 'an_boar': {'g': 'animal', 'max': 0.6, 'hp': 80},
     'an_wolf': {'g': 'animal', 'max': 0.8, 'hp': 80, 'st': -1},
     **{f'frog_{k}': {'g': 'frog', 'max': 1.2, 'hp': 120, 'fout': 0.08} for k in range(1, 8)},
