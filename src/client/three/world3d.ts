@@ -458,6 +458,13 @@ interface EntView {
   rowT?: number;
   rowLast?: number;
   hurtUntil: number;
+  /** when it fell (ms): it lies down, then shrinks and fades away in a puff of smoke (-Infinity: it was
+   *  already down when first seen, so it isn't drawn at all) */
+  deadT0?: number;
+  /** seen standing at least once, so a fall seen happening gets its smoke */
+  seenAlive?: boolean;
+  /** its ink outline is hidden while it vanishes (everyone shares the ink, so it can't fade) */
+  inkOff?: boolean;
   yaw: number;
   sayUntil: number;
   bubbleKind: string;
@@ -1343,7 +1350,7 @@ export class World3D implements SceneApi {
     this.clouds.position.set(this.camTarget.x * 0.9, 0, this.camTarget.z * 0.9);
     // character outlines only close to the camera (they double the triangles)
     const olR = this.quality === 'high' ? 260 : 0;
-    for (const v of this.ents.values()) if (v.rig?.root.children[1]) v.rig.root.children[1].visible = v.root.position.distanceToSquared(this.camera.position) < olR;
+    for (const v of this.ents.values()) if (v.rig?.root.children[1]) v.rig.root.children[1].visible = !v.inkOff && v.root.position.distanceToSquared(this.camera.position) < olR;
     for (const v of this.idleRigs) if (v.rig!.root.children[1]) v.rig!.root.children[1].visible = v.root.position.distanceToSquared(this.camera.position) < olR;
     const wp = this.tmpV;
     for (const b of this.billboards) {
@@ -2650,6 +2657,22 @@ export class World3D implements SceneApi {
         continue;
       }
       // ---- characters
+      // a fall: down on its side at once, then it shrinks and fades away in a puff of smoke; one already
+      // down when first seen isn't drawn at all (a player stands up again on respawn)
+      let fell = false;
+      if (!dead) {
+        v.deadT0 = undefined;
+        v.seenAlive = true;
+      } else if (v.deadT0 === undefined) {
+        v.deadT0 = v.seenAlive ? now : -Infinity;
+        fell = !!v.seenAlive;
+      }
+      const gone = dead ? Math.min(1, Math.max(0, (now - v.deadT0! - VANISH_AT) / VANISH_MS)) : 0;
+      v.root.visible = gone < 1;
+      v.inkOff = gone > 0;
+      const shrink = 1 - 0.9 * gone * gone;
+      v.body.scale.setScalar(shrink);
+      v.shadow.scale.setScalar(shrink);
       const moving = !!es.prev && Math.hypot(e.x - es.prev.x, e.y - es.prev.y) > 0.5;
       this.entSounds(v, e, st, boat, now);
       let face = (e.f ?? 0) / 100;
@@ -2766,6 +2789,12 @@ export class World3D implements SceneApi {
         v.body.rotation.x = st & EntFlags.ATTACK ? 0.18 : moving && st & EntFlags.RUN ? 0.1 : 0;
       }
       v.shadow.visible = !swim && !v.glb;
+      if (fell) {
+        // the smoke billows out all over the body lying there
+        v.root.updateMatrixWorld(true);
+        const pts = this.bodyPoints(v.body, Math.round(8 + 4 * v.size));
+        if (pts.length) this.smokePuff(pts, v.size);
+      }
       if (swim && !boat && !dead && v.rig && !this.interior) this.swimFx(v, x, z, face, dt);
       // hurt flash
       if (st & EntFlags.HURT) {
@@ -2777,9 +2806,9 @@ export class World3D implements SceneApi {
         const mm = mt as THREE.MeshLambertMaterial | THREE.MeshBasicMaterial;
         if ('emissive' in mm) (mm as THREE.MeshLambertMaterial).emissive.setRGB(hurt ? 0.7 : 0, 0, 0);
         else mm.color.setRGB(this.lightK, (hurt ? 0.45 : 1) * this.lightK, (hurt ? 0.45 : 1) * this.lightK);
-        mm.opacity = dead ? 0.6 : 1;
+        mm.opacity = (dead ? 0.6 : 1) * (1 - gone);
         mm.transparent = dead || e.s === 'ghost' || e.s === 'ghost_big';
-        if (e.s === 'ghost' || e.s === 'ghost_big') mm.opacity = 0.75;
+        if (e.s === 'ghost' || e.s === 'ghost_big') mm.opacity = 0.75 * (1 - gone);
       }
       if (e.k === 'p') this.updatePlayer(v, e, x, y, z, boat, mount, swim, dead, now, dt);
       else if (v.bar === null && (e.h ?? 100) < 100 && !dead) {
@@ -2792,6 +2821,9 @@ export class World3D implements SceneApi {
         v.bar.el.classList.toggle('low', h < 30);
         v.bar.pos.set(x, y + v.size + 0.3, z);
       }
+      // gone in the smoke: its name and bubbles go with it
+      if (v.label) v.label.visible = gone < 1;
+      if (v.bubble) v.bubble.visible = gone < 1;
     }
     for (const [id, v] of this.ents) {
       if (!seen.has(id)) {
@@ -3289,6 +3321,101 @@ export class World3D implements SceneApi {
       this.particles.push({ m, v: new THREE.Vector3(Math.cos(a) * sp, 2 + Math.random() * 3, Math.sin(a) * sp), life: 0, max: 0.4 + Math.random() * 0.4 });
     }
   }
+  /** `n` points on a body as it is posed now (world space), spread over all of it: taken evenly through its
+   *  meshes' vertex lists, which go part by part. A flat picture gets points inside its bounds. */
+  private bodyPoints(body: THREE.Object3D, n: number): THREE.Vector3[] {
+    const meshes: THREE.Mesh[] = [];
+    let total = 0;
+    body.traverseVisible((o) => {
+      const m = o as THREE.Mesh;
+      // not an ink outline (an inside-out copy of a mesh)
+      if (!m.isMesh || (m.material as THREE.Material).side === THREE.BackSide) return;
+      meshes.push(m);
+      total += m.geometry.attributes.position.count;
+    });
+    const pts: THREE.Vector3[] = [];
+    if (total < 50) {
+      const box = new THREE.Box3().setFromObject(body);
+      if (box.isEmpty()) return pts;
+      for (let i = 0; i < n; i++) {
+        pts.push(new THREE.Vector3(
+          THREE.MathUtils.lerp(box.min.x, box.max.x, 0.15 + Math.random() * 0.7),
+          THREE.MathUtils.lerp(box.min.y, box.max.y, 0.15 + Math.random() * 0.7),
+          THREE.MathUtils.lerp(box.min.z, box.max.z, 0.15 + Math.random() * 0.7),
+        ));
+      }
+      return pts;
+    }
+    for (let k = 0; k < n; k++) {
+      let i = Math.floor(((k + Math.random()) / n) * total);
+      let m = meshes[meshes.length - 1];
+      for (const mm of meshes) {
+        const c = mm.geometry.attributes.position.count;
+        if (i < c) {
+          m = mm;
+          break;
+        }
+        i -= c;
+      }
+      pts.push(m.getVertexPosition(Math.min(i, m.geometry.attributes.position.count - 1), new THREE.Vector3()).applyMatrix4(m.matrixWorld));
+    }
+    return pts;
+  }
+
+  /** A puff of smoke over a body lying on the ground (`pts`, points all over it): round grey-white puffs
+   *  pushed out, slowing, rising, swelling and thinning away in about a second (the body vanishes in it).
+   *  `size` is the body's height standing. */
+  private smokeTex: THREE.Texture | null = null;
+  private smokes: { s: THREE.Sprite; vx: number; vy: number; vz: number; rise: number; t: number; life: number; s0: number; s1: number; o: number; spin: number }[] = [];
+  private smokePuff(pts: THREE.Vector3[], size: number) {
+    if (!this.smokeTex) {
+      // one round puff with a soft rim, a little brighter towards its top left
+      const c = document.createElement('canvas');
+      c.width = c.height = 128;
+      const g = c.getContext('2d')!;
+      const grad = g.createRadialGradient(50, 46, 4, 64, 64, 62);
+      grad.addColorStop(0, 'rgba(255,255,255,1)');
+      grad.addColorStop(0.5, 'rgba(246,246,246,1)');
+      grad.addColorStop(0.72, 'rgba(230,230,230,0.95)');
+      grad.addColorStop(0.86, 'rgba(216,216,216,0.5)');
+      grad.addColorStop(1, 'rgba(205,205,205,0)');
+      g.fillStyle = grad;
+      g.fillRect(0, 0, 128, 128);
+      this.smokeTex = new THREE.CanvasTexture(c);
+      this.smokeTex.colorSpace = THREE.SRGBColorSpace;
+    }
+    const cam = this.camera.position;
+    const c = pts.reduce((a, p) => a.add(p), new THREE.Vector3()).multiplyScalar(1 / pts.length);
+    for (let i = 0; i < pts.length; i++) {
+      // a third stay over the body (so it stays thick while the body vanishes), the rest billow out from
+      // its middle
+      const core = i % 3 === 0;
+      const p = pts[i];
+      const out = Math.atan2(p.z - c.z, p.x - c.x) + (Math.random() - 0.5) * 0.8;
+      const k = (0.84 + Math.random() * 0.16) * this.lightK; // greyer at night and in caves
+      const mat = new THREE.SpriteMaterial({ map: this.smokeTex, color: new THREE.Color(k, k, k), transparent: true, depthWrite: false, opacity: 0 });
+      mat.rotation = Math.random() * Math.PI * 2;
+      const s = new THREE.Sprite(mat);
+      // drawn nearer the camera, along the line to it, so it stays in the same place on screen but the ground
+      // under it no longer cuts off its lower half; smaller and slower by as much, so it looks just as it
+      // would where it is
+      s.position.copy(p);
+      const toCam = cam.clone().sub(s.position);
+      const dist = toCam.length();
+      const near = Math.min(1.5 * size, dist * 0.4);
+      s.position.addScaledVector(toCam, near / dist);
+      const kk = (dist - near) / dist;
+      const s0 = (core ? 0.5 + Math.random() * 0.2 : 0.35 + Math.random() * 0.25) * size * kk;
+      s.scale.setScalar(s0);
+      this.scene.add(s);
+      const sp = (core ? 0.1 + Math.random() * 0.2 : 0.7 + Math.random() * 0.8) * size * kk;
+      this.smokes.push({
+        s, vx: Math.cos(out) * sp, vy: (0.05 + Math.random() * 0.25) * kk, vz: Math.sin(out) * sp, rise: 0.6 * kk, t: 0,
+        life: core ? 1 + Math.random() * 0.3 : 0.8 + Math.random() * 0.45,
+        s0, s1: s0 * (1.8 + Math.random() * 0.6), o: 0.8 + Math.random() * 0.15, spin: (Math.random() - 0.5) * 1.4,
+      });
+    }
+  }
 
   // ---------------------------------------------------------------- HP bars of things being hit (shown 10 s)
   private hpBars = new Map<string, { label: Label; until: number }>();
@@ -3662,8 +3789,7 @@ export class World3D implements SceneApi {
       }
       case 'death':
       case 'cdeath': {
-        this.burst(x, y + 0.6, z, 0xffffff, 10);
-        // a body falls; a ghost fades away
+        // a body falls and vanishes in a puff of smoke (drawn in updateEnts); a ghost fades away
         const def = ev.fx === 'cdeath' ? CREATURES[state.ents.get(ev.id ?? -1)?.snap.s ?? ''] : undefined;
         const b = def?.behavior;
         playClip(b === 'ghost' ? 'ghost_vanish' : !def || b === 'soldier' || b === 'boss' ? 'fall_person' : 'fall_animal', vol);
@@ -4016,6 +4142,26 @@ export class World3D implements SceneApi {
         if (!pm.userData.shared) pm.dispose();
         this.particles.splice(i, 1);
       }
+    }
+    // smoke: pushed out, slowing, rising, swelling and thinning away
+    for (let i = this.smokes.length - 1; i >= 0; i--) {
+      const p = this.smokes[i];
+      p.t += dt;
+      const a = p.t / p.life;
+      if (a >= 1) {
+        this.scene.remove(p.s);
+        p.s.material.dispose();
+        this.smokes.splice(i, 1);
+        continue;
+      }
+      const drag = Math.exp(-4 * dt);
+      p.vx *= drag;
+      p.vz *= drag;
+      p.vy += p.rise * dt;
+      p.s.position.set(p.s.position.x + p.vx * dt, p.s.position.y + p.vy * dt, p.s.position.z + p.vz * dt);
+      p.s.scale.setScalar(p.s0 + (p.s1 - p.s0) * (1 - (1 - a) * (1 - a)));
+      p.s.material.opacity = p.o * Math.min(1, a / 0.06) * Math.pow(1 - a, 1.3);
+      p.s.material.rotation += p.spin * dt;
     }
     for (let i = this.tracers.length - 1; i >= 0; i--) {
       const t = this.tracers[i];
@@ -5067,6 +5213,9 @@ const POWER_GRIPS: Record<string, { r: THREE.Vector3; l: THREE.Vector3 }> = {
 };
 /** Power tools held out in front with both hands (no overhead swing). */
 const FRONT_TOOLS = new Set(['chainsaw', 'e_pickaxe']);
+/** A fallen body lies there this long (ms), then shrinks and fades away over VANISH_MS in its smoke. */
+const VANISH_AT = 150;
+const VANISH_MS = 350;
 
 /** Each animal's call (some share one, pitched up or down), and the ghosts' wail. */
 const CALLS: Record<string, string> = {
