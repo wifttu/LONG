@@ -38,7 +38,8 @@ GROUPS = {
 # peak=(pre, post) around the loudest moment; max=longest length; segs=[[t0,t1],...] joined with
 # short crossfades; hp=high-pass Hz; rev=play backwards; decay=seconds - die away from the loudest
 # moment on (a lingering splash becomes a short plop); verb=(seconds, dB) - a soft, dark tail of that
-# length that much under the peak (a dry shot rings out like it does outdoors); fout=fade-out seconds.
+# length that much under the peak (a dry shot rings out like it does outdoors); fout=fade-out seconds;
+# src=made from another clip's take (raw/<src>.mp3).
 # Free recordings in cc0/ (already cut by gather.py, so mostly just how long and how soft):
 FREE = {
     'fish_cast': {'g': 'fish', 'max': 0.5, 'hp': 200}, 'fish_plop': {'g': 'fish', 'max': 0.3, 'lp': 4000},
@@ -64,6 +65,7 @@ FREE = {
     'pickup': {'g': 'small', 'max': 0.3}, 'coin': {'g': 'ui', 'max': 0.55, 'lp': 6000}, 'done': {'g': 'ui', 'max': 0.46},
     'ach': {'g': 'ui', 'max': 0.8}, 'ui_click': {'g': 'ui', 'max': 0.09}, 'ui_bad': {'g': 'ui', 'max': 0.57},
     'heli': {'g': 'heavy', 'max': 2.2},
+    'travel': {'g': 'ui', 'lp': None, 'shelf': None},  # the ferry: already softened when gather.py mixed it
     'an_bear': {'g': 'animal', 'max': 1.1, 'hp': 80}, 'an_boar': {'g': 'animal', 'max': 0.6, 'hp': 80},
     'an_wolf': {'g': 'animal', 'max': 0.8, 'hp': 80, 'st': -1},
     **{f'frog_{k}': {'g': 'frog', 'max': 1.2, 'hp': 120, 'fout': 0.08} for k in range(1, 8)},
@@ -90,7 +92,8 @@ ONE = {
     'an_duck': {'g': 'animal', 'cut': [0, 1.0], 'max': 0.8}, 'an_seal': {'g': 'animal', 'max': 0.9},
     'an_grouse': {'g': 'animal', 'max': 1.0}, 'an_peacock': {'g': 'animal', 'cut': [0, 0.65]},
     'place': {'g': 'small', 'cut': [0, 0.35]}, 'chest': {'g': 'small', 'max': 0.8}, 'door': {'g': 'small', 'cut': [0, 0.7]},
-    'travel': {'g': 'ui'}, 'respawn': {'g': 'ui'}, 'airdrop': {'g': 'heavy', 'cut': [0, 0.9], 'max': 0.8},
+    # fly: landing by plane keeps this old whoosh (the ferry's own sound is in FREE)
+    'travel': {'g': 'ui'}, 'fly': {'g': 'ui', 'src': 'travel'}, 'respawn': {'g': 'ui'}, 'airdrop': {'g': 'heavy', 'cut': [0, 0.9], 'max': 0.8},
     'heli': {'g': 'heavy', 'segs': [[0, 0.8], [2.95, 4.0]]},
     'gun_pistol': {'g': 'gun', 'cut': [0, 0.6], 'max': 0.3}, 'gun_smg': {'g': 'gun', 'cut': [0, 0.3], 'max': 0.2},
     'gun_rifle': {'g': 'gun', 'cut': [0, 0.5], 'max': 0.3}, 'gun_shotgun': {'g': 'gun', 'cut': [0, 0.9], 'max': 0.45},
@@ -323,8 +326,8 @@ report = {}
 for name in {**ONE, **FREE}:
     if name in FREE and free(name):
         x = one_shot(free(name), FREE[name])
-    elif name in ONE and os.path.exists(f'{RAW}/{name}.mp3'):
-        x = one_shot(f'{RAW}/{name}.mp3', ONE[name])
+    elif name in ONE and os.path.exists(f'{RAW}/{ONE[name].get("src", name)}.mp3'):
+        x = one_shot(f'{RAW}/{ONE[name].get("src", name)}.mp3', ONE[name])
     else:
         print('missing', name); continue
     report[name] = round(save(name, x), 2)

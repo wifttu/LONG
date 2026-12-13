@@ -824,7 +824,7 @@ function fly(w: World, p: Player, to: string) {
   p.y = strip.y + 40;
   p.riding = false;
   p.dirty = true;
-  w.emitTo(p, { k: 'fx', fx: 'travel', x: p.x, y: p.y });
+  w.emitTo(p, { k: 'fx', fx: 'fly', x: p.x, y: p.y });
   w.notice(p, `${f.name}에 착륙했습니다.`, 'good');
 }
 

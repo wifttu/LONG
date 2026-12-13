@@ -3726,6 +3726,7 @@ export class World3D implements SceneApi {
         playClip(ev.fx, Math.max(0, 1 - dist / 2400));
         break;
       case 'travel':
+      case 'fly':
       case 'respawn':
         if (ev.id === undefined || ev.id === state.myId) {
           this.flash();

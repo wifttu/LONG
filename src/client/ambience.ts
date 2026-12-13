@@ -3,11 +3,11 @@
 // control them.
 //
 // Music: by day and by night, free (CC0) recorded tracks take turns, streamed
-// one at a time (public/assets/music, credits in tools/music/SOURCES.md). In
-// caves, and wherever the tracks can't play, a slow generative tune made on the
-// fly — a soft pad on a four-chord loop, a little bell melody wandering over a
-// pentatonic scale, and a bass note per bar; low drones and dripping plucks in
-// caves.
+// one at a time (public/assets/music, credits in tools/music/SOURCES.md), and a
+// track of its own in caves. Wherever the tracks can't play, a slow generative
+// tune made on the fly — a soft pad on a four-chord loop, a little bell melody
+// wandering over a pentatonic scale, and a bass note per bar; low drones and
+// dripping plucks in caves.
 //
 // Ambience: waves near the shore, wind (stronger on the cold island and in
 // snow), birds by day and crickets at night, rain, drips in caves, a fire
@@ -135,29 +135,30 @@ class Music {
   }
 }
 
-/** The recorded tracks for day and night, taking turns (all made the same loudness). */
-const TRACKS: Record<'day' | 'night', string[]> = {
+/** The recorded tracks for day and night, taking turns, and the cave's (all made the same loudness). */
+const TRACKS: Record<Mood, string[]> = {
   day: ['town', 'meadow', 'cider'],
   night: ['november', 'lost_meadows'],
+  cave: ['cave'],
 };
 /** How loud they play: a little over the generated tune they replace, still soft under the game. */
 const TRACK_VOL = 0.08;
 
 /**
- * The day and night tracks, streamed one at a time through the music player: each mood's tracks
- * in a shuffled turn (never the same one twice running), a few seconds' quiet between them. When
- * the time of day turns, or I go underground, the track fades out. If they can't be played at all
- * (`failed`), the generated tune plays instead.
+ * The day, night and cave tracks, streamed one at a time through the music player: each mood's
+ * tracks in a shuffled turn (never the same one twice running), a few seconds' quiet between them.
+ * When the time of day turns, or I go underground or come back up, the track fades out. If they
+ * can't be played at all (`failed`), the generated tune plays instead.
  */
 class Tracks {
   failed = false;
   /** what plays now ('' none), for which mood, and when its fade-out ends (ctx seconds) */
   private name = '';
-  private mood: 'day' | 'night' | null = null;
+  private mood: Mood | null = null;
   private stopAt = 0;
   /** the earliest the next track may start (ctx seconds) */
   private next = 0;
-  private turn: Record<'day' | 'night', string[]> = { day: [], night: [] };
+  private turn: Record<Mood, string[]> = { day: [], night: [], cave: [] };
   private last = '';
   /** paused while the game is out of sight */
   private hidden = false;
@@ -185,7 +186,7 @@ class Tracks {
     });
   }
 
-  private pick(mood: 'day' | 'night'): string {
+  private pick(mood: Mood): string {
     if (!this.turn[mood].length) {
       const all = TRACKS[mood].slice();
       for (let i = all.length - 1; i > 0; i--) {
@@ -198,8 +199,8 @@ class Tracks {
     return this.turn[mood].shift()!;
   }
 
-  /** Called often: `want` is the mood to play (null: none, e.g. in a cave). */
-  update(want: 'day' | 'night' | null) {
+  /** Called often: `want` is the mood to play (null: none, e.g. with the music turned off). */
+  update(want: Mood | null) {
     const now = this.ctx.currentTime;
     const g = this.p.gain.gain;
     if (this.name) {
@@ -209,7 +210,7 @@ class Tracks {
         this.stopAt = 0;
         return;
       }
-      // the time of day turned, or I went underground: fade out, then stop
+      // the time of day turned, or I went underground or came back up: fade out, then stop
       if (!this.stopAt) {
         this.stopAt = now + 3;
         g.setTargetAtTime(0, now, 0.8);
@@ -399,9 +400,10 @@ export function updateSoundscape(pl: Place) {
   if (p && !tracks) tracks = new Tracks(m.ctx, p);
   const mood: Mood = pl.cave ? 'cave' : pl.day < 0.35 ? 'night' : 'day';
   const recorded = !!tracks && !tracks.failed;
-  // the tracks by day and night (none streamed with the music turned off); the generated tune underground
-  tracks?.update(recorded && mood !== 'cave' && settings.music > 0.01 ? mood : null);
-  if (!recorded || mood === 'cave') music.tick(mood);
+  // the tracks by day, by night and underground (none streamed with the music turned off); the
+  // generated tune only if they can't play
+  tracks?.update(recorded && settings.music > 0.01 ? mood : null);
+  if (!recorded) music.tick(mood);
   setCaveEcho(pl.cave);
   amb.update(pl);
 }

@@ -93,7 +93,7 @@ const LEVEL: Record<string, number> = {
   fall_person: 0.32, fall_animal: 0.32, ghost_wail: 0.2, ghost_vanish: 0.2,
   place: 0.34, chest: 0.5, door: 0.25, struct_hit: 0.7, struct_break: 0.3, plant: 0.25, equip: 0.6, drop: 0.39,
   eat: 0.27, sizzle: 0.2, pickup: 0.42, coin: 0.47, done: 0.59, ach: 0.77, ui_click: 0.42, ui_bad: 0.39,
-  travel: 0.4, respawn: 0.4, airdrop: 0.5, heli: 0.59, gen_start: 0.25, gen_loop: 0.22,
+  travel: 0.4, fly: 0.4, respawn: 0.4, airdrop: 0.5, heli: 0.59, gen_start: 0.25, gen_loop: 0.22,
   an_bear: 0.4, an_boar: 0.35, an_wolf: 0.35, an_lynx: 0.3, an_deer: 0.3, an_goat: 0.3, an_duck: 0.3, an_seal: 0.3,
   an_hare: 0.25, an_grouse: 0.28, an_peacock: 0.28, an_fox: 0.28,
   frog: 0.22,

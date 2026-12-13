@@ -3,7 +3,9 @@
 # folder under one directory (folder names as in PACKS below), then:
 #   python3 -I tools/sfx/gather.py <packs-dir> tools/sfx/cc0
 # A take is one cut [file, start, end] or several cuts layered: (file, start, end, at, dB) -
-# `at` is where that cut starts in the result (seconds) and dB how much quieter it is.
+# `at` is where that cut starts in the result (seconds) and dB how much quieter it is. A sixth item
+# shapes that cut first: af = ffmpeg filters (run over the whole file, then cut); norm = 'peak' or 'rms'
+# (the dB is then that cut's peak or RMS level, not a change); fin / fout = smooth fades (seconds).
 # Loops are laid out the same way on a timeline; process.py then crossfades their ends together.
 import os, subprocess, sys
 import numpy as np
@@ -29,6 +31,9 @@ WT = 'waves_transit/wave_0%d_cc0-11505__transitking__wavesound.flac'
 RU = 'leaves_qubodup/x/rustle/rustle%02d.flac'
 FROG = 'frog_ezd/croak_'
 RIB = 'ribbit_ezd/ribbit_'
+SHIP = 'naval_qubodup/x/qubodup-NavalBattleSoundSet-cc0/BattleShipMovementAmbient.wav'
+# a steam whistle an octave down, dulled: a ship's horn
+HORN_AF = 'highpass=f=60,rubberband=pitch=0.5:window=long:transients=smooth,lowpass=f=2600:p=2,highshelf=g=-4:f=1800'
 
 TAKES = {
     # footsteps: single steps, a few takes per ground
@@ -107,6 +112,11 @@ TAKES = {
     'ui_click': [('kenney_ui/x/click1.wav', 0, 0.09)],
     'ui_bad': [(PZ + '09.ogg', 0, 0.57)],
     'heli': [('engines/heli_0.ogg', 14.3, 16.5)],
+    # arriving by ferry: the ship's horn, then the hull pushing on through a river's waves
+    'travel': [('whistle_bart/steamwhistle_0.wav', 0.05, 1.95, 0.05, -5.2, dict(af=HORN_AF, norm='peak', fin=0.06, fout=0.6)),
+               (SHIP, 0, 3.0, 0.5, -24, dict(af='highpass=f=50,lowpass=f=5000:p=2,highshelf=g=-4:f=2500', norm='rms', fin=0.7, fout=1.3)),
+               ('river_vistula/VistulaShort_0.mp3', 12.0, 14.7, 0.8, -27.1,
+                dict(af='highpass=f=80,lowpass=f=6000:p=2,highshelf=g=-3:f=4000', norm='rms', fin=0.6, fout=1.2))],
     # animals (whole recordings)
     'an_bear': [('bear_antum/x/ogg/bear_02.ogg', 0, 30)],
     'an_boar': [('boar_fvc/boar_0.ogg', 0, 30)],
@@ -130,7 +140,12 @@ LOOPS = {
 }
 
 
-def load(path, t0, t1):
+def load(path, t0, t1, af=None):
+    if af:  # filters (a pitch shift) settle over the whole file, then the cut
+        raw = subprocess.run(['ffmpeg', '-v', 'error', '-i', os.path.join(SRC, path), '-af', af,
+                              '-ac', '1', '-ar', str(SR), '-f', 'f32le', '-'], capture_output=True, check=True).stdout
+        x = np.frombuffer(raw, dtype=np.float32)
+        return x[int(SR * t0): int(SR * t1)].copy()
     raw = subprocess.run(['ffmpeg', '-v', 'error', '-ss', str(t0), '-t', str(t1 - t0), '-i', os.path.join(SRC, path),
                           '-ac', '1', '-ar', str(SR), '-f', 'f32le', '-'], capture_output=True, check=True).stdout
     return np.frombuffer(raw, dtype=np.float32).copy()
@@ -143,12 +158,24 @@ def edge(x, fin=0.003, fout=0.02):
     return x
 
 
+def smooth(x, fin, fout):
+    a, b = min(len(x), int(SR * fin)), min(len(x), int(SR * fout))
+    if a: x[:a] *= np.sin(np.linspace(0, np.pi / 2, a)) ** 2
+    if b: x[-b:] *= np.cos(np.linspace(0, np.pi / 2, b)) ** 2
+    return x
+
+
 def build(parts):
     cuts = []
     for p in parts:
         f, t0, t1 = p[:3]
         at, db = (p[3], p[4]) if len(p) > 3 else (0, 0)
-        cuts.append((int(SR * at), edge(load(f, t0, t1)) * 10 ** (db / 20)))
+        o = p[5] if len(p) > 5 else {}
+        x = load(f, t0, t1, o.get('af'))
+        if o.get('norm') == 'peak': x /= np.abs(x).max() + 1e-9
+        if o.get('norm') == 'rms': x /= np.sqrt((x ** 2).mean()) + 1e-9
+        x = smooth(x, o['fin'], o['fout']) if 'fin' in o else edge(x)
+        cuts.append((int(SR * at), x * 10 ** (db / 20)))
     out = np.zeros(max(s + len(c) for s, c in cuts), dtype=np.float32)
     for s, c in cuts: out[s: s + len(c)] += c
     pk = np.abs(out).max()
