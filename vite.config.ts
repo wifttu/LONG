@@ -1,3 +1,4 @@
+/// <reference types="vitest/config" />
 import { defineConfig } from 'vite';
 import { mapVersion } from './tools/mapver';
 
@@ -11,4 +12,6 @@ export default defineConfig({
     chunkSizeWarningLimit: 2000,
     rollupOptions: { input: { main: 'index.html', play3p: 'play3p.html' } },
   },
+  // tests that make whole worlds run side by side on a few cores: give them time
+  test: { testTimeout: 30000 },
 });

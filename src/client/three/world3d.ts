@@ -8,6 +8,7 @@ import { ITEMS } from '../../shared/data/items';
 import { QUESTS } from '../../shared/data/progress';
 import { SHOPS } from '../../shared/data/shops';
 import { EntFlags, type EntSnap, type GameEvent, type Struct } from '../../shared/sim/types';
+import type { WreckState } from '../../shared/sim/wreck';
 import { doorDir, roomRect, structShape, furnitureTopAt, structTop } from '../../shared/sim/world';
 import { ANYWHERE, footprint, placeProblem, stackOnto } from '../../shared/sim/placement';
 import { throwDistance, throwMinDistance } from '../../shared/sim/combat';
@@ -301,6 +302,7 @@ const FURNITURE_3D = new Set(['sofa', 'stool', 'vase', 'grill', 'gas_stove', 'tr
 
 const CRATE_TINT: Record<string, string> = {
   common: '#d9a066', military: '#7f9a5a', orange: '#f3a14a', vault: '#aab4b8', casino: '#e8c34a', airdrop: '#6f9fdc', heli: '#7c8790', treasure: '#c8955a',
+  wreck: '#8a6a48',
 };
 
 /** rock model tints for the veins (plain rock: none) */
@@ -568,6 +570,8 @@ export class World3D implements SceneApi {
   private ents = new Map<number, EntView>();
   private structs = new Map<number, StructView>();
   private crates = new Map<number, { obj: THREE.Object3D; key: string; label?: Label }>();
+  /** shipwrecks on the beach; one that has sunk keeps going down for a few seconds */
+  private wrecks: { id: number; g: THREE.Group; sinkAt: number }[] = [];
   private fishFx: FishSpots | null = null;
   private spotViews: SpotView[] = [];
   private fishGroup = new THREE.Group();
@@ -721,6 +725,8 @@ export class World3D implements SceneApi {
     this.unsub.push(state.on('unstruct', (id) => this.removeStruct(id as number)));
     this.unsub.push(state.on('node', (id) => this.refreshNode(id as number)));
     this.unsub.push(state.on('crate', (id) => this.upsertCrate(id as number)));
+    this.guard('wreck', () => this.setWreck(state.wreck));
+    this.unsub.push(state.on('wreck', (wr) => this.guard('wreck', () => this.setWreck(wr as WreckState | null))));
     this.unsub.push(state.on('fx', (ev) => this.fx(ev as Extract<GameEvent, { k: 'fx' }>)));
     this.unsub.push(state.on('me', () => this.refreshNpcMarkers()));
     this.unsub.push(state.on('chat', (ev) => this.speech(ev as Extract<GameEvent, { k: 'chat' }>)));
@@ -2028,12 +2034,48 @@ export class World3D implements SceneApi {
     const obj = (c.ready && glbKey ? this.placeModel(glbKey, x, gy, z, yawC, glbKey === 'lootcrate' ? CRATE_TINT[c.type] : undefined) : null) ?? this.placeModel(key, x, gy, z, yawC)!;
     let label = cur?.label;
     if (c.dynamic && !label) {
-      const names: Record<string, string> = { airdrop: '📦 공중 보급', heli: '🚁 헬기 보급', treasure: '💎 보물' };
+      const names: Record<string, string> = { airdrop: '📦 공중 보급', heli: '🚁 헬기 보급', treasure: '💎 보물', wreck: '🚢 난파선 상자' };
       label = this.labels.add('crate-label', names[c.type] ?? '');
       label.outdoor = true;
       label.pos.set(x, obj.position.y + 1.2, z);
     }
     this.crates.set(id, { obj, key, label });
+  }
+
+  // ---------------------------------------------------------------- shipwrecks
+  /** Show the wreck on the beach (a new one replaces the last, which sinks). */
+  private setWreck(wr: WreckState | null) {
+    const now = performance.now();
+    for (const o of this.wrecks) if (!o.sinkAt && o.id !== wr?.id) o.sinkAt = now;
+    if (!wr || this.wrecks.some((o) => o.id === wr.id)) return;
+    const g = makeWreck();
+    // the hull lies in the shallows just off the sand, its keel on the bottom
+    const bed = Math.max(-0.6, groundAt(state.map, wr.x, wr.y));
+    g.position.set(px2w(wr.x), bed + 1.0, px2w(wr.y));
+    g.rotation.y = -wr.rot;
+    // what was thrown up the beach lies on the ground (or floats) wherever it ended up
+    g.updateMatrixWorld(true);
+    const v = new THREE.Vector3();
+    for (const m of g.userData.strewn as THREE.Object3D[]) {
+      m.getWorldPosition(v);
+      m.position.y = Math.max(WATER_Y, groundAt(state.map, v.x * TILE, v.z * TILE)) + (m.userData.lift as number) - g.position.y;
+    }
+    this.scene.add(g);
+    this.wrecks.push({ id: wr.id, g, sinkAt: 0 });
+  }
+
+  /** A sunk wreck slides under the water over four seconds, then is gone. */
+  private sinkWrecks(dt: number, now: number) {
+    for (const o of [...this.wrecks]) {
+      if (!o.sinkAt) continue;
+      o.g.position.y -= dt * 0.9;
+      o.g.rotation.x -= dt * 0.04;
+      if (now - o.sinkAt > 4000) {
+        this.scene.remove(o.g);
+        o.g.traverse((c) => (c as THREE.Mesh).geometry?.dispose());
+        this.wrecks.splice(this.wrecks.indexOf(o), 1);
+      }
+    }
   }
 
   // ---------------------------------------------------------------- structures
@@ -4122,6 +4164,7 @@ export class World3D implements SceneApi {
     this.updateTraveler();
     this.updateOthersFishing(now);
     this.updateNodeFx(now);
+    this.sinkWrecks(dt, now);
     this.animateIdleRigs(dt, now);
     // roofs fade when the local player is inside
     for (const r of this.roofs) {
@@ -5186,6 +5229,136 @@ export function makeRequestBoard(): THREE.Group {
     add(new THREE.BoxGeometry(w, h, 0.012), new THREE.MeshLambertMaterial({ color: papers[k % papers.length] }), nx, ny, 0.047, rz);
     add(new THREE.SphereGeometry(0.03, 6, 4), pin, nx, ny + h / 2 - 0.05, 0.06);
   });
+  return g;
+}
+
+/**
+ * A wrecked wooden ship lying on a beach, built in code: a broken planked hull
+ * on its side (keel along x, the sea toward -z), a snapped mast with a torn
+ * sail, deck planks with gaps, and planks and a barrel strewn on the sand.
+ */
+export function makeWreck(): THREE.Group {
+  const g = new THREE.Group();
+  const L = 8.6;
+  const B = 2.7;
+  const D = 1.45;
+  const NL = 26;
+  const NS = 14;
+  const pos: number[] = [];
+  const col: number[] = [];
+  const idx: number[] = [];
+  const plank = new THREE.Color('#8a6038');
+  const dark = new THREE.Color('#5f3f27');
+  const moss = new THREE.Color('#4e5a34');
+  const shape = (t: number) => {
+    const u = Math.min(1, Math.abs(t - 0.45) / (t > 0.45 ? 0.55 : 0.45));
+    const half = (B / 2) * Math.pow(Math.max(0.03, 1 - Math.pow(u, t > 0.45 ? 1.7 : 3.2)), 0.55);
+    const depth = D * (0.7 + 0.3 * (1 - u));
+    const sheer = 0.2 + 0.55 * Math.pow(t, 4) + 0.25 * Math.pow(1 - t, 4);
+    return { half, depth, sheer };
+  };
+  for (let i = 0; i <= NL; i++) {
+    const t = i / NL;
+    const { half, depth, sheer } = shape(t);
+    for (let j = 0; j <= NS; j++) {
+      const a = (j / NS) * Math.PI;
+      const y = sheer - Math.pow(Math.sin(a), 0.7) * depth;
+      pos.push((t - 0.5) * L, y, -Math.cos(a) * half);
+      // planks in bands; weed on the bottom
+      const band = Math.floor((y + depth + 2) / 0.24) % 2;
+      const c = (y < sheer - depth * 0.8 ? moss : band ? plank : dark).clone().multiplyScalar(0.9 + 0.2 * hash2(i, j, 5));
+      col.push(c.r, c.g, c.b);
+    }
+  }
+  // a hole stove in on the side toward the land (+z)
+  const hole = (i: number, j: number) => i >= 10 && i <= 14 && j >= 9 && j <= 12 && !(i === 10 && j === 9) && !(i === 14 && j === 12);
+  for (let i = 0; i < NL; i++) {
+    for (let j = 0; j < NS; j++) {
+      if (hole(i, j)) continue;
+      const a = i * (NS + 1) + j;
+      const b = a + NS + 1;
+      idx.push(a, b, a + 1, b, b + 1, a + 1);
+    }
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  geo.setIndex(idx);
+  geo.computeVertexNormals();
+  const hull = new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide }));
+  hull.castShadow = true;
+  hull.receiveShadow = true;
+  const ship = new THREE.Group();
+  ship.add(hull);
+  const wood = new THREE.MeshLambertMaterial({ color: '#7a5434' });
+  const add = (geom: THREE.BufferGeometry, mat: THREE.Material, x: number, y: number, z: number, rx = 0, ry = 0, rz = 0, to = ship) => {
+    const m = new THREE.Mesh(geom, mat);
+    m.position.set(x, y, z);
+    m.rotation.set(rx, ry, rz);
+    m.castShadow = true;
+    m.receiveShadow = true;
+    to.add(m);
+    return m;
+  };
+  // deck planks across the hull, some missing
+  for (let k = 0; k < 16; k++) {
+    if (k % 5 === 2 || k === 9) continue;
+    const t = 0.16 + k * 0.045;
+    const { half, sheer } = shape(t);
+    add(new THREE.BoxGeometry(0.3, 0.07, half * 1.9), wood, (t - 0.5) * L, sheer - 0.05, 0, 0, 0, (hash2(k, 1, 7) - 0.5) * 0.08);
+  }
+  // the gunwale rails
+  for (const side of [-1, 1]) {
+    for (let k = 0; k < 8; k++) {
+      const t0 = 0.1 + k * 0.1;
+      const t1 = t0 + 0.1;
+      const p0 = shape(t0);
+      const p1 = shape(t1);
+      const x0 = (t0 - 0.5) * L;
+      const x1 = (t1 - 0.5) * L;
+      const z0 = side * p0.half;
+      const z1 = side * p1.half;
+      const len = Math.hypot(x1 - x0, z1 - z0, p1.sheer - p0.sheer);
+      const m = add(new THREE.BoxGeometry(len, 0.12, 0.12), new THREE.MeshLambertMaterial({ color: '#57391f' }), (x0 + x1) / 2, (p0.sheer + p1.sheer) / 2 + 0.04, (z0 + z1) / 2);
+      m.rotation.y = -Math.atan2(z1 - z0, x1 - x0);
+      m.rotation.z = Math.atan2(p1.sheer - p0.sheer, Math.hypot(x1 - x0, z1 - z0));
+    }
+  }
+  // the mast, snapped, leaning; its top half and a torn sail hang off it
+  const mastMat = new THREE.MeshLambertMaterial({ color: '#5e4128' });
+  add(new THREE.CylinderGeometry(0.11, 0.15, 3.1, 8), mastMat, 0.5, 1.6, 0, 0.12, 0, -0.38);
+  const sailGeo = new THREE.PlaneGeometry(1.7, 1.5, 8, 6);
+  const sp = sailGeo.attributes.position as THREE.BufferAttribute;
+  for (let k = 0; k < sp.count; k++) {
+    const x = sp.getX(k);
+    const y = sp.getY(k);
+    sp.setZ(k, Math.sin(x * 2.2 + y * 1.3) * 0.12 + (y < -0.4 ? (hash2(k, 3, 1) - 0.5) * 0.25 : 0));
+    // a ragged lower edge
+    if (y < -0.6) sp.setY(k, y + hash2(k, 9, 2) * 0.45);
+  }
+  sailGeo.computeVertexNormals();
+  add(sailGeo, new THREE.MeshLambertMaterial({ color: '#e4d8bc', side: THREE.DoubleSide }), 1.15, 2.05, 0.12, 0.1, 0.25, -0.38);
+  // ribs showing through the hole
+  for (const x of [-0.75, -0.35, 0.05]) add(new THREE.BoxGeometry(0.1, 1.0, 0.1), new THREE.MeshLambertMaterial({ color: '#3d2716' }), x, -0.35, B * 0.38, 0, 0, 0.05);
+  // weed and barnacles along the bottom
+  const weed = new THREE.MeshLambertMaterial({ color: '#4d6b3a' });
+  for (let k = 0; k < 7; k++) add(new THREE.SphereGeometry(0.12 + hash2(k, 2, 4) * 0.1, 6, 4), weed, -2.8 + k * 0.9, -D * 0.92, (hash2(k, 5, 6) - 0.5) * 0.6);
+  // the ship lies on its side, toward the sea
+  ship.rotation.x = -0.42;
+  ship.rotation.z = 0.06;
+  g.add(ship);
+  // strewn at the water's edge (the land is toward +z), between the crates (x 0, ±2);
+  // lift: height above the ground, set where the wreck is placed
+  const ground = new THREE.Group();
+  g.add(ground);
+  const strewn: THREE.Object3D[] = [];
+  const lie = (m: THREE.Mesh, lift: number) => { m.userData.lift = lift; strewn.push(m); };
+  lie(add(new THREE.CylinderGeometry(0.1, 0.12, 2.3, 8), mastMat, -3.3, 0, 1.5, 0, 0.35, Math.PI / 2 - 0.05, ground), 0.1);
+  for (const [k, x] of [-1.0, 1.0, 3.2, -4.4].entries()) {
+    lie(add(new THREE.BoxGeometry(1.1, 0.06, 0.24), wood, x, 0, 1.3 + hash2(k, 7, 3) * 0.8, 0, (hash2(k, 8, 1) - 0.5) * 1.6, 0, ground), 0.04);
+  }
+  lie(add(new THREE.CylinderGeometry(0.28, 0.28, 0.7, 10), new THREE.MeshLambertMaterial({ color: '#6b4426' }), 1.1, 0, 2.0, Math.PI / 2, 0.7, 0, ground), 0.27);
+  g.userData.strewn = strewn;
   return g;
 }
 

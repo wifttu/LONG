@@ -12,7 +12,8 @@ import { Biome, FISH_TABLES, NODE_KINDS, T, TABLE_LUCK, fruitPicks, isWaterTile 
 import { STRUCT_HP, throwAimed } from './combat';
 import { addItem, count, emptySlots, hasAll, moveSlot, removeItem, room, splitSlot } from './inventory';
 import { FIGHT, FISH_FIGHT } from './fishing';
-import { teamChat, teamOp, tradeOp } from './social';
+import { beats, fmtSize, rollFishSize, type FishSize } from './fishsize';
+import { friendOp, teamChat, teamOp, tradeOp } from './social';
 import { contestCatch, contestClaimable, contestView } from './contest';
 import { boardCancel, boardCollect, boardFill, boardPost, boardView, itemLabel } from './board';
 import type { ActionMsg, ClientMsg, Equip, Slot, Struct } from './types';
@@ -88,6 +89,7 @@ const ACTIONS: Record<string, Handler> = {
     p.dirty = true;
   },
   team: (w, p, m) => teamOp(w, p, str(m.op), str(m.arg)),
+  friend: (w, p, m) => friendOp(w, p, str(m.op), str(m.arg)),
   ptrade: (w, p, m) => tradeOp(w, p, str(m.op), m as { id?: number; slot?: number; n?: number; i?: number }),
   /** drag a stack onto another bag slot (move, merge or swap) */
   slotMove: (w, p, m) => {
@@ -582,7 +584,7 @@ function containerTitle(w: World, ref: string): string {
   }
   if (kind === 'crate') {
     const c = w.crates.get(Number(id));
-    const names: Record<string, string> = { common: '보급 상자', military: '군용 상자', orange: '주황 상자', vault: '금고', casino: '카지노 금고', airdrop: '공중 보급', heli: '헬기 보급', treasure: '보물 상자' };
+    const names: Record<string, string> = { common: '보급 상자', military: '군용 상자', orange: '주황 상자', vault: '금고', casino: '카지노 금고', airdrop: '공중 보급', heli: '헬기 보급', treasure: '보물 상자' , wreck: '난파선 상자' };
     return names[c?.type ?? 'common'] ?? '상자';
   }
   if (kind === 'bag') return '가방 보따리';
@@ -1417,6 +1419,24 @@ function greenhouseOp(w: World, p: Player, id: number, op: string, m: ActionMsg)
 }
 
 // ---------------------------------------------------------------- fishing
+/**
+ * Keep a catch in my records and the island's. A first catch of a kind just
+ * sets the record; beating one is news: the island's is told to everyone.
+ */
+export function fishRecords(w: World, p: Player, fish: string, size: FishSize): 'me' | 'island' | undefined {
+  const mine = p.fishBest[fish];
+  if (!beats(size, mine)) return undefined;
+  p.fishBest[fish] = { cm: size.cm, g: size.g };
+  const rec = w.fishRec[fish];
+  if (p.bot || !beats(size, rec)) return mine ? 'me' : undefined;
+  w.fishRec[fish] = { cm: size.cm, g: size.g, pid: p.pid, name: p.name };
+  w.emitAll({ k: 'fishrec', fish, rec: w.fishRec[fish] });
+  if (!rec) return mine ? 'me' : undefined;
+  const name = ITEMS[fish]?.name ?? fish;
+  w.noticeAll(`🏆 ${p.name} 님이 ${name} 섬 기록을 세웠어요! ${fmtSize(size)}`, 'event');
+  return 'island';
+}
+
 const RARITY_W: Record<Rarity, number> = { common: 60, rare: 26, epic: 11, legendary: 3 };
 
 function fishCast(w: World, p: Player, spotId: number) {
@@ -1493,7 +1513,8 @@ function reel(w: World, p: Player) {
     p.stats.fish = (p.stats.fish ?? 0) + 1;
     w.unlockAch(p, 'first_fish');
     for (const q of p.quests) QUESTS[q.id]?.objectives.forEach((o, k) => o.type === 'catch' && (q.counters[k] = (q.counters[k] ?? 0) + 1));
-    w.emitTo(p, { k: 'catch', fish: f.fish });
+    const size = rollFishSize(f.fish, w.rng.float(), w.rng.float(), w.rng.float());
+    w.emitTo(p, { k: 'catch', fish: f.fish, cm: size.cm, g: size.g, best: fishRecords(w, p, f.fish, size) });
     if (spot?.table === 'contest') {
       const r = contestCatch(w, p, f.fish);
       w.notice(p, `대회 +${r.points}점 · 이번 주 ${r.score}점 (${r.rank}위)`, 'good');
@@ -1872,7 +1893,7 @@ function command(w: World, p: Player, text: string) {
     }
     case 'help':
       say('/kill 즉사, /roll 주사위, /team create 이름 | invite 닉네임 | join 이름 | leave, /emote ' + EMOTES.filter((e) => !e.rare).map((e) => e.id).join('|') + '');
-      if (p.admin) say('관리자: /give 아이템 개수, /mk 금액, /tp x y, /time day|night, /airdrop, /heli, /kick 닉네임');
+      if (p.admin) say('관리자: /give 아이템 개수, /mk 금액, /tp x y, /time day|night, /airdrop, /heli, /wreck, /kick 닉네임');
       return;
     case 'emote':
       startEmote(w, p, args[0] ?? 'wave');
@@ -1909,6 +1930,10 @@ function command(w: World, p: Player, text: string) {
       return;
     case 'heli':
       w.heliNext = w.time;
+      return;
+    case 'wreck':
+      if (w.wreck) w.wreck.until = w.time;
+      w.wreckNext = w.time;
       return;
     case 'kick': {
       const o = [...w.players.values()].find((x) => x.name === args[0]);

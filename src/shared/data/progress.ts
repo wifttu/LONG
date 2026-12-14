@@ -191,6 +191,16 @@ export const LOOT: Record<string, { rolls: [number, number]; mk?: [number, numbe
       { id: 'rod_bait', min: 1, max: 1, w: 0.6 }, { id: 'kit_turret', min: 1, max: 1, w: 1 }, { id: 'hat_lucky', min: 1, max: 1, w: 0.5 },
     ],
   },
+  // a shipwreck's crates: what a ship carried, gold and pearls more than guns
+  wreck: {
+    rolls: [2, 4], mk: [300, 900],
+    entries: [
+      { id: 'gold_ingot', min: 1, max: 2, w: 3 }, { id: 'cash', min: 1, max: 3, w: 4 }, { id: 'pearl', min: 1, max: 3, w: 4 },
+      { id: 'treasure_map', min: 1, max: 1, w: 2 }, { id: 'mystery_bag', min: 1, max: 1, w: 1.5 }, { id: 'research_bp', min: 1, max: 1, w: 1 },
+      { id: 'rod_bait', min: 1, max: 1, w: 0.5 }, { id: 'hat_navigator', min: 1, max: 1, w: 0.4 }, { id: 'ammo_box', min: 10, max: 30, w: 2 },
+      { id: 'access_std', min: 1, max: 1, w: 0.8 }, { id: 'metal_scrap', min: 2, max: 5, w: 2 },
+    ],
+  },
   treasure: {
     rolls: [2, 3], mk: [500, 1500],
     entries: [{ id: 'gold_ingot', min: 1, max: 2, w: 3 }, { id: 'mystery_bag', min: 1, max: 2, w: 3 }, { id: 'research_bp', min: 1, max: 1, w: 2 }, { id: 'hat_speed', min: 1, max: 1, w: 0.6 }, { id: 'hat_merchant', min: 1, max: 1, w: 0.6 }, { id: 'hat_navigator', min: 1, max: 1, w: 0.6 }],

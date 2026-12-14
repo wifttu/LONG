@@ -1439,3 +1439,19 @@ body.editing #ui > *:not(.toasts):not(.pop-host):not(.sheet-host):not(.ed) { dis
 .plist.rq-list { grid-template-columns: 1fr; }
 .rq-list .prow-sub { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .price small.rq-unit { font-size: 11.5px; margin-right: 2px; }
+
+/* fish sizes: the catch popup, the codex tiles and the fish card */
+.catch-size { display: flex; align-items: center; gap: 6px; margin-top: 2px; font-size: 14px; font-weight: 700; color: #fde58f; }
+.rec-badge { font-size: 12px; font-weight: 800; line-height: 1.4; padding: 0 7px; border-radius: 999px; background: var(--c-gold); color: #5a3d00; white-space: nowrap; }
+.rec-badge.island { background: #e2a400; color: #fff; box-shadow: 0 0 10px rgba(226,164,0,.7); }
+.tile-sub { font-size: 11px; line-height: 1.2; font-weight: 700; color: var(--c-teal-d); text-align: center; }
+.fish-rec { display: flex; flex-direction: column; gap: 4px; margin-top: 8px; font-size: 13px; color: var(--c-ink); }
+
+/* people window: friends */
+.card.friends { margin-top: 10px; }
+.card.friends .plist { grid-template-columns: 1fr; }
+.prow.away { opacity: .72; }
+.prow-name .tag { margin-left: 6px; font-size: 11px; }
+.prow-name .dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: #b9ab90; margin-right: 6px; vertical-align: 1px; }
+.prow-name .dot.on { background: var(--c-green); box-shadow: 0 0 6px rgba(60,159,102,.7); }
+.chip.away { opacity: .65; }

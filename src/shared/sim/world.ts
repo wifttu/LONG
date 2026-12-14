@@ -30,6 +30,8 @@ import { checkTrades, endTrade, type PTrade } from './social';
 import { syncStructHp } from './structhp';
 import { newContest, type ContestState } from './contest';
 import { newBoard, type BoardState } from './board';
+import type { FishRecord, FishSize } from './fishsize';
+import { WRECK_LOCK, findWreckSpot, hitsWreck, makeWreck, type WreckState } from './wreck';
 import type { BotBrain } from './ai';
 
 export interface Creature {
@@ -131,6 +133,8 @@ export interface WorldSave {
   contest?: ContestState;
   /** the players' request board (older saves: none) */
   board?: BoardState;
+  /** the island's biggest fish of each kind (older saves: none) */
+  fishRec?: Record<string, FishRecord>;
 }
 
 const SAVE_VERSION = 1;
@@ -203,6 +207,10 @@ export class Player {
   daily?: DailyState;
   /** the contest week whose prize I've collected */
   contestClaimed = '';
+  /** my biggest fish of each kind */
+  fishBest: Record<string, FishSize> = {};
+  /** people I'm friends with (by pid; the name as it was last seen) */
+  friends: { pid: string; name: string }[] = [];
   /** the trade with another player I'm in (0: none) */
   ptrade = 0;
   lastAttack = -10;
@@ -291,12 +299,17 @@ export class World {
   contest: ContestState = newContest();
   /** the players' request board in 본섬 전초기지 */
   board: BoardState = newBoard();
+  /** the island's biggest fish of each kind, and who caught it */
+  fishRec: Record<string, FishRecord> = {};
   mysteryNext = 0;
   traveler: TravelerState | null = null;
   travelerNext = 600;
   airdrop: { x: number; y: number; at: number } | null = null;
   airdropNext: number;
   heliNext: number;
+  /** the shipwreck on a beach now, and when the next one comes */
+  wreck: WreckState | null = null;
+  wreckNext: number;
   saves = new Map<string, PlayerSave>();
   // spatial grid for nodes and structs
   gridCell = 256;
@@ -333,6 +346,7 @@ export class World {
     this.nextId = 100000; // dynamic ids above map ids
     this.airdropNext = cfg.AirdropIntervalMinutes * 60 * 0.5;
     this.heliNext = cfg.HeliCrashIntervalMinutes * 60 * 0.6;
+    this.wreckNext = cfg.WreckIntervalMinutes * 60 * 0.8;
     this.rotateMystery();
     if (save) this.load(save);
   }
@@ -485,7 +499,7 @@ export class World {
       ammo: p.ammo, arrows: p.arrows, fuel: p.fuel, comp: clone(p.comp), quests: clone(p.quests), questsDone: [...p.questsDone],
       ach: [...p.ach], stats: { ...p.stats }, blueprints: [...p.blueprints], known: [...p.known], fame: p.fame, houseSlots: p.houseSlots,
       vaultUnlocked: p.vaultUnlocked, vault: clone(p.vault), pins: [...p.pins], visited: [...p.visited], hasMount: p.hasMount,
-      treasure: clone(p.treasure), team: p.team, unlocks: [...p.unlocks], daily: p.daily ? clone(p.daily) : undefined, contestClaimed: p.contestClaimed || undefined, dead: p.dead, inside: p.inside, inBoat: p.inBoat || undefined,
+      treasure: clone(p.treasure), team: p.team, unlocks: [...p.unlocks], daily: p.daily ? clone(p.daily) : undefined, contestClaimed: p.contestClaimed || undefined, fishBest: { ...p.fishBest }, friends: p.friends.map((f) => ({ ...f })), dead: p.dead, inside: p.inside, inBoat: p.inBoat || undefined,
       boatPub: (p.inBoat && p.boatPub) || undefined,
     };
   }
@@ -526,6 +540,8 @@ export class World {
     p.unlocks = s.unlocks ?? [];
     p.daily = s.daily;
     p.contestClaimed = s.contestClaimed ?? '';
+    p.fishBest = s.fishBest ?? {};
+    p.friends = Array.isArray(s.friends) ? s.friends : [];
     p.dead = s.dead;
     if (p.dead) p.deadAt = this.time;
     while (p.inv.length < p.slotCount()) p.inv.push(null);
@@ -642,6 +658,8 @@ export class World {
       const s = this.structs.get(id);
       if (s && !s.room && this.structBlocks(s, x, y, r, who) && !this.stepsOut(s, x, y, r, who, from) && !this.overIt(s, 0, r, from)) return true;
     }
+    // a shipwreck on the beach: its hull is solid
+    if (hitsWreck(this.wreck, x, y, r)) return true;
     // map gates
     for (const g of this.map.gates) {
       if (Math.abs(g.x - x) > 80 || Math.abs(g.y - y) > 80) continue;
@@ -1581,6 +1599,30 @@ export class World {
       this.emitAll({ k: 'marker', id: 'heli', x: pt.x, y: pt.y, label: '헬기 추락', until: now + lockFor + 1800 });
       this.noticeAll(`🚁 헬기가 추락했습니다! 보급 상자는 ${Math.round(lockFor / 60)}분 뒤에 열립니다. 병사들을 조심하세요.`, 'event');
     }
+    if (this.wreck && now >= this.wreck.until) {
+      // it sinks, with whatever is left in its crates (also when sunk early by /wreck)
+      for (const c of this.crates.values()) if (c.type === 'wreck' && c.dynamic) c.expires = Math.min(c.expires, now - 0.001);
+      this.emitAll({ k: 'wreck', wreck: null });
+      this.wreck = null;
+    }
+    if (!this.wreck && now >= this.wreckNext) {
+      this.wreckNext = now + this.cfg.WreckIntervalMinutes * 60;
+      this.startWreck(now);
+    }
+  }
+
+  /** A shipwreck drifts onto a beach: three crates beside it, opening in five minutes. */
+  startWreck(now: number): WreckState | null {
+    const spot = findWreckSpot(this);
+    if (!spot) return null;
+    const wr = makeWreck(this, spot, now);
+    this.wreck = wr;
+    for (const c of spot.crates.slice(0, 3)) this.spawnCrate('wreck', c.x, c.y, now + WRECK_LOCK, wr.until);
+    this.emitAll({ k: 'wreck', wreck: wr });
+    this.emitAll({ k: 'marker', id: 'wreck', x: wr.x, y: wr.y, label: '난파선', until: wr.until });
+    const where = wr.place ? `${wr.place} 해안에` : '해안에';
+    this.noticeAll(`🚢 난파선이 ${where} 떠밀려 왔습니다! 상자는 ${Math.round(WRECK_LOCK / 60)}분 뒤에 열리고, ${Math.round((wr.until - now) / 60)}분 뒤에 가라앉습니다.`, 'event');
+    return wr;
   }
 
   spawnCrate(type: string, x: number, y: number, unlockAt: number, expires: number): CrateState {
@@ -1709,6 +1751,7 @@ export class World {
       hasMount: p.hasMount, riding: p.riding, inBoat: p.inBoat, treasure: p.treasure, team: p.team, dead: p.dead,
       respawnOptions: p.dead ? this.respawnOptions(p) : [], aggro: p.aggroUntil > this.time ? Math.ceil(p.aggroUntil - this.time) : 0,
       admin: p.admin, inside: p.inside, climate: p.climate, region: p.region, stats: p.stats, unlocks: p.unlocks, daily: p.daily,
+      fishBest: p.fishBest,
     };
   }
 
@@ -1718,6 +1761,7 @@ export class World {
     for (const c of this.crates.values()) if (c.dynamic || !c.ready) crates.push({ id: c.id, ready: c.ready, x: c.x, y: c.y, type: c.type, unlockAt: c.unlockAt, dynamic: c.dynamic });
     const markers: GameEvent[] = [];
     if (this.airdrop) markers.push({ k: 'marker', id: 'airdrop', x: this.airdrop.x, y: this.airdrop.y, label: '공중 보급', until: this.airdrop.at + 900 });
+    if (this.wreck) markers.push({ k: 'marker', id: 'wreck', x: this.wreck.x, y: this.wreck.y, label: '난파선', until: this.wreck.until });
     return {
       t: 'welcome' as const,
       you: p.id,
@@ -1737,6 +1781,8 @@ export class World {
       fishLeft: [...this.fishLeft.entries()],
       crates,
       markers,
+      fishRec: this.fishRec,
+      wreck: this.wreck,
     };
   }
 
@@ -1752,6 +1798,7 @@ export class World {
       economy: { demand: [...this.demand.entries()], general: this.general },
       contest: this.contest,
       board: this.board,
+      fishRec: this.fishRec,
     };
   }
 
@@ -1788,8 +1835,10 @@ export class World {
     this.general = s.economy?.general ?? [];
     if (s.contest?.week) this.contest = s.contest;
     if (s.board && Array.isArray(s.board.list)) this.board = s.board;
+    if (s.fishRec && typeof s.fishRec === 'object') this.fishRec = s.fishRec;
     this.airdropNext = this.time + this.cfg.AirdropIntervalMinutes * 60 * 0.5;
     this.heliNext = this.time + this.cfg.HeliCrashIntervalMinutes * 60 * 0.6;
+    this.wreckNext = this.time + this.cfg.WreckIntervalMinutes * 60 * 0.8;
   }
 }
 

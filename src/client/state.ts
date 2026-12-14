@@ -4,6 +4,8 @@
 import { fruitPicks, generateWorld, type WorldMap } from '../shared/world/mapgen';
 import type { EntSnap, GameEvent, MeState, Struct, Weather } from '../shared/sim/types';
 import type { TravelerState } from '../shared/sim/world';
+import type { FishRecord } from '../shared/sim/fishsize';
+import type { WreckState } from '../shared/sim/wreck';
 
 export interface EntView {
   snap: EntSnap;
@@ -57,6 +59,10 @@ export class ClientState {
   fishLeft = new Map<number, number>();
   crates = new Map<number, CrateView>();
   markers = new Map<string, Marker>();
+  /** the island's biggest fish of each kind */
+  fishRec = new Map<string, FishRecord>();
+  /** a shipwreck on a beach now */
+  wreck: WreckState | null = null;
   chat: ChatLine[] = [];
   traveler: TravelerState | null = null;
   lastSnapAt = 0;
@@ -78,7 +84,7 @@ export class ClientState {
   weather: Weather = 'clear';
   weatherUntil = 0;
 
-  welcome(msg: { you: number; seed: number; time: number; weather?: Weather; weatherUntil?: number; cfg: Record<string, unknown>; structs: Struct[]; nodesDown: number[]; fruit?: [number, number][]; fishLeft: [number, number][]; crates: CrateView[]; markers: GameEvent[] }) {
+  welcome(msg: { you: number; seed: number; time: number; weather?: Weather; weatherUntil?: number; cfg: Record<string, unknown>; structs: Struct[]; nodesDown: number[]; fruit?: [number, number][]; fishLeft: [number, number][]; crates: CrateView[]; markers: GameEvent[]; fishRec?: Record<string, FishRecord>; wreck?: WreckState | null }) {
     this.myId = msg.you;
     this.map = generateWorld(msg.seed);
     this.time = msg.time;
@@ -93,6 +99,8 @@ export class ClientState {
     for (const c of this.map.crates) this.crates.set(c.id, { id: c.id, x: c.x, y: c.y, type: c.type, ready: true, unlockAt: 0, dynamic: false });
     for (const c of msg.crates) this.crates.set(c.id, { ...this.crates.get(c.id), ...c });
     for (const m of msg.markers) this.applyEvent(m);
+    for (const [id, r] of Object.entries(msg.fishRec ?? {})) this.fishRec.set(id, r);
+    this.wreck = msg.wreck ?? null;
     this.ready = true;
     this.emit('ready');
   }
@@ -184,6 +192,14 @@ export class ClientState {
         break;
       case 'time':
         this.serverTime = ev.time;
+        break;
+      case 'wreck':
+        this.wreck = ev.wreck;
+        this.emit('wreck', ev.wreck);
+        break;
+      case 'fishrec':
+        this.fishRec.set(ev.fish, ev.rec);
+        this.emit('fishrec', ev);
         break;
       case 'weather':
         this.weather = ev.w;

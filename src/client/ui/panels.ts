@@ -11,6 +11,7 @@ import { STORE_SKINS } from '../../shared/data/skins';
 import { talkLine } from '../../shared/data/dialogue';
 import { LOGIN_REWARD, taskLabel } from '../../shared/sim/daily';
 import type { ContestView } from '../../shared/sim/contest';
+import { fmtSize, fmtWeight } from '../../shared/sim/fishsize';
 import { requestFee, requestTotal, type BoardRow, type BoardView, type RequestKind } from '../../shared/sim/board';
 import { HOUSE_COLORS, HOUSE_UPGRADES, canDisassemble, objectiveValue, recipeAvailable } from '../../shared/sim/actions';
 import { count } from '../../shared/sim/inventory';
@@ -236,8 +237,18 @@ function itemCard(id: string, n: number, buttons: HTMLElement[]): HTMLElement {
         h('div', { class: 'stars' }, '★'.repeat(RARITY_STARS[r] ?? 1)),
       ),
     ),
-    h('div', { class: 'item-card-body' }, itemInfo(id)),
+    h('div', { class: 'item-card-body' }, itemInfo(id), d.cat === 'fish' ? fishRecords(id) : null),
     buttons.length ? h('div', { class: 'item-card-btns' }, ...buttons) : null,
+  );
+}
+
+/** My biggest of this fish and the island's (who caught it). */
+function fishRecords(id: string): HTMLElement {
+  const mine = state.me?.fishBest?.[id];
+  const isl = state.fishRec.get(id);
+  return h('div', { class: 'fish-rec' },
+    h('div', null, h('span', { class: 'tag' }, '내 기록'), ' ', mine ? fmtSize(mine) : '아직 없음'),
+    h('div', null, h('span', { class: 'tag gold' }, '섬 기록'), ' ', isl ? `${fmtSize(isl)} · ${isl.name}` : '아직 없음'),
   );
 }
 
@@ -267,14 +278,14 @@ const BUFF_NAMES: Record<string, string> = {
 };
 
 /** Item tile with its name right underneath. */
-function namedTile(id: string | null, opts: { n?: number; unknown?: boolean; sel?: boolean; label?: string; ph?: string; onTap?: () => void } = {}): HTMLElement {
+function namedTile(id: string | null, opts: { n?: number; unknown?: boolean; sel?: boolean; label?: string; sub?: string; ph?: string; onTap?: () => void } = {}): HTMLElement {
   const tile = h(
     'button',
     { class: 'slot' + (id ? ' full' : '') + (opts.unknown ? ' unknown' : '') + (opts.sel ? ' sel' : ''), onclick: () => opts.onTap?.() },
     id ? icon(id, opts.n, { unknown: opts.unknown }) : h('div', { class: 'icon empty ph' }, opts.ph ? art(opts.ph) : ''),
   );
   const name = opts.label ?? (id ? (opts.unknown ? '???' : itemName(id)) : '비어 있음');
-  return h('div', { class: 'named' + (opts.unknown ? ' dim' : '') }, tile, h('div', { class: 'tile-name' }, name));
+  return h('div', { class: 'named' + (opts.unknown ? ' dim' : '') }, tile, h('div', { class: 'tile-name' }, name), opts.sub ? h('div', { class: 'tile-sub' }, opts.sub) : null);
 }
 
 function prog(pct: number, cls = ''): HTMLElement {
@@ -403,7 +414,8 @@ function compTabView(me: MeState): HTMLElement {
   const grid = h('div', { class: 'grid named-grid' });
   for (const id of all) {
     const known = me.comp[compTab].includes(id);
-    grid.append(namedTile(id, { unknown: !known, onTap: () => known && popup(itemCard(id, 1, [])) }));
+    const best = compTab === 'fish' && known ? me.fishBest?.[id] : undefined;
+    grid.append(namedTile(id, { unknown: !known, sub: best ? fmtWeight(best.g) : undefined, onTap: () => known && popup(itemCard(id, 1, [])) }));
   }
   return h(
     'div',
@@ -1606,6 +1618,20 @@ function drawFullMap(cv: HTMLCanvasElement, names: boolean) {
       g.moveTo(x + r * 0.7, y - r * 0.7);
       g.lineTo(x - r * 0.7, y + r * 0.7);
       g.stroke();
+    } else if (mkr.id === 'wreck') {
+      // a ship on a round badge (the badge keeps it readable where emoji draw plain)
+      g.fillStyle = '#1d5c63';
+      g.strokeStyle = '#fff';
+      g.lineWidth = 2 * dpr;
+      g.beginPath();
+      g.arc(x, y, r * 1.15, 0, Math.PI * 2);
+      g.fill();
+      g.stroke();
+      g.fillStyle = '#fff';
+      g.font = `${Math.round(r * 1.5)}px sans-serif`;
+      g.textAlign = 'center';
+      g.textBaseline = 'middle';
+      g.fillText('🚢', x, y + r * 0.08);
     } else drawArt(g, mkr.id === 'heli' ? 'ui_warning' : 'ui_crate', x - r, y - r, r * 2);
   }
   for (const s of state.structs.values()) {
@@ -1649,8 +1675,12 @@ export { toast };
 // ================================================================ people: team and trading
 interface PeopleData {
   team: string;
-  members: { id: number; name: string; me: boolean }[];
-  players: { id: number; name: string; team: string; near: boolean }[];
+  /** most people on a team (0: no limit) */
+  teamMax?: number;
+  members: { id: number; name: string; me: boolean; away?: boolean }[];
+  players: { id: number; name: string; team: string; near: boolean; friend?: boolean; asked?: boolean }[];
+  friends?: { pid: string; name: string; id: number; team: string }[];
+  friendAsks?: { pid: string; name: string }[];
   invite: { team: string; from: string } | null;
   request: { from: string; id: number } | null;
 }
@@ -1684,26 +1714,47 @@ function renderPeople() {
     asks.push(h('div', { class: 'card ask' }, h('div', { class: 'card-title' }, `${d.invite.from} 님이 팀 "${d.invite.team}"에 초대했어요`),
       h('div', { class: 'row' }, h('button', { class: 'btn', onclick: () => act('team', { op: 'accept' }) }, '수락'), h('button', { class: 'btn ghost', onclick: () => act('team', { op: 'decline' }) }, '거절'))));
   }
+  for (const a of d.friendAsks ?? []) {
+    asks.push(h('div', { class: 'card ask' }, h('div', { class: 'card-title' }, `${a.name} 님이 친구 요청을 보냈어요`),
+      h('div', { class: 'row' }, h('button', { class: 'btn', onclick: () => act('friend', { op: 'accept', arg: a.pid }) }, '수락'), h('button', { class: 'btn ghost', onclick: () => act('friend', { op: 'decline', arg: a.pid }) }, '거절'))));
+  }
   let teamBody: HTMLElement;
   if (d.team) {
     teamBody = h('div', null,
-      h('div', { class: 'members' }, ...d.members.map((m) => h('span', { class: 'chip' + (m.me ? ' gold' : '') }, m.name + (m.me ? ' (나)' : '')))),
+      h('div', { class: 'members' }, ...d.members.map((m) => h('span', { class: 'chip' + (m.me ? ' gold' : '') + (m.away ? ' away' : '') }, m.name + (m.me ? ' (나)' : m.away ? ' · 자리 비움' : '')))),
       h('div', { class: 'hint' }, '팀원끼리는 서로의 집과 물건을 공유하고, 팀 채팅을 쓸 수 있어요.'),
       h('button', { class: 'btn ghost small', onclick: () => confirmBox('팀을 떠날까요?', () => act('team', { op: 'leave' }), '떠나기') }, '팀 나가기'));
   } else {
     const name = h('input', { class: 'input', maxlength: '12', placeholder: '팀 이름' }) as HTMLInputElement;
     teamBody = h('div', null, h('div', { class: 'hint' }, '팀을 만들고 다른 연구원을 초대해 보세요.'), h('div', { class: 'row' }, name, h('button', { class: 'btn', onclick: () => act('team', { op: 'create', arg: name.value }) }, '팀 만들기')));
   }
+  const full = !!d.teamMax && d.members.length >= d.teamMax;
+  const inviteBtn = (id: number, team: string) => (d.team && team !== d.team
+    ? h('button', { class: 'btn small ghost' + (full ? ' disabled' : ''), onclick: () => (full ? toast(`팀은 최대 ${d.teamMax}명까지예요.`, 'bad') : act('team', { op: 'invite', arg: String(id) })) }, '팀 초대')
+    : null);
   const rows = d.players.map((o) => h(
     'div',
     { class: 'prow' },
-    h('div', { class: 'prow-main' }, h('div', { class: 'prow-name' }, o.name), h('div', { class: 'prow-sub' }, (o.team ? `팀 ${o.team}` : '팀 없음') + (o.near ? ' · 가까이 있음' : ''))),
+    h('div', { class: 'prow-main' }, h('div', { class: 'prow-name' }, o.name, o.friend ? h('span', { class: 'tag gold' }, '친구') : null), h('div', { class: 'prow-sub' }, (o.team ? `팀 ${o.team}` : '팀 없음') + (o.near ? ' · 가까이 있음' : ''))),
     h('div', { class: 'prow-btns' },
-      d.team && o.team !== d.team ? h('button', { class: 'btn small ghost', onclick: () => act('team', { op: 'invite', arg: String(o.id) }) }, '팀 초대') : null,
+      !o.friend ? h('button', { class: 'btn small ghost' + (o.asked ? ' disabled' : ''), onclick: () => (o.asked ? toast('이미 친구 요청을 보냈어요.') : act('friend', { op: 'ask', arg: String(o.id) })) }, o.asked ? '요청함' : '친구 추가') : null,
+      inviteBtn(o.id, o.team),
       h('button', { class: 'btn small' + (o.near ? '' : ' disabled'), onclick: () => (o.near ? act('ptrade', { op: 'request', id: o.id }) : toast('가까이 가야 거래할 수 있어요.', 'bad')) }, '거래')),
   ));
+  const friends = d.friends ?? [];
+  const friendRows = friends.map((f) => h(
+    'div',
+    { class: 'prow' + (f.id ? '' : ' away') },
+    h('div', { class: 'prow-main' }, h('div', { class: 'prow-name' }, h('i', { class: 'dot' + (f.id ? ' on' : '') }), f.name), h('div', { class: 'prow-sub' }, f.id ? (f.team ? `섬에 있음 · 팀 ${f.team}` : '섬에 있음') : '자리 비움')),
+    h('div', { class: 'prow-btns' },
+      f.id ? inviteBtn(f.id, f.team) : null,
+      h('button', { class: 'btn small ghost', onclick: () => confirmBox(`${f.name} 님을 친구 목록에서 뺄까요?`, () => act('friend', { op: 'remove', arg: f.pid }), '빼기') }, '삭제')),
+  ));
+  const friendCard = h('div', { class: 'card friends' },
+    h('div', { class: 'card-title' }, '친구 ', h('span', { class: 'cap' }, `${friends.length}명`)),
+    friendRows.length ? h('div', { class: 'plist' }, ...friendRows) : h('div', { class: 'hint' }, '섬에 있는 연구원에게 친구 추가를 눌러 보세요. 친구는 멀리 있어도 팀에 초대할 수 있어요.'));
   openSheet('people', '사람들', dual(
-    pane(d.team ? h('span', null, '팀 ', h('span', { class: 'cap' }, d.team)) : '팀', null, ...asks, teamBody),
+    pane(d.team ? h('span', null, '팀 ', h('span', { class: 'cap' }, d.teamMax ? `${d.team} · ${d.members.length}/${d.teamMax}명` : d.team)) : '팀', null, ...asks, teamBody, friendCard),
     pane(h('span', null, '섬에 있는 연구원 ', h('span', { class: 'cap' }, `${d.players.length}명`)), null,
       rows.length ? h('div', { class: 'plist' }, ...rows) : h('div', { class: 'hint' }, '지금 섬에 다른 연구원이 없어요. 멀티플레이 서버에서 친구와 같이 놀 수 있어요.')),
   ), { refresh: renderPeople, full: true });

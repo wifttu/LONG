@@ -97,6 +97,7 @@ add({ id: 'amethyst', name: '자수정', icon: '🔮', cat: 'valuable', value: 3
 add({ id: 'fossil', name: '화석', icon: '🦴', cat: 'valuable', value: 500, stack: 10, comp: 'mineral', desc: '동굴 바위를 깨다 보면 드물게 나온다.' });
 add({ id: 'titanium_ingot', name: '티타늄 주괴', icon: '🧱', cat: 'part', value: 180, stack: 20, tint: '#8aa0b8' });
 add({ id: 'gold_ingot', name: '금괴', icon: '🥇', cat: 'valuable', value: 800, stack: 10 });
+add({ id: 'pearl', name: '진주', icon: '🦪', cat: 'valuable', value: 350, stack: 20, desc: '난파선 상자와 바닷가 진주조개에서 나온다. 잡화점에서 팔 수 있다.' });
 add({ id: 'tarp', name: '방수포', icon: '🟦', cat: 'part', value: 40 });
 add({ id: 'metal_sheet', name: '금속판', icon: '⬜', cat: 'part', value: 40 });
 add({ id: 'metal_block', name: '금속 블록', icon: '⬛', cat: 'part', value: 40 });

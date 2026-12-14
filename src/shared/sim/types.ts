@@ -2,6 +2,8 @@
 // over the network and saved as JSON.
 
 import type { CompendiumCat, EquipSlot } from '../data/items';
+import type { FishRecord, FishSize } from './fishsize';
+import type { WreckState } from './wreck';
 
 export interface Stack {
   id: string;
@@ -159,6 +161,8 @@ export interface PlayerSave {
   unlocks: string[];
   daily?: DailyState;
   contestClaimed?: string;
+  fishBest?: Record<string, FishSize>;
+  friends?: { pid: string; name: string }[];
   dead: boolean;
 }
 
@@ -266,6 +270,8 @@ export interface MeState {
   unlocks: string[];
   daily?: DailyState;
   inside: number;
+  /** my biggest fish of each kind */
+  fishBest: Record<string, FishSize>;
 }
 
 export type GameEvent =
@@ -283,7 +289,12 @@ export type GameEvent =
   | { k: 'ui'; ui: string; data?: unknown }
   | { k: 'marker'; id: string; x: number; y: number; label: string; until: number }
   | { k: 'ach'; id: string }
-  | { k: 'catch'; fish: string }
+  /** a fish landed: its size, and whether it beat my record ('me') or the island's ('island') */
+  | { k: 'catch'; fish: string; cm?: number; g?: number; best?: 'me' | 'island' }
+  /** a shipwreck washed up on a beach (null: it sank) */
+  | { k: 'wreck'; wreck: WreckState | null }
+  /** the island's biggest fish of a kind changed hands */
+  | { k: 'fishrec'; fish: string; rec: FishRecord }
   | { k: 'time'; time: number }
   | { k: 'weather'; w: Weather; until: number };
 
