@@ -15,12 +15,13 @@ export interface Trade {
 }
 
 export type ShopSpecial =
-  | 'general' | 'mystery' | 'traveler' | 'dock' | 'plane' | 'lri' | 'vendo' | 'quest_only' | 'contest';
+  | 'general' | 'mystery' | 'traveler' | 'dock' | 'plane' | 'lri' | 'vendo' | 'quest_only' | 'contest' | 'board';
 
 export interface ShopDef {
   id: string;
   name: string;
-  kind: 'vending' | 'npc';
+  /** board: the players' request board (a notice board, not a person or a machine) */
+  kind: 'vending' | 'npc' | 'board';
   color: string;         // vending machine colour
   sprite?: string;       // NPC sprite
   greet: string;
@@ -230,6 +231,7 @@ s({ id: 'pix_npc', name: '픽스', kind: 'npc', color: '#d35400', sprite: 'npc_p
   { give: [{ id: 'mystery_bag', n: 2 }], get: [{ id: 'research_bp', n: 1 }] },
   { give: [{ id: 'mystery_bag', n: 5 }], get: [{ id: 'hat_speed', n: 1 }] },
 ], buys: [{ id: 'mezereon', price: 6 }] });
+s({ id: 'request_board', name: '의뢰 게시판', kind: 'board', color: '#8a5a33', greet: '필요한 물건을 의뢰하거나, 남의 의뢰를 받아 코인을 벌어 보세요.', special: 'board' });
 s({ id: 'contest_host', name: '대회 진행자 헤니', kind: 'npc', color: '#1e88b8', sprite: 'npc_office', greet: '노르빅 주간 낚시 대회에 어서 오세요!', special: 'contest' });
 s({ id: 'clerk', name: '잭슨', kind: 'npc', color: '#2e8b57', sprite: 'npc_clerk', greet: '어서 와요! 뭐든 사고팝니다.', special: 'general', buyAll: 0.35 });
 

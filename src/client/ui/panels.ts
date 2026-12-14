@@ -11,6 +11,7 @@ import { STORE_SKINS } from '../../shared/data/skins';
 import { talkLine } from '../../shared/data/dialogue';
 import { LOGIN_REWARD, taskLabel } from '../../shared/sim/daily';
 import type { ContestView } from '../../shared/sim/contest';
+import { requestFee, requestTotal, type BoardRow, type BoardView, type RequestKind } from '../../shared/sim/board';
 import { HOUSE_COLORS, HOUSE_UPGRADES, canDisassemble, objectiveValue, recipeAvailable } from '../../shared/sim/actions';
 import { count } from '../../shared/sim/inventory';
 import type { MeState, Slot, Stack, Struct } from '../../shared/sim/types';
@@ -628,7 +629,7 @@ export function showShop(data: Record<string, unknown>) {
   lastShop = data;
   if (isNew) {
     const sp = data.special as string;
-    shopTab = sp === 'contest' ? 'contest' : sp === 'dock' ? 'dock' : sp === 'plane' ? 'plane' : sp === 'lri' ? 'lri' : sp === 'quest_only' ? 'quest' : (data.sells as unknown[] | undefined)?.length ? 'buy' : (data.buys as unknown[] | undefined)?.length || data.buyAll ? 'sell' : (data.trades as unknown[]).length ? 'trade' : 'quest';
+    shopTab = sp === 'board' ? 'board' : sp === 'contest' ? 'contest' : sp === 'dock' ? 'dock' : sp === 'plane' ? 'plane' : sp === 'lri' ? 'lri' : sp === 'quest_only' ? 'quest' : (data.sells as unknown[] | undefined)?.length ? 'buy' : (data.buys as unknown[] | undefined)?.length || data.buyAll ? 'sell' : (data.trades as unknown[]).length ? 'trade' : 'quest';
   }
   renderShop();
 }
@@ -646,10 +647,14 @@ function renderShop() {
     ['plane', '비행', d.special === 'plane'],
     ['lri', '서비스', d.special === 'lri'],
     ['contest', '대회', d.special === 'contest'],
+    ['board', '의뢰 목록', d.special === 'board'],
+    ['mine', boardWaitingAny(d.board as BoardView | undefined) ? '내 의뢰 •' : '내 의뢰', d.special === 'board'],
+    ['post', '의뢰 올리기', d.special === 'board'],
   ];
   const avail = tabsDef.filter((t) => t[2]);
   if (!avail.some((t) => t[0] === shopTab) && avail.length) shopTab = avail[0][0];
-  const tabs = h('div', { class: 'tabs' }, ...avail.map(([id, label]) => h('button', { class: 'tab' + (shopTab === id ? ' on' : ''), onclick: () => { shopTab = id; renderShop(); } }, label)));
+  // the request board changes while others use it: a tab tap also fetches it again
+  const tabs = h('div', { class: 'tabs' }, ...avail.map(([id, label]) => h('button', { class: 'tab' + (shopTab === id ? ' on' : ''), onclick: () => { shopTab = id; renderShop(); if (d.special === 'board') act('open', { kind: 'shop', ...where }); } }, label)));
   const body = h('div');
   // what they say: the greeting first, then a new line each visit or tap
   const shopId = String(d.shop);
@@ -728,9 +733,164 @@ function renderShop() {
     );
   } else if (shopTab === 'contest') {
     body.append(...contestCards(d.contest as ContestView, where));
+  } else if (d.special === 'board' && ['board', 'mine', 'post'].includes(shopTab)) {
+    body.append(...boardCards(d.board as BoardView, where));
   }
   if (list.childElementCount) body.insertBefore(list, body.children[1] ?? null);
   openSheet('shop:' + d.shop, String(d.name), body, { tabs, refresh: renderShop });
+}
+
+// ---------------------------------------------------------------- the players' request board
+const BOARD_KIND: Record<RequestKind, string> = { deliver: '납품', buy: '구매 주문' };
+/** the post form, kept while the window is redrawn */
+const boardForm: { kind: RequestKind; item: string; n: number; mk: number } = { kind: 'deliver', item: '', n: 10, mk: 100 };
+/** my open count when I pressed 'post': once it goes up, show my requests */
+let boardPostedAt = -1;
+
+function boardWaitingAny(v: BoardView | undefined): boolean {
+  return !!v && (v.waiting.items.length > 0 || v.waiting.mk > 0);
+}
+
+/** A request's title: '나무 100개 가져오기' / '돌 30개 사요'. */
+function boardTitle(r: { kind: RequestKind; item: string; n: number }): string {
+  return r.kind === 'deliver' ? `${itemName(r.item)} ${r.n}개 가져오기` : `${itemName(r.item)} ${r.n}개 사요`;
+}
+
+/** Fill in a board row: the kind badge and title, and '개당' over a unit price. */
+function boardRow(row: HTMLElement, r: { kind: RequestKind; item: string; n: number }): HTMLElement {
+  row.querySelector('.prow-name')!.append(h('span', { class: 'rq-tag ' + r.kind }, BOARD_KIND[r.kind]), ' ', boardTitle(r));
+  if (r.kind === 'buy') row.querySelector('.price')?.prepend(h('small', { class: 'rq-unit' }, '개당 '));
+  return row;
+}
+
+function boardCards(v: BoardView, where: Record<string, unknown>): HTMLElement[] {
+  const out: HTMLElement[] = [];
+  const me = state.me!;
+  if (boardPostedAt >= 0 && v.open > boardPostedAt) {
+    boardPostedAt = -1;
+    shopTab = 'mine';
+  }
+  if (shopTab === 'board') {
+    const rows = v.rows.filter((r) => !r.mine && !r.closed);
+    const list = h('div', { class: 'plist rq-list' });
+    for (const r of rows) {
+      const left = r.n - r.filled;
+      const sub = `${r.name} · ${timeLeft(r.expires - v.now)} 남음` + (r.kind === 'buy' ? ` · 남은 수량 ${left}개` : '') + ` · 내 가방 ${r.have}개`;
+      if (r.kind === 'deliver') {
+        const ok = r.have >= left;
+        list.append(priceRow(itemTile(r.item, r.n), '', sub, r.mk,
+          h('button', { class: 'btn small' + (ok ? '' : ' disabled'), onclick: () => confirmBox(`${itemName(r.item)} ${left}개를 건네고 ${mk(r.mk)}을 받을까요?`, () => act('reqboard', { ...where, op: 'fill', id: r.id, n: left }), '건네기') }, '가져다주기')));
+      } else {
+        const most = Math.min(r.have, left);
+        list.append(priceRow(itemTile(r.item, left), '', sub, r.mk,
+          h('button', { class: 'btn small' + (most > 0 ? '' : ' disabled'), onclick: () => amountBox(`${itemName(r.item)} 팔기 (개당 ${mk(r.mk)})`, most, (k) => act('reqboard', { ...where, op: 'fill', id: r.id, n: k }), most) }, '팔기')));
+      }
+      boardRow(list.lastElementChild as HTMLElement, r);
+    }
+    if (rows.length) out.push(list);
+    else out.push(h('div', { class: 'card' },
+      h('div', null, '지금 올라온 다른 사람의 의뢰가 없습니다.'),
+      h('div', { class: 'muted' }, '필요한 물건이 있으면 직접 의뢰를 올려 보세요. 다른 플레이어가 가져다줍니다.'),
+      h('button', { class: 'btn small', onclick: () => { shopTab = 'post'; renderShop(); } }, '의뢰 올리기')));
+  } else if (shopTab === 'mine') {
+    if (boardWaitingAny(v)) {
+      const what = [...v.waiting.items.map((it) => `${itemName(it.id)} ${it.n}개`), ...(v.waiting.mk ? [`돌려받을 ${mk(v.waiting.mk)}`] : [])].join(', ');
+      out.push(h('div', { class: 'card ask' },
+        h('div', { class: 'card-title' }, '📦 게시판 보관함'),
+        h('div', null, what),
+        h('button', { class: 'btn', onclick: () => act('reqboard', { ...where, op: 'collect' }) }, '받기')));
+    }
+    const mine = v.rows.filter((r) => r.mine);
+    const list = h('div', { class: 'plist rq-list' });
+    for (const r of mine) {
+      const held = r.kind === 'deliver' ? r.mk : r.mk * (r.n - r.filled);
+      const state_ = r.closed === 'done' ? '완료' : r.closed === 'expired' ? '기한 지남' : r.closed === 'cancelled' ? '내림'
+        : (r.kind === 'buy' ? `${r.filled}/${r.n}개 받음 · ` : '기다리는 중 · ') + `${timeLeft(r.expires - v.now)} 남음`;
+      const sub = state_ + (r.box ? ` · 받을 물건 ${r.box}개` : '');
+      const btn = r.closed ? null : h('button', { class: 'btn small ghost', onclick: () => confirmBox(`의뢰를 내릴까요? 맡긴 ${mk(held)}은 돌려받고, 등록비는 돌려받지 못합니다.`, () => act('reqboard', { ...where, op: 'cancel', id: r.id }), '내리기') }, '내리기');
+      const row = boardRow(priceRow(itemTile(r.item, r.n), '', sub, r.mk, btn), r);
+      if (r.closed) row.classList.add('dim');
+      list.append(row);
+    }
+    if (mine.length) out.push(list);
+    else out.push(h('div', { class: 'hint' }, '올린 의뢰가 없습니다.'));
+    out.push(h('div', { class: 'hint' }, `한 번에 ${v.maxOpen}개까지 올릴 수 있습니다 (지금 ${v.open}개). ${v.days}일이 지나면 마감되고, 남은 코인은 보관함에서 돌려받습니다.`));
+  } else {
+    out.push(...boardPostForm(v, where, me.mk));
+  }
+  return out;
+}
+
+function boardPostForm(v: BoardView, where: Record<string, unknown>, have: number): HTMLElement[] {
+  const f = boardForm;
+  const kinds = h('div', { class: 'row rq-kinds' }, ...(['deliver', 'buy'] as RequestKind[]).map((k) =>
+    h('button', { class: 'chip' + (f.kind === k ? ' on' : ''), onclick: () => { f.kind = k; renderShop(); } }, BOARD_KIND[k])));
+  const explain = f.kind === 'deliver'
+    ? '정한 수량을 한 번에 가져다준 사람이 보상을 모두 받습니다.'
+    : '여러 사람이 조금씩 팔 수 있습니다. 판 만큼 개당 가격을 받습니다.';
+  const itemBtn = h('button', { class: 'rq-pick', onclick: () => boardPicker() },
+    f.item ? h('div', { class: 'slot full' }, icon(f.item)) : h('div', { class: 'slot' }, '+'),
+    h('span', null, f.item ? itemName(f.item) : '물건 고르기'));
+  const field = (label: string, value: string, onTap: () => void) =>
+    h('button', { class: 'rq-field', onclick: onTap }, h('small', null, label), h('b', null, value));
+  const nField = field('수량', `${f.n}개`, () => amountBox('수량', v.maxN, (n) => { f.n = n; renderShop(); }, f.n, '개'));
+  const mkLabel = f.kind === 'deliver' ? '보상 (전체)' : '개당 가격';
+  const mkField = field(mkLabel, mk(f.mk), () => amountBox(mkLabel, f.kind === 'deliver' ? v.maxMk : Math.max(1, Math.floor(v.maxMk / f.n)), (n) => { f.mk = n; renderShop(); }, f.mk, 'mk'));
+  const total = requestTotal(f.kind, f.n, f.mk);
+  const fee = requestFee(total);
+  const full = v.open >= v.maxOpen;
+  const ok = !!f.item && have >= total + fee && !full && total <= v.maxMk;
+  const why = full ? `의뢰는 한 번에 ${v.maxOpen}개까지 올릴 수 있습니다.` : !f.item ? '의뢰할 물건을 골라 주세요.' : total > v.maxMk ? `맡길 코인은 ${mk(v.maxMk)}까지입니다.` : have < total + fee ? '코인이 모자랍니다.' : '';
+  const sum = h('div', { class: 'rq-sum' },
+    h('span', null, `맡길 코인 ${mk(total)} + 등록비 ${mk(fee)} (${Math.round(v.fee * 100)}%)`),
+    h('b', null, `= ${mk(total + fee)}`));
+  const post = h('button', { class: 'btn' + (ok ? '' : ' disabled'), onclick: () => {
+    if (!ok) return;
+    boardPostedAt = v.open;
+    act('reqboard', { ...where, op: 'post', rk: f.kind, item: f.item, n: f.n, mk: f.mk });
+  } }, '의뢰 올리기');
+  return [
+    h('div', { class: 'card rq-form' },
+      h('div', { class: 'row rq-top' }, kinds, h('span', { class: 'muted' }, explain)),
+      h('div', { class: 'row rq-fields' }, itemBtn, nField, mkField),
+      sum,
+      h('div', { class: 'row rq-go' }, why ? h('span', { class: 'rq-why' }, why) : h('span', { class: 'muted' }, `${v.days}일 동안 게시됩니다. 내리거나 기한이 지나면 맡긴 코인은 돌려받고, 등록비는 돌려받지 못합니다.`), post)),
+  ];
+}
+
+/** A full-screen list of every item to pick what to ask for. */
+const PICK_CATS: [string, string][] = [
+  ['all', '전체'], ['resource', '자원'], ['part', '부품'], ['fish', '물고기'], ['cooked', '요리'], ['meat', '고기'], ['ingredient', '식재료'],
+  ['berry', '열매'], ['fruit', '과일'], ['crop', '작물'], ['mushroom', '버섯'], ['flower', '꽃'], ['seed', '씨앗'], ['furniture', '가구'],
+  ['tool', '도구'], ['weapon', '무기'], ['ammo', '탄약'], ['explosive', '폭발물'], ['hat', '모자'], ['back', '등 장비'], ['gadget', '장치'],
+  ['belt', '벨트'], ['trophy', '전리품'], ['valuable', '귀중품'], ['blueprint', '청사진'], ['key', '열쇠'], ['misc', '잡화'],
+];
+let pickCat = 'all';
+let pickSearch = '';
+function boardPicker() {
+  const all = Object.values(ITEMS);
+  const cats = PICK_CATS.filter(([c]) => c === 'all' || all.some((d) => d.cat === c));
+  const grid = h('div', { class: 'cheat-items' });
+  const draw = () => {
+    grid.innerHTML = '';
+    const q = pickSearch.trim();
+    const list = all.filter((d) => (pickCat === 'all' || d.cat === pickCat) && (!q || d.name.includes(q)));
+    for (const d of list) {
+      grid.append(h('button', { class: 'named cheat-item', onclick: () => { boardForm.item = d.id; renderShop(); } }, h('div', { class: 'slot full' }, icon(d.id)), h('div', { class: 'tile-name' }, d.name)));
+    }
+    if (!list.length) grid.append(h('div', { class: 'muted' }, '찾는 물건이 없습니다.'));
+  };
+  const chips = h('div', { class: 'cheat-cats' });
+  const drawChips = () => {
+    chips.innerHTML = '';
+    for (const [c, label] of cats) chips.append(h('button', { class: 'chip' + (pickCat === c ? ' on' : ''), onclick: () => { pickCat = c; drawChips(); draw(); } }, label));
+  };
+  const search = h('input', { class: 'input', placeholder: '물건 이름 검색', value: pickSearch, oninput: (e: Event) => { pickSearch = (e.target as HTMLInputElement).value; draw(); } }) as HTMLInputElement;
+  drawChips();
+  draw();
+  const back = h('button', { class: 'btn small ghost', onclick: () => renderShop() }, '← 돌아가기');
+  const body = h('div', { class: 'cheat-browser' }, h('div', { class: 'row cheat-top' }, back, search), chips, grid);
+  openSheet('board-pick', '의뢰할 물건 고르기', body, { full: true });
 }
 
 // ---------------------------------------------------------------- the weekly fishing contest

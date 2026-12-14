@@ -18,6 +18,7 @@ import { Biome, DECK_EDGE, FISH_TABLES, NODE_KINDS, TABLE_LUCK, T as TT, boxTile
 import { boatOnlyTiles } from '../src/shared/world/mapedit';
 import { benchFacing } from '../src/shared/world/facing';
 import { spotToward } from '../src/shared/sim/fishing';
+import { count } from '../src/shared/sim/inventory';
 
 function setup(bots = 0) {
   const w = createWorld({ ...DEFAULT_CONFIG, Bots: bots }, undefined, { bots });
@@ -2831,5 +2832,199 @@ describe('sounds the sim asks for', () => {
     w.handle(p.id, { t: 'act', a: 'drop', slot: p.inv.findIndex((s) => s?.id === 'rod') });
     expect(p.inv.some((s) => s?.id === 'rod')).toBe(false);
     expect(fx(w, p)).toContain('drop');
+  });
+});
+
+describe("players' request board", () => {
+  const T0 = Date.parse('2026-12-14T03:00:00Z');
+  const DAY = 86400e3;
+  async function two() {
+    const board = await import('../src/shared/sim/board');
+    const { w, p } = setup();
+    const q = w.addPlayer({ name: '이웃', skin: 'player_pink', pid: 'test-2' });
+    q.daily = { day: dayKey(), streak: 1, tasks: [] };
+    p.inv.fill(null);
+    q.inv.fill(null);
+    return { board, w, p, q, b: board.newBoard() };
+  }
+
+  it('stands in the main outpost, on dry ground inside the town', () => {
+    const m = generateWorld(DEFAULT_CONFIG.Seed);
+    const spots = m.npcs.filter((n) => n.shop === 'request_board');
+    expect(spots.length).toBe(1);
+    const hq = m.towns.find((t) => t.id === 'hq')!;
+    const s = spots[0];
+    expect(s.kind).toBe('board');
+    expect(Math.hypot(s.x - hq.x, s.y - hq.y)).toBeLessThan(hq.r * 0.6);
+    expect(isWaterTile(m.tiles[Math.floor(s.y / 32) * m.w + Math.floor(s.x / 32)])).toBe(false);
+    // not on top of a vending machine, an NPC, the sign or the campfire
+    for (const n of m.npcs) if (n !== s) expect(Math.hypot(n.x - s.x, n.y - s.y)).toBeGreaterThan(40);
+    for (const o of [...m.signs, ...m.campfires]) expect(Math.hypot(o.x - s.x, o.y - s.y)).toBeGreaterThan(40);
+  });
+
+  it('posting holds the reward and takes a 5% fee; at most 3 open requests', async () => {
+    const { board, p, b } = await two();
+    p.mk = 10000;
+    const r = board.boardPost(b, p, 'deliver', 'wood', 100, 500, T0);
+    expect(r.ok).toBe(true);
+    expect(p.mk).toBe(10000 - 500 - 25);
+    expect(b.list[0]).toMatchObject({ kind: 'deliver', item: 'wood', n: 100, mk: 500, held: 500, expires: T0 + 3 * DAY });
+    // a buy order holds price × amount; the fee rounds up and is never 0
+    expect(board.boardPost(b, p, 'buy', 'stone', 7, 3, T0).ok).toBe(true);
+    expect(p.mk).toBe(9475 - 21 - 2);
+    expect(board.boardPost(b, p, 'buy', 'wood', 1, 1, T0).ok).toBe(true);
+    expect(p.mk).toBe(9452 - 1 - 1);
+    const fourth = board.boardPost(b, p, 'buy', 'wood', 1, 1, T0);
+    expect(fourth.ok).toBe(false);
+    expect(fourth.text).toContain('3개까지');
+    expect(p.mk).toBe(9450);
+  });
+
+  it('refuses bad requests without taking coins', async () => {
+    const { board, p, b } = await two();
+    p.mk = 100;
+    for (const [kind, item, n, mk] of [['deliver', 'no_such_item', 1, 10], ['deliver', 'wood', 0, 10], ['deliver', 'wood', 1000, 10], ['buy', 'wood', 1, 0], ['deliver', 'wood', 10, 96], ['buy', 'wood', 10, 10]] as const) {
+      expect(board.boardPost(b, p, kind, item, n, mk, T0).ok).toBe(false);
+    }
+    expect(board.boardPost(b, p, 'deliver', 'wood', 10, 95, T0).ok).toBe(true); // 95 + fee 5 = 100
+    expect(p.mk).toBe(0);
+    expect(b.list.length).toBe(1);
+  });
+
+  it('a delivery must be the whole amount at once and pays the reward', async () => {
+    const { board, p, q, b } = await two();
+    p.mk = 1000;
+    const id = board.boardPost(b, p, 'deliver', 'wood', 100, 500, T0).req!.id;
+    // my own request: no
+    p.inv[0] = { id: 'wood', n: 100 };
+    expect(board.boardFill(b, p, id, 100, T0).ok).toBe(false);
+    p.inv[0] = null;
+    // not enough
+    q.inv[0] = { id: 'wood', n: 60 };
+    const short = board.boardFill(b, q, id, 60, T0);
+    expect(short.ok).toBe(false);
+    expect(q.mk).toBe(100);
+    // enough: all 100 go, whatever amount was asked
+    q.inv[1] = { id: 'wood', n: 50 };
+    expect(board.boardFill(b, q, id, 1, T0).ok).toBe(true);
+    expect(q.mk).toBe(600);
+    expect(count(q.inv, 'wood')).toBe(10);
+    expect(b.list[0]).toMatchObject({ closed: 'done', filled: 100, held: 0, box: 100 });
+    // the poster takes the wood from the board
+    expect(board.boardWaiting(b, p.pid)).toEqual({ items: [{ id: 'wood', n: 100 }], mk: 0 });
+    expect(board.boardCollect(b, p, T0).ok).toBe(true);
+    expect(count(p.inv, 'wood')).toBe(100);
+    expect(b.list.length).toBe(0);
+    // and it can't be filled twice
+    expect(board.boardFill(b, q, id, 1, T0).ok).toBe(false);
+  });
+
+  it('a buy order is filled bit by bit at the unit price', async () => {
+    const { board, p, q, b } = await two();
+    p.mk = 1000;
+    const id = board.boardPost(b, p, 'buy', 'stone', 10, 20, T0).req!.id;
+    q.inv[0] = { id: 'stone', n: 4 };
+    expect(board.boardFill(b, q, id, 4, T0).ok).toBe(true);
+    expect(q.mk).toBe(100 + 80);
+    expect(b.list[0]).toMatchObject({ filled: 4, held: 120, box: 4 });
+    expect(b.list[0].closed).toBeUndefined();
+    // selling more than is left only sells what is left
+    q.inv[0] = { id: 'stone', n: 30 };
+    expect(board.boardFill(b, q, id, 30, T0).ok).toBe(true);
+    expect(count(q.inv, 'stone')).toBe(24);
+    expect(q.mk).toBe(300);
+    expect(b.list[0]).toMatchObject({ filled: 10, held: 0, box: 10, closed: 'done' });
+  });
+
+  it('taking a request down returns the held coins at once, not the fee', async () => {
+    const { board, p, q, b } = await two();
+    p.mk = 1000;
+    const id = board.boardPost(b, p, 'buy', 'stone', 10, 20, T0).req!.id;
+    expect(p.mk).toBe(1000 - 200 - 10);
+    q.inv[0] = { id: 'stone', n: 3 };
+    board.boardFill(b, q, id, 3, T0);
+    // only the owner can take it down
+    expect(board.boardCancel(b, q, id, T0).ok).toBe(false);
+    expect(board.boardCancel(b, p, id, T0).ok).toBe(true);
+    expect(p.mk).toBe(790 + 140);
+    // the 3 stones sold before still wait on the board
+    expect(board.boardWaiting(b, p.pid)).toEqual({ items: [{ id: 'stone', n: 3 }], mk: 0 });
+    expect(board.boardFill(b, q, id, 1, T0).ok).toBe(false);
+    board.boardCollect(b, p, T0);
+    expect(count(p.inv, 'stone')).toBe(3);
+    expect(b.list.length).toBe(0);
+  });
+
+  it('after 3 days a request closes and its coins wait on the board', async () => {
+    const { board, p, q, b } = await two();
+    p.mk = 1000;
+    const id = board.boardPost(b, p, 'deliver', 'wood', 5, 300, T0).req!.id;
+    q.inv[0] = { id: 'wood', n: 5 };
+    const late = T0 + 3 * DAY;
+    expect(board.boardFill(b, q, id, 5, late).ok).toBe(false);
+    expect(board.boardView(b, q, late).rows.length).toBe(0); // others no longer see it
+    const mine = board.boardView(b, p, late);
+    expect(mine.rows[0]).toMatchObject({ closed: 'expired', mine: true });
+    expect(mine.open).toBe(0);
+    expect(mine.waiting).toEqual({ items: [], mk: 300 });
+    expect(board.boardCollect(b, p, late).ok).toBe(true);
+    expect(p.mk).toBe(1000 - 15);
+    expect(b.list.length).toBe(0);
+  });
+
+  it('collecting into a full bag leaves the rest on the board', async () => {
+    const { board, p, q, b } = await two();
+    p.mk = 1000;
+    const id = board.boardPost(b, p, 'buy', 'stone', 10, 1, T0).req!.id;
+    q.inv[0] = { id: 'stone', n: 10 };
+    board.boardFill(b, q, id, 10, T0);
+    // a bag with one free slot that holds only part of the stones
+    const stack = ITEMS.stone.stack;
+    p.inv.fill({ id: 'wood', n: ITEMS.wood.stack });
+    p.inv[0] = { id: 'stone', n: stack - 4 };
+    const r = board.boardCollect(b, p, T0);
+    expect(r.ok).toBe(true);
+    expect(r.text).toContain('가방');
+    expect(count(p.inv, 'stone')).toBe(stack);
+    expect(board.boardWaiting(b, p.pid).items).toEqual([{ id: 'stone', n: 6 }]);
+    // bag still full: nothing to take
+    expect(board.boardCollect(b, p, T0).ok).toBe(false);
+    p.inv[3] = null;
+    expect(board.boardCollect(b, p, T0).ok).toBe(true);
+    expect(b.list.length).toBe(0);
+  });
+
+  it('works through the board in the world and is kept in the save', async () => {
+    const { handleAction } = await import('../src/shared/sim/actions');
+    const { w, p, q } = await two();
+    const spot = w.map.npcs.find((n) => n.shop === 'request_board')!;
+    const where = { shop: 'request_board', x: spot.x, y: spot.y };
+    const act = (pl: typeof p, m: Record<string, unknown>) => handleAction(w, pl, { t: 'act', a: 'reqboard', ...where, ...m } as never);
+    p.mk = 1000;
+    // too far away: nothing happens
+    p.x = spot.x + 400;
+    p.y = spot.y;
+    act(p, { op: 'post', rk: 'deliver', item: 'wood', n: 20, mk: 200 });
+    expect(w.board.list.length).toBe(0);
+    p.x = spot.x + 30;
+    act(p, { op: 'post', rk: 'deliver', item: 'wood', n: 20, mk: 200 });
+    expect(w.board.list.length).toBe(1);
+    expect(p.mk).toBe(790);
+    // the board shows up when it is opened
+    const seen: unknown[] = [];
+    const e0 = w.emitTo.bind(w);
+    w.emitTo = (pl, ev) => { if (pl === q) seen.push(ev); e0(pl, ev); };
+    q.x = spot.x - 30;
+    q.y = spot.y;
+    handleAction(w, q, { t: 'act', a: 'open', kind: 'shop', ...where } as never);
+    const ui = seen.find((e) => (e as { k: string }).k === 'ui') as { data: { board: { rows: { item: string; mine: boolean }[] } } };
+    expect(ui.data.board.rows).toMatchObject([{ item: 'wood', mine: false }]);
+    q.inv[0] = { id: 'wood', n: 20 };
+    act(q, { op: 'fill', id: w.board.list[0].id, n: 20 });
+    expect(q.mk).toBe(300);
+    // saved and loaded: the wood still waits for its owner
+    const w2 = createWorld({ ...DEFAULT_CONFIG, Bots: 0 }, undefined, { bots: 0 });
+    w2.load(JSON.parse(JSON.stringify(w.serialize())));
+    expect(w2.board.list[0]).toMatchObject({ item: 'wood', box: 20, closed: 'done', pid: p.pid });
   });
 });

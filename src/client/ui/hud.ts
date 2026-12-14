@@ -823,7 +823,7 @@ function findInteractables(x: number, y: number): Interactable[] {
     const d = dist(n.x, n.y);
     if (d > 84) continue;
     const def = SHOPS[n.shop];
-    out.push({ label: def.name, icon: n.kind === 'vending' ? 'vending' : 'ui_chat', d, pri: 2, x: n.x, y: n.y, run: () => act('open', { kind: 'shop', shop: n.shop, x: n.x, y: n.y }) });
+    out.push({ label: def.name, icon: n.kind === 'vending' ? 'vending' : n.kind === 'board' ? 'sign' : 'ui_chat', d, pri: 2, x: n.x, y: n.y, run: () => act('open', { kind: 'shop', shop: n.shop, x: n.x, y: n.y }) });
   }
   const tr = state.traveler;
   if (tr && dist(tr.x, tr.y) < 90) out.push({ label: '떠돌이 상인', icon: 'ui_suitcase', d: dist(tr.x, tr.y), pri: 2, x: tr.x, y: tr.y, run: () => act('open', { kind: 'shop', shop: 'traveler', x: tr.x, y: tr.y }) });

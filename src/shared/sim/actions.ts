@@ -14,6 +14,7 @@ import { addItem, count, emptySlots, hasAll, moveSlot, removeItem, room, splitSl
 import { FIGHT, FISH_FIGHT } from './fishing';
 import { teamChat, teamOp, tradeOp } from './social';
 import { contestCatch, contestClaimable, contestView } from './contest';
+import { boardCancel, boardCollect, boardFill, boardPost, boardView, itemLabel } from './board';
 import type { ActionMsg, ClientMsg, Equip, Slot, Struct } from './types';
 import { COOK_STATIONS, HEAT_SOURCES, doorDir, doorOutside, roomRect, structShape, type Player, type World, structTop } from './world';
 import { INSIDE_HOUSE, NEAR_TENT, placeProblem, stackOnto, type PlaceCtx } from './placement';
@@ -159,6 +160,7 @@ const ACTIONS: Record<string, Handler> = {
   fame: (w, p) => fameUp(w, p),
   lri: (w, p, m) => lri(w, p, str(m.op), m),
   contest: (w, p, m) => contestOp(w, p, str(m.op), m),
+  reqboard: (w, p, m) => boardOp(w, p, str(m.op), m),
   vend: (w, p, m) => vendOp(w, p, num(m.id), str(m.op), m),
   sign: (w, p, m) => {
     const s = w.structs.get(num(m.id));
@@ -681,6 +683,7 @@ function openShop(w: World, p: Player, shopId: string, x: number, y: number) {
   if (def.special === 'dock') data.docks = dockList(w, p);
   if (def.special === 'plane') data.flights = flightList(w, p);
   if (def.special === 'contest') data.contest = contestView(w, p);
+  if (def.special === 'board') data.board = boardView(w.board, p);
   if (def.special === 'lri') data.lri = { slots: p.houseSlots, nextPrice: LRI_HOUSE_SLOT_PRICES[p.houseSlots] ?? null, vault: p.vaultUnlocked, vaultPrice: LRI_VAULT_PRICE, fame: p.fame, fameNext: FAME_COST[p.fame + 1] ?? null };
   if (shopId === 'hermit') {
     if (!p.unlocks.includes('hermit')) data.trades = [];
@@ -1520,6 +1523,29 @@ function contestOp(w: World, p: Player, op: string, m: ActionMsg) {
     for (const it of c.prize.items) w.give(p, it.id, it.n);
     p.dirty = true;
     w.notice(p, `지난주 ${c.rank}위 보상: +${c.prize.mk.toLocaleString('ko-KR')}mk` + (c.prize.items.length ? ` · ${c.prize.items.map((it) => `${ITEMS[it.id].name} ${it.n}개`).join(', ')}` : ''), 'good');
+  }
+  openShop(w, p, shop, num(m.x), num(m.y));
+}
+
+// ---------------------------------------------------------------- the players' request board
+function boardOp(w: World, p: Player, op: string, m: ActionMsg) {
+  const shop = str(m.shop);
+  const def = findShopAt(w, p, shop, num(m.x), num(m.y));
+  if (!def || def.special !== 'board') return;
+  let r;
+  if (op === 'post') r = boardPost(w.board, p, str(m.rk) === 'buy' ? 'buy' : 'deliver', str(m.item), num(m.n), num(m.mk));
+  else if (op === 'fill') r = boardFill(w.board, p, num(m.id), num(m.n));
+  else if (op === 'cancel') r = boardCancel(w.board, p, num(m.id));
+  else if (op === 'collect') r = boardCollect(w.board, p);
+  if (r) {
+    w.notice(p, r.text, r.ok ? 'good' : 'bad');
+    if (r.ok) p.dirty = true;
+    // the poster hears about it, wherever they are
+    const req = r.ok && op === 'fill' ? r.req : undefined;
+    if (req) {
+      const owner = [...w.players.values()].find((o) => o.pid === req.pid);
+      if (owner) w.notice(owner, req.closed === 'done' ? `의뢰 완료: ${p.name} 님이 ${itemLabel(req.item, req.n)}를 모두 가져왔습니다. 게시판에서 받아 가세요.` : `${p.name} 님이 의뢰한 ${itemLabel(req.item, req.filled)}를 팔았습니다 (${req.filled}/${req.n}). 게시판에서 받아 가세요.`, 'good');
+    }
   }
   openShop(w, p, shop, num(m.x), num(m.y));
 }

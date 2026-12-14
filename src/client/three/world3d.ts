@@ -965,6 +965,10 @@ export class World3D implements SceneApi {
         const v = makeVending(def.color);
         v.position.set(x, gy, z);
         this.scene.add(v);
+      } else if (n.kind === 'board') {
+        const b = makeRequestBoard();
+        b.position.set(x, gy, z);
+        this.scene.add(b);
       } else {
         const view = this.makeCharacter(def.sprite ?? 'npc_clerk', 1.3);
         view.root.position.set(x, gy, z);
@@ -973,11 +977,12 @@ export class World3D implements SceneApi {
       }
       const name = this.labels.add('name npc', def.name);
       name.outdoor = true;
-      name.pos.set(x, gy + (n.kind === 'vending' ? 2.3 : 1.75), z);
+      const top = n.kind === 'vending' ? 2.3 : n.kind === 'board' ? 2.55 : 1.75;
+      name.pos.set(x, gy + top, z);
       name.visible = false;
       const marker = this.labels.add('qmark');
       marker.outdoor = true;
-      marker.pos.set(x, gy + (n.kind === 'vending' ? 2.85 : 2.3), z);
+      marker.pos.set(x, gy + top + 0.55, z);
       this.npcLabels.push({ shop: n.shop, name, marker, x, y: gy, z });
     }
     for (const c of m.campfires) {
@@ -5094,6 +5099,44 @@ export function makeVending(color: string): THREE.Group {
   const top = new THREE.Mesh(new THREE.BoxGeometry(0.98, 0.14, 0.65), new THREE.MeshLambertMaterial({ color: new THREE.Color(color).offsetHSL(0, 0, 0.12) }));
   top.position.y = 1.9;
   g.add(body, glass, panel, slot, top);
+  return g;
+}
+
+/** The players' request board: a small roofed notice board with paper notes pinned on, front facing +z. */
+export function makeRequestBoard(): THREE.Group {
+  const g = new THREE.Group();
+  const wood = new THREE.MeshLambertMaterial({ color: '#7a4f2c' });
+  const dark = new THREE.MeshLambertMaterial({ color: '#4e321c' });
+  const add = (geo: THREE.BufferGeometry, mat: THREE.Material, x: number, y: number, z: number, rz = 0) => {
+    const m = new THREE.Mesh(geo, mat);
+    m.position.set(x, y, z);
+    m.rotation.z = rz;
+    m.castShadow = true;
+    m.receiveShadow = true;
+    g.add(m);
+    return m;
+  };
+  // two posts and the panel between them
+  for (const sx of [-0.78, 0.78]) add(new THREE.BoxGeometry(0.13, 2.05, 0.13), dark, sx, 1.025, 0);
+  add(new THREE.BoxGeometry(1.5, 1.05, 0.08), wood, 0, 1.3, 0);
+  // a frame round the panel
+  add(new THREE.BoxGeometry(1.56, 0.07, 0.12), dark, 0, 1.84, 0);
+  add(new THREE.BoxGeometry(1.56, 0.07, 0.12), dark, 0, 0.76, 0);
+  // a little gable roof
+  const roofMat = new THREE.MeshLambertMaterial({ color: '#9b3b2a' });
+  add(new THREE.BoxGeometry(1.02, 0.06, 0.5), roofMat, -0.43, 2.13, 0, 0.42);
+  add(new THREE.BoxGeometry(1.02, 0.06, 0.5), roofMat, 0.43, 2.13, 0, -0.42);
+  // paper notes with a red pin each
+  const papers = ['#fff8e6', '#fde9a8', '#ffffff', '#e8f3ff', '#fff2d6'];
+  const pin = new THREE.MeshLambertMaterial({ color: '#d33b2c' });
+  const notes: [number, number, number, number, number][] = [
+    [-0.45, 1.52, 0.36, 0.3, 0.08], [0.02, 1.55, 0.32, 0.34, -0.06], [0.47, 1.5, 0.34, 0.3, 0.1],
+    [-0.4, 1.05, 0.38, 0.32, -0.07], [0.15, 1.06, 0.3, 0.3, 0.05],
+  ];
+  notes.forEach(([nx, ny, w, h, rz], k) => {
+    add(new THREE.BoxGeometry(w, h, 0.012), new THREE.MeshLambertMaterial({ color: papers[k % papers.length] }), nx, ny, 0.047, rz);
+    add(new THREE.SphereGeometry(0.03, 6, 4), pin, nx, ny + h / 2 - 0.05, 0.06);
+  });
   return g;
 }
 

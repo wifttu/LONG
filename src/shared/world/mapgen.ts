@@ -87,7 +87,8 @@ export interface NpcSpawn {
   shop: string;
   x: number;
   y: number;
-  kind: 'vending' | 'npc';
+  /** board: the players' request board */
+  kind: 'vending' | 'npc' | 'board';
 }
 export interface Dock {
   id: string;
@@ -1080,6 +1081,8 @@ export function buildWorld(seed: number): WorldMap {
     npcs: ['director', 'builder', 'clerk', 'pilot', 'chef', 'hatter'], turrets: 4,
   });
   startOutposts.push('hq');
+  // the players' request board, on the west side of the plaza where everyone passes
+  npcs.push({ shop: 'request_board', x: px(hq.x - 7), y: px(hq.y), kind: 'board' });
   fillRect(hq.x - 14, hq.y + 6, 9, 3, T.CONCRETE);
   airstrips.push({ id: 'hq', x: px(hq.x - 10), y: px(hq.y + 7) });
   warehouse(390, 330, 2);

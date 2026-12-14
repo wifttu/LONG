@@ -29,6 +29,7 @@ import { FIGHT } from './fishing';
 import { checkTrades, endTrade, type PTrade } from './social';
 import { syncStructHp } from './structhp';
 import { newContest, type ContestState } from './contest';
+import { newBoard, type BoardState } from './board';
 import type { BotBrain } from './ai';
 
 export interface Creature {
@@ -128,6 +129,8 @@ export interface WorldSave {
   economy: { demand: [string, number][]; general: { id: string; n: number; at: number }[] };
   /** the weekly fishing contest (older saves: none) */
   contest?: ContestState;
+  /** the players' request board (older saves: none) */
+  board?: BoardState;
 }
 
 const SAVE_VERSION = 1;
@@ -286,6 +289,8 @@ export class World {
   general: { id: string; n: number; at: number }[] = [];
   mystery: { id: string; price: number; n: number }[] = [];
   contest: ContestState = newContest();
+  /** the players' request board in 본섬 전초기지 */
+  board: BoardState = newBoard();
   mysteryNext = 0;
   traveler: TravelerState | null = null;
   travelerNext = 600;
@@ -1746,6 +1751,7 @@ export class World {
       structs: [...this.structs.values()],
       economy: { demand: [...this.demand.entries()], general: this.general },
       contest: this.contest,
+      board: this.board,
     };
   }
 
@@ -1781,6 +1787,7 @@ export class World {
     this.demand = new Map(s.economy?.demand ?? []);
     this.general = s.economy?.general ?? [];
     if (s.contest?.week) this.contest = s.contest;
+    if (s.board && Array.isArray(s.board.list)) this.board = s.board;
     this.airdropNext = this.time + this.cfg.AirdropIntervalMinutes * 60 * 0.5;
     this.heliNext = this.time + this.cfg.HeliCrashIntervalMinutes * 60 * 0.6;
   }
