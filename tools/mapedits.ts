@@ -19,7 +19,6 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
 import { DEFAULT_CONFIG } from '../src/shared/config';
-import { SURFACE_H } from '../src/shared/constants';
 import { applyPatch, boatOnlyTiles, findProblems, patchKey, patchSize, type MapPatch } from '../src/shared/world/mapedit';
 import { buildWorld } from '../src/shared/world/mapgen';
 
@@ -70,14 +69,14 @@ const missed = applyPatch(map, patch);
 const w = map.w;
 const near = new Uint8Array(w * map.h);
 let x0 = w;
-let y0 = SURFACE_H;
+let y0 = map.h;
 let x1 = 0;
 let y1 = 0;
 for (let k = 0; k < patch.cells.length; k += 4) {
   const i = patch.cells[k];
   const x = i % w;
   const y = (i - x) / w;
-  for (let yy = Math.max(0, y - 3); yy <= Math.min(SURFACE_H - 1, y + 3); yy++) for (let xx = Math.max(0, x - 3); xx <= Math.min(w - 1, x + 3); xx++) near[yy * w + xx] = 1;
+  for (let yy = Math.max(0, y - 3); yy <= Math.min(map.h - 1, y + 3); yy++) for (let xx = Math.max(0, x - 3); xx <= Math.min(w - 1, x + 3); xx++) near[yy * w + xx] = 1;
   x0 = Math.min(x0, x - 4);
   y0 = Math.min(y0, y - 4);
   x1 = Math.max(x1, x + 4);

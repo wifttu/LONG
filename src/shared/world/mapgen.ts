@@ -1273,6 +1273,8 @@ export function buildWorld(seed: number): WorldMap {
     link('B', 'P2');
     link('B', 'C');
     link('D1', 'D2');
+    // the way out: a short passage west from the first hall, to the tunnel up to daylight in its end wall
+    for (let x = H.E[0] - 14; x <= H.E[0] - 5; x++) for (let y = H.E[1] - 1; y <= H.E[1] + 1; y++) dig(x, y);
     // the way to the deep: a straight passage two tiles wide, the gate across it
     const gy = H.C[1];
     for (let x = H.C[0] + 6; x <= H.D1[0] - 8; x++) {
@@ -1301,7 +1303,7 @@ export function buildWorld(seed: number): WorldMap {
     caves.push({
       id: 'mine_cave', name: '채굴섬 동굴',
       out: { x: px(mouth.x), y: px(mouth.y) }, outStand: { x: px(stand.x), y: px(stand.y) }, face: Math.atan2(uy, ux),
-      in: { x: px(H.E[0] - 5), y: px(H.E[1]) }, inStand: { x: px(H.E[0]), y: px(H.E[1] + 1) },
+      in: { x: px(H.E[0] - 14), y: px(H.E[1]) }, inStand: { x: px(H.E[0] - 10), y: px(H.E[1]) },
     });
   }
 

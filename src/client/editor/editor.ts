@@ -1,17 +1,18 @@
-// The map editor's screen (phones, held sideways): the island seen from
-// above, one finger for the tool and two to move, zoom and turn the view.
-// Tools down the left, undo / problems / walk about / send down the right,
-// the chosen tool's options along the bottom.
+// The map editor's screen (phones, held sideways): the island (or the cave
+// below it) seen from above, one finger for the tool and two to move, zoom and
+// turn the view. Tools down the left, undo / problems / walk about / send down
+// the right, beside them moving, zooming, the map to jump with and the way
+// between the island and the cave; the chosen tool's options along the bottom.
 
 import { SURFACE_H, TILE } from '../../shared/constants';
 import { ITEMS } from '../../shared/data/items';
-import { defaultTable, patchSize, walkable, type EditorPick, type MapPatch } from '../../shared/world/mapedit';
-import { NODE_KINDS, T, isWaterTile } from '../../shared/world/mapgen';
+import { defaultTable, editableTile, patchSize, walkable, type EditorPick, type MapPatch } from '../../shared/world/mapedit';
+import { Biome, NODE_KINDS, T, isWaterTile } from '../../shared/world/mapgen';
 import type { LocalConnection } from '../net';
 import { state } from '../state';
 import type { World3D } from '../three/world3d';
-import { clear, closePopup, confirmBox, h, popup, toast } from '../ui/core';
-import { forgetMapImage } from '../ui/panels';
+import { art, clear, closePopup, confirmBox, h, popup, toast } from '../ui/core';
+import { forgetMapImage, mapImage } from '../ui/panels';
 import { canSend, patchCounts, sendEdits } from './send';
 import { EditSession, clearLocalEdits, saveLocalEdits } from './session';
 
@@ -54,6 +55,18 @@ const PAINTS: [T, string, string][] = [
   [T.DEEP, '깊은 물', '#1f5683'],
 ];
 
+/** In the cave: the rock wall (painting it fills a way in) and the floors (painting them on rock digs it out). */
+const CAVE_PAINTS: [T, string, string][] = [
+  [T.CAVE, '동굴 바닥', '#4d443a'],
+  [T.CLIFF, '바위벽', '#5e5851'],
+  [T.ROCK, '바위', '#a39e91'],
+  [T.SAND, '모래', '#ead6a0'],
+  [T.ROAD, '흙길', '#c6a675'],
+  [T.PLANK, '판자', '#946130'],
+  [T.CONCRETE, '콘크리트', '#9ca6ac'],
+  [T.WATER, '물', '#3c93d2'],
+];
+
 const PROP_GROUPS: [string, string[]][] = [
   ['나무', ['oak', 'pine', 'snowpine', 'juniper', 'appletree', 'autumntree', 'deadtree']],
   ['바위·광맥', ['rock', 'ore', 'titanium']],
@@ -70,6 +83,7 @@ const TABLES: [string, string][] = [
   ['cold', '찬 바다'],
   ['warm', '따뜻한 바다'],
   ['swamp', '늪'],
+  ['cave', '동굴'],
 ];
 
 function propName(kind: string): string {
@@ -145,7 +159,8 @@ export function openEditor(view: World3D, conn: LocalConnection, ui: HTMLElement
   const hint = h('div', { class: 'ed-hint' });
   const top = h('div', { class: 'ed-top' }, status, hint);
   const opts = h('div', { class: 'ed-opts' });
-  root.append(surface, top, tools, side, opts);
+  const nav = h('div', { class: 'ed-nav' });
+  root.append(surface, top, tools, side, nav, opts);
   const backBtn = h('button', { class: 'ed-back', onclick: () => backToEdit() }, '✎ 편집으로 돌아가기');
   backBtn.hidden = true;
   ui.append(root, backBtn);
@@ -169,6 +184,16 @@ export function openEditor(view: World3D, conn: LocalConnection, ui: HTMLElement
     h('button', { class: 'ed-b ghost', onclick: () => more() }, '더보기'),
   );
 
+  const moveBtn = h('button', { class: 'ed-n', onclick: () => setPan(!panMode) }, art('ui_hand'), h('span', null, '이동'));
+  const layerBtn = h('button', { class: 'ed-n', onclick: () => switchLayer() });
+  nav.append(
+    moveBtn,
+    h('button', { class: 'ed-n big', onclick: () => zoomBy(1.35), 'aria-label': '확대' }, '＋'),
+    h('button', { class: 'ed-n big', onclick: () => zoomBy(1 / 1.35), 'aria-label': '축소' }, '−'),
+    h('button', { class: 'ed-n', onclick: () => openJump() }, art('ui_map'), h('span', null, '지도')),
+    layerBtn,
+  );
+
   const chip = (label: string, on: boolean, click: () => void, extra = '') => h('button', { class: 'ed-c' + (on ? ' on' : '') + extra, onclick: click }, label);
   const sizes = () => [h('span', { class: 'ed-sep' }), ...[1, 3, 5].map((n) => chip(`${n}칸`, size === n, () => ((size = n), drawOpts())))];
 
@@ -176,15 +201,21 @@ export function openEditor(view: World3D, conn: LocalConnection, ui: HTMLElement
     clear(opts);
     if (tool === 'height') {
       opts.append(chip('▲ 올리기', lift === 'up', () => ((lift = 'up'), drawOpts())), chip('▼ 내리기', lift === 'down', () => ((lift = 'down'), drawOpts())), chip('＝ 같은 높이', lift === 'flat', () => ((lift = 'flat'), drawOpts())), ...sizes(), h('span', { class: 'ed-sep' }), tintChip());
-      hint.textContent = lift === 'up' ? HINTS.height : lift === 'down' ? '문지른 땅이 한 칸씩 내려가요 (바닷가는 물이 돼요)' : '처음 누른 곳의 높이로 맞춰요';
+      const cave = view.editCave;
+      hint.textContent =
+        lift === 'up'
+          ? cave ? '문지른 바닥이 한 칸씩 올라가요 (벽 높이에 닿으면 바위벽)' : HINTS.height
+          : lift === 'down'
+            ? cave ? '바위벽을 문지르면 바닥까지 파여서 길이 나요 · 바닥은 한 칸씩 내려가요' : '문지른 땅이 한 칸씩 내려가요 (바닷가는 물이 돼요)'
+            : '처음 누른 곳의 높이로 맞춰요';
     } else if (tool === 'paint') {
-      for (const [t, label, color] of PAINTS) {
+      for (const [t, label, color] of paints()) {
         const c = chip(label, paint === t, () => ((paint = t), drawOpts()), ' sw');
         c.prepend(h('i', { style: `background:${color}` }));
         opts.append(c);
       }
       opts.append(...sizes());
-      hint.textContent = HINTS.paint;
+      hint.textContent = view.editCave ? '문지른 곳을 칠해요 · 바위벽에 바닥을 칠하면 파여요' : HINTS.paint;
     } else if (tool === 'prop') {
       PROP_GROUPS.forEach(([name], k) => opts.append(chip(name, group === k, () => ((group = k), (kind = PROP_GROUPS[k][1][0]), drawOpts()), ' tab')));
       opts.append(h('span', { class: 'ed-sep' }));
@@ -213,7 +244,143 @@ export function openEditor(view: World3D, conn: LocalConnection, ui: HTMLElement
       hint.textContent = HINTS.ramp;
     } else hint.textContent = HINTS[tool];
     opts.hidden = !opts.childElementCount;
-    hint.textContent += ' · 두 손가락: 이동·확대·회전';
+    if (panMode) hint.textContent = '이동 모드: 한 손가락으로 끌어 화면을 옮겨요 · ✋를 다시 누르면 도구로 돌아가요';
+    else hint.textContent += ' · 두 손가락: 이동·확대·회전';
+  }
+
+  const paints = () => (view.editCave ? CAVE_PAINTS : PAINTS);
+
+  // ---------------------------------------------------------------- moving round
+  let panMode = false;
+  function setPan(on: boolean) {
+    session.end();
+    panMode = on;
+    moveBtn.classList.toggle('on', on);
+    drawOpts();
+  }
+
+  function zoomBy(f: number) {
+    view.editZoom(f);
+    saveView();
+    drawLevels();
+  }
+
+  /** The view moved somewhere else (or to the other layer): what is drawn over it follows. */
+  function moved() {
+    saveView();
+    layerBtn.replaceChildren(...(view.editCave ? [art('ui_sun'), h('span', null, '지상')] : [art('ui_cave'), h('span', null, '동굴')]));
+    if (!paints().some(([t]) => t === paint)) paint = paints()[0][0];
+    drawOpts();
+    fishAt = { x: -1e9, z: -1e9 };
+    drawFish();
+    drawLevels(true);
+  }
+
+  /** Between the island and the cave below it: to the cave's mouth or to its way out. */
+  function switchLayer() {
+    session.end();
+    const c = map.caves[0];
+    if (!c) return toast('이 지도에는 동굴이 없어요', 'bad');
+    const down = !view.editCave;
+    const to = down ? c.inStand : c.outStand;
+    view.editGo(to.x / TILE, to.y / TILE);
+    moved();
+    toast(down ? '동굴 안이에요. 천장을 걷어 내고 위에서 내려다봐요' : '섬으로 올라왔어요');
+  }
+
+  /** The cave's rock and floor, in tiles (with a little round them). */
+  let caveBox: { x0: number; y0: number; x1: number; y1: number } | null = null;
+  function caveArea() {
+    if (caveBox) return caveBox;
+    let x0 = map.w;
+    let x1 = 0;
+    let y0 = map.h;
+    let y1 = 0;
+    for (let y = SURFACE_H; y < map.h; y++) for (let x = 0; x < map.w; x++) {
+      const t = map.tiles[y * map.w + x];
+      if (t !== T.CAVE && !(t === T.WATER && map.biome[y * map.w + x] === Biome.CAVE)) continue;
+      x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y);
+    }
+    if (x1 < x0) return { x0: 0, y0: SURFACE_H, x1: map.w, y1: map.h };
+    caveBox = { x0: Math.max(0, x0 - 6), y0: Math.max(0, y0 - 6), x1: Math.min(map.w, x1 + 7), y1: Math.min(map.h, y1 + 7) };
+    return caveBox;
+  }
+
+  /** The whole island (or cave) to tap where to look. */
+  function openJump() {
+    session.end();
+    const cave = view.editCave;
+    const b = cave ? caveArea() : { x0: 0, y0: 0, x1: map.w, y1: Math.min(map.h, SURFACE_H) };
+    const W = b.x1 - b.x0;
+    const H = b.y1 - b.y0;
+    const sc = Math.min((window.innerWidth - 60) / W, (window.innerHeight - 74) / H);
+    const cw = Math.round(W * sc);
+    const ch = Math.round(H * sc);
+    const cv = h('canvas', { class: 'ed-jump-map' }) as HTMLCanvasElement;
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    cv.width = Math.round(cw * dpr);
+    cv.height = Math.round(ch * dpr);
+    cv.style.width = cw + 'px';
+    cv.style.height = ch + 'px';
+    const close = () => wrap.remove();
+    const wrap = h(
+      'div',
+      { class: 'ed-jump', onclick: (e: Event) => e.target === wrap && close() },
+      h(
+        'div',
+        { class: 'ed-jump-card' },
+        h('div', { class: 'ed-jump-head' }, h('b', null, cave ? '동굴 지도' : '섬 지도'), h('span', null, '갈 곳을 누르세요'), h('button', { class: 'ed-c', onclick: close }, '닫기')),
+        cv,
+      ),
+    );
+    root.append(wrap);
+    // the map as it is now (with the edits)
+    forgetMapImage();
+    const g = cv.getContext('2d')!;
+    g.imageSmoothingEnabled = cave;
+    g.drawImage(mapImage(), b.x0, b.y0, W, H, 0, 0, cv.width, cv.height);
+    const k = cv.width / W;
+    const mark = (x: number, y: number, color: string, label: string) => {
+      const X = (x - b.x0) * k;
+      const Y = (y - b.y0) * k;
+      g.fillStyle = color;
+      g.strokeStyle = '#fff';
+      g.lineWidth = 2 * dpr;
+      g.beginPath();
+      g.arc(X, Y, 5 * dpr, 0, Math.PI * 2);
+      g.fill();
+      g.stroke();
+      if (!label) return;
+      g.font = `bold ${11 * dpr}px sans-serif`;
+      g.textAlign = 'center';
+      g.lineWidth = 3 * dpr;
+      g.strokeStyle = 'rgba(0,0,0,.65)';
+      g.strokeText(label, X, Y - 9 * dpr);
+      g.fillStyle = '#fff';
+      g.fillText(label, X, Y - 9 * dpr);
+    };
+    for (const c of map.caves) {
+      const at = cave ? c.in : c.out;
+      mark(at.x / TILE, at.y / TILE, '#7a5c3e', cave ? '출구' : '동굴 입구');
+    }
+    // where the view is now
+    const f = view.editFocus;
+    const X = (f.x - b.x0) * k;
+    const Y = (f.y - b.y0) * k;
+    const r = Math.max(6 * dpr, view.editDist * 0.9 * k);
+    g.strokeStyle = '#f39c3d';
+    g.lineWidth = 3 * dpr;
+    g.strokeRect(X - r * 1.6, Y - r, r * 3.2, r * 2);
+    mark(f.x, f.y, '#f39c3d', '');
+    cv.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      const rc = cv.getBoundingClientRect();
+      const x = b.x0 + ((e.clientX - rc.left) / rc.width) * W;
+      const z = b.y0 + ((e.clientY - rc.top) / rc.height) * H;
+      close();
+      view.editGo(Math.max(0, Math.min(map.w, x)), Math.max(b.y0, Math.min(b.y1 - 0.01, z)));
+      moved();
+    });
   }
 
   function tintChip() {
@@ -241,8 +408,8 @@ export function openEditor(view: World3D, conn: LocalConnection, ui: HTMLElement
     const R = Math.round(Math.max(18, Math.min(60, view.editDist * 1.3)));
     const tiles: number[] = [];
     const colors: number[] = [];
-    const H = Math.min(map.h, SURFACE_H);
-    for (let y = Math.max(0, Math.floor(f.y) - R); y <= Math.min(H - 1, Math.floor(f.y) + R); y++) {
+    const [z0, z1] = view.editRows();
+    for (let y = Math.max(z0, Math.floor(f.y) - R); y <= Math.min(z1 - 1, Math.floor(f.y) + R); y++) {
       for (let x = Math.max(0, Math.floor(f.x) - R); x <= Math.min(map.w - 1, Math.floor(f.x) + R); x++) {
         const i = y * map.w + x;
         if (isWaterTile(map.tiles[i])) continue;
@@ -256,6 +423,8 @@ export function openEditor(view: World3D, conn: LocalConnection, ui: HTMLElement
   function setTool(t: Tool) {
     session.end();
     tool = t;
+    panMode = false;
+    moveBtn.classList.remove('on');
     for (const [k, b] of toolBtns) b.classList.toggle('on', k === t);
     if (t !== 'pick') pick(null);
     drawOpts();
@@ -502,7 +671,7 @@ export function openEditor(view: World3D, conn: LocalConnection, ui: HTMLElement
 
   // ---------------------------------------------------------------- fingers
   const pts = new Map<number, { x: number; y: number }>();
-  let mode: 'idle' | 'wait' | 'tool' | 'cam' = 'idle';
+  let mode: 'idle' | 'wait' | 'tool' | 'cam' | 'pan' = 'idle';
   let first: { id: number; x: number; y: number } | null = null;
   let waitT = 0;
   let cam: { mx: number; my: number; d: number; a: number } | null = null;
@@ -523,7 +692,11 @@ export function openEditor(view: World3D, conn: LocalConnection, ui: HTMLElement
       /* not a pointer the browser tracks (made up by a script) */
     }
     pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
-    if (pts.size === 1) {
+    if (pts.size === 1 && panMode) {
+      // moving the view with one finger
+      mode = 'pan';
+      first = { id: e.pointerId, x: e.clientX, y: e.clientY };
+    } else if (pts.size === 1) {
       mode = 'wait';
       first = { id: e.pointerId, x: e.clientX, y: e.clientY };
       clearTimeout(waitT);
@@ -546,7 +719,11 @@ export function openEditor(view: World3D, conn: LocalConnection, ui: HTMLElement
       startTool();
     }
     if (mode === 'tool' && e.pointerId === first?.id) toolMove(p.x, p.y);
-    else if (mode === 'cam' && pts.size >= 2 && cam) {
+    else if (mode === 'pan' && first && e.pointerId === first.id) {
+      view.editPan(p.x - first.x, p.y - first.y);
+      first.x = p.x;
+      first.y = p.y;
+    } else if (mode === 'cam' && pts.size >= 2 && cam) {
       const c = camNow();
       view.editPan(c.mx - cam.mx, c.my - cam.my);
       if (cam.d > 30 && c.d > 30) view.editZoom(c.d / cam.d);
@@ -568,7 +745,7 @@ export function openEditor(view: World3D, conn: LocalConnection, ui: HTMLElement
       mode = 'idle';
     }
     if (pts.size === 0) {
-      if (mode === 'cam') saveView();
+      if (mode === 'cam' || mode === 'pan') saveView();
       mode = 'idle';
       cam = null;
     } else if (mode === 'cam' && pts.size >= 2) cam = camNow();
@@ -601,7 +778,7 @@ export function openEditor(view: World3D, conn: LocalConnection, ui: HTMLElement
           if (Math.max(Math.abs(dx), Math.abs(dy)) !== r) continue;
           const x = cx + dx;
           const y = cy + dy;
-          if (x < 1 || y < 1 || x >= map.w - 1 || y >= SURFACE_H - 1) continue;
+          if (!editableTile(map, x, y)) continue;
           const i = y * map.w + x;
           if (walkable(map.tiles[i]) && !map.ramp[i]) spot = { x: x * TILE + TILE / 2, y: y * TILE + TILE / 2 };
         }
@@ -635,9 +812,7 @@ export function openEditor(view: World3D, conn: LocalConnection, ui: HTMLElement
     document.body.classList.add('editing');
     root.hidden = false;
     backBtn.hidden = true;
-    fishAt = { x: -1e9, z: -1e9 };
-    drawFish();
-    drawLevels(true);
+    moved();
     showRing();
   }
 
@@ -719,6 +894,7 @@ export function openEditor(view: World3D, conn: LocalConnection, ui: HTMLElement
   });
 
   setTool('height');
+  moved();
   drawStatus();
   if (start.missed) toast(`편집 ${start.missed}개는 지금 지도와 맞지 않아 빠졌어요`, 'bad');
   toast(

@@ -2142,6 +2142,30 @@ describe('mining cave', () => {
     expect(w.blocked(500 * 32, 1020 * 32, 10, p)).toBe(true);
   });
 
+  it('the way out is a tunnel in the end wall of a passage, not a hole in the roof', () => {
+    const { w } = setup();
+    const m = w.map;
+    const c = m.caves[0];
+    const tile = (p: { x: number; y: number }) => Math.floor(p.y / 32) * m.w + Math.floor(p.x / 32);
+    const exit = tile(c.in);
+    expect(m.tiles[exit]).toBe(TT.CAVE);
+    // rock right beside it: the tunnel's opening is in that wall
+    expect([exit - 1, exit + 1, exit - m.w, exit + m.w].some((j) => m.tiles[j] === TT.CLIFF)).toBe(true);
+    // the floor leads from where one arrives to the exit, and arriving doesn't stand you in it
+    expect(Math.hypot(c.inStand.x - c.in.x, c.inStand.y - c.in.y)).toBeGreaterThan(90);
+    const seen = new Set([tile(c.inStand)]);
+    const q = [tile(c.inStand)];
+    while (q.length && !seen.has(exit)) {
+      const i = q.pop()!;
+      for (const j of [i - 1, i + 1, i - m.w, i + m.w]) {
+        if (seen.has(j) || m.tiles[j] !== TT.CAVE || Math.abs((j % m.w) - (exit % m.w)) > 12) continue;
+        seen.add(j);
+        q.push(j);
+      }
+    }
+    expect(seen.has(exit)).toBe(true);
+  });
+
   it('the deep part is sealed but for its gate, and has gold; minerals go in the compendium', () => {
     const { w, p } = setup();
     const m = w.map;

@@ -1344,6 +1344,20 @@ body.editing #ui > *:not(.toasts):not(.pop-host):not(.sheet-host):not(.ed) { dis
 .ed-back { position: absolute; z-index: 6; top: calc(84px + var(--sat)); left: calc(10px + var(--sal)); border: 0; border-radius: 999px; padding: 8px 16px; font-size: 15px; background: var(--c-gold); color: var(--c-ink); box-shadow: 0 3px 0 var(--c-gold-d); }
 .ed-back[hidden] { display: none; }
 .ed-more .row { gap: 8px; margin-top: 10px; }
+/* moving round: move mode, zoom, the map to jump with, island / cave */
+.ed-nav { position: absolute; top: calc(62px + var(--sat)); right: calc(80px + var(--sar)); display: flex; flex-direction: column; gap: 6px; pointer-events: none !important; }
+.ed-nav > * { pointer-events: auto; }
+.ed-n { width: 50px; height: 44px; border: 0; border-radius: 14px; padding: 2px; background: var(--c-cream); color: var(--c-ink); box-shadow: 0 3px 0 var(--c-edge-d); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px; font-size: 11.5px; line-height: 1; }
+.ed-n .ui-art { width: 22px; height: 22px; }
+.ed-n.big { font-size: 26px; font-weight: 700; }
+.ed-n.on { background: var(--c-orange); color: #fff; box-shadow: 0 3px 0 var(--c-orange-d); }
+.ed-n:active { transform: translateY(2px); box-shadow: 0 1px 0 var(--c-edge-d); }
+.ed-jump { position: absolute; inset: 0; z-index: 7; display: flex; align-items: center; justify-content: center; background: rgba(4, 26, 29, .6); }
+.ed-jump-card { display: flex; flex-direction: column; gap: 6px; padding: 7px 9px 9px; background: var(--c-cream); border-radius: 16px; box-shadow: 0 4px 0 var(--c-edge-d); }
+.ed-jump-head { display: flex; align-items: center; gap: 8px; font-size: 14px; }
+.ed-jump-head span { flex: 1; font-size: 12.5px; color: var(--c-ink2); }
+.ed-jump-head .ed-c { min-height: 28px; }
+.ed-jump-map { display: block; border-radius: 10px; touch-action: none; }
 .pop-host .confirm-text { white-space: pre-line; }
 
 /* ---------------------------------------------------------------- a rod in hand: the attack button casts */
@@ -1367,7 +1381,7 @@ body.editing #ui > *:not(.toasts):not(.pop-host):not(.sheet-host):not(.ed) { dis
 .howto b { color: var(--c-teal-d); }
 .tab { color: #fff; }
 /* white text on orange: a soft brown outline so it reads on any phone */
-.btn, .act-btn, .t-btn.play, .t-big, .cz-btn.apply, .ed-b.on, .ed-c.on, .tps-attack.fish-ok .atk-tag,
+.btn, .act-btn, .t-btn.play, .t-big, .cz-btn.apply, .ed-b.on, .ed-c.on, .ed-n.on, .tps-attack.fish-ok .atk-tag,
 .sheet .cheat-cats .chip.on, .sheet .cheat-qty .chip.on {
   text-shadow: 0 1px 0 rgba(110, 50, 0, .55), 0 0 2px rgba(110, 50, 0, .45);
 }

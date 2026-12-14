@@ -575,6 +575,8 @@ export class World3D implements SceneApi {
   private staticLights: LightSrc[] = [];
   /** the rock roof over the caves (its height, for keeping the camera under it) */
   private caveRoofY = Infinity;
+  /** the rock roof itself (hidden while the map editor looks down into the cave) */
+  private caveRoof: THREE.Mesh | null = null;
   private inCave = false;
   private pointLights: THREE.PointLight[] = [];
   private flames: THREE.Mesh[] = [];
@@ -806,7 +808,7 @@ export class World3D implements SceneApi {
     return i;
   }
 
-  /** A cave mouth in the cliff up top, and a shaft of daylight over the way out down below. */
+  /** A cave mouth in the cliff up top, and down below the way out: a tunnel opening bright with daylight in a passage's end wall. */
   private buildCave(c: WorldMap['caves'][number]) {
     const m = state.map;
     const rock = toon({ color: 0x6f6a62 }, 0.35);
@@ -835,32 +837,74 @@ export class World3D implements SceneApi {
     const sign = this.labels.add('name npc', c.name);
     sign.outdoor = true;
     sign.pos.set(ox, groundAt(m, c.out.x, c.out.y) + 3, oz);
-    // the way out: daylight falling in through a crack above
+    // the way out: a tunnel opening in the rock wall beside it, daylight at its far end
     const ix = px2w(c.in.x);
     const iz = px2w(c.in.y);
     const gy = groundAt(m, c.in.x, c.in.y);
-    const shaft = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.8, 1.5, 7, 18, 1, true),
-      new THREE.MeshBasicMaterial({ color: 0xfff3c4, transparent: true, opacity: 0.22, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending }),
-    );
-    shaft.position.set(ix, gy + 3.5, iz);
-    this.scene.add(shaft);
-    const spot = new THREE.Mesh(new THREE.CircleGeometry(1.5, 24), new THREE.MeshBasicMaterial({ color: 0xfff3c4, transparent: true, opacity: 0.35, depthWrite: false }));
-    spot.rotation.x = -Math.PI / 2;
-    spot.position.set(ix, gy + 0.03, iz);
-    this.scene.add(spot);
-    this.staticLights.push({ x: ix, y: gy + 3, z: iz, r: 8, when: 'always', color: 0xfff3c4 });
+    const tx = Math.floor(c.in.x / TILE);
+    const ty = Math.floor(c.in.y / TILE);
+    const wall = ([[-1, 0], [0, -1], [0, 1], [1, 0]] as const).find(([dx, dy]) => m.tiles[(ty + dy) * m.w + tx + dx] === T.CLIFF) ?? [-1, 0];
+    const door = new THREE.Group();
+    door.position.set(ix + wall[0] * 0.5, gy, iz + wall[1] * 0.5);
+    door.rotation.y = Math.atan2(-wall[0], -wall[1]); // facing into the passage
+    const lit = (color: number, opacity = 1) => new THREE.MeshBasicMaterial({ color, fog: false, transparent: opacity < 1, opacity, depthWrite: opacity >= 1 });
+    // the light at the end of the tunnel: warm round the rim, near white in the middle
+    const glow = new THREE.Mesh(new THREE.CircleGeometry(1, 28, 0, Math.PI), lit(0xffdf96));
+    glow.scale.set(1.02, 1.55, 1);
+    glow.position.z = 0.06;
+    door.add(glow);
+    const core = new THREE.Mesh(new THREE.CircleGeometry(1, 28, 0, Math.PI), lit(0xfffcea));
+    core.scale.set(0.62, 1.12, 1);
+    core.position.z = 0.07;
+    door.add(core);
+    // the tunnel's sides, dark against the light
+    const side = toon({ color: 0x2e2924 }, 0.05);
+    for (const sx of [-1, 1]) {
+      const jamb = new THREE.Mesh(new THREE.BoxGeometry(0.22, 1.5, 0.5), side);
+      jamb.position.set(sx * 0.98, 0.75, 0.2);
+      door.add(jamb);
+    }
+    // steps going up into the light
+    for (let k = 0; k < 3; k++) {
+      const step = new THREE.Mesh(new THREE.BoxGeometry(1.7 - k * 0.2, 0.16, 0.34), toon({ color: k ? 0x8a8173 : 0x6f685e }, 0.1));
+      step.position.set(0, 0.08 + k * 0.16, 0.5 - k * 0.22);
+      step.receiveShadow = true;
+      door.add(step);
+    }
+    // a rough stone arch round it, boulders at its feet
+    const rim = new THREE.Mesh(new THREE.TorusGeometry(1.12, 0.3, 6, 14, Math.PI), rock);
+    rim.scale.set(1, 1.42, 1);
+    rim.position.z = 0.12;
+    door.add(rim);
+    for (const [x, s] of [[-1.35, 0.42], [1.4, 0.36], [1.0, 0.24]] as const) {
+      const b = new THREE.Mesh(new THREE.DodecahedronGeometry(s, 0), rock);
+      b.position.set(x, s * 0.55, 0.35);
+      door.add(b);
+    }
+    // daylight spilling out across the floor
+    const halo = new THREE.Mesh(new THREE.CircleGeometry(2.1, 28, 0, Math.PI), new THREE.MeshBasicMaterial({ color: 0xfff3c4, transparent: true, opacity: 0.14, depthWrite: false, blending: THREE.AdditiveBlending, fog: false }));
+    halo.scale.set(1, 1.3, 1);
+    halo.position.z = 0.4;
+    door.add(halo);
+    const spill = new THREE.Mesh(new THREE.CircleGeometry(1, 28), new THREE.MeshBasicMaterial({ color: 0xfff3c4, transparent: true, opacity: 0.3, depthWrite: false, blending: THREE.AdditiveBlending }));
+    spill.rotation.x = -Math.PI / 2;
+    spill.scale.set(1.3, 2.2, 1);
+    spill.position.set(0, 0.03, 1.6);
+    door.add(spill);
+    this.scene.add(door);
+    const lx = ix - wall[0] * 1.2;
+    const lz = iz - wall[1] * 1.2;
+    this.staticLights.push({ x: lx, y: gy + 1.6, z: lz, r: 8, when: 'always', color: 0xfff3c4 });
     const exit = this.labels.add('name npc', '출구');
-    exit.pos.set(ix, gy + 2.2, iz);
-    this.buildCaveRoof(ix, iz);
+    exit.pos.set(ix + wall[0] * 0.4, gy + 2.9, iz + wall[1] * 0.4);
+    this.buildCaveRoof();
   }
 
   /**
-   * Underground: a rough rock roof over the whole cave (no sky), with a hole
-   * where daylight falls in at the way out; dark, patchy rock lumps set into
-   * the walls so they aren't flat cliff faces.
+   * Underground: a rough rock roof over the whole cave (no sky); dark, patchy
+   * rock lumps set into the walls so they aren't flat cliff faces.
    */
-  private buildCaveRoof(ex: number, ez: number) {
+  private buildCaveRoof() {
     if (this.caveRoofY < Infinity) return;
     const m = state.map;
     let x0 = m.w, x1 = 0, y0 = m.h, y1 = 0;
@@ -893,32 +937,12 @@ export class World3D implements SceneApi {
       col[i * 3 + 1] = rc.g;
       col[i * 3 + 2] = rc.b;
     }
-    // a hole for the daylight over the way out
-    const keep: number[] = [];
-    for (let t = 0; t < pos.count; t += 3) {
-      const cx = (pos.getX(t) + pos.getX(t + 1) + pos.getX(t + 2)) / 3;
-      const cz = (pos.getZ(t) + pos.getZ(t + 1) + pos.getZ(t + 2)) / 3;
-      if (Math.hypot(cx - ex, cz - ez) > 1.7) keep.push(t);
-    }
-    const P = new Float32Array(keep.length * 9);
-    const C = new Float32Array(keep.length * 9);
-    keep.forEach((t, k) => {
-      for (let j = 0; j < 3; j++) {
-        P.set([pos.getX(t + j), pos.getY(t + j), pos.getZ(t + j)], k * 9 + j * 3);
-        C.set(col.subarray((t + j) * 3, (t + j) * 3 + 3), k * 9 + j * 3);
-      }
-    });
-    const roof = new THREE.BufferGeometry();
-    roof.setAttribute('position', new THREE.BufferAttribute(P, 3));
-    roof.setAttribute('color', new THREE.BufferAttribute(C, 3));
-    roof.computeVertexNormals();
-    const roofMesh = new THREE.Mesh(roof, toon({ color: 0xffffff, vertexColors: true, side: THREE.DoubleSide }, 0.1));
+    geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+    geo.computeVertexNormals();
+    const roofMesh = new THREE.Mesh(geo, toon({ color: 0xffffff, vertexColors: true, side: THREE.DoubleSide }, 0.1));
+    roofMesh.visible = !this.editMode;
+    this.caveRoof = roofMesh;
     this.scene.add(roofMesh);
-    // daylight beyond the hole
-    const sky = new THREE.Mesh(new THREE.CircleGeometry(1.8, 24), new THREE.MeshBasicMaterial({ color: 0xfff6d8 }));
-    sky.rotation.x = Math.PI / 2;
-    sky.position.set(ex, top + 1.2, ez);
-    this.scene.add(sky);
     // fallen rocks at the foot of the walls, half sunk into wall and floor
     const spots: { x: number; y: number; z: number; s: number; r: number }[] = [];
     for (let y = y0 + 1; y < y1; y++) for (let x = x0 + 1; x < x1; x++) {
@@ -1314,14 +1338,15 @@ export class World3D implements SceneApi {
     this.camTarget.z += (this.myZ - this.camTarget.z) * k;
     this.camTarget.y += (gy + 0.95 - this.camTarget.y) * (1 - Math.exp(-6 * dt));
     this.camDist += (this.camDistTarget - this.camDist) * (1 - Math.exp(-8 * dt));
-    // pull in when a cliff or wall is between the player and the camera
+    // pull in when a cliff or wall is between the player and the camera (not
+    // in the map editor, which looks down from high above, over the cave's walls too)
     let dist = this.camDist;
     const cp = Math.cos(this.camPitch);
     const dx = Math.sin(this.camYaw) * cp;
     const dz = Math.cos(this.camYaw) * cp;
     const dy = Math.sin(this.camPitch);
     const N = 18;
-    for (let i = 1; i <= N; i++) {
+    for (let i = 1; i <= N && !this.editMode; i++) {
       const d = (this.camDist * i) / N;
       const px = this.camTarget.x + dx * d;
       const pz = this.camTarget.z + dz * d;
@@ -1344,7 +1369,7 @@ export class World3D implements SceneApi {
     const floor = this.floorAt(this.camera.position.x * TILE, this.camera.position.z * TILE);
     if (this.camera.position.y < Math.max(floor, WATER_Y) + 0.3) this.camera.position.y = Math.max(floor, WATER_Y) + 0.3;
     // in a cave the camera stays under the rock roof
-    if (this.inCave && this.camera.position.y > this.caveRoofY - 0.25) this.camera.position.y = this.caveRoofY - 0.25;
+    if (this.inCave && !this.editMode && this.camera.position.y > this.caveRoofY - 0.25) this.camera.position.y = this.caveRoofY - 0.25;
     this.camera.lookAt(this.camTarget.x, this.camTarget.y, this.camTarget.z);
     this.camera.updateMatrixWorld();
     this.projView.multiplyMatrices(this.camera.projectionMatrix, this.camera.matrixWorldInverse);
@@ -3942,7 +3967,9 @@ export class World3D implements SceneApi {
     if (t < 0.2 || t > 0.86) day = 0;
     else if (t < 0.25) day = (t - 0.2) / 0.05;
     else if (t > 0.79) day = (0.86 - t) / 0.07;
-    const cave = me?.climate === Biome.CAVE;
+    // (the map editor looking into the cave sees it as the cave, lit up and without its roof)
+    const cave = this.editMode ? this.editCave : me?.climate === Biome.CAVE;
+    const dim = cave && !this.editMode;
     if (cave !== this.inCave && !this.interior) {
       // underground: no sky or clouds, a dark rock gloom closing in
       this.inCave = cave;
@@ -3979,14 +4006,19 @@ export class World3D implements SceneApi {
         fog.far = Math.max(fog.far, this.camDist * 2.8 + 16);
       }
     }
-    const k = (cave ? 0.45 : 1) * gloom;
+    if (cave && this.editMode) {
+      const fog = this.scene.fog as THREE.Fog;
+      fog.near = Math.max(7, this.camDist * 1.4);
+      fog.far = Math.max(30, this.camDist * 2.8 + 16);
+    }
+    const k = (dim ? 0.45 : cave ? 0.8 : 1) * gloom;
     this.sun.intensity = (0.7 + 1.5 * day) * k;
     this.sun.color.setRGB(0.72 + 0.28 * day, 0.8 + 0.15 * day, 1 - 0.14 * day);
-    this.hemi.intensity = (0.85 + 0.45 * day) * (cave ? 0.45 : 1) * (1 - (1 - gloom) * 0.45);
+    this.hemi.intensity = (0.85 + 0.45 * day) * (dim ? 0.45 : cave ? 0.85 : 1) * (1 - (1 - gloom) * 0.45);
     this.hemi.color.setRGB(0.7 + 0.17 * day, 0.76 + 0.16 * day, 0.95 + 0.05 * day);
-    this.terrain.setLight((0.68 + 0.32 * day) * (cave ? 0.6 : 1), now / 1000);
+    this.terrain.setLight((0.68 + 0.32 * day) * (dim ? 0.6 : cave ? 0.9 : 1), now / 1000);
     // unlit billboards follow the scene brightness
-    const bk = (0.72 + 0.28 * day) * (cave ? 0.7 : 1);
+    const bk = (0.72 + 0.28 * day) * (dim ? 0.7 : 1);
     if (Math.abs(bk - this.lightK) > 0.004) {
       this.lightK = bk;
       for (const m of this.billboardMats) m.color.setScalar(bk);
@@ -4482,6 +4514,8 @@ export class World3D implements SceneApi {
   /** Looking round the island in the map editor: no character to follow, the camera looks at a spot one moves by hand. */
   editMode = false;
   editFocus = new THREE.Vector2();
+  /** the editor is looking into the cave below the island (not at the island) */
+  editCave = false;
   private editLayer: THREE.Group | null = null;
   private editMeshes = new Map<string, THREE.Mesh>();
 
@@ -4494,6 +4528,8 @@ export class World3D implements SceneApi {
   setEditMode(on: boolean, x?: number, z?: number) {
     this.editMode = on;
     if (x !== undefined && z !== undefined) this.editFocus.set(x, z);
+    this.editCave = on && this.editFocus.y >= SURFACE_H;
+    if (this.caveRoof) this.caveRoof.visible = !on;
     if (!this.editLayer) {
       this.editLayer = new THREE.Group();
       this.scene.add(this.editLayer);
@@ -4541,7 +4577,8 @@ export class World3D implements SceneApi {
       }
       const x = o.x + d.x * hi;
       const z = o.z + d.z * hi;
-      if (x < 0 || z < 0 || x >= m.w || z >= Math.min(m.h, SURFACE_H)) return null;
+      const [z0, z1] = this.editRows();
+      if (x < 0 || z < z0 || x >= m.w || z >= z1) return null;
       return { x, z };
     }
     return null;
@@ -4557,8 +4594,20 @@ export class World3D implements SceneApi {
     // the screen's right on the ground is (cos, -sin) of the yaw, its up (-sin, -cos)
     const fx = this.editFocus.x - cy * dx * s - (sy * dy * s) / sp;
     const fz = this.editFocus.y + sy * dx * s - (cy * dy * s) / sp;
+    const [z0, z1] = this.editRows();
+    this.editFocus.set(Math.max(0, Math.min(state.map.w, fx)), Math.max(z0, Math.min(z1, fz)));
+  }
+
+  /** The rows the editor looks at: the island's, or the cave's below it. */
+  editRows(): [number, number] {
     const m = state.map;
-    this.editFocus.set(Math.max(0, Math.min(m.w, fx)), Math.max(0, Math.min(Math.min(m.h, SURFACE_H), fz)));
+    return this.editCave ? [CAVE_TOP, m.h] : [0, Math.min(m.h, SURFACE_H)];
+  }
+
+  /** Look at tile x,z: on the island or (below it) in the cave. */
+  editGo(x: number, z: number) {
+    this.editFocus.set(x, z);
+    this.editCave = z >= SURFACE_H;
   }
 
   /** Closer (f > 1) or further away. */

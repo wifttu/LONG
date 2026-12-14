@@ -3,7 +3,7 @@
 // sent. The map it changes is the very one the game's world and the renderer
 // use, so a change shows (and can be walked on) at once.
 
-import { SURFACE_H, TILE } from '../../shared/constants';
+import { TILE } from '../../shared/constants';
 import { forgetPaths } from '../../shared/sim/path';
 import type { World } from '../../shared/sim/world';
 import {
@@ -11,6 +11,7 @@ import {
   boatOnlyTiles,
   copyGround,
   diffCells,
+  editableTile,
   findProblems,
   layRamp,
   levelTiles,
@@ -182,14 +183,14 @@ export class EditSession {
     this.version++;
   }
 
-  /** Tiles x,y of a square brush `size` wide round tile (tx,ty), on the island (not the cave below). */
+  /** Tiles x,y of a square brush `size` wide round tile (tx,ty), on the island or in the cave below. */
   brush(tx: number, ty: number, size: number): number[] {
     const m = this.map;
     const r = (size - 1) >> 1;
     const out: number[] = [];
     for (let y = ty - r; y <= ty + r; y++) {
       for (let x = tx - r; x <= tx + r; x++) {
-        if (x < 1 || y < 1 || x >= m.w - 1 || y >= Math.min(m.h, SURFACE_H) - 1) continue;
+        if (!editableTile(m, x, y)) continue;
         out.push(y * m.w + x);
       }
     }
@@ -462,7 +463,7 @@ export class EditSession {
   problems(): Problems {
     const m = this.map;
     const w = m.w;
-    const H = Math.min(m.h, SURFACE_H);
+    const H = m.h;
     const near = new Uint8Array(w * m.h);
     let box: Rect | null = null;
     const R = 3;

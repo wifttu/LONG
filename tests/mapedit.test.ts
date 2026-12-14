@@ -1,13 +1,16 @@
 import { describe, expect, it } from 'vitest';
-import { TILE } from '../src/shared/constants';
+import { CAVE_TOP, SURFACE_H, TILE } from '../src/shared/constants';
 import { Biome, T, generateWorld, trappedAreas, type WorldMap } from '../src/shared/world/mapgen';
 import {
   BOAT_ONLY_MAX,
+  CAVE_WALL,
   GONE,
   applyPatch,
   boatOnlyTiles,
   copyGround,
+  defaultTable,
   diffCells,
+  editableTile,
   findProblems,
   layRamp,
   levelTiles,
@@ -178,6 +181,50 @@ describe('map edits: shaping the ground', () => {
     }
   });
 
+  it('in the cave: rock lowered or painted with floor is dug out, floor raised to the walls is rock', () => {
+    // a cave: rock walls two levels high round a floor at level 0
+    const m = islandMap();
+    m.biome.fill(Biome.CAVE);
+    m.tiles.fill(T.CLIFF);
+    m.elev.fill(CAVE_WALL);
+    for (let y = 6; y < 18; y++) for (let x = 6; x < 18; x++) {
+      m.tiles[y * 24 + x] = T.CAVE;
+      m.elev[y * 24 + x] = 0;
+    }
+    const out = direct(m);
+    const rock = 4 * 24 + 10;
+    const floor = 10 * 24 + 10;
+    const at = (i: number) => [m.tiles[i], m.elev[i]];
+    // the height tool: down through the rock, then into the floor
+    liftTiles(m, [rock], true, out);
+    expect(at(rock)).toEqual([T.CLIFF, CAVE_WALL]);
+    liftTiles(m, [rock], false, out);
+    expect(at(rock)).toEqual([T.CAVE, 0]);
+    liftTiles(m, [rock], false, out);
+    expect(at(rock)).toEqual([T.WATER, 0]);
+    // and up: the floor never stands as high as the walls (under the roof)
+    for (let L = 1; L < CAVE_WALL; L++) {
+      liftTiles(m, [floor], true, out);
+      expect(at(floor)).toEqual([T.CAVE, L]);
+    }
+    liftTiles(m, [floor], true, out);
+    expect(at(floor)).toEqual([T.CLIFF, CAVE_WALL]);
+    // the same height: the walls' height is rock, lower is floor
+    levelTiles(m, [floor], 0, out);
+    expect(at(floor)).toEqual([T.CAVE, 0]);
+    levelTiles(m, [floor], 3, out);
+    expect(at(floor)).toEqual([T.CLIFF, CAVE_WALL]);
+    // painting: ground on rock digs it out, rock on floor fills it in
+    paintTiles(m, [floor], T.ROAD, out);
+    expect(at(floor)).toEqual([T.ROAD, 0]);
+    paintTiles(m, [floor], T.CLIFF, out);
+    expect(at(floor)).toEqual([T.CLIFF, CAVE_WALL]);
+    paintTiles(m, [floor + 1], T.WATER, out);
+    expect(at(floor + 1)).toEqual([T.WATER, 0]);
+    // nothing in the cave is trapped (its way out is the exit, not the ground)
+    expect(findProblems(m).trapped).toEqual([]);
+  });
+
   it('puts props where they can stand', () => {
     const m = islandMap();
     const land = { x: 10 * TILE + 16, y: 10 * TILE + 16 };
@@ -237,6 +284,30 @@ describe('map edits: the real map', () => {
     expect(copy.nodes.length).toBe(n);
     expect(copy.nodes.at(-1)).toMatchObject({ id: n, kind: 'deco_bench', rot: Math.PI });
     expect(copy.nodes.every((nd, i) => nd.id === i + 1)).toBe(true);
+  });
+
+  it('edits the island and the cave below it, not the sea between or round the cave', () => {
+    const m = generateWorld(20260214);
+    const c = m.caves[0];
+    // the cave's rock stands as high as the editor makes it
+    const rockAt = m.biome.findIndex((b, i) => b === Biome.CAVE && m.tiles[i] === T.CLIFF);
+    expect(m.elev[rockAt]).toBe(CAVE_WALL);
+    const tx = Math.floor(c.inStand.x / TILE);
+    const ty = Math.floor(c.inStand.y / TILE);
+    expect(ty).toBeGreaterThan(CAVE_TOP);
+    expect(editableTile(m, 500, 500)).toBe(true);
+    expect(editableTile(m, 500, SURFACE_H + 5)).toBe(false);
+    expect(editableTile(m, tx, ty)).toBe(true);
+    // the cave's outer rock stays (beyond it is nothing)
+    let x = tx;
+    while (m.biome[ty * m.w + x - 1] === Biome.CAVE) x--;
+    expect(editableTile(m, x, ty)).toBe(false);
+    expect(editableTile(m, x + 1, ty)).toBe(true);
+    expect(editableTile(m, x - 5, ty)).toBe(false);
+    // props and fishing spots go in the cave too; its water has the cave's fish
+    expect(propFits(m, 'deco_crate', c.inStand.x, c.inStand.y)).toBe(true);
+    const pool = m.fishSpots.find((f) => f.y > CAVE_TOP * TILE)!;
+    expect(defaultTable(m, pool.x, pool.y)).toBe('cave');
   });
 });
 

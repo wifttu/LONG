@@ -12,7 +12,7 @@
 
 // (mapgen imports this module and this one imports mapgen: nothing here may
 // use what it takes from mapgen until a function runs)
-import { SURFACE_H, TILE } from '../constants';
+import { CAVE_TOP, SURFACE_H, TILE } from '../constants';
 import { Biome, FISH_TABLES, NODE_KINDS, T, TILE_COUNT, isWaterTile, trappedAreas, type WorldMap } from './mapgen';
 
 /** Positions are map pixels; a yaw (radians) of null means the usual way for the kind. */
@@ -44,6 +44,30 @@ export const BOAT_ONLY_MAX = 64;
 
 /** Highest terrain level the editor builds up to. */
 export const MAX_LEVEL = 4;
+
+/** How high the cave's rock walls stand (the map code builds them at 2 and,
+ * like all rock, raises them one more). The cave floor stays below it, under
+ * the rock roof. */
+export const CAVE_WALL = 3;
+
+/** Tile i is in the cave below (its rock or its floor, not the sea round it). */
+const caveTile = (m: Pick<WorldMap, 'biome'>, i: number) => m.biome[i] === Biome.CAVE;
+
+/** Tile (x,y) is on the island or in the cave below: where props and fishing spots can go. */
+export function onEditLayer(m: WorldMap, x: number, y: number): boolean {
+  if (x < 0 || y < 0 || x >= m.w || y >= m.h) return false;
+  return y < SURFACE_H || (y >= CAVE_TOP && caveTile(m, y * m.w + x));
+}
+
+/** Whether the editor may change the ground of tile (x,y): on the island
+ * (not its edge row), or in the cave below (not its outer rock). */
+export function editableTile(m: WorldMap, x: number, y: number): boolean {
+  if (x < 1 || y < 1 || x >= m.w - 1 || y >= m.h - 1) return false;
+  if (y < Math.min(m.h, SURFACE_H) - 1) return true;
+  if (y <= CAVE_TOP) return false;
+  const i = y * m.w + x;
+  return caveTile(m, i) && caveTile(m, i - 1) && caveTile(m, i + 1) && caveTile(m, i - m.w) && caveTile(m, i + m.w);
+}
 
 /** A prop taken away while the editor is open: kept in its place (so nothing
  * else changes number) but neither drawn nor solid. Never saved. */
@@ -422,8 +446,20 @@ export function liftTiles(m: WorldMap, list: Iterable<number>, up: boolean, out:
   for (const i of list) {
     const t = m.tiles[i];
     if (t === T.WALL || t === T.PLANK) continue;
+    const cave = caveTile(m, i) && !isWaterTile(t);
+    // (the cave's rock wall is as high as anything goes down there)
+    if (cave && t === T.CLIFF && up) continue;
     if (m.ramp[i]) clearRamp(m, i, out);
     const e = m.elev[i];
+    if (cave) {
+      // in the cave: lowered rock is dug out down to the floor, and floor
+      // raised to the walls' height becomes rock
+      if (t === T.CLIFF) out.set(i, T.CAVE, 0, 0);
+      else if (up) out.set(i, e + 1 >= CAVE_WALL ? T.CLIFF : t, Math.min(CAVE_WALL, e + 1), 0);
+      else if (e > 0) out.set(i, t, e - 1, 0);
+      else out.set(i, T.WATER, 0, 0);
+      continue;
+    }
     if (up) {
       if (t === T.DEEP) out.set(i, T.WATER, 0, 0);
       else if (isWaterTile(t)) out.set(i, T.SAND, 0, 0);
@@ -440,9 +476,14 @@ export function levelTiles(m: WorldMap, list: Iterable<number>, level: number, o
   const L = Math.max(0, Math.min(MAX_LEVEL, level));
   for (const i of list) {
     const t = m.tiles[i];
-    if (isWaterTile(t) || t === T.WALL || t === T.PLANK || (m.elev[i] === L && !m.ramp[i])) continue;
+    if (isWaterTile(t) || t === T.WALL || t === T.PLANK) continue;
+    // in the cave the walls' height is rock, and rock brought lower is floor
+    const wall = caveTile(m, i) && L >= CAVE_WALL;
+    const nt = wall ? T.CLIFF : caveTile(m, i) && t === T.CLIFF ? T.CAVE : t;
+    const ne = wall ? CAVE_WALL : L;
+    if (nt === t && m.elev[i] === ne && !m.ramp[i]) continue;
     if (m.ramp[i]) clearRamp(m, i, out);
-    out.set(i, t, L, 0);
+    out.set(i, nt, ne, 0);
   }
 }
 
@@ -451,6 +492,12 @@ export function paintTiles(m: WorldMap, list: Iterable<number>, tile: T, out: Ce
   for (const i of list) {
     const t = m.tiles[i];
     if (t === tile || t === T.WALL) continue;
+    if (caveTile(m, i) && !isWaterTile(tile) && (tile === T.CLIFF || t === T.CLIFF)) {
+      // in the cave: rock painted on stands as a wall, and ground painted on rock is dug-out floor
+      if (m.ramp[i]) clearRamp(m, i, out);
+      out.set(i, tile, tile === T.CLIFF ? CAVE_WALL : 0, 0);
+      continue;
+    }
     if (isWaterTile(tile)) {
       if (m.ramp[i]) clearRamp(m, i, out);
       out.set(i, tile, 0, 0);
@@ -471,7 +518,7 @@ const rampable = (m: WorldMap, j: number) => walkable(m.tiles[j]) && m.tiles[j] 
  * top of a one-level drop or at its foot.
  */
 export function rampSpot(m: WorldMap, x: number, y: number, dir?: number): { top: number; d: number } | null {
-  if (x < 1 || y < 1 || x >= m.w - 1 || y >= Math.min(m.h, SURFACE_H) - 1) return null;
+  if (!editableTile(m, x, y)) return null;
   const i = y * m.w + x;
   if (!rampable(m, i)) return null;
   const L = m.elev[i];
@@ -538,7 +585,7 @@ export const WET_PROPS = new Set(['deco_reed', 'deco_lily']);
 export function propFits(m: WorldMap, kind: string, px: number, py: number): boolean {
   const tx = Math.floor(px / TILE);
   const ty = Math.floor(py / TILE);
-  if (tx < 0 || ty < 0 || tx >= m.w || ty >= Math.min(m.h, SURFACE_H)) return false;
+  if (!onEditLayer(m, tx, ty)) return false;
   const i = ty * m.w + tx;
   const t = m.tiles[i];
   if (WET_PROPS.has(kind)) return t === T.WATER || t === T.SWAMP_WATER;
@@ -551,7 +598,7 @@ export function propFits(m: WorldMap, kind: string, px: number, py: number): boo
 export function spotFits(m: WorldMap, px: number, py: number): boolean {
   const tx = Math.floor(px / TILE);
   const ty = Math.floor(py / TILE);
-  if (tx < 0 || ty < 0 || tx >= m.w || ty >= Math.min(m.h, SURFACE_H)) return false;
+  if (!onEditLayer(m, tx, ty)) return false;
   return isWaterTile(m.tiles[ty * m.w + tx]);
 }
 
@@ -560,6 +607,7 @@ export function defaultTable(m: WorldMap, px: number, py: number): string {
   const i = Math.floor(py / TILE) * m.w + Math.floor(px / TILE);
   const t = m.tiles[i];
   const b = m.biome[i];
+  if (b === Biome.CAVE) return 'cave';
   if (t === T.SWAMP_WATER || b === Biome.SWAMP) return 'swamp';
   if (b === Biome.COLD) return 'cold';
   if (b === Biome.WARM) return 'warm';
@@ -587,7 +635,8 @@ export interface Problems {
  */
 export function findProblems(m: WorldMap, near?: Uint8Array, box?: { x0: number; y0: number; x1: number; y1: number }): Problems {
   const { w, tiles, elev, ramp } = m;
-  const H = Math.min(m.h, SURFACE_H);
+  // (the island and the cave below it)
+  const H = m.h;
   const x0 = Math.max(1, box?.x0 ?? 1);
   const y0 = Math.max(1, box?.y0 ?? 1);
   const x1 = Math.min(w - 2, box?.x1 ?? w - 2);
@@ -667,7 +716,6 @@ export function findProblems(m: WorldMap, near?: Uint8Array, box?: { x0: number;
   const trapped: number[] = [];
   for (const area of trappedAreas(m)) {
     if (near && !area.some((i) => near[i])) continue;
-    if (!area.some((i) => i < w * H)) continue;
     for (const i of area) if (isWaterTile(tiles[i]) || walkable(tiles[i])) trapped.push(i);
   }
   return { thin, trapped, ramps };

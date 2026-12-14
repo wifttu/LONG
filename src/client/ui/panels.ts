@@ -651,6 +651,12 @@ function renderShop() {
     ['mine', boardWaitingAny(d.board as BoardView | undefined) ? '내 의뢰 •' : '내 의뢰', d.special === 'board'],
     ['post', '의뢰 올리기', d.special === 'board'],
   ];
+  // a request just posted: show my requests (before the tabs are drawn, so the right one is lit)
+  const bv = d.board as BoardView | undefined;
+  if (bv && boardPostedAt >= 0 && bv.open > boardPostedAt) {
+    boardPostedAt = -1;
+    shopTab = 'mine';
+  }
   const avail = tabsDef.filter((t) => t[2]);
   if (!avail.some((t) => t[0] === shopTab) && avail.length) shopTab = avail[0][0];
   // the request board changes while others use it: a tab tap also fetches it again
@@ -766,10 +772,6 @@ function boardRow(row: HTMLElement, r: { kind: RequestKind; item: string; n: num
 function boardCards(v: BoardView, where: Record<string, unknown>): HTMLElement[] {
   const out: HTMLElement[] = [];
   const me = state.me!;
-  if (boardPostedAt >= 0 && v.open > boardPostedAt) {
-    boardPostedAt = -1;
-    shopTab = 'mine';
-  }
   if (shopTab === 'board') {
     const rows = v.rows.filter((r) => !r.mine && !r.closed);
     const list = h('div', { class: 'plist rq-list' });
