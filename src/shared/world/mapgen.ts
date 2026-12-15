@@ -1083,6 +1083,14 @@ export function buildWorld(seed: number): WorldMap {
   startOutposts.push('hq');
   // the players' request board, on the west side of the plaza where everyone passes
   npcs.push({ shop: 'request_board', x: px(hq.x - 7), y: px(hq.y), kind: 'board' });
+  // spots added after the map was laid out (the pet merchant, the auction board). They join the
+  // NPC list only after the props are placed, so the plaza's barrels and benches stay where they were.
+  const lateNpcs: NpcSpawn[] = [
+    // the mount-and-pet merchant across the plaza from the request board
+    { shop: 'pet_merchant', x: px(hq.x + 7), y: px(hq.y), kind: 'npc' },
+    // the auction board beside the request board, facing the same way
+    { shop: 'auction_board', x: px(hq.x - 9), y: px(hq.y), kind: 'board' },
+  ];
   fillRect(hq.x - 14, hq.y + 6, 9, 3, T.CONCRETE);
   airstrips.push({ id: 'hq', x: px(hq.x - 10), y: px(hq.y + 7) });
   warehouse(390, 330, 2);
@@ -2195,6 +2203,7 @@ export function buildWorld(seed: number): WorldMap {
   addSpawns('contest', 'duck', 3, 2, [T.GRASS, T.SAND]);
   addSpawns('contest', 'hare', 2, 2, [T.GRASS]);
 
+  npcs.push(...lateNpcs);
   return {
     seed, w, h, tiles, biome, nodes, fishSpots, crates, spawns, npcs, docks, towns, gates, regions,
     campfires, signs, researchTables, airstrips, startOutposts, elev, ramp, buildings, caves, boats: mainLake.boats,

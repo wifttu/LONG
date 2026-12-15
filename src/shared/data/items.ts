@@ -345,7 +345,7 @@ add({ id: 'satcom', name: '위성 통신기', icon: '📡', cat: 'gadget', value
 add({ id: 'ammo_pouch', name: '탄약 파우치', icon: '👝', cat: 'belt', value: 1500, stack: 1, equip: 'belt', desc: '탄약 최대치 2배.' });
 add({ id: 'blueberry_pack', name: '블루베리 팩', icon: '🫐', cat: 'misc', value: 400, stack: 10, tool: 'bait', desc: '낚시 미끼. 쓰면 10분 동안 좋은 물고기가 걸릴 확률이 10%p 올라간다.' });
 add({ id: 'hot_pack', name: '핫팩', icon: '🔥', cat: 'misc', value: 120, stack: 10, tool: 'hot_pack', desc: '5분 동안 추위 피해 90% 감소.' });
-add({ id: 'saddle', name: '안장', icon: '🐎', cat: 'tool', value: 3000, stack: 1, tool: 'saddle', desc: '야생 탈것 순록에게 사용해 길들인다.' });
+add({ id: 'saddle', name: '안장', icon: '🐎', cat: 'tool', value: 3000, stack: 1, desc: '예전에 야생 순록을 길들이던 안장. 이제 탈것 순록은 본섬 탈것·펫 상인에게서 산다. 잡화점에 팔 수 있다.' });
 add({ id: 'boat', name: '노 젓는 보트', icon: '🛶', cat: 'tool', value: 2500, stack: 1, place: 'boat', desc: '물 위에 띄워 놓고 타는 보트. 깊은 바다도 건널 수 있다. 내리면 그 자리에 묶어 두고, 회수하면 가방으로 돌아온다.' });
 add({ id: 'map_item', name: '지도', icon: '🗺️', cat: 'tool', value: 100, stack: 1, tool: 'map', desc: '모든 섬과 이름, 좌표를 보여준다.' });
 add({ id: 'crafting_book', name: '제작 책', icon: '📖', cat: 'misc', value: 60, stack: 1, tool: 'book_craft', desc: '모든 제작 레시피를 볼 수 있다.' });
@@ -432,6 +432,8 @@ furn('fountain', '분수', '⛲', 3599);
 furn('elec_well', '전기 우물', '🚰', 1100, '빈 병에 물을 채울 수 있다. 근처 작물이 2배로 자란다.');
 furn('sprinkler', '물 스프링클러', '💦', 1800, '근처 작물이 2배로 자란다.');
 furn('vending', '플레이어 자판기', '🏧', 2500, '집 구역 가장자리에 설치. 물건을 팔거나 사들인다.', 1);
+// the house shop's counter: only from the house upgrade, never made, sold or taken apart
+furn('shop_counter', '상점 카운터', '🏪', 0, '집 상점 업그레이드로 받는 판매대. 내 구역 안 집 앞에 놓으면 손님이 집에 들어오지 않고 여기서 물건을 산다. 16칸까지 팔 수 있고, 판매 대금은 카운터에 쌓인다.', 1);
 furn('mini_turret', '미니 포탑', '🗼', 9000, '집 구역에 들어온 침입자를 공격한다.', 2);
 furn('auto_defender', '자동 포탑', '🗼', 12000, '연속 사격(대미지 10). 피해를 많이 받으면 1분간 정지.', 2);
 furn('marksman', '명사수 방어자', '🎯', 15000, '사거리가 매우 길다. 대미지 30, 전력 50 소모.', 2);

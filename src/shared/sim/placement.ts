@@ -8,13 +8,13 @@ import type { Struct } from './types';
 import { STACKABLE, onStruct, roomRect, structShape } from './world';
 
 export const ANYWHERE = new Set(['tent', 'fence', 'fence_mint', 'fence_blush', 'gate', 'stone_wall', 'planter', 'slab_planter', 'matches', 'bonfire', 'lock_door', 'shooting_plate', 'scarecrow', 'sign', 'boat']);
-export const OUTSIDE_ONLY = new Set(['matches', 'bonfire', 'garden_firepit', 'tent', 'greenhouse', 'sauna', 'vending', 'boat']);
+export const OUTSIDE_ONLY = new Set(['matches', 'bonfire', 'garden_firepit', 'tent', 'greenhouse', 'sauna', 'vending', 'shop_counter', 'boat']);
 export const INSIDE_HOUSE = new Set(['fireplace']);
 export const NEAR_TENT = new Set(['workbench', 'adv_workbench']);
 /** no tents this close (px) to a loot crate */
 export const CRATE_KEEPOUT = 14 * TILE;
 /** big buildings a house may only have one of */
-export const ONE_PER_HOUSE: Record<string, string> = { greenhouse: '온실', sauna: '사우나' };
+export const ONE_PER_HOUSE: Record<string, string> = { greenhouse: '온실', sauna: '사우나', shop_counter: '상점 카운터' };
 const FLOOR = new Set(['rug_grey', 'rug_blue', 'garden_tile', 'garden_tile2', 'crop']);
 
 export interface PlaceCtx {
@@ -143,6 +143,7 @@ export function placeProblem(c: PlaceCtx, kind: string, x: number, y: number, ro
       if (foreign && kind !== 'matches') return `${foreign.ownerName}의 구역입니다.`;
       const home = claimOf(c, x, y, true);
       if (!ANYWHERE.has(kind) && !home) return '내 텐트·집 구역 안에만 설치할 수 있습니다.';
+      if (kind === 'shop_counter' && !home?.house?.shop) return '집에 상점 업그레이드를 해야 놓을 수 있습니다.';
       if (ONE_PER_HOUSE[kind] && home) {
         for (const o of c.structs) {
           if (o.kind === kind && !o.room && Math.hypot(o.x - home.x, o.y - home.y) <= CLAIM_RADIUS + 60) return `${ONE_PER_HOUSE[kind]}은(는) 집마다 하나만 설치할 수 있습니다.`;

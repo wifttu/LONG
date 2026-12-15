@@ -25,7 +25,9 @@ export function initCreatures(w: World) {
   const slots: SpawnSlot[] = [];
   w.map.spawns.forEach((sp, i) => {
     const slot: SpawnSlot = { ids: [] };
-    for (let k = 0; k < sp.n; k++) {
+    // wild riding reindeer are gone (the mount is bought from the merchant); the map still marks their spots
+    const n = sp.creature === 'mount_elk' ? 0 : sp.n;
+    for (let k = 0; k < n; k++) {
       const pos = randomNear(w, sp.x, sp.y, sp.r, sp.creature);
       const c = w.spawnCreature(sp.creature, pos.x, pos.y, i);
       c.homeX = sp.x;

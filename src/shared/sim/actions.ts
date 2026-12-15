@@ -16,6 +16,9 @@ import { beats, fmtSize, rollFishSize, type FishSize } from './fishsize';
 import { friendOp, teamChat, teamOp, tradeOp } from './social';
 import { contestCatch, contestClaimable, contestView } from './contest';
 import { boardCancel, boardCollect, boardFill, boardPost, boardView, itemLabel } from './board';
+import { auctionBid, auctionCancel, auctionCollect, auctionPost, auctionView, stash, type AuctionResult } from './auction';
+import { petOp, petView } from './pets';
+import { PET_SHOP } from '../data/pets';
 import type { ActionMsg, ClientMsg, Equip, Slot, Struct } from './types';
 import { COOK_STATIONS, HEAT_SOURCES, doorDir, doorOutside, roomRect, structShape, type Player, type World, structTop } from './world';
 import { INSIDE_HOUSE, NEAR_TENT, placeProblem, stackOnto, type PlaceCtx } from './placement';
@@ -163,6 +166,7 @@ const ACTIONS: Record<string, Handler> = {
   lri: (w, p, m) => lri(w, p, str(m.op), m),
   contest: (w, p, m) => contestOp(w, p, str(m.op), m),
   reqboard: (w, p, m) => boardOp(w, p, str(m.op), m),
+  auction: (w, p, m) => auctionOp(w, p, str(m.op), m),
   vend: (w, p, m) => vendOp(w, p, num(m.id), str(m.op), m),
   sign: (w, p, m) => {
     const s = w.structs.get(num(m.id));
@@ -183,10 +187,15 @@ const ACTIONS: Record<string, Handler> = {
   gh: (w, p, m) => greenhouseOp(w, p, num(m.id), str(m.op), m),
   disassemble: (w, p, m) => disassemble(w, p, num(m.slot, -1)),
   mount: (w, p) => {
-    if (!p.hasMount) return w.notice(p, '탈것이 없습니다. 안장으로 야생 탈것 순록을 길들이세요.', 'bad');
+    if (!p.hasMount) return w.notice(p, '탈것이 없습니다. 순록을 100마리 사냥하면 본섬 탈것·펫 상인에게서 살 수 있어요.', 'bad');
     if (p.swimming || p.inBoat) return;
     p.riding = !p.riding;
     p.dirty = true;
+  },
+  pet: (w, p, m) => {
+    const changed = petOp(w, p, str(m.op), str(m.id));
+    // at the merchant, the list is drawn again with what changed
+    if (changed && str(m.shop) === PET_SHOP) openShop(w, p, PET_SHOP, num(m.x), num(m.y));
   },
   boat: (w, p) => toggleBoat(w, p),
   board: (w, p, m) => boardBoat(w, p, num(m.id)),
@@ -299,19 +308,6 @@ function useItem(w: World, p: Player, i: number) {
       removeItem(p.inv, s.id, 1);
       w.emitTo(p, { k: 'marker', id: 'treasure:' + Math.round(pt.x) + ':' + Math.round(pt.y), x: pt.x, y: pt.y, label: '보물', until: now + 99999 });
       w.notice(p, '보물 지도에 표시된 곳으로 가서 땅을 파세요!', 'good');
-      p.dirty = true;
-      return;
-    }
-    case 'saddle': {
-      let best = null;
-      for (const c of w.creatures.values()) if (c.type === 'mount_elk' && c.state !== 'dead' && near(p, c.x, c.y, 90)) best = c;
-      if (!best) return w.notice(p, '근처에 야생 탈것 순록이 없습니다.', 'bad');
-      best.state = 'dead';
-      best.respawnAt = now + CREATURES.mount_elk.respawn;
-      removeItem(p.inv, s.id, 1);
-      p.hasMount = true;
-      p.riding = true;
-      w.notice(p, '탈것 순록을 길들였습니다! 🦌 버튼으로 타고 내릴 수 있습니다.', 'good');
       p.dirty = true;
       return;
     }
@@ -617,7 +613,7 @@ function openTarget(w: World, p: Player, kind: string, m: ActionMsg) {
     if ((s.room ?? 0) !== p.inside && s.id !== p.inside) return;
     if (!w.canAccess(p, s)) {
       if (s.house?.stage === 'house') return w.emitTo(p, { k: 'ui', ui: 'pin', data: { id: s.id, owner: s.ownerName } });
-      if (s.kind === 'vending') return w.emitTo(p, { k: 'ui', ui: 'vend', data: vendView(w, s) });
+      if (s.vend) return w.emitTo(p, { k: 'ui', ui: 'vend', data: vendView(w, s) });
       return w.notice(p, `${s.ownerName}의 물건입니다.`, 'bad');
     }
     return w.emitTo(p, { k: 'ui', ui: 'struct', data: structView(w, p, s) });
@@ -655,6 +651,8 @@ function demandKey(shop: string, id: string) {
 }
 
 function sellPrice(w: World, p: Player, def: ShopDef, id: string): number {
+  // the house shop's counter comes only with the upgrade
+  if (id === 'shop_counter') return 0;
   const line = def.buys?.find((b) => b.id === id);
   let base = line ? line.price : def.buyAll ? Math.max(1, Math.floor(storeWorth(id) * def.buyAll)) : 0;
   if (!base) return 0;
@@ -686,6 +684,8 @@ function openShop(w: World, p: Player, shopId: string, x: number, y: number) {
   if (def.special === 'plane') data.flights = flightList(w, p);
   if (def.special === 'contest') data.contest = contestView(w, p);
   if (def.special === 'board') data.board = boardView(w.board, p);
+  if (def.special === 'auction') data.auction = auctionView(w.auction, p);
+  if (def.special === 'pets') data.pets = petView(p);
   if (def.special === 'lri') data.lri = { slots: p.houseSlots, nextPrice: LRI_HOUSE_SLOT_PRICES[p.houseSlots] ?? null, vault: p.vaultUnlocked, vaultPrice: LRI_VAULT_PRICE, fame: p.fame, fameNext: FAME_COST[p.fame + 1] ?? null };
   if (shopId === 'hermit') {
     if (!p.unlocks.includes('hermit')) data.trades = [];
@@ -1005,7 +1005,7 @@ function place(w: World, p: Player, i: number, x: number, y: number, rot: number
   if (kind === 'planter') st.plots = [null, null, null, null];
   if (kind === 'slab_planter') st.plots = [null, null];
   if (kind === 'greenhouse') st.gh = { seed: '', stored: 0, next: 0, auto: true };
-  if (kind === 'vending') st.vend = { sells: [], buys: [], escrow: 0 };
+  if (kind === 'vending' || kind === 'shop_counter') st.vend = { sells: [], buys: [], escrow: 0 };
   if (kind === 'mini_turret' || kind === 'auto_defender' || kind === 'marksman') st.turret = { disabledUntil: 0, dmgTaken: 0, lastShot: 0 };
   if (kind === 'portable_gen') st.fuelUntil = 0;
   if (kind === 'sign') st.text = '';
@@ -1040,7 +1040,8 @@ function pickupStruct(w: World, p: Player, id: number) {
   if (s.inv) for (const it of s.inv) if (it) w.give(p, it.id, it.n);
   if (s.vend) {
     for (const v of s.vend.sells) w.dropItem(s.x, s.y, v.stack);
-    p.mk += s.vend.escrow;
+    // the order money held, and the takings not yet collected
+    p.mk += s.vend.escrow + (s.earned ?? 0);
   }
   if (s.plots) for (const pl of s.plots) if (pl) w.dropItem(s.x, s.y, { id: 'seed_' + pl.seed, n: 1 });
   if (s.kind !== 'crop' && s.kind !== 'matches') w.give(p, s.kind, 1);
@@ -1057,6 +1058,7 @@ const UPGRADES: Record<string, { name: string; cost: { id: string; n: number }[]
   generator: { name: '대형 발전기', cost: [{ id: 'metal_parts', n: 20 }, { id: 'titanium_ingot', n: 5 }, { id: 'fuel', n: 2 }], needs: 'fuel' },
   dark: { name: '어두운 바닥 인테리어', cost: [{ id: 'wood', n: 90 }, { id: 'metal_sheet', n: 30 }] },
   floor2: { name: '2층 (방이 넓어져 가구를 더 놓을 수 있음)', cost: [{ id: 'plank', n: 70 }, { id: 'bulb', n: 10 }] },
+  shop: { name: '상점 (집 앞 카운터에서 16칸 판매)', cost: [{ id: 'plank', n: 40 }, { id: 'metal_parts', n: 10 }, { id: 'bulb', n: 2 }] },
 };
 export const HOUSE_UPGRADES = UPGRADES;
 export const HOUSE_COLORS = ['#c0392b', '#2f6fb5', '#8fd3c1', '#e8a0b4', '#f1c40f'];
@@ -1126,7 +1128,13 @@ function houseOp(w: World, p: Player, id: number, op: string, m: ActionMsg) {
       const u = UPGRADES[what];
       if (!u || hd.stage !== 'house') return;
       if (u.needs && hd.power !== u.needs) return w.notice(p, u.needs === 'fuel' ? '연료 방식 전력을 선택해야 합니다.' : '지속가능 방식 전력을 선택해야 합니다.', 'bad');
-      const flags: Record<string, boolean> = { transmitter: hd.transmitter, solar: hd.solar, windmill: hd.windmill, generator: hd.generator, dark: hd.darkFloor, floor2: hd.floors === 2 };
+      const flags: Record<string, boolean> = { transmitter: hd.transmitter, solar: hd.solar, windmill: hd.windmill, generator: hd.generator, dark: hd.darkFloor, floor2: hd.floors === 2, shop: !!hd.shop };
+      // a shop whose counter is lost (not set up, not in the bag) gets a new one free
+      if (what === 'shop' && hd.shop && !shopCounterOf(w, h) && !count(p.inv, 'shop_counter')) {
+        giveCounter(w, p);
+        w.notice(p, '상점 카운터를 다시 받았어요. 집 앞에 놓으세요.', 'good');
+        break;
+      }
       if (flags[what]) return w.notice(p, '이미 완료된 업그레이드입니다.', 'bad');
       if (!hasAll(p.inv, u.cost)) return w.notice(p, '재료가 부족합니다.', 'bad');
       for (const c of u.cost) removeItem(p.inv, c.id, c.n);
@@ -1137,6 +1145,12 @@ function houseOp(w: World, p: Player, id: number, op: string, m: ActionMsg) {
       if (what === 'dark') hd.darkFloor = true;
       if (what === 'floor2') {
         hd.floors = 2;
+      }
+      if (what === 'shop') {
+        hd.shop = true;
+        giveCounter(w, p);
+        w.notice(p, '🏪 상점 완료! 상점 카운터를 집 앞(내 구역 안)에 놓으면 손님이 집에 들어오지 않고 카운터에서 물건을 사요.', 'good');
+        break;
       }
       w.notice(p, what === 'floor2' ? '2층 완료! 집 안이 넓어졌습니다.' : `${u.name} 완료!`, 'good');
       break;
@@ -1154,6 +1168,18 @@ function houseOp(w: World, p: Player, id: number, op: string, m: ActionMsg) {
   p.dirty = true;
   w.updateStruct(h);
   w.emitTo(p, { k: 'ui', ui: 'struct', data: structView(w, p, bench ?? h) });
+}
+
+/** The house shop's counter, set up in the house's claim. */
+export function shopCounterOf(w: World, h: Struct): Struct | null {
+  for (const o of w.structs.values()) if (o.kind === 'shop_counter' && !o.room && o.owner === h.owner && Math.hypot(o.x - h.x, o.y - h.y) <= CLAIM_RADIUS + 60) return o;
+  return null;
+}
+
+/** Hand over a shop counter (at the feet when the bag is full). */
+function giveCounter(w: World, p: Player) {
+  if (room(p.inv, 'shop_counter') > 0) addItem(p.inv, 'shop_counter', 1);
+  else w.dropItem(p.x, p.y, { id: 'shop_counter', n: 1 });
 }
 
 function enterPin(w: World, p: Player, id: number, pin: string, door = 0) {
@@ -1571,6 +1597,36 @@ function boardOp(w: World, p: Player, op: string, m: ActionMsg) {
   openShop(w, p, shop, num(m.x), num(m.y));
 }
 
+// ---------------------------------------------------------------- the auction board
+function auctionOp(w: World, p: Player, op: string, m: ActionMsg) {
+  const shop = str(m.shop);
+  const def = findShopAt(w, p, shop, num(m.x), num(m.y));
+  if (!def || def.special !== 'auction') return;
+  let r: AuctionResult | undefined;
+  if (op === 'post') r = auctionPost(w.auction, p, num(m.slot), num(m.n), num(m.start), num(m.buyout), num(m.hours));
+  else if (op === 'bid') r = auctionBid(w.auction, p, num(m.id), num(m.mk));
+  else if (op === 'cancel') r = auctionCancel(w.auction, p, num(m.id));
+  else if (op === 'collect') r = auctionCollect(w.auction, p);
+  if (r) {
+    w.notice(p, r.text, r.ok ? 'good' : 'bad');
+    if (r.ok) p.dirty = true;
+    // the bid that was beaten goes straight back to its owner, or waits in the board while they are away
+    if (r.refund) {
+      const back = r.refund;
+      const o = [...w.players.values()].find((x) => x.pid === back.pid && !x.bot);
+      const what = r.auc ? itemLabel(r.auc.item, r.auc.n) : '';
+      if (o) {
+        o.mk += back.mk;
+        o.dirty = true;
+        w.notice(o, `경매: ${p.name} 님이 더 높게 입찰했습니다 (${what}). 입찰한 ${back.mk.toLocaleString('ko-KR')}mk를 돌려받았습니다.`, 'info');
+      } else stash(w.auction, back.pid, back.mk);
+    }
+    // bought out: the seller hears about it now
+    if (r.ended) w.auctionTold(r.ended, p.pid);
+  }
+  openShop(w, p, shop, num(m.x), num(m.y));
+}
+
 // ---------------------------------------------------------------- quests
 function questOffers(w: World, p: Player, def: ShopDef) {
   return (def.quests ?? [])
@@ -1719,8 +1775,13 @@ function lri(w: World, p: Player, op: string, m: ActionMsg) {
 }
 
 // ---------------------------------------------------------------- player vending machines
+/** How many lines a seller can put up: 8 in a vending machine, 16 at a house shop's counter. */
+export function vendMax(s: Struct): number {
+  return s.kind === 'shop_counter' ? 16 : 8;
+}
+
 function vendView(w: World, s: Struct) {
-  return { id: s.id, owner: s.ownerName, sells: s.vend!.sells, buys: s.vend!.buys, escrow: s.vend!.escrow };
+  return { id: s.id, owner: s.ownerName, sells: s.vend!.sells, buys: s.vend!.buys, escrow: s.vend!.escrow, max: vendMax(s), shop: s.kind === 'shop_counter' };
 }
 
 function vendOp(w: World, p: Player, id: number, op: string, m: ActionMsg) {
@@ -1733,14 +1794,14 @@ function vendOp(w: World, p: Player, id: number, op: string, m: ActionMsg) {
     case 'list': {
       if (!owner) return;
       const it = p.inv[num(m.slot, -1)];
-      if (!it || v.sells.length >= 8) return;
+      if (!it || v.sells.length >= vendMax(s)) return;
       const n = Math.max(1, Math.min(it.n, num(m.n, it.n)));
       removeItem(p.inv, it.id, n);
       v.sells.push({ stack: { id: it.id, n }, price });
       break;
     }
     case 'order': {
-      if (!owner) return;
+      if (!owner || s.kind === 'shop_counter') return;
       const item = str(m.item);
       const n = Math.max(1, Math.min(999, num(m.n, 1)));
       if (!ITEMS[item] || v.buys.length >= 8) return;
@@ -1786,7 +1847,7 @@ function vendOp(w: World, p: Player, id: number, op: string, m: ActionMsg) {
       line.stack.n -= n;
       if (line.stack.n <= 0) v.sells.splice(k, 1);
       const ownerP = [...w.players.values()].find((o) => o.pid === s.owner);
-      if (ownerP) w.notice(ownerP, `자판기 판매: ${ITEMS[line.stack.id].name} ×${n}`, 'good');
+      if (ownerP) w.notice(ownerP, `${s.kind === 'shop_counter' ? '상점' : '자판기'} 판매: ${ITEMS[line.stack.id].name} ×${n}`, 'good');
       break;
     }
     case 'fill': {
@@ -1820,7 +1881,7 @@ function vendOp(w: World, p: Player, id: number, op: string, m: ActionMsg) {
 const DISASSEMBLE_CATS = new Set(['weapon', 'tool', 'furniture', 'gadget', 'back', 'belt', 'hat']);
 export function canDisassemble(id: string): boolean {
   const def = ITEMS[id];
-  if (!def) return false;
+  if (!def || id === 'shop_counter') return false;
   if (RECIPES.some((x) => x.out === id && x.station !== 'cook')) return true;
   return DISASSEMBLE_CATS.has(def.cat);
 }

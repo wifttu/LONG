@@ -290,6 +290,7 @@ summary { cursor: pointer; padding: 6px 0; }
 .l3d.name.owner { font-size: 12px; color: #e8f4ff; opacity: .9; }
 .l3d.qmark { font-size: 24px; color: #ffd24a; text-shadow: 0 2px 0 #7a4a00, 0 0 6px rgba(0,0,0,.6); animation: qbob 1.2s ease-in-out infinite; }
 @keyframes qbob { 50% { margin-top: -5px; } }
+.l3d.petwarn { width: 26px; height: 26px; border-radius: 50%; background: #ff5b30; color: #fff; font-size: 18px; font-weight: 900; line-height: 26px; text-align: center; text-shadow: none; box-shadow: 0 0 0 2px #fff, 0 3px 0 2px #7a2410; animation: qbob .45s ease-in-out infinite; }
 .l3d.town { font-size: 17px; color: #fff; letter-spacing: 1px; opacity: .92; }
 .l3d.sign-text, .l3d.gate-text { font-size: 12px; background: rgba(40,28,16,.78); padding: 2px 7px; border-radius: 6px; max-width: 180px; white-space: normal; text-shadow: none; }
 .l3d.crate-label { font-size: 12px; background: rgba(10,16,22,.7); padding: 2px 8px; border-radius: 8px; text-shadow: none; }
@@ -1143,7 +1144,10 @@ button.greet { font: inherit; text-align: left; cursor: pointer; border: 0; }
 .gs-bolts i { flex: 1; height: 12px; border-radius: 4px; background: rgba(74, 54, 38, .15); }
 .gs-bolts i.on { background: #f2c94c; box-shadow: inset 0 -2px 0 rgba(0,0,0,.12); }
 .gs-bolts.low i.on { background: #eb6a4a; }
-.gs-chips { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; margin-top: 8px; }
+.gs-chips { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 6px; margin-top: 8px; }
+.stat-card.tap { cursor: pointer; }
+.stat-card.tap:active { box-shadow: inset 0 0 0 2px var(--c-orange); }
+.gear-pick-item.on { box-shadow: inset 0 0 0 2px var(--c-orange); }
 .gs-chips .stat-card { padding: 4px 3px 3px; }
 .gs-chips .stat-ic { font-size: 15px; line-height: 1; }
 .gs-chips .stat-ic .ui-art { width: 18px; height: 18px; }
@@ -1162,6 +1166,9 @@ button.greet { font: inherit; text-align: left; cursor: pointer; border: 0; }
 .gp-text { display: flex; flex-direction: column; min-width: 0; }
 .gp-text b { font-weight: normal; font-size: 14px; }
 .gp-text small { font-size: 12px; color: var(--c-ink2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.gear-pick-list.pet-pick { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.pet-pick .gear-pick-item { gap: 6px; padding: 5px 6px; }
+.pet-pick .icon { flex: none; }
 .ach-stats { grid-template-columns: repeat(auto-fill, minmax(84px, 1fr)); margin-bottom: 4px; }
 .ach-stats .stat-card { padding: 5px 4px 4px; }
 
@@ -1439,6 +1446,10 @@ body.editing #ui > *:not(.toasts):not(.pop-host):not(.sheet-host):not(.ed) { dis
 .plist.rq-list { grid-template-columns: 1fr; }
 .rq-list .prow-sub { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .price small.rq-unit { font-size: 11.5px; margin-right: 2px; }
+/* the auction board: my lead badge, and the four fields of the post form on one line */
+.rq-tag.lead { background: var(--c-orange); }
+.rq-list .prow-btns { gap: 6px; }
+.rq-form .rq-fields .rq-pick { flex: 1.4; }
 
 /* fish sizes: the catch popup, the codex tiles and the fish card */
 .catch-size { display: flex; align-items: center; gap: 6px; margin-top: 2px; font-size: 14px; font-weight: 700; color: #fde58f; }

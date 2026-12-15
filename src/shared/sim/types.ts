@@ -64,6 +64,8 @@ export interface HouseData {
   fuelUntil: number;
   darkFloor: boolean;
   floors: 1 | 2;
+  /** the shop upgrade: its counter outside sells while the owner is away */
+  shop?: boolean;
   broken?: boolean;   // old saves only (doors used to break); houses can't be broken, cleared on load
   colorSet?: boolean; // the house colour is chosen once and then fixed
 }
@@ -163,6 +165,8 @@ export interface PlayerSave {
   contestClaimed?: string;
   fishBest?: Record<string, FishSize>;
   friends?: { pid: string; name: string }[];
+  pets?: string[];
+  pet?: string;
   dead: boolean;
 }
 
@@ -206,6 +210,7 @@ export interface EntSnap {
   vy?: number;
   tm?: string;  // team
   w?: string;   // worn: 'hat id|back id' (players)
+  pt?: string;  // the pet out with them (players)
 }
 
 export const EntFlags = {
@@ -272,6 +277,9 @@ export interface MeState {
   inside: number;
   /** my biggest fish of each kind */
   fishBest: Record<string, FishSize>;
+  /** pets bought, and the one out with me ('' none) */
+  pets: string[];
+  pet: string;
 }
 
 export type GameEvent =
@@ -295,6 +303,8 @@ export type GameEvent =
   | { k: 'wreck'; wreck: WreckState | null }
   /** the island's biggest fish of a kind changed hands */
   | { k: 'fishrec'; fish: string; rec: FishRecord }
+  /** my pet noticed an enemy there */
+  | { k: 'petwarn'; foe: string; x: number; y: number }
   | { k: 'time'; time: number }
   | { k: 'weather'; w: Weather; until: number };
 

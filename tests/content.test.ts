@@ -14,6 +14,14 @@ import { TEAM_MAX, peopleView, teamRoster } from '../src/shared/sim/social';
 import { WRECK_LOCK, WRECK_STAY, findWreckSpot, hitsWreck, placeName } from '../src/shared/sim/wreck';
 import { LOOT } from '../src/shared/data/progress';
 import { Biome, T as TT, isWaterTile } from '../src/shared/world/mapgen';
+import { MOUNT_OFFER, PET_BY_ID, PET_KILLS, PET_SHOP, PETS, josa } from '../src/shared/data/pets';
+import { SHOPS } from '../src/shared/data/shops';
+import { compass, petWatch } from '../src/shared/sim/pets';
+import { canDisassemble, shopCounterOf, vendMax } from '../src/shared/sim/actions';
+import { count } from '../src/shared/sim/inventory';
+import { damageStruct } from '../src/shared/sim/combat';
+import type { Struct } from '../src/shared/sim/types';
+import { standHeight } from '../src/shared/world/height';
 
 function setup(bots = 0) {
   const w = createWorld({ ...DEFAULT_CONFIG, Bots: bots }, undefined, { bots });
@@ -253,5 +261,276 @@ describe('teams of four and friends', () => {
     expect(b.team).toBe('친구들');
     const save = w.savePlayer(p);
     expect(save.friends).toEqual([{ pid: 'fr-1', name: 'fr1' }]);
+  });
+});
+
+describe('pets and the mount merchant', () => {
+  type W = ReturnType<typeof setup>['w'];
+  type P = ReturnType<typeof setup>['p'];
+  const atMerchant = (w: W, p: P) => {
+    const n = w.map.npcs.find((s) => s.shop === PET_SHOP)!;
+    p.x = n.x + 20;
+    p.y = n.y;
+    return n;
+  };
+  const buy = (w: W, p: P, id: string) => {
+    const n = w.map.npcs.find((s) => s.shop === PET_SHOP)!;
+    w.handle(p.id, { t: 'act', a: 'pet', op: 'buy', id, shop: PET_SHOP, x: n.x, y: n.y });
+  };
+
+  it('the merchant stands in the main town on dry land, apart from everyone else', () => {
+    const { w } = setup();
+    const here = w.map.npcs.filter((s) => s.shop === PET_SHOP);
+    expect(here.length).toBe(1);
+    const n = here[0];
+    expect(isWaterTile(w.map.tiles[Math.floor(n.y / TILE) * w.map.w + Math.floor(n.x / TILE)])).toBe(false);
+    for (const o of w.map.npcs) if (o !== n) expect(Math.hypot(o.x - n.x, o.y - n.y), o.shop).toBeGreaterThan(40);
+    expect(SHOPS[PET_SHOP].special).toBe('pets');
+    // every pet is a four-legged animal of the island
+    for (const d of PETS) expect(w.map.spawns.some((sp) => sp.creature === d.id), d.id).toBe(true);
+  });
+
+  it('sells a pet after 100 kills of its animal, for mk, only at the merchant', () => {
+    const { w, p } = setup();
+    p.mk = 100000;
+    p.stats.kill_fox = PET_KILLS;
+    // away from the merchant: nothing
+    w.handle(p.id, { t: 'act', a: 'pet', op: 'buy', id: 'fox' });
+    expect(p.pets).toEqual([]);
+    atMerchant(w, p);
+    p.stats.kill_fox = PET_KILLS - 1;
+    p.events = [];
+    buy(w, p, 'fox');
+    expect(p.pets).toEqual([]);
+    expect(p.events.some((e) => e.k === 'notice' && e.text === '여우를 100마리 사냥해야 살 수 있어요. (지금 99마리)')).toBe(true);
+    p.stats.kill_fox = PET_KILLS;
+    p.events = [];
+    buy(w, p, 'fox');
+    expect(p.pets).toEqual(['fox']);
+    expect(p.pet).toBe('fox');
+    expect(p.mk).toBe(100000 - PET_BY_ID.fox.price);
+    // the list comes again, the fox owned and out
+    const shop = p.events.find((e) => e.k === 'ui' && e.ui === 'shop') as { data: { pets: { pets: { id: string; owned: boolean; kills: number }[]; out: string } } } | undefined;
+    expect(shop?.data.pets.pets.find((o) => o.id === 'fox')).toMatchObject({ owned: true, kills: 100 });
+    expect(shop?.data.pets.out).toBe('fox');
+    // not twice, and not without the money
+    buy(w, p, 'fox');
+    expect(p.mk).toBe(100000 - PET_BY_ID.fox.price);
+    p.stats.kill_bear = 140;
+    p.mk = 10;
+    buy(w, p, 'bear');
+    expect(p.pets).toEqual(['fox']);
+    expect(p.mk).toBe(10);
+  });
+
+  it('sells the riding reindeer after 100 reindeer; no wild mounts roam and the saddle tames nothing', () => {
+    const { w, p } = setup();
+    expect([...w.creatures.values()].some((c) => c.type === 'mount_elk')).toBe(false);
+    atMerchant(w, p);
+    p.mk = 5000;
+    p.stats.kill_reindeer = 37;
+    buy(w, p, 'mount');
+    expect(p.hasMount).toBe(false);
+    p.stats.kill_reindeer = 100;
+    buy(w, p, 'mount');
+    expect(p.hasMount).toBe(true);
+    expect(p.mk).toBe(5000 - MOUNT_OFFER.price);
+    // a reindeer pet is a separate purchase
+    expect(p.pets).toEqual([]);
+    expect(ITEMS.saddle.tool).toBeUndefined();
+    expect(SHOPS.filo.sells?.some((l) => l.id === 'saddle') ?? false).toBe(false);
+  });
+
+  it('takes a pet out or sends it home; the pets are saved, loaded and shown to others', () => {
+    const { w, p } = setup();
+    p.pets = ['fox', 'wolf'];
+    w.handle(p.id, { t: 'act', a: 'pet', op: 'out', id: 'wolf' });
+    expect(p.pet).toBe('wolf');
+    w.handle(p.id, { t: 'act', a: 'pet', op: 'out', id: 'bear' });
+    expect(p.pet).toBe('wolf');
+    w.handle(p.id, { t: 'act', a: 'pet', op: 'away' });
+    expect(p.pet).toBe('');
+    w.handle(p.id, { t: 'act', a: 'pet', op: 'out', id: 'fox' });
+    const other = w.addPlayer({ name: '이웃', skin: 'player_orange', pid: 'test-2' });
+    other.x = p.x + 40;
+    other.y = p.y;
+    expect(w.snapshotFor(other).ents.find((e) => e.id === p.id)?.pt).toBe('fox');
+    const save = w.savePlayer(p);
+    expect(save.pets).toEqual(['fox', 'wolf']);
+    expect(save.pet).toBe('fox');
+    // loaded elsewhere: unknown pets are dropped
+    const w2 = createWorld({ ...DEFAULT_CONFIG, Bots: 0 }, undefined, { bots: 0 });
+    w2.saves.set('test-1', { ...save, pets: [...save.pets!, 'dragon'] });
+    const p2 = w2.addPlayer({ name: '테스터', skin: 'player_orange', pid: 'test-1' });
+    expect(p2.pets).toEqual(['fox', 'wolf']);
+    expect(p2.pet).toBe('fox');
+  });
+
+  it('a pet out warns of an enemy close by, which way and how far, once per enemy', () => {
+    const { w, p } = setup();
+    w.creatures.clear();
+    p.pets = ['fox'];
+    p.pet = 'fox';
+    const wolf = w.spawnCreature('wolf', p.x + 5 * TILE, p.y, -1);
+    w.spawnCreature('reindeer', p.x - 3 * TILE, p.y, -1);
+    p.events = [];
+    petWatch(w);
+    expect(p.events.filter((e) => e.k === 'petwarn')).toEqual([{ k: 'petwarn', foe: 'wolf', x: wolf.x, y: wolf.y }]);
+    expect(p.events.some((e) => e.k === 'notice' && e.text === '🦊 여우가 경계해요! 동쪽 5칸에 늑대')).toBe(true);
+    // the same wolf is not pointed out again for a while
+    p.events = [];
+    w.time += 10;
+    petWatch(w);
+    expect(p.events.some((e) => e.k === 'petwarn')).toBe(false);
+    w.time += 40;
+    petWatch(w);
+    expect(p.events.some((e) => e.k === 'petwarn')).toBe(true);
+    // no pet out, no warning; an enemy too far off goes unnoticed
+    p.events = [];
+    w.time += 60;
+    p.pet = '';
+    petWatch(w);
+    expect(p.events.length).toBe(0);
+    p.pet = 'fox';
+    wolf.x = p.x + 20 * TILE;
+    w.time += 60;
+    petWatch(w);
+    expect(p.events.length).toBe(0);
+  });
+
+  it('names the way on the map and picks the right Korean particle', () => {
+    expect(compass(0, 0, 10, 0)).toBe('동쪽');
+    expect(compass(0, 0, 0, -10)).toBe('북쪽');
+    expect(compass(0, 0, -10, 10)).toBe('남서쪽');
+    expect(josa('곰', '이', '가')).toBe('곰이');
+    expect(josa('여우', '이', '가')).toBe('여우가');
+    expect(josa('늑대', '을', '를')).toBe('늑대를');
+  });
+});
+
+describe('house shops', () => {
+  /** A house of mine on open, flat grass, with me standing in front of it. */
+  function withHouse() {
+    const { w, p } = setup();
+    let spot = { x: 0, y: 0 };
+    for (const n of w.map.nodes) {
+      if (n.kind !== 'oak') continue;
+      const x = n.x + 140;
+      const y = n.y;
+      const flat = [60, 100, 130].every((dy) => Math.abs(standHeight(w.map, x, y) - standHeight(w.map, x, y + dy)) < 0.3);
+      if (!w.townAt(x, y) && w.map.towns.every((t) => Math.hypot(t.x - x, t.y - y) > t.r + 260) && w.map.crates.every((c) => Math.hypot(c.x - x, c.y - y) > 15 * 32)
+        && !w.blocked(x, y, 70, p) && !w.blocked(x, y + 100, 40, p) && w.tileAt(x, y) === 3 && w.tileAt(x, y + 100) === 3 && flat) {
+        spot = { x, y };
+        break;
+      }
+    }
+    expect(spot.x).toBeGreaterThan(0);
+    const h = { id: w.newId(), kind: 'tent', x: spot.x, y: spot.y, rot: 0, owner: p.pid, ownerName: p.name, team: '', hp: 1500, maxHp: 1500,
+      house: { stage: 'house', floors: 1, color: '#2f6fb5', power: 'none', wood: 60 } as Struct['house'] } as Struct;
+    w.addStruct(h);
+    p.x = spot.x;
+    p.y = spot.y + 130;
+    const slot = (id: string) => p.inv.findIndex((x) => x?.id === id);
+    const place = () => w.handle(p.id, { t: 'act', a: 'place', slot: slot('shop_counter'), x: spot.x, y: spot.y + 100, rot: 0 });
+    const upgrade = () => w.handle(p.id, { t: 'act', a: 'house', id: h.id, op: 'upgrade', what: 'shop' });
+    return { w, p, h, spot, slot, place, upgrade };
+  }
+  const counters = (w: ReturnType<typeof setup>['w']) => [...w.structs.values()].filter((s) => s.kind === 'shop_counter');
+
+  it('the upgrade hands over a counter, which goes up only in front of a house with the upgrade, one per house', () => {
+    const { w, p, h, slot, place, upgrade } = withHouse();
+    // without the upgrade, a counter can't go up
+    w.give(p, 'shop_counter', 1);
+    place();
+    expect(counters(w)).toEqual([]);
+    p.inv[slot('shop_counter')] = null;
+    // nor the upgrade without the materials
+    upgrade();
+    expect(h.house!.shop).toBeFalsy();
+    w.give(p, 'plank', 40);
+    w.give(p, 'metal_parts', 10);
+    w.give(p, 'bulb', 2);
+    upgrade();
+    expect(h.house!.shop).toBe(true);
+    expect(count(p.inv, 'plank') + count(p.inv, 'metal_parts') + count(p.inv, 'bulb')).toBe(0);
+    expect(count(p.inv, 'shop_counter')).toBe(1);
+    // up in front of the house: a counter selling 16 lines
+    place();
+    expect(counters(w).length).toBe(1);
+    const c = counters(w)[0];
+    expect(c.vend).toEqual({ sells: [], buys: [], escrow: 0 });
+    expect(vendMax(c)).toBe(16);
+    expect(shopCounterOf(w, h)?.id).toBe(c.id);
+    // one per house; and no second one handed out while it stands
+    upgrade();
+    expect(count(p.inv, 'shop_counter')).toBe(0);
+    w.give(p, 'shop_counter', 1);
+    w.handle(p.id, { t: 'act', a: 'place', slot: slot('shop_counter'), x: h.x + 70, y: h.y + 110, rot: 0 });
+    expect(counters(w).length).toBe(1);
+  });
+
+  it('sells up to 16 lines while the owner is away; the takings wait in the counter; visitors stay outside', () => {
+    const { w, p, h, place, slot } = withHouse();
+    h.house!.shop = true;
+    w.give(p, 'shop_counter', 1);
+    place();
+    const c = counters(w)[0];
+    w.give(p, 'apple', 20);
+    for (let k = 0; k < 17; k++) w.handle(p.id, { t: 'act', a: 'vend', id: c.id, op: 'list', slot: slot('apple'), n: 1, price: 30 });
+    expect(c.vend!.sells.length).toBe(16);
+    expect(count(p.inv, 'apple')).toBe(4);
+    // a counter takes no buy orders
+    p.mk = 1000;
+    w.handle(p.id, { t: 'act', a: 'vend', id: c.id, op: 'order', item: 'wood', n: 2, price: 5 });
+    expect(c.vend!.buys).toEqual([]);
+    expect(p.mk).toBe(1000);
+    // the owner goes away; a visitor sees the shop, buys, and is not let into the house
+    w.removePlayer(p.id);
+    const b = w.addPlayer({ name: '손님', skin: 'player_orange', pid: 'test-2' });
+    b.x = c.x;
+    b.y = c.y + 40;
+    b.mk = 500;
+    b.events = [];
+    w.handle(b.id, { t: 'act', a: 'open', kind: 'struct', id: c.id });
+    const ui = b.events.find((e) => e.k === 'ui') as { ui: string; data: { shop: boolean; max: number; owner: string } } | undefined;
+    expect(ui?.ui).toBe('vend');
+    expect(ui?.data).toMatchObject({ shop: true, max: 16, owner: '테스터' });
+    w.handle(b.id, { t: 'act', a: 'vend', id: c.id, op: 'buy', idx: 0, n: 1 });
+    w.handle(b.id, { t: 'act', a: 'vend', id: c.id, op: 'buy', idx: 0, n: 1 });
+    expect(count(b.inv, 'apple')).toBe(2);
+    expect(b.mk).toBe(440);
+    expect(c.earned).toBe(60);
+    expect(b.inside).toBe(0);
+    // back again: the takings are collected from the counter
+    const o = w.addPlayer({ name: '테스터', skin: 'player_orange', pid: 'test-1' });
+    o.x = c.x;
+    o.y = c.y + 40;
+    const mk0 = o.mk;
+    w.handle(o.id, { t: 'act', a: 'vend', id: c.id, op: 'collect' });
+    expect(o.mk).toBe(mk0 + 60);
+    expect(c.earned).toBe(0);
+  });
+
+  it("can't be broken, sold or taken apart; picked up, its goods come off and the takings come along; a lost one is handed out again", () => {
+    const { w, p, h, place, upgrade, slot } = withHouse();
+    h.house!.shop = true;
+    w.give(p, 'shop_counter', 1);
+    place();
+    const c = counters(w)[0];
+    damageStruct(w, c, 99999, null);
+    expect(w.structs.has(c.id)).toBe(true);
+    expect(canDisassemble('shop_counter')).toBe(false);
+    w.give(p, 'apple', 3);
+    w.handle(p.id, { t: 'act', a: 'vend', id: c.id, op: 'list', slot: slot('apple'), n: 3, price: 10 });
+    c.earned = 75;
+    const mk0 = p.mk;
+    w.handle(p.id, { t: 'act', a: 'pickup', id: c.id });
+    expect(w.structs.has(c.id)).toBe(false);
+    expect(p.mk).toBe(mk0 + 75);
+    expect(count(p.inv, 'shop_counter')).toBe(1);
+    // lost (not up, not in the bag): the upgrade hands out a new one, free
+    p.inv[slot('shop_counter')] = null;
+    upgrade();
+    expect(count(p.inv, 'shop_counter')).toBe(1);
   });
 });

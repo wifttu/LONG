@@ -3052,3 +3052,204 @@ describe("players' request board", () => {
     expect(w2.board.list[0]).toMatchObject({ item: 'wood', box: 20, closed: 'done', pid: p.pid });
   });
 });
+
+describe('auction board', () => {
+  const T0 = Date.parse('2026-12-14T03:00:00Z');
+  const HOUR = 3600e3;
+  async function three() {
+    const auc = await import('../src/shared/sim/auction');
+    const { w, p } = setup();
+    const q = w.addPlayer({ name: '이웃', skin: 'player_pink', pid: 'test-2' });
+    const r = w.addPlayer({ name: '셋째', skin: 'player_orange', pid: 'test-3' });
+    for (const x of [q, r]) x.daily = { day: dayKey(), streak: 1, tasks: [] };
+    for (const x of [p, q, r]) x.inv.fill(null);
+    return { auc, w, p, q, r, s: auc.newAuctions() };
+  }
+
+  it('stands beside the request board, facing the same plaza, and leaves the rest of the map alone', () => {
+    const m = generateWorld(DEFAULT_CONFIG.Seed);
+    const spots = m.npcs.filter((n) => n.shop === 'auction_board');
+    expect(spots.length).toBe(1);
+    const a = spots[0];
+    const req = m.npcs.find((n) => n.shop === 'request_board')!;
+    expect(a.kind).toBe('board');
+    expect(a.y).toBe(req.y);
+    expect(Math.abs(a.x - req.x)).toBe(64);
+    expect(isWaterTile(m.tiles[Math.floor(a.y / 32) * m.w + Math.floor(a.x / 32)])).toBe(false);
+    for (const n of m.npcs) if (n !== a) expect(Math.hypot(n.x - a.x, n.y - a.y)).toBeGreaterThan(40);
+    for (const o of [...m.signs, ...m.campfires]) expect(Math.hypot(o.x - a.x, o.y - a.y)).toBeGreaterThan(40);
+    // no prop stands where the board is
+    for (const n of m.nodes) if (n.kind.startsWith('deco_')) expect(Math.hypot(n.x - a.x, n.y - a.y)).toBeGreaterThan(40);
+  });
+
+  it('posting holds the item; a bid holds the coins and gives the beaten bid back', async () => {
+    const { auc, p, q, r, s } = await three();
+    p.inv[0] = { id: 'wood', n: 50 };
+    // wrong time, buyout under the start, more than the bag has: refused, nothing taken
+    expect(auc.auctionPost(s, p, 0, 20, 100, 0, 2, T0).ok).toBe(false);
+    expect(auc.auctionPost(s, p, 0, 20, 100, 50, 6, T0).ok).toBe(false);
+    expect(auc.auctionPost(s, p, 0, 60, 100, 0, 6, T0).ok).toBe(false);
+    expect(count(p.inv, 'wood')).toBe(50);
+    const post = auc.auctionPost(s, p, 0, 20, 100, 0, 6, T0);
+    expect(post.ok).toBe(true);
+    expect(count(p.inv, 'wood')).toBe(30);
+    expect(s.list[0]).toMatchObject({ item: 'wood', n: 20, start: 100, buyout: 0, ends: T0 + 6 * HOUR, pid: p.pid });
+    const id = s.list[0].id;
+    // nobody bids on their own sale; a bid starts at the start price
+    p.mk = q.mk = r.mk = 1000;
+    expect(auc.auctionBid(s, p, id, 200, T0).ok).toBe(false);
+    expect(auc.auctionBid(s, q, id, 99, T0).ok).toBe(false);
+    expect(auc.auctionBid(s, q, id, 100, T0).ok).toBe(true);
+    expect(q.mk).toBe(900);
+    expect(auc.auctionBid(s, q, id, 150, T0).ok).toBe(false);
+    // the next bid beats it by 5% at least
+    expect(auc.auctionBid(s, r, id, 104, T0).ok).toBe(false);
+    const b2 = auc.auctionBid(s, r, id, 105, T0);
+    expect(b2.ok).toBe(true);
+    expect(b2.refund).toEqual({ pid: q.pid, mk: 100 });
+    expect(r.mk).toBe(895);
+    expect(s.list[0]).toMatchObject({ bid: 105, bidder: r.pid, bidderName: '셋째', bids: 2 });
+    // not more coins than the bidder has
+    q.mk = 50;
+    expect(auc.auctionBid(s, q, id, 200, T0).ok).toBe(false);
+  });
+
+  it('at most 5 sales up at once; the house counter cannot be sold', async () => {
+    const { auc, p, s } = await three();
+    p.inv[0] = { id: 'stone', n: 10 };
+    p.inv[1] = { id: 'shop_counter', n: 1 };
+    expect(auc.auctionPost(s, p, 1, 1, 100, 0, 1, T0).ok).toBe(false);
+    for (let k = 0; k < 5; k++) expect(auc.auctionPost(s, p, 0, 1, 10, 0, 1, T0).ok).toBe(true);
+    expect(auc.auctionPost(s, p, 0, 1, 10, 0, 1, T0).ok).toBe(false);
+    expect(count(p.inv, 'stone')).toBe(5);
+  });
+
+  it('a buyout ends the sale at once; the one in the lead pays only the difference', async () => {
+    const { auc, p, q, r, s } = await three();
+    p.inv[0] = { id: 'wood', n: 10 };
+    auc.auctionPost(s, p, 0, 10, 100, 500, 24, T0);
+    const id = s.list[0].id;
+    q.mk = r.mk = 1000;
+    expect(auc.auctionBid(s, q, id, 200, T0).ok).toBe(true);
+    expect(q.mk).toBe(800);
+    // leading already: the buyout costs the 300 still missing
+    const b = auc.auctionBid(s, q, id, 500, T0);
+    expect(b.ok).toBe(true);
+    expect(b.refund).toBeUndefined();
+    expect(b.ended?.closed).toBe('sold');
+    expect(q.mk).toBe(500);
+    expect(s.list.length).toBe(0);
+    // the board holds the wood for the buyer and 500 less 5% for the seller
+    expect(s.box[q.pid]).toEqual({ mk: 0, items: [{ id: 'wood', n: 10 }] });
+    expect(s.box[p.pid]).toEqual({ mk: 475, items: [] });
+    // a bid over the buyout price is the buyout price
+    p.inv[0] = { id: 'stone', n: 1 };
+    auc.auctionPost(s, p, 0, 1, 100, 300, 1, T0);
+    expect(auc.auctionBid(s, r, s.list[0].id, 9999, T0).ok).toBe(true);
+    expect(r.mk).toBe(700);
+  });
+
+  it('ends at its time: sold to the highest bid, or the item goes back when nobody bid', async () => {
+    const { auc, p, q, s } = await three();
+    p.inv[0] = { id: 'wood', n: 10 };
+    p.inv[1] = { id: 'stone', n: 3 };
+    auc.auctionPost(s, p, 0, 10, 100, 0, 1, T0);
+    auc.auctionPost(s, p, 1, 3, 50, 0, 6, T0);
+    q.mk = 1000;
+    auc.auctionBid(s, q, s.list[0].id, 300, T0);
+    expect(auc.auctionExpire(s, T0 + HOUR - 1).length).toBe(0);
+    const ended = auc.auctionExpire(s, T0 + HOUR);
+    expect(ended.map((a) => a.closed)).toEqual(['sold']);
+    expect(auc.auctionNews(ended[0]).map((n) => n.pid)).toEqual([p.pid, q.pid]);
+    expect(s.box[p.pid].mk).toBe(300 - 15);
+    expect(s.box[q.pid].items).toEqual([{ id: 'wood', n: 10 }]);
+    const later = auc.auctionExpire(s, T0 + 6 * HOUR);
+    expect(later.map((a) => a.closed)).toEqual(['unsold']);
+    expect(auc.auctionNews(later[0])[0].text).toContain('유찰');
+    expect(s.box[p.pid].items).toEqual([{ id: 'stone', n: 3 }]);
+    expect(s.list.length).toBe(0);
+    // what the view shows me, and collecting it
+    const v = auc.auctionView(s, p, T0 + 6 * HOUR);
+    expect(v.box).toEqual({ mk: 285, items: [{ id: 'stone', n: 3 }] });
+    p.mk = 0;
+    expect(auc.auctionCollect(s, p, T0 + 6 * HOUR).ok).toBe(true);
+    expect(p.mk).toBe(285);
+    expect(count(p.inv, 'stone')).toBe(3);
+    expect(s.box[p.pid]).toBeUndefined();
+    expect(auc.auctionCollect(s, p, T0 + 6 * HOUR).ok).toBe(false);
+  });
+
+  it('a sale comes down only before anyone bids; a full bag leaves things in the board', async () => {
+    const { auc, p, q, s } = await three();
+    p.inv[0] = { id: 'wood', n: 10 };
+    auc.auctionPost(s, p, 0, 10, 100, 0, 6, T0);
+    // the slot is empty now: nothing more to put up
+    expect(auc.auctionPost(s, p, 0, 1, 100, 0, 6, T0).ok).toBe(false);
+    expect(s.list.length).toBe(1);
+    const id = s.list[0].id;
+    // someone else cannot take it down
+    expect(auc.auctionCancel(s, q, id, T0).ok).toBe(false);
+    expect(auc.auctionCancel(s, p, id, T0).ok).toBe(true);
+    expect(count(p.inv, 'wood')).toBe(10);
+    // with a bid on it, it stays up
+    auc.auctionPost(s, p, 0, 10, 100, 0, 6, T0);
+    q.mk = 500;
+    auc.auctionBid(s, q, s.list[0].id, 100, T0);
+    expect(auc.auctionCancel(s, p, s.list[0].id, T0).ok).toBe(false);
+    // a full bag: the item waits in the board
+    p.inv[0] = { id: 'stone', n: 4 };
+    auc.auctionPost(s, p, 0, 4, 10, 0, 1, T0);
+    const sid = s.list[1].id;
+    p.inv.fill({ id: 'rod', n: 1 });
+    expect(auc.auctionCancel(s, p, sid, T0).ok).toBe(true);
+    expect(s.box[p.pid].items).toEqual([{ id: 'stone', n: 4 }]);
+    const c = auc.auctionCollect(s, p, T0);
+    expect(c.ok).toBe(false);
+    expect(s.box[p.pid].items).toEqual([{ id: 'stone', n: 4 }]);
+  });
+
+  it('works through the board in the world: refunds reach the beaten bidder, and the board is kept in the save', async () => {
+    const { handleAction } = await import('../src/shared/sim/actions');
+    const { w, p, q, r } = await three();
+    const spot = w.map.npcs.find((n) => n.shop === 'auction_board')!;
+    const where = { shop: 'auction_board', x: spot.x, y: spot.y };
+    const act = (pl: typeof p, m: Record<string, unknown>) => handleAction(w, pl, { t: 'act', a: 'auction', ...where, ...m } as never);
+    for (const x of [p, q, r]) {
+      x.x = spot.x + 400;
+      x.y = spot.y;
+    }
+    p.inv[0] = { id: 'wood', n: 30 };
+    // too far away: nothing happens
+    act(p, { op: 'post', slot: 0, n: 30, start: 100, buyout: 0, hours: 6 });
+    expect(w.auction.list.length).toBe(0);
+    for (const x of [p, q, r]) x.x = spot.x + 20;
+    act(p, { op: 'post', slot: 0, n: 30, start: 100, buyout: 1000, hours: 6 });
+    expect(w.auction.list.length).toBe(1);
+    expect(count(p.inv, 'wood')).toBe(0);
+    // the board shows the sale to the others when opened
+    const seen: { pl: unknown; ev: { k: string; text?: string; data?: { auction?: { rows: { item: string; mine: boolean }[] } } } }[] = [];
+    const e0 = w.emitTo.bind(w);
+    w.emitTo = (pl, ev) => { seen.push({ pl, ev: ev as never }); e0(pl, ev); };
+    handleAction(w, q, { t: 'act', a: 'open', kind: 'shop', ...where } as never);
+    const ui = seen.find((e) => e.pl === q && e.ev.k === 'ui')!.ev;
+    expect(ui.data!.auction!.rows).toMatchObject([{ item: 'wood', mine: false }]);
+    const id = w.auction.list[0].id;
+    q.mk = r.mk = 2000;
+    act(q, { op: 'bid', id, mk: 120 });
+    expect(q.mk).toBe(1880);
+    // outbid while online: the coins come straight back, with a word about it
+    act(r, { op: 'bid', id, mk: 200 });
+    expect(q.mk).toBe(2000);
+    expect(seen.some((e) => e.pl === q && e.ev.text?.includes('돌려받았습니다'))).toBe(true);
+    // outbid while away: the coins wait in the board
+    w.players.delete(r.id);
+    act(q, { op: 'bid', id, mk: 300 });
+    expect(w.auction.box[r.pid]).toEqual({ mk: 200, items: [] });
+    // saved and loaded: the sale and the box are still there
+    const w2 = createWorld({ ...DEFAULT_CONFIG, Bots: 0 }, undefined, { bots: 0 });
+    w2.load(JSON.parse(JSON.stringify(w.serialize())));
+    expect(w2.auction.list[0]).toMatchObject({ item: 'wood', n: 30, bid: 300, bidder: q.pid });
+    expect(w2.auction.box[r.pid].mk).toBe(200);
+    expect(w2.auction.next).toBe(w.auction.next);
+  });
+});

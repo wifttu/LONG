@@ -1,8 +1,9 @@
 // Bottom-sheet panels: inventory & progress, shops, containers, structures,
 // crafting, cooking and small dialogs.
 
-import { ARROW_MAX, BASE_SLOTS, SURFACE_H } from '../../shared/constants';
+import { ARROW_MAX, BASE_SLOTS, CLAIM_RADIUS, SURFACE_H } from '../../shared/constants';
 import { CREATURES } from '../../shared/data/creatures';
+import { PET_BY_ID, josa, petName } from '../../shared/data/pets';
 import { ITEMS, compendiumItems, type CompendiumCat, type EquipSlot } from '../../shared/data/items';
 import { ACHIEVEMENTS, FAME_COST, QUESTS } from '../../shared/data/progress';
 import { RECIPES, matchCooking, storeWorth, type Recipe } from '../../shared/data/recipes';
@@ -11,8 +12,10 @@ import { STORE_SKINS } from '../../shared/data/skins';
 import { talkLine } from '../../shared/data/dialogue';
 import { LOGIN_REWARD, taskLabel } from '../../shared/sim/daily';
 import type { ContestView } from '../../shared/sim/contest';
+import type { PetOffer } from '../../shared/sim/pets';
 import { fmtSize, fmtWeight } from '../../shared/sim/fishsize';
 import { requestFee, requestTotal, type BoardRow, type BoardView, type RequestKind } from '../../shared/sim/board';
+import { auctionFee, auctionable, type AuctionRow, type AuctionView } from '../../shared/sim/auction';
 import { HOUSE_COLORS, HOUSE_UPGRADES, canDisassemble, objectiveValue, recipeAvailable } from '../../shared/sim/actions';
 import { count } from '../../shared/sim/inventory';
 import type { MeState, Slot, Stack, Struct } from '../../shared/sim/types';
@@ -202,7 +205,7 @@ function itemButtons(i: number, after: () => void = () => {}): HTMLElement[] {
   if (d.place) b('설치하기', () => { closeSheet(); act('use', { slot: i }); });
   if (d.blueprint) b('공부하기', () => act('use', { slot: i }));
   if (d.tool && !d.equip && d.tool !== 'paint') {
-    const labels: Record<string, string> = { ammo_box: '탄띠에 넣기', arrow_box: '화살통에 넣기', hot_pack: '흔들기', bait: '미끼 달기', research_bp: '연구하기', treasure: '지도 펼치기', boat: '보트 타기/내리기', saddle: '근처 탈것 길들이기', map: '지도 보기', book_craft: '읽기', book_cook: '읽기' };
+    const labels: Record<string, string> = { ammo_box: '탄띠에 넣기', arrow_box: '화살통에 넣기', hot_pack: '흔들기', bait: '미끼 달기', research_bp: '연구하기', treasure: '지도 펼치기', boat: '보트 타기/내리기', map: '지도 보기', book_craft: '읽기', book_cook: '읽기' };
     b(labels[d.tool] ?? '사용', () => {
       if (d.tool === 'map') openMap();
       else if (d.tool === 'book_craft') recipeBook('craft');
@@ -352,6 +355,14 @@ function pickForSlot(k: EquipSlot) {
   ));
 }
 
+/** The pet card on the status list: tap to choose which pet comes along. */
+function petChip(me: MeState): HTMLElement {
+  const c = statCard(me.pet ? PET_BY_ID[me.pet]?.icon ?? '🐾' : '🐾', '펫', me.pet ? petName(me.pet) : me.pets.length ? '쉬는 중' : '없음');
+  c.classList.add('tap');
+  c.onclick = petPicker;
+  return c;
+}
+
 function gearTab(me: MeState): HTMLElement {
   const now = state.serverTime;
   const slot = (k: EquipSlot) => {
@@ -379,7 +390,7 @@ function gearTab(me: MeState): HTMLElement {
       h('div', { class: 'gs-energy' }, h('span', { class: 'gs-k' }, '기력'), bolts, h('b', null, `${Math.round(e)}/100`)),
       h('div', { class: 'gs-chips' },
         statCard('star', '명성', '★'.repeat(me.fame) || '0'), statCard('ui_house', '집 슬롯', `${me.houseSlots}/${me.houseMax}`),
-        statCard('ui_mount', '탈것', me.hasMount ? '순록' : '없음'), statCard('ui_chat', '팀', me.team || '없음')),
+        statCard('ui_mount', '탈것', me.hasMount ? '순록' : '없음'), petChip(me), statCard('ui_chat', '팀', me.team || '없음')),
       h('div', { class: 'gs-lines' }, line('가방', `${me.inv.length}칸`), line('탄약', `${me.ammo}/${me.ammoMax}`), line('화살', `${me.arrows}/${ARROW_MAX}`)),
       // the two effect lists side by side, so both fit without scrolling
       h('div', { class: 'gs-fx2' },
@@ -641,7 +652,7 @@ export function showShop(data: Record<string, unknown>) {
   lastShop = data;
   if (isNew) {
     const sp = data.special as string;
-    shopTab = sp === 'board' ? 'board' : sp === 'contest' ? 'contest' : sp === 'dock' ? 'dock' : sp === 'plane' ? 'plane' : sp === 'lri' ? 'lri' : sp === 'quest_only' ? 'quest' : (data.sells as unknown[] | undefined)?.length ? 'buy' : (data.buys as unknown[] | undefined)?.length || data.buyAll ? 'sell' : (data.trades as unknown[]).length ? 'trade' : 'quest';
+    shopTab = sp === 'board' ? 'board' : sp === 'auction' ? 'auc' : sp === 'contest' ? 'contest' : sp === 'dock' ? 'dock' : sp === 'plane' ? 'plane' : sp === 'lri' ? 'lri' : sp === 'pets' ? 'pets' : sp === 'quest_only' ? 'quest' : (data.sells as unknown[] | undefined)?.length ? 'buy' : (data.buys as unknown[] | undefined)?.length || data.buyAll ? 'sell' : (data.trades as unknown[]).length ? 'trade' : 'quest';
   }
   renderShop();
 }
@@ -658,10 +669,14 @@ function renderShop() {
     ['dock', '항로', d.special === 'dock'],
     ['plane', '비행', d.special === 'plane'],
     ['lri', '서비스', d.special === 'lri'],
+    ['pets', '펫·탈것', d.special === 'pets'],
     ['contest', '대회', d.special === 'contest'],
     ['board', '의뢰 목록', d.special === 'board'],
     ['mine', boardWaitingAny(d.board as BoardView | undefined) ? '내 의뢰 •' : '내 의뢰', d.special === 'board'],
     ['post', '의뢰 올리기', d.special === 'board'],
+    ['auc', '경매 목록', d.special === 'auction'],
+    ['aucmine', aucWaiting(d.auction as AuctionView | undefined) ? '내 경매 •' : '내 경매', d.special === 'auction'],
+    ['aucpost', '출품하기', d.special === 'auction'],
   ];
   // a request just posted: show my requests (before the tabs are drawn, so the right one is lit)
   const bv = d.board as BoardView | undefined;
@@ -669,10 +684,16 @@ function renderShop() {
     boardPostedAt = -1;
     shopTab = 'mine';
   }
+  // the same for a sale just put up
+  const av = d.auction as AuctionView | undefined;
+  if (av && aucPostedAt >= 0 && av.open > aucPostedAt) {
+    aucPostedAt = -1;
+    shopTab = 'aucmine';
+  }
   const avail = tabsDef.filter((t) => t[2]);
   if (!avail.some((t) => t[0] === shopTab) && avail.length) shopTab = avail[0][0];
   // the request board changes while others use it: a tab tap also fetches it again
-  const tabs = h('div', { class: 'tabs' }, ...avail.map(([id, label]) => h('button', { class: 'tab' + (shopTab === id ? ' on' : ''), onclick: () => { shopTab = id; renderShop(); if (d.special === 'board') act('open', { kind: 'shop', ...where }); } }, label)));
+  const tabs = h('div', { class: 'tabs' }, ...avail.map(([id, label]) => h('button', { class: 'tab' + (shopTab === id ? ' on' : ''), onclick: () => { shopTab = id; renderShop(); if (d.special === 'board' || d.special === 'auction') act('open', { kind: 'shop', ...where }); } }, label)));
   const body = h('div');
   // what they say: the greeting first, then a new line each visit or tap
   const shopId = String(d.shop);
@@ -749,13 +770,77 @@ function renderShop() {
       h('div', { class: 'card' }, h('div', { class: 'card-title' }, art('ui_lock'), ' 공용 금고 (모든 복지센터에서 열 수 있는 24칸 보관함)'), l.vault ? h('button', { class: 'btn', onclick: () => act('open', { kind: 'vault' }) }, '금고 열기') : h('button', { class: 'btn' + (me.mk >= l.vaultPrice ? '' : ' disabled'), onclick: () => act('lri', { op: 'vault' }) }, `해금 · ${mk(l.vaultPrice)}`)),
       h('div', { class: 'card' }, h('div', { class: 'card-title' }, h('span', { class: 'star' }, '★'), ` 명성 ${l.fame}단계`), h('div', { class: 'muted' }, '명성을 올리면 이름 옆에 별이 붙고 집 슬롯이 늘어나지만, 돈·가방·집·도감·퀘스트가 모두 초기화됩니다.'), l.fameNext ? h('button', { class: 'btn danger' + (me.mk >= l.fameNext ? '' : ' disabled'), onclick: () => confirmBox(`${mk(l.fameNext!)}을 내고 명성을 올릴까요? 진행도가 초기화됩니다.`, () => act('fame'), '명성 올리기') }, `명성 올리기 · ${mk(l.fameNext)}`) : h('div', { class: 'muted' }, '최고 명성입니다.')),
     );
+  } else if (shopTab === 'pets') {
+    body.append(...petCards(d.pets as PetShopView, where));
   } else if (shopTab === 'contest') {
     body.append(...contestCards(d.contest as ContestView, where));
   } else if (d.special === 'board' && ['board', 'mine', 'post'].includes(shopTab)) {
     body.append(...boardCards(d.board as BoardView, where));
+  } else if (d.special === 'auction' && ['auc', 'aucmine', 'aucpost'].includes(shopTab)) {
+    body.append(...auctionCards(d.auction as AuctionView, where));
   }
   if (list.childElementCount) body.insertBefore(list, body.children[1] ?? null);
   openSheet('shop:' + d.shop, String(d.name), body, { tabs, refresh: renderShop });
+}
+
+// ---------------------------------------------------------------- the mount-and-pet merchant
+type PetShopView = { need: number; pets: PetOffer[]; mount: PetOffer; out: string };
+
+/** The merchant's list: the riding reindeer, then every pet, with how many of each I have hunted. */
+function petCards(v: PetShopView, where: Record<string, unknown>): HTMLElement[] {
+  const me = state.me!;
+  const row = (o: PetOffer) => {
+    const ready = o.kills >= v.need;
+    const isMount = o.id === 'mount';
+    const out = v.out === o.id;
+    const sub = o.owned
+      ? isMount ? '보유 중 · 🦌 버튼으로 타고 내려요' : out ? '데리고 다니는 중' : '보유 중 · 집에서 쉬는 중'
+      : `${isMount ? '순록' : o.name} 사냥 ${Math.min(o.kills, v.need)}/${v.need}마리`;
+    const btn = o.owned
+      ? isMount ? null : h('button', { class: 'btn small' + (out ? ' ghost' : ''), onclick: () => act('pet', { ...where, op: out ? 'away' : 'out', id: o.id }) }, out ? '돌려보내기' : '데리고 다니기')
+      : h('button', { class: 'btn small' + (ready && me.mk >= o.price ? '' : ' disabled'), onclick: () => act('pet', { ...where, op: 'buy', id: o.id }) }, '구매');
+    return h('div', { class: 'prow' + (o.owned || ready ? '' : ' dim') },
+      h('div', { class: 'slot full pic' }, h('div', { class: 'icon' }, o.icon)),
+      h('div', { class: 'prow-main' },
+        h('div', { class: 'prow-name' }, isMount ? o.name : `${o.name} 펫`),
+        h('div', { class: 'prow-sub' }, sub),
+        o.owned ? null : prog((o.kills / v.need) * 100, ready ? 'gold' : '')),
+      o.owned ? null : priceTag(o.price),
+      h('div', { class: 'prow-btns' }, btn));
+  };
+  return [
+    h('div', { class: 'hint' }, `한 동물을 ${v.need}마리 사냥하면 그 동물의 펫을 살 수 있어요. 펫은 따라다니며 근처의 적을 먼저 알려 주고, 다치지 않아요.`),
+    h('div', { class: 'sub-title' }, '탈것'),
+    h('div', { class: 'plist' }, row(v.mount)),
+    h('div', { class: 'sub-title' }, '펫'),
+    h('div', { class: 'plist' }, ...v.pets.map(row)),
+  ];
+}
+
+/** The pets I own: take one along, or send the one out back home. */
+function petPicker() {
+  const me = state.me;
+  if (!me) return;
+  const close = h('div', { class: 'row end' }, h('button', { class: 'btn ghost', onclick: closePopup }, '닫기'));
+  if (!me.pets.length) {
+    popup(h('div', { class: 'gear-pick' },
+      h('div', { class: 'gear-pick-title' }, '펫'),
+      h('div', { class: 'muted' }, '본섬의 탈것·펫 상인에게서 살 수 있어요. 한 동물을 100마리 사냥하면 그 동물의 펫을 팔아요.'),
+      close));
+    return;
+  }
+  // three to a row, so even a dozen fit without scrolling
+  popup(h('div', { class: 'gear-pick' },
+    h('div', { class: 'gear-pick-title' }, '데리고 다닐 펫'),
+    h('div', { class: 'gear-pick-list pet-pick' }, ...me.pets.map((id) => {
+      const out = me.pet === id;
+      return h('button', { class: 'gear-pick-item' + (out ? ' on' : ''), onclick: () => { closePopup(); if (!out) act('pet', { op: 'out', id }); } },
+        h('div', { class: 'icon' }, PET_BY_ID[id]?.icon ?? '🐾'),
+        h('div', { class: 'gp-text' }, h('b', null, petName(id)), out ? h('small', null, '함께 다니는 중') : null));
+    })),
+    h('div', { class: 'row end' },
+      me.pet ? h('button', { class: 'btn ghost', onclick: () => { closePopup(); act('pet', { op: 'away' }); } }, '집으로 돌려보내기') : null,
+      h('button', { class: 'btn ghost', onclick: closePopup }, '닫기'))));
 }
 
 // ---------------------------------------------------------------- the players' request board
@@ -907,6 +992,148 @@ function boardPicker() {
   openSheet('board-pick', '의뢰할 물건 고르기', body, { full: true });
 }
 
+// ---------------------------------------------------------------- the auction board
+/** the post form, kept while the window is redrawn */
+const aucForm: { item: string; n: number; start: number; buyout: number; hours: number } = { item: '', n: 1, start: 100, buyout: 0, hours: 6 };
+/** my open count when I pressed 'post': once it goes up, show my sales */
+let aucPostedAt = -1;
+
+function aucWaiting(v: AuctionView | undefined): boolean {
+  return !!v && (v.box.items.length > 0 || v.box.mk > 0);
+}
+
+/** A sale's row: the item, who and how long, the price now, and what I can do. */
+function aucRow(v: AuctionView, r: AuctionRow, where: Record<string, unknown>): HTMLElement {
+  const me = state.me!;
+  const name = `${itemName(r.item)}${r.n > 1 ? ` ${r.n}개` : ''}`;
+  const bidNote = r.bids ? `입찰 ${r.bids}회` : '입찰 없음';
+  const sub = r.mine
+    ? `${bidNote}${r.bids ? ` · 최고 ${r.bidderName}` : ''} · ${timeLeft(r.ends - v.now)} 남음`
+    : `${r.name} · ${timeLeft(r.ends - v.now)} 남음 · ${bidNote}${r.buyout ? ` · 즉시 구매 ${mk(r.buyout)}` : ''}`;
+  const btns: (HTMLElement | null)[] = [];
+  if (r.mine) {
+    if (!r.bids) btns.push(h('button', { class: 'btn small ghost', onclick: () => confirmBox(`${name} 경매를 내릴까요? 물건은 가방으로 돌아옵니다.`, () => act('auction', { ...where, op: 'cancel', id: r.id }), '내리기') }, '내리기'));
+  } else {
+    // a bid: at least the minimum, at most the buyout price (that buys it)
+    const most = Math.min(v.maxMk, r.buyout || v.maxMk);
+    const canBid = !r.leading && me.mk >= r.min && (!r.buyout || r.min < r.buyout);
+    btns.push(h('button', { class: 'btn small' + (canBid ? '' : ' disabled'), onclick: () => {
+      if (!canBid) return;
+      amountBox(`${name} 입찰 (${mk(r.min)} 이상)`, Math.min(most, me.mk), (n) => act('auction', { ...where, op: 'bid', id: r.id, mk: n }), r.min, 'mk');
+    } }, '입찰'));
+    if (r.buyout) {
+      const pay = r.leading ? r.buyout - r.bid : r.buyout;
+      btns.push(h('button', { class: 'btn small gold' + (me.mk >= pay ? '' : ' disabled'), onclick: () => {
+        if (me.mk < pay) return;
+        confirmBox(`${josa(name, '을', '를')} ${mk(r.buyout)}에 바로 살까요?${r.leading ? ` (내 입찰 ${mk(r.bid)}을 빼고 ${mk(pay)}을 더 냅니다)` : ''}`, () => act('auction', { ...where, op: 'bid', id: r.id, mk: r.buyout }), '즉시 구매');
+      } }, '즉시 구매'));
+    }
+  }
+  const row = priceRow(itemTile(r.item, r.n), '', sub, r.bid || r.start, ...btns);
+  row.querySelector('.prow-name')!.append(...(r.leading ? [h('span', { class: 'rq-tag lead' }, '최고 입찰'), ' '] : []), name);
+  row.querySelector('.price')?.prepend(h('small', { class: 'rq-unit' }, r.bid ? '현재가 ' : '시작가 '));
+  return row;
+}
+
+function auctionCards(v: AuctionView, where: Record<string, unknown>): HTMLElement[] {
+  const out: HTMLElement[] = [];
+  if (shopTab === 'auc') {
+    const rows = v.rows.filter((r) => !r.mine);
+    const list = h('div', { class: 'plist rq-list' });
+    for (const r of rows) list.append(aucRow(v, r, where));
+    if (rows.length) out.push(list);
+    else out.push(h('div', { class: 'card' },
+      h('div', null, '지금 올라온 다른 사람의 경매가 없습니다.'),
+      h('div', { class: 'muted' }, '가방에 있는 물건을 경매에 올려 보세요. 가장 높게 입찰한 사람에게 팔립니다.'),
+      h('button', { class: 'btn small', onclick: () => { shopTab = 'aucpost'; renderShop(); } }, '출품하기')));
+  } else if (shopTab === 'aucmine') {
+    if (aucWaiting(v)) {
+      const what = [...v.box.items.map((it) => `${itemName(it.id)} ${it.n}개`), ...(v.box.mk ? [mk(v.box.mk)] : [])].join(', ');
+      out.push(h('div', { class: 'card ask' },
+        h('div', { class: 'card-title' }, '📦 경매 보관함'),
+        h('div', null, what),
+        h('button', { class: 'btn', onclick: () => act('auction', { ...where, op: 'collect' }) }, '받기')));
+    }
+    const mine = v.rows.filter((r) => r.mine);
+    const bids = v.rows.filter((r) => r.leading);
+    if (mine.length) {
+      const list = h('div', { class: 'plist rq-list' });
+      for (const r of mine) list.append(aucRow(v, r, where));
+      out.push(h('div', { class: 'sec-title' }, '내가 올린 경매'), list);
+    }
+    if (bids.length) {
+      const list = h('div', { class: 'plist rq-list' });
+      for (const r of bids) list.append(aucRow(v, r, where));
+      out.push(h('div', { class: 'sec-title' }, '내가 최고 입찰 중'), list);
+    }
+    if (!mine.length && !bids.length && !aucWaiting(v)) out.push(h('div', { class: 'hint' }, '올린 경매나 입찰 중인 경매가 없습니다.'));
+    out.push(h('div', { class: 'hint' }, `한 번에 ${v.maxOpen}개까지 올릴 수 있습니다 (지금 ${v.open}개). 경매가 끝나면 물건과 대금은 이 보관함에 모입니다. 판매 대금에서 수수료 ${Math.round(v.fee * 100)}%를 뗍니다.`));
+  } else {
+    out.push(...aucPostForm(v, where));
+  }
+  return out;
+}
+
+function aucPostForm(v: AuctionView, where: Record<string, unknown>): HTMLElement[] {
+  const me = state.me!;
+  const f = aucForm;
+  const have = f.item ? count(me.inv, f.item) : 0;
+  // the item may have left the bag since it was picked
+  if (f.item && !have) f.item = '';
+  if (have) f.n = Math.max(1, Math.min(f.n, have));
+  const itemBtn = h('button', { class: 'rq-pick', onclick: () => aucPicker() },
+    f.item ? h('div', { class: 'slot full' }, icon(f.item)) : h('div', { class: 'slot' }, '+'),
+    h('span', null, f.item ? itemName(f.item) : '가방에서 고르기'));
+  const field = (label: string, value: string, onTap: () => void) =>
+    h('button', { class: 'rq-field', onclick: onTap }, h('small', null, label), h('b', null, value));
+  const nField = field('수량', f.item ? `${f.n}개` : '-', () => { if (have) amountBox('수량', have, (n) => { f.n = n; renderShop(); }, f.n, '개'); });
+  const startField = field('시작가', mk(f.start), () => amountBox('시작가', v.maxMk, (n) => { f.start = n; if (f.buyout && f.buyout < n) f.buyout = 0; renderShop(); }, f.start, 'mk'));
+  const setBuyout = () => amountBox('즉시 구매가', v.maxMk, (n) => { f.buyout = n; renderShop(); }, f.buyout || f.start * 2, 'mk');
+  const buyField = field('즉시 구매가', f.buyout ? mk(f.buyout) : '없음', () => {
+    if (!f.buyout) return setBuyout();
+    popup(h('div', null, h('p', { class: 'confirm-text' }, `즉시 구매가 ${mk(f.buyout)}`), h('div', { class: 'row end' },
+      h('button', { class: 'btn ghost', onclick: () => { closePopup(); f.buyout = 0; renderShop(); } }, '없애기'),
+      h('button', { class: 'btn', onclick: () => { closePopup(); setBuyout(); } }, '바꾸기'))));
+  });
+  const hours = h('div', { class: 'row rq-kinds' }, ...v.hours.map((hr) =>
+    h('button', { class: 'chip' + (f.hours === hr ? ' on' : ''), onclick: () => { f.hours = hr; renderShop(); } }, `${hr}시간`)));
+  const full = v.open >= v.maxOpen;
+  const badBuy = !!f.buyout && f.buyout < f.start;
+  const ok = !!f.item && have >= f.n && !full && !badBuy;
+  const why = full ? `경매는 한 번에 ${v.maxOpen}개까지 올릴 수 있습니다.` : !f.item ? '올릴 물건을 가방에서 골라 주세요.' : badBuy ? '즉시 구매가는 시작가보다 낮을 수 없습니다.' : '';
+  const sum = h('div', { class: 'rq-sum' },
+    h('span', null, `낙찰되면 수수료 ${Math.round(v.fee * 100)}%를 뗍니다 · 시작가로 팔리면`),
+    h('b', null, `${mk(f.start - auctionFee(f.start))} 받음`));
+  const post = h('button', { class: 'btn' + (ok ? '' : ' disabled'), onclick: () => {
+    if (!ok) return;
+    const slot = me.inv.findIndex((x) => x?.id === f.item);
+    aucPostedAt = v.open;
+    act('auction', { ...where, op: 'post', slot, n: f.n, start: f.start, buyout: f.buyout, hours: f.hours });
+  } }, '경매에 올리기');
+  return [
+    h('div', { class: 'card rq-form' },
+      h('div', { class: 'row rq-fields' }, itemBtn, nField, startField, buyField),
+      h('div', { class: 'row rq-top' }, hours, h('span', { class: 'muted' }, '입찰이 없으면 물건은 보관함으로 돌아옵니다. 입찰 전에는 직접 내릴 수 있습니다.')),
+      sum,
+      h('div', { class: 'row rq-go' }, why ? h('span', { class: 'rq-why' }, why) : h('span', { class: 'muted' }, `${f.hours}시간 동안 경매합니다. 올린 물건은 게시판이 맡아 둡니다.`), post)),
+  ];
+}
+
+/** My bag, to pick what to put up. */
+function aucPicker() {
+  const me = state.me!;
+  const seen = new Map<string, number>();
+  for (const sl of me.inv) if (sl && auctionable(sl.id)) seen.set(sl.id, (seen.get(sl.id) ?? 0) + sl.n);
+  const grid = h('div', { class: 'cheat-items' });
+  for (const [id, n] of seen) {
+    grid.append(h('button', { class: 'named cheat-item', onclick: () => { aucForm.item = id; aucForm.n = n; renderShop(); } }, h('div', { class: 'slot full' }, icon(id, n)), h('div', { class: 'tile-name' }, itemName(id))));
+  }
+  if (!seen.size) grid.append(h('div', { class: 'muted' }, '가방에 경매에 올릴 물건이 없습니다.'));
+  const back = h('button', { class: 'btn small ghost', onclick: () => renderShop() }, '← 돌아가기');
+  const body = h('div', { class: 'cheat-browser' }, h('div', { class: 'row cheat-top' }, back), grid);
+  openSheet('auc-pick', '경매에 올릴 물건 고르기', body, { full: true });
+}
+
 // ---------------------------------------------------------------- the weekly fishing contest
 const RANK_LABEL: Record<string, string> = { common: '일반', rare: '희귀', epic: '에픽', legendary: '전설' };
 
@@ -919,7 +1146,7 @@ function timeLeft(ms: number): string {
   const m = Math.max(0, Math.floor(ms / 60000));
   const d = Math.floor(m / 1440);
   const hr = Math.floor((m % 1440) / 60);
-  return d ? `${d}일 ${hr}시간` : hr ? `${hr}시간 ${m % 60}분` : `${m % 60}분`;
+  return d ? (hr ? `${d}일 ${hr}시간` : `${d}일`) : hr ? `${hr}시간 ${m % 60}분` : `${m % 60}분`;
 }
 
 function contestCards(v: ContestView, where: Record<string, unknown>): HTMLElement[] {
@@ -1103,7 +1330,7 @@ function renderStruct() {
     return openCook(s.id, name);
   } else if (s.plots) {
     body.append(plotsView(s));
-  } else if (s.kind === 'vending') {
+  } else if (s.vend) {
     body.append(vendOwnerView(s));
   } else if (s.kind === 'sign') {
     const inp = h('input', { class: 'input', value: s.text ?? '', maxlength: '60', placeholder: '간판 문구' }) as HTMLInputElement;
@@ -1232,7 +1459,17 @@ function houseView(house: Record<string, unknown> | null): HTMLElement {
   const extra = h('div', { class: 'card' }, h('div', { class: 'card-title' }, '추가 업그레이드'));
   if (!house.darkFloor) extra.append(up('dark'));
   if (house.floors !== 2) extra.append(up('floor2'));
-  if (house.darkFloor && house.floors === 2) extra.append(h('div', { class: 'muted' }, '모든 업그레이드 완료'));
+  if (!house.shop) extra.append(up('shop'));
+  else {
+    // the shop's counter: out in front, still in the bag, or lost (then a new one, free)
+    const hs = state.structs.get(id);
+    const out = !!hs && [...state.structs.values()].some((o) => o.kind === 'shop_counter' && !o.room && o.owner === hs.owner && Math.hypot(o.x - hs.x, o.y - hs.y) <= CLAIM_RADIUS + 60);
+    const inBag = count(me.inv, 'shop_counter') > 0;
+    extra.append(h('div', { class: 'line' },
+      h('div', { class: 'line-main' }, h('div', null, '상점'), h('div', { class: 'muted' }, out ? '카운터에서 영업 중' : inBag ? '가방의 상점 카운터를 집 앞에 놓으세요' : '카운터가 없어요')),
+      !out && !inBag ? h('button', { class: 'btn small', onclick: () => act('house', { id, op: 'upgrade', what: 'shop' }) }, '카운터 받기') : null));
+  }
+  if (house.darkFloor && house.floors === 2 && house.shop) extra.append(h('div', { class: 'muted' }, '모든 업그레이드 완료'));
   wrap.append(extra);
   return wrap;
 }
@@ -1402,14 +1639,18 @@ function vendOwnerView(s: Struct): HTMLElement {
   const me = state.me!;
   const v = s.vend!;
   const wrap = h('div');
-  wrap.append(h('div', { class: 'card' }, `판매 수익: ${mk(s.earned ?? 0)} · 구매 주문 예치금: ${mk(v.escrow)} `, h('button', { class: 'btn small', onclick: () => act('vend', { id: s.id, op: 'collect' }) }, '수익 받기')));
-  wrap.append(h('h4', null, '판매 중'));
+  // a house shop's counter: twice the lines, no buy orders; the takings wait in it
+  const counter = s.kind === 'shop_counter';
+  const max = counter ? 16 : 8;
+  wrap.append(h('div', { class: 'card' }, counter ? `카운터에 쌓인 판매 대금: ${mk(s.earned ?? 0)} ` : `판매 수익: ${mk(s.earned ?? 0)} · 구매 주문 예치금: ${mk(v.escrow)} `, h('button', { class: 'btn small', onclick: () => act('vend', { id: s.id, op: 'collect' }) }, counter ? '대금 받기' : '수익 받기')));
+  wrap.append(h('h4', null, `판매 중 (${v.sells.length}/${max}칸)`));
   wrap.append(h('div', { class: 'plist' }, ...v.sells.map((l, idx) => priceRow(itemTile(l.stack.id, l.stack.n), itemName(l.stack.id), `${l.stack.n}개 · 개당`, l.price, h('button', { class: 'btn small ghost', onclick: () => amountBox('새 가격', 999999, (p) => act('vend', { id: s.id, op: 'price', idx, price: p }), l.price, 'mk') }, '가격')))));
-  wrap.append(h('div', { class: 'hint' }, '가방의 물건을 눌러 판매 목록에 올리세요. (올린 물건은 자판기를 회수해야 돌려받습니다)'));
+  wrap.append(h('div', { class: 'hint' }, v.sells.length >= max ? '판매 칸이 가득 찼습니다.' : counter ? '가방의 물건을 눌러 판매대에 올리세요. 내가 없어도 손님이 카운터에서 사 가고, 대금은 카운터에 쌓입니다. (올린 물건은 카운터를 회수해야 돌려받습니다)' : '가방의 물건을 눌러 판매 목록에 올리세요. (올린 물건은 자판기를 회수해야 돌려받습니다)'));
   wrap.append(slotGrid(me.inv, (i) => {
     const st = me.inv[i]!;
     amountBox(`${itemName(st.id)} 개당 가격`, 999999, (price) => amountBox('몇 개?', st.n, (n) => act('vend', { id: s.id, op: 'list', slot: i, n, price }), st.n), ITEMS[st.id].value, 'mk');
   }));
+  if (counter) return wrap;
   wrap.append(h('h4', null, '구매 주문'));
   wrap.append(h('div', { class: 'plist' }, ...v.buys.map((b, idx) => priceRow(itemTile(b.id, b.n), itemName(b.id), `${b.n}개 · 개당`, b.price, h('button', { class: 'btn small ghost', onclick: () => act('vend', { id: s.id, op: 'cancel', kind: 'order', idx }) }, '취소')))));
   const sel = h('select', { class: 'input' }, ...Object.values(ITEMS).filter((d) => d.cat !== 'blueprint').map((d) => h('option', { value: d.id }, d.name))) as HTMLSelectElement;
@@ -1418,17 +1659,19 @@ function vendOwnerView(s: Struct): HTMLElement {
   return wrap;
 }
 
-export function showVend(d: { id: number; owner: string; sells: { stack: Stack; price: number }[]; buys: { id: string; n: number; price: number }[] }) {
+export function showVend(d: { id: number; owner: string; sells: { stack: Stack; price: number }[]; buys: { id: string; n: number; price: number }[]; shop?: boolean }) {
   const me = state.me!;
-  const body = h('div', null, h('div', { class: 'shop-top' }, h('div', { class: 'greet' }, `${d.owner}의 자판기입니다.`), money(me.mk)), h('h4', null, '판매 중'));
+  const title = `${d.owner}의 ${d.shop ? '상점' : '자판기'}`;
+  const body = h('div', null, h('div', { class: 'shop-top' }, h('div', { class: 'greet' }, d.shop ? `${d.owner}의 상점에 어서 오세요!` : `${d.owner}의 자판기입니다.`), money(me.mk)), h('h4', null, '판매 중'));
   if (!d.sells.length) body.append(h('div', { class: 'hint' }, '판매 중인 물건이 없습니다.'));
   body.append(h('div', { class: 'plist' }, ...d.sells.map((l, idx) => priceRow(itemTile(l.stack.id, l.stack.n), itemName(l.stack.id), `${l.stack.n}개 남음`, l.price,
     h('button', { class: 'btn small' + (me.mk >= l.price ? '' : ' disabled'), onclick: () => amountBox(`${itemName(l.stack.id)} 구매`, Math.max(1, Math.min(l.stack.n, Math.floor(me.mk / l.price))), (n) => act('vend', { id: d.id, op: 'buy', idx, n })) }, '구매')))));
+  if (d.shop) return openSheet('vend:' + d.id, title, body);
   body.append(h('h4', null, '삽니다'));
   if (!d.buys.length) body.append(h('div', { class: 'hint' }, '구매 주문이 없습니다.'));
   body.append(h('div', { class: 'plist' }, ...d.buys.map((b, idx) => priceRow(itemTile(b.id, b.n), itemName(b.id), `${b.n}개 필요 · 보유 ${count(me.inv, b.id)}`, b.price,
     h('button', { class: 'btn small' + (count(me.inv, b.id) ? '' : ' disabled'), onclick: () => act('vend', { id: d.id, op: 'fill', idx, n: count(me.inv, b.id) }) }, '팔기')))));
-  openSheet('vend:' + d.id, `${d.owner}의 자판기`, body);
+  openSheet('vend:' + d.id, title, body);
 }
 
 // ================================================================ dialogs
@@ -1637,6 +1880,32 @@ function drawFullMap(cv: HTMLCanvasElement, names: boolean) {
   for (const s of state.structs.values()) {
     if (s.house && s.owner === state.me?.pid) {
       drawArt(g, 'ui_house', s.x * sc - 8 * dpr, s.y * sc - 8 * dpr, 16 * dpr);
+    }
+  }
+  // house shops: anyone may go and buy there
+  for (const s of state.structs.values()) {
+    if (s.kind !== 'shop_counter' || s.room) continue;
+    const x = s.x * sc;
+    const y = s.y * sc;
+    const r = 8 * dpr;
+    g.fillStyle = '#e8892b';
+    g.strokeStyle = '#fff';
+    g.lineWidth = 2 * dpr;
+    g.beginPath();
+    g.arc(x, y, r, 0, Math.PI * 2);
+    g.fill();
+    g.stroke();
+    drawArt(g, 'ui_coin', x - r * 0.72, y - r * 0.72, r * 1.44);
+    if (names) {
+      const label = `${s.ownerName}의 상점`;
+      g.font = `${Math.round(11 * dpr)}px Jua, sans-serif`;
+      g.textAlign = 'center';
+      g.textBaseline = 'alphabetic';
+      g.fillStyle = '#fff';
+      g.strokeStyle = '#000';
+      g.lineWidth = 3 * dpr;
+      g.strokeText(label, x, y - r - 3 * dpr);
+      g.fillText(label, x, y - r - 3 * dpr);
     }
   }
   // where my quests send me

@@ -416,7 +416,7 @@ function setTimeout0(f: () => void, w: World, delay: number) {
   pendingRemovals.push({ at: w.time + delay, f });
 }
 
-const INVINCIBLE = new Set(['vending', 'greenhouse', 'sauna']);
+const INVINCIBLE = new Set(['vending', 'shop_counter', 'greenhouse', 'sauna']);
 
 /** A damaged thing left alone this long heals back to full. */
 export const STRUCT_HEAL_DELAY = 300; // s

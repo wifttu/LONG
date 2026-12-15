@@ -866,15 +866,6 @@ function findInteractables(x: number, y: number): Interactable[] {
     const d = dist(t.x, t.y);
     if (d < 60) out.push({ label: '땅 파기', icon: 'treasure_map', d, pri: 1, run: () => act('dig') });
   }
-  // wild mount
-  if (me.inv.some((s) => s?.id === 'saddle')) {
-    for (const v of state.ents.values()) {
-      if (v.snap.k === 'c' && v.snap.s === 'mount_elk' && dist(v.rx, v.ry) < 90) {
-        const slot = me.inv.findIndex((s) => s?.id === 'saddle');
-        out.push({ label: '안장 얹기', icon: 'saddle', d: dist(v.rx, v.ry), pri: 1, run: () => act('use', { slot }) });
-      }
-    }
-  }
   return out;
 }
 
@@ -995,7 +986,8 @@ function structDist(s: Struct, x: number, y: number): number {
 function structInteract(s: Struct, d: number): Interactable {
   const me = state.me!;
   const mine = s.owner === me.pid;
-  const name = s.house ? (s.house.stage === 'house' ? (mine ? '내 집' : `${s.ownerName}의 집`) : mine ? '내 텐트' : `${s.ownerName}의 텐트`) : ITEMS[s.kind]?.name ?? '작물';
+  const name = s.house ? (s.house.stage === 'house' ? (mine ? '내 집' : `${s.ownerName}의 집`) : mine ? '내 텐트' : `${s.ownerName}의 텐트`)
+    : s.kind === 'shop_counter' ? (mine ? '내 상점' : `${s.ownerName}의 상점`) : ITEMS[s.kind]?.name ?? '작물';
   let label = name;
   let ic: string = s.kind;
   if (s.kind === 'crop') {

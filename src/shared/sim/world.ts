@@ -30,8 +30,11 @@ import { checkTrades, endTrade, type PTrade } from './social';
 import { syncStructHp } from './structhp';
 import { newContest, type ContestState } from './contest';
 import { newBoard, type BoardState } from './board';
+import { auctionExpire, auctionNews, newAuctions, type AuctionState } from './auction';
 import type { FishRecord, FishSize } from './fishsize';
 import { WRECK_LOCK, findWreckSpot, hitsWreck, makeWreck, type WreckState } from './wreck';
+import { petWatch } from './pets';
+import { PET_BY_ID } from '../data/pets';
 import type { BotBrain } from './ai';
 
 export interface Creature {
@@ -133,6 +136,8 @@ export interface WorldSave {
   contest?: ContestState;
   /** the players' request board (older saves: none) */
   board?: BoardState;
+  /** the auction board (older saves: none) */
+  auction?: AuctionState;
   /** the island's biggest fish of each kind (older saves: none) */
   fishRec?: Record<string, FishRecord>;
 }
@@ -211,6 +216,12 @@ export class Player {
   fishBest: Record<string, FishSize> = {};
   /** people I'm friends with (by pid; the name as it was last seen) */
   friends: { pid: string; name: string }[] = [];
+  /** pets bought (animal ids) and the one out with me ('' none) */
+  pets: string[] = [];
+  pet = '';
+  /** pet warnings: not again before this; when each enemy was last pointed out */
+  petWarnAt = 0;
+  petSeen = new Map<number, number>();
   /** the trade with another player I'm in (0: none) */
   ptrade = 0;
   lastAttack = -10;
@@ -299,6 +310,8 @@ export class World {
   contest: ContestState = newContest();
   /** the players' request board in 본섬 전초기지 */
   board: BoardState = newBoard();
+  /** the auction board beside it */
+  auction: AuctionState = newAuctions();
   /** the island's biggest fish of each kind, and who caught it */
   fishRec: Record<string, FishRecord> = {};
   mysteryNext = 0;
@@ -420,6 +433,15 @@ export class World {
   emitNear(x: number, y: number, ev: GameEvent, r = VIEW_RADIUS + 200) {
     for (const p of this.players.values()) if (!p.bot && Math.abs(p.x - x) < r && Math.abs(p.y - y) < r) p.events.push(ev);
   }
+  /** Tell the people concerned (those online) that a sale has ended. */
+  auctionTold(a: Parameters<typeof auctionNews>[0], except = '') {
+    for (const n of auctionNews(a)) {
+      if (n.pid === except) continue;
+      const o = [...this.players.values()].find((x) => x.pid === n.pid && !x.bot);
+      if (o) this.notice(o, n.text, 'good');
+    }
+  }
+
   notice(p: Player, text: string, kind: 'info' | 'good' | 'bad' | 'event' = 'info') {
     this.emitTo(p, { k: 'notice', text, kind });
   }
@@ -499,7 +521,7 @@ export class World {
       ammo: p.ammo, arrows: p.arrows, fuel: p.fuel, comp: clone(p.comp), quests: clone(p.quests), questsDone: [...p.questsDone],
       ach: [...p.ach], stats: { ...p.stats }, blueprints: [...p.blueprints], known: [...p.known], fame: p.fame, houseSlots: p.houseSlots,
       vaultUnlocked: p.vaultUnlocked, vault: clone(p.vault), pins: [...p.pins], visited: [...p.visited], hasMount: p.hasMount,
-      treasure: clone(p.treasure), team: p.team, unlocks: [...p.unlocks], daily: p.daily ? clone(p.daily) : undefined, contestClaimed: p.contestClaimed || undefined, fishBest: { ...p.fishBest }, friends: p.friends.map((f) => ({ ...f })), dead: p.dead, inside: p.inside, inBoat: p.inBoat || undefined,
+      treasure: clone(p.treasure), team: p.team, unlocks: [...p.unlocks], daily: p.daily ? clone(p.daily) : undefined, contestClaimed: p.contestClaimed || undefined, fishBest: { ...p.fishBest }, friends: p.friends.map((f) => ({ ...f })), pets: p.pets.length ? [...p.pets] : undefined, pet: p.pet || undefined, dead: p.dead, inside: p.inside, inBoat: p.inBoat || undefined,
       boatPub: (p.inBoat && p.boatPub) || undefined,
     };
   }
@@ -541,6 +563,8 @@ export class World {
     p.daily = s.daily;
     p.contestClaimed = s.contestClaimed ?? '';
     p.fishBest = s.fishBest ?? {};
+    p.pets = (s.pets ?? []).filter((id) => PET_BY_ID[id]);
+    p.pet = s.pet && p.pets.includes(s.pet) ? s.pet : '';
     p.friends = Array.isArray(s.friends) ? s.friends : [];
     p.dead = s.dead;
     if (p.dead) p.deadAt = this.time;
@@ -1374,6 +1398,9 @@ export class World {
     const now = this.time;
     this.updateWeather();
     checkTrades(this);
+    petWatch(this);
+    // auctions whose time is up: the seller and the winner hear about it wherever they are
+    for (const a of auctionExpire(this.auction)) this.auctionTold(a);
     // drops expire
     for (const d of this.drops.values()) if (d.expires < now) this.drops.delete(d.id);
     // nodes regrow
@@ -1693,6 +1720,7 @@ export class World {
         id: o.id, k: 'p', x: Math.round(o.x), y: Math.round(o.y), s: o.skin, nm: o.name, f: Math.round(o.face * 100),
         h: Math.round(o.energy), st, e: (o.emoteUntil > now ? `emote:${o.emote}:${o.emoteSeq}` : '') || (o.equip.hand?.id ?? ''),
         n: o.fame, tm: o.team || undefined, w: o.equip.hat || o.equip.back ? `${o.equip.hat?.id ?? ''}|${o.equip.back?.id ?? ''}` : undefined,
+        pt: o.pet || undefined,
       });
     }
     for (const c of this.creatures.values()) {
@@ -1752,6 +1780,8 @@ export class World {
       respawnOptions: p.dead ? this.respawnOptions(p) : [], aggro: p.aggroUntil > this.time ? Math.ceil(p.aggroUntil - this.time) : 0,
       admin: p.admin, inside: p.inside, climate: p.climate, region: p.region, stats: p.stats, unlocks: p.unlocks, daily: p.daily,
       fishBest: p.fishBest,
+      pets: p.pets,
+      pet: p.pet,
     };
   }
 
@@ -1798,6 +1828,7 @@ export class World {
       economy: { demand: [...this.demand.entries()], general: this.general },
       contest: this.contest,
       board: this.board,
+      auction: this.auction,
       fishRec: this.fishRec,
     };
   }
@@ -1835,6 +1866,7 @@ export class World {
     this.general = s.economy?.general ?? [];
     if (s.contest?.week) this.contest = s.contest;
     if (s.board && Array.isArray(s.board.list)) this.board = s.board;
+    if (s.auction && Array.isArray(s.auction.list)) this.auction = { next: s.auction.next || 1, list: s.auction.list, box: s.auction.box ?? {} };
     if (s.fishRec && typeof s.fishRec === 'object') this.fishRec = s.fishRec;
     this.airdropNext = this.time + this.cfg.AirdropIntervalMinutes * 60 * 0.5;
     this.heliNext = this.time + this.cfg.HeliCrashIntervalMinutes * 60 * 0.6;
@@ -1895,7 +1927,7 @@ export function roomRect(h: Struct): { x: number; y: number; w: number; h: numbe
 /** Height (tiles) of a placed thing from its base to its top: walkers standing higher step over it. */
 export const STRUCT_TOP: Record<string, number> = {
   fence: 1, fence_mint: 1, fence_blush: 1, gate: 1.1, lock_door: 1.95, stone_wall: 1.3, shooting_plate: 1.2, container: 0.6, cabinet: 1.2,
-  workbench: 0.9, adv_workbench: 1, vending: 2, mini_turret: 1.5, auto_defender: 1.5, marksman: 1.6, lamp_post: 2.4, village_lamp: 2.8,
+  workbench: 0.9, adv_workbench: 1, vending: 2, shop_counter: 1, mini_turret: 1.5, auto_defender: 1.5, marksman: 1.6, lamp_post: 2.4, village_lamp: 2.8,
   scarecrow: 1.7, greenhouse: 2.4, sauna: 2.4, planter: 0.5, slab_planter: 0.5, fountain: 1.3, elec_well: 1.1, disassembler: 1.2,
   portable_gen: 0.7, solar_panel: 0.9, sofa: 0.85, bench: 0.6, table: 0.8, fireplace: 1.6, grill: 1, trimmed_bush: 0.9, stool: 0.55,
   vase: 0.6, sign: 1.3, bonfire: 0.5, matches: 0.3, garden_firepit: 0.5, boat: 0.6,
@@ -1988,6 +2020,8 @@ export function structShape(s: Struct): Shape | null {
     case 'greenhouse':
     case 'sauna':
       return { type: 'rect', w: 64, h: 48 };
+    case 'shop_counter':
+      return (s.rot ?? 0) % 2 ? { type: 'rect', w: 28, h: 64 } : { type: 'rect', w: 64, h: 28 };
     case 'planter':
       return { type: 'rect', w: 52, h: 52 };
     case 'slab_planter':

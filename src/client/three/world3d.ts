@@ -4,6 +4,7 @@
 import * as THREE from 'three';
 import { CAVE_TOP, CLAIM_RADIUS, FISH_SPOT_MAX, SURFACE_H, TILE } from '../../shared/constants';
 import { CREATURES } from '../../shared/data/creatures';
+import { petHeight } from '../../shared/data/pets';
 import { ITEMS } from '../../shared/data/items';
 import { QUESTS } from '../../shared/data/progress';
 import { SHOPS } from '../../shared/data/shops';
@@ -379,6 +380,21 @@ function mooredYaw(px: number, py: number, geo: THREE.BufferGeometry, id: number
   return (alongX === longX ? 0 : Math.PI / 2) + (hash2(id, 9, 4) < 0.5 ? Math.PI : 0);
 }
 
+/** A pet trotting after its owner. The sim gives it no body: it is drawn only here. */
+interface PetView {
+  id: string;
+  v: EntView;
+  /** where it stands (tiles; NaN until placed) and its rendered height */
+  x: number;
+  z: number;
+  ry?: number;
+  /** its last warning (ms) and where that enemy was (tiles) */
+  warnT0: number;
+  foeX: number;
+  foeZ: number;
+  mark: Label | null;
+}
+
 interface EntView {
   root: THREE.Group;
   body: THREE.Object3D;
@@ -568,6 +584,8 @@ export class World3D implements SceneApi {
   private nodeChunkReady = new Set<string>();
   private nodeLights = new Map<number, LightSrc>();
   private ents = new Map<number, EntView>();
+  /** pets out, by their owner's entity id */
+  private pets = new Map<number, PetView>();
   private structs = new Map<number, StructView>();
   private crates = new Map<number, { obj: THREE.Object3D; key: string; label?: Label }>();
   /** shipwrecks on the beach; one that has sunk keeps going down for a few seconds */
@@ -728,6 +746,7 @@ export class World3D implements SceneApi {
     this.guard('wreck', () => this.setWreck(state.wreck));
     this.unsub.push(state.on('wreck', (wr) => this.guard('wreck', () => this.setWreck(wr as WreckState | null))));
     this.unsub.push(state.on('fx', (ev) => this.fx(ev as Extract<GameEvent, { k: 'fx' }>)));
+    this.unsub.push(state.on('petwarn', (ev) => this.petWarn(ev as Extract<GameEvent, { k: 'petwarn' }>)));
     this.unsub.push(state.on('me', () => this.refreshNpcMarkers()));
     this.unsub.push(state.on('chat', (ev) => this.speech(ev as Extract<GameEvent, { k: 'chat' }>)));
     const me = state.myEnt();
@@ -996,7 +1015,7 @@ export class World3D implements SceneApi {
         v.position.set(x, gy, z);
         this.scene.add(v);
       } else if (n.kind === 'board') {
-        const b = makeRequestBoard();
+        const b = makeRequestBoard(def.special === 'auction');
         b.position.set(x, gy, z);
         this.scene.add(b);
       } else {
@@ -1388,6 +1407,7 @@ export class World3D implements SceneApi {
     const olR = this.quality === 'high' ? 260 : 0;
     for (const v of this.ents.values()) if (v.rig?.root.children[1]) v.rig.root.children[1].visible = !v.inkOff && v.root.position.distanceToSquared(this.camera.position) < olR;
     for (const v of this.idleRigs) if (v.rig!.root.children[1]) v.rig!.root.children[1].visible = v.root.position.distanceToSquared(this.camera.position) < olR;
+    for (const { v } of this.pets.values()) if (v.rig?.root.children[1]) v.rig.root.children[1].visible = v.root.visible && v.root.position.distanceToSquared(this.camera.position) < olR;
     const wp = this.tmpV;
     for (const b of this.billboards) {
       b.rotation.y = this.camYaw;
@@ -2199,6 +2219,15 @@ export class World3D implements SceneApi {
         view.label = this.labels.add('name npc', `${escapeHtml(s.ownerName)}의 자판기`);
         view.label.pos.set(x, gy + 2.3, z);
       }
+    } else if (k === 'shop_counter') {
+      // the awning takes the colour of its owner's house
+      let color = '#c0392b';
+      for (const o of state.structs.values()) if (o.house && o.owner === s.owner && o.house.color) color = o.house.color;
+      g.add(makeShopCounter(color));
+      if (!ghost) {
+        view.label = this.labels.add('name npc', `${escapeHtml(s.ownerName)}의 상점`);
+        view.label.pos.set(x, gy + 2.75, z);
+      }
     } else if (k === 'sign') {
       add('sign');
       if (s.text && !ghost) {
@@ -2903,6 +2932,101 @@ export class World3D implements SceneApi {
         this.ents.delete(id);
       }
     }
+  }
+
+  /** Pets: each trots after its owner, a tile behind and a little to the side. */
+  private updatePets(dt: number, now: number) {
+    for (const [owner, pv] of this.pets) {
+      if (state.ents.get(owner)?.snap.pt === pv.id) continue;
+      this.disposeEnt(pv.v);
+      this.labels.remove(pv.mark);
+      this.pets.delete(owner);
+    }
+    const m = state.map;
+    for (const [owner, es] of state.ents) {
+      const e = es.snap;
+      if (e.k !== 'p' || !e.pt || !CREATURES[e.pt]) continue;
+      let pv = this.pets.get(owner);
+      if (!pv) {
+        const v = this.makeCharacter(CREATURES[e.pt].sprite ?? e.pt, petHeight(e.pt));
+        this.scene.add(v.root);
+        pv = { id: e.pt, v, x: NaN, z: NaN, warnT0: -1e9, foeX: 0, foeZ: 0, mark: null };
+        this.pets.set(owner, pv);
+      }
+      const v = pv.v;
+      // out of sight while its owner rows, lies fallen or is indoors; it comes running back after
+      const st = e.st ?? 0;
+      const away = !!(st & (EntFlags.DEAD | EntFlags.BOAT)) || !!this.interior;
+      v.root.visible = !away;
+      if (away) {
+        pv.x = NaN;
+        this.labels.remove(pv.mark);
+        pv.mark = null;
+        continue;
+      }
+      const f = (e.f ?? 0) / 100;
+      const tx = px2w(es.rx) - Math.cos(f) * 1.0 - Math.sin(f) * 0.55;
+      const tz = px2w(es.ry) - Math.sin(f) * 1.0 + Math.cos(f) * 0.55;
+      let dx = tx - pv.x;
+      let dz = tz - pv.z;
+      let d = Math.hypot(dx, dz);
+      if (!(d < 8)) {
+        // first seen, or left far behind (a ferry, a fast ride): it is there at once
+        pv.x = tx;
+        pv.z = tz;
+        pv.ry = undefined;
+        dx = dz = d = 0;
+      }
+      let step = 0;
+      if (d > 0.08) {
+        step = Math.min(d, Math.min(11, Math.max(1.2, d * 4)) * dt);
+        pv.x += (dx / d) * step;
+        pv.z += (dz / d) * step;
+      }
+      const sp = step / Math.max(dt, 1e-3);
+      v.speed = (v.speed ?? 0) + (sp - (v.speed ?? 0)) * Math.min(1, dt * 10);
+      // it faces the way it goes, its owner's way when standing, and the enemy while it warns
+      const warnK = (now - pv.warnT0) / 1000;
+      const warn = warnK < 2.6;
+      const yawTo = warn ? Math.atan2(pv.foeX - pv.x, pv.foeZ - pv.z) : step > 0.004 ? Math.atan2(dx, dz) : Math.atan2(Math.cos(f), Math.sin(f));
+      let dy = yawTo - v.yaw;
+      while (dy > Math.PI) dy -= Math.PI * 2;
+      while (dy < -Math.PI) dy += Math.PI * 2;
+      v.yaw += dy * Math.min(1, dt * 10);
+      v.body.rotation.y = v.yaw;
+      // on the ground (or floating where it swims after its owner)
+      const px = pv.x * TILE;
+      const pz = pv.z * TILE;
+      const water = isWaterTile(m.tiles[Math.floor(pz / TILE) * m.w + Math.floor(px / TILE)]);
+      let y = water ? WATER_Y - 0.08 : this.floorAt(px, pz);
+      if (!water) y += footLift(m, px, pz, Math.atan2(Math.cos(v.yaw), Math.sin(v.yaw)), y, v.size);
+      pv.ry = pv.ry === undefined || Math.abs(y - pv.ry) > 3 ? y : pv.ry + (y - pv.ry) * Math.min(1, dt * 14);
+      // a warning: a startled hop and a '!' over its head
+      const hop = warn && warnK < 0.45 ? Math.sin((warnK / 0.45) * Math.PI) * 0.25 : 0;
+      v.root.position.set(pv.x, pv.ry, pv.z);
+      v.body.position.y = hop;
+      if (v.rig) {
+        animateRig(v.rig, { speed: v.speed, walk: (WALK_SPEED / TILE) * 0.5, run: (RUN_SPEED / TILE) * 0.8, sprint: MOUNT_SPEED / TILE, air: hop > 0.03, t: now / 1000 }, dt);
+      }
+      if (warn && !pv.mark) pv.mark = this.labels.add('petwarn', '!');
+      else if (!warn && pv.mark) {
+        this.labels.remove(pv.mark);
+        pv.mark = null;
+      }
+      pv.mark?.pos.set(pv.x, pv.ry + v.size + 0.12 + hop, pv.z);
+    }
+  }
+
+  /** My pet has smelt an enemy: it turns to it, hops and calls out. */
+  private petWarn(ev: Extract<GameEvent, { k: 'petwarn' }>) {
+    const pv = this.pets.get(state.myId);
+    if (!pv) return;
+    pv.warnT0 = performance.now();
+    pv.foeX = px2w(ev.x);
+    pv.foeZ = px2w(ev.y);
+    const clip = CALLS[pv.id];
+    if (clip) playClip(clip, 0.6, { rate: (CALL_RATE[pv.id] ?? 1) * 1.3 });
+    buzz(40);
   }
 
   private updatePlayer(v: EntView, e: EntSnap, x: number, y: number, z: number, boat: boolean, mount: boolean, swim: boolean, dead: boolean, now: number, dt: number) {
@@ -4129,6 +4253,7 @@ export class World3D implements SceneApi {
     this.guard('hpbars', () => this.updateHpBars(now));
     this.guard('tracers', () => this.updateTracers(dt));
     this.guard('ents', () => this.updateEnts(dt, now));
+    this.guard('pets', () => this.updatePets(dt, now));
     const me = state.myEnt();
     if (this.editMode) {
       this.myX = this.editFocus.x;
@@ -5166,6 +5291,53 @@ function makeFirepit(): THREE.Group {
   return g;
 }
 
+/** A house shop's counter: a plank counter with goods on it, two posts and a striped awning. */
+export function makeShopCounter(color: string): THREE.Group {
+  const g = new THREE.Group();
+  const wood = toon({ color: '#b07a43' }, 0.2);
+  const dark = toon({ color: '#7a5130' }, 0.2);
+  const cloth = toon({ color }, 0.15);
+  const white = toon({ color: '#f4efe4' }, 0.15);
+  const box = (w: number, hgt: number, d: number, mat: THREE.Material, x: number, y: number, z: number, parent: THREE.Object3D = g) => {
+    const m = new THREE.Mesh(new THREE.BoxGeometry(w, hgt, d), mat);
+    m.position.set(x, y, z);
+    m.castShadow = true;
+    m.receiveShadow = true;
+    parent.add(m);
+    return m;
+  };
+  // the counter: its body, a top that juts out, planks and a cloth band across the front (+z)
+  box(1.8, 0.8, 0.6, dark, 0, 0.4, 0);
+  box(1.94, 0.08, 0.74, wood, 0, 0.84, 0.02);
+  for (let i = -3; i <= 3; i++) box(0.035, 0.52, 0.012, wood, i * 0.26, 0.3, 0.305);
+  box(1.8, 0.16, 0.02, cloth, 0, 0.66, 0.31);
+  // two posts at the back and the striped awning leaning out over the front
+  for (const sx of [-0.85, 0.85]) box(0.08, 2.1, 0.08, dark, sx, 1.05, -0.24);
+  const aw = new THREE.Group();
+  aw.position.set(0, 2.06, -0.28);
+  aw.rotation.x = 0.36;
+  g.add(aw);
+  for (let i = 0; i < 8; i++) box(0.25, 0.04, 1.0, i % 2 ? white : cloth, -0.875 + i * 0.25, 0, 0.5, aw);
+  box(2.0, 0.16, 0.03, cloth, 0, -0.07, 1.0, aw);
+  // goods: a crate of apples, two jars, a parcel
+  box(0.36, 0.18, 0.26, wood, -0.55, 0.97, 0.05);
+  const red = toon({ color: '#d4412f' }, 0.2);
+  for (let i = 0; i < 5; i++) {
+    const a = new THREE.Mesh(new THREE.SphereGeometry(0.065, 10, 8), red);
+    a.position.set(-0.68 + (i % 3) * 0.12, 1.08, i < 3 ? 0 : 0.1);
+    g.add(a);
+  }
+  for (const [jx, c] of [[0.05, '#e5b13a'], [0.22, '#6fae5a']] as [number, string][]) {
+    const jar = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.075, 0.2, 12), toon({ color: c }, 0.2));
+    jar.position.set(jx, 0.98, 0.08);
+    jar.castShadow = true;
+    g.add(jar);
+    box(0.17, 0.035, 0.17, wood, jx, 1.095, 0.08);
+  }
+  box(0.3, 0.16, 0.22, toon({ color: '#c9a76b' }, 0.2), 0.6, 0.96, 0.02);
+  return g;
+}
+
 export function makeVending(color: string): THREE.Group {
   const g = new THREE.Group();
   const model = hasAsset('vending') ? getModel('vending') : null;
@@ -5195,7 +5367,7 @@ export function makeVending(color: string): THREE.Group {
 }
 
 /** The players' request board: a small roofed notice board with paper notes pinned on, front facing +z. */
-export function makeRequestBoard(): THREE.Group {
+export function makeRequestBoard(auction = false): THREE.Group {
   const g = new THREE.Group();
   const wood = new THREE.MeshLambertMaterial({ color: '#7a4f2c' });
   const dark = new THREE.MeshLambertMaterial({ color: '#4e321c' });
@@ -5215,7 +5387,8 @@ export function makeRequestBoard(): THREE.Group {
   add(new THREE.BoxGeometry(1.56, 0.07, 0.12), dark, 0, 1.84, 0);
   add(new THREE.BoxGeometry(1.56, 0.07, 0.12), dark, 0, 0.76, 0);
   // a little gable roof
-  const roofMat = new THREE.MeshLambertMaterial({ color: '#9b3b2a' });
+  // the auction board: a blue roof, price cards and a gold coin on top
+  const roofMat = new THREE.MeshLambertMaterial({ color: auction ? '#2f5d8a' : '#9b3b2a' });
   add(new THREE.BoxGeometry(1.02, 0.06, 0.5), roofMat, -0.43, 2.13, 0, 0.42);
   add(new THREE.BoxGeometry(1.02, 0.06, 0.5), roofMat, 0.43, 2.13, 0, -0.42);
   // paper notes with a red pin each
@@ -5225,10 +5398,17 @@ export function makeRequestBoard(): THREE.Group {
     [-0.45, 1.52, 0.36, 0.3, 0.08], [0.02, 1.55, 0.32, 0.34, -0.06], [0.47, 1.5, 0.34, 0.3, 0.1],
     [-0.4, 1.05, 0.38, 0.32, -0.07], [0.15, 1.06, 0.3, 0.3, 0.05],
   ];
+  const band = new THREE.MeshLambertMaterial({ color: '#e2b23a' });
   notes.forEach(([nx, ny, w, h, rz], k) => {
-    add(new THREE.BoxGeometry(w, h, 0.012), new THREE.MeshLambertMaterial({ color: papers[k % papers.length] }), nx, ny, 0.047, rz);
+    add(new THREE.BoxGeometry(w, h, 0.012), new THREE.MeshLambertMaterial({ color: auction ? '#fffaf0' : papers[k % papers.length] }), nx, ny, 0.047, rz);
+    if (auction) add(new THREE.BoxGeometry(w, h * 0.22, 0.014), band, nx, ny - h * 0.3, 0.05, rz);
     add(new THREE.SphereGeometry(0.03, 6, 4), pin, nx, ny + h / 2 - 0.05, 0.06);
   });
+  if (auction) {
+    const coin = add(new THREE.CylinderGeometry(0.2, 0.2, 0.06, 20), band, 0, 1.98, 0.05);
+    coin.rotation.x = Math.PI / 2;
+    add(new THREE.CylinderGeometry(0.12, 0.12, 0.07, 16), new THREE.MeshLambertMaterial({ color: '#c8901e' }), 0, 1.98, 0.06).rotation.x = Math.PI / 2;
+  }
   return g;
 }
 

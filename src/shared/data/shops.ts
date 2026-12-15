@@ -15,7 +15,7 @@ export interface Trade {
 }
 
 export type ShopSpecial =
-  | 'general' | 'mystery' | 'traveler' | 'dock' | 'plane' | 'lri' | 'vendo' | 'quest_only' | 'contest' | 'board';
+  | 'general' | 'mystery' | 'traveler' | 'dock' | 'plane' | 'lri' | 'vendo' | 'quest_only' | 'contest' | 'board' | 'pets' | 'auction';
 
 export interface ShopDef {
   id: string;
@@ -167,7 +167,7 @@ s({
 s({
   id: 'filo', name: '필로', kind: 'npc', color: '#8e5b3a', sprite: 'npc_hunter', greet: '깃털과 전리품 도감을 완성한 사냥꾼만 상대하지.',
   require: { comp: 'trophy', pct: 100 },
-  sells: [{ id: 'hat_hunting', price: 600 }, { id: 'ammo_pouch', price: 1500 }, { id: 'saddle', price: 3000 }],
+  sells: [{ id: 'hat_hunting', price: 600 }, { id: 'ammo_pouch', price: 1500 }],
   buys: [{ id: 'hazel_feather_p', price: 650 }, { id: 'ptarmigan_feather_p', price: 900 }, { id: 'peacock_feather_p', price: 1500 }, { id: 'caper_feather_p', price: 1500 }, { id: 'antler_p', price: 2800 }],
   quests: ['lighthouse_heist', 'raid_depot'],
 });
@@ -231,7 +231,9 @@ s({ id: 'pix_npc', name: '픽스', kind: 'npc', color: '#d35400', sprite: 'npc_p
   { give: [{ id: 'mystery_bag', n: 2 }], get: [{ id: 'research_bp', n: 1 }] },
   { give: [{ id: 'mystery_bag', n: 5 }], get: [{ id: 'hat_speed', n: 1 }] },
 ], buys: [{ id: 'mezereon', price: 6 }] });
+s({ id: 'pet_merchant', name: '탈것·펫 상인 하콘', kind: 'npc', color: '#8d6e4a', sprite: 'npc_fisher', greet: '사냥 솜씨 좀 볼까? 한 종류를 100마리 잡았다면 그 녀석을 데려가게 해 주지.', special: 'pets' });
 s({ id: 'request_board', name: '의뢰 게시판', kind: 'board', color: '#8a5a33', greet: '필요한 물건을 의뢰하거나, 남의 의뢰를 받아 코인을 벌어 보세요.', special: 'board' });
+s({ id: 'auction_board', name: '경매 게시판', kind: 'board', color: '#2f5d8a', greet: '물건을 경매에 올리거나, 남이 올린 물건에 입찰해 보세요.', special: 'auction' });
 s({ id: 'contest_host', name: '대회 진행자 헤니', kind: 'npc', color: '#1e88b8', sprite: 'npc_office', greet: '노르빅 주간 낚시 대회에 어서 오세요!', special: 'contest' });
 s({ id: 'clerk', name: '잭슨', kind: 'npc', color: '#2e8b57', sprite: 'npc_clerk', greet: '어서 와요! 뭐든 사고팝니다.', special: 'general', buyAll: 0.35 });
 
@@ -245,7 +247,7 @@ export const MYSTERY_POOL = [
 export const TRAVELER_POOL = [
   'hat_strawberry', 'hat_speed', 'hat_navigator', 'ghost_bag', 'backpack_hike', 'ammo_pouch', 'chainsaw', 'smg', 'semi_rifle',
   'rod_tele', 'rod_bait', 'bp_machinegun', 'bp_modern_rifle', 'bp_burst_rifle', 'bp_adv_workbench', 'bp_energy_shock',
-  'gold_ingot', 'access_high', 'access_casino', 'saddle', 'boat', 'greenhouse', 'shooting_plate', 'auto_defender',
+  'gold_ingot', 'access_high', 'access_casino', 'boat', 'greenhouse', 'shooting_plate', 'auto_defender',
 ];
 
 // LRI (북방연구소 복지센터) services
