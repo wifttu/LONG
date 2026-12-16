@@ -16,7 +16,7 @@ import { Biome, CRATER, ISLANDS, T, isWaterTile } from '../src/shared/world/mapg
 function setup() {
   const w = createWorld({ ...DEFAULT_CONFIG, Bots: 0 }, undefined, { bots: 0 });
   const p = w.addPlayer({ name: '테스터', skin: 'player_orange', pid: 'region-1' });
-  p.daily = { day: dayKey(), streak: 1, tasks: [] };
+  p.daily = { day: dayKey(), tasks: [] };
   return { w, p, m: w.map };
 }
 const at = (t: number) => (t + 0.5) * TILE;
@@ -163,6 +163,20 @@ describe('what only the regions make', () => {
     const obs = ITEMS.obsidian_pickaxe.weapon!;
     expect(obs.rate).toBeGreaterThan(pick.rate);
     expect(obs.dmg * obs.rate).toBeLessThanOrEqual(pick.dmg * pick.rate);
+  });
+
+  it('records the regional stones, the swamp mushroom and the new hides in the compendiums', () => {
+    const want: Record<string, string> = { frost_crystal: 'mineral', sulfur: 'mineral', obsidian: 'mineral', poison_mushroom: 'plant', polar_pelt: 'trophy', deer_hide: 'trophy' };
+    for (const [id, cat] of Object.entries(want)) expect(ITEMS[id].comp, id).toBe(cat);
+    // wood and raw meat are in no compendium, here as everywhere
+    for (const id of ['old_wood', 'crab_meat', 'oyster']) expect(ITEMS[id].comp, id).toBeUndefined();
+    const { w, p } = setup();
+    const before = w.compPct(p, 'mineral');
+    w.give(p, 'obsidian', 1);
+    w.give(p, 'polar_pelt', 1);
+    expect(p.comp.mineral).toContain('obsidian');
+    expect(p.comp.trophy).toContain('polar_pelt');
+    expect(w.compPct(p, 'mineral')).toBeGreaterThan(before);
   });
 
   it('cooks the regional dishes from their ingredients', () => {

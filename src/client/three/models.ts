@@ -652,6 +652,89 @@ BUILDERS.pearl_oyster = () => [
   lump(0.11, 0.02, 0.08, '#e9e3d8', 0.01, 0.14, 0.0, 1, 0.4),
 ];
 
+// ---- the old tree of the autumn woods: a gnarled giant with a deep red crown
+type V3 = [number, number, number];
+/** A round limb from a (radius r0) to b (radius r1). */
+function limb(a: V3, b: V3, r0: number, r1: number, color: THREE.ColorRepresentation, seg = 7): Part {
+  const dir = new THREE.Vector3(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
+  const g = new THREE.CylinderGeometry(r1, r0, dir.length(), seg);
+  g.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.normalize()));
+  g.translate((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2);
+  return colorize(prep(g), color, 0.06);
+}
+const BARK = '#5e4633';
+/** The trunk: thick, knobbly and a little twisted, flaring out at the foot and leaning as it rises. */
+function oldTrunk(): Part {
+  const h = 2.45;
+  const g = new THREE.CylinderGeometry(0.38, 0.5, h, 12, 8);
+  const p = g.attributes.position;
+  for (let i = 0; i < p.count; i++) {
+    let x = p.getX(i);
+    let z = p.getZ(i);
+    const y = p.getY(i) + h / 2;
+    const t = y / h;
+    const ang = Math.atan2(z, x);
+    const k = (1 + 0.14 * Math.sin(ang * 3 + t * 5) + 0.07 * Math.sin(ang * 5 - t * 9)) * (1 + Math.max(0, 0.25 - t) * 2.2);
+    const tw = t * 0.8;
+    [x, z] = [(x * Math.cos(tw) - z * Math.sin(tw)) * k, (x * Math.sin(tw) + z * Math.cos(tw)) * k];
+    p.setXYZ(i, x + t * t * 0.16, y, z - t * t * 0.08);
+  }
+  return colorize(prep(g), BARK, 0.08);
+}
+function oldTree(): Part[] {
+  const top: V3 = [0.16, 2.3, -0.08];
+  // roots spreading over the ground
+  const roots = [0.2, 1.25, 2.3, 3.3, 4.35, 5.4].map((a, k) => {
+    const r = 1.0 + wob(k, 1) * 0.35;
+    return limb([Math.cos(a) * 0.32, 0.55, Math.sin(a) * 0.32], [Math.cos(a) * r, -0.04, Math.sin(a) * r], 0.24, 0.06, BARK, 8);
+  });
+  // thick boughs out under the crown
+  const boughs = [0.4, 1.45, 2.5, 3.55, 4.6, 5.65].map((a, k) => {
+    const r = 1.45 + wob(k, 2) * 0.3;
+    return limb(top, [Math.cos(a) * r + 0.16, 3.05 + wob(k, 3) * 0.3, Math.sin(a) * r - 0.08], 0.27, 0.11, '#5a4331', 8);
+  });
+  boughs.push(limb(top, [0.25, 3.9, 0.0], 0.3, 0.14, '#5a4331', 8));
+  // a bare, dead bough sticking out of the side, as old trees have
+  const dead = [limb([0.0, 1.75, 0.3], [-1.15, 2.5, 1.05], 0.11, 0.04, '#7a6a5c', 6), limb([-0.72, 2.2, 0.68], [-0.9, 2.8, 0.5], 0.045, 0.02, '#7a6a5c', 5)];
+  // the crown: a broad dome of deep red and rust leaves, lit brighter on top
+  const reds = ['#a8402c', '#932f25', '#a03a2a', '#8a2a22', '#ab432d', '#9a3527', '#b04a30'];
+  const crown: Part[] = [lump(1.75, 0.95, 1.65, '#a23c2b', 0.2, 3.75, -0.05, 2)];
+  for (let k = 0; k < 7; k++) {
+    const a = (k / 7) * Math.PI * 2 + 0.3;
+    const r = 1.6 + wob(k, 4) * 0.25;
+    crown.push(lump(1.0 + wob(k, 5) * 0.15, 0.68, 0.95, reds[k], Math.cos(a) * r + 0.2, 3.3 + wob(k, 6) * 0.25, Math.sin(a) * r - 0.05, 2, a));
+  }
+  for (let k = 0; k < 5; k++) {
+    const a = (k / 5) * Math.PI * 2 + 0.9;
+    const r = 2.25 + wob(k, 7) * 0.2;
+    crown.push(lump(0.6, 0.42, 0.58, k % 2 ? '#7f261f' : '#86291f', Math.cos(a) * r + 0.2, 2.85 + wob(k, 8) * 0.2, Math.sin(a) * r - 0.05, 1, a));
+  }
+  const lit = ['#c45634', '#cc643a', '#d8803f', '#d17440', '#c95d36'];
+  for (let k = 0; k < 5; k++) {
+    const a = (k / 5) * Math.PI * 2 + 0.2;
+    const r = k === 0 ? 0 : 0.95;
+    crown.push(lump(0.75, 0.42, 0.7, lit[k], Math.cos(a) * r + 0.25, 4.45 - r * 0.25, Math.sin(a) * r - 0.05, 1, a));
+  }
+  return [
+    oldTrunk(),
+    ...roots,
+    ...boughs,
+    ...dead,
+    ...crown,
+    // a dark knot hole in a pale rim, low on the trunk
+    lump(0.17, 0.24, 0.08, '#7d5d43', 0.12, 1.05, 0.5, 1),
+    lump(0.11, 0.17, 0.07, '#24180f', 0.12, 1.05, 0.55, 1),
+    // moss on the roots and up one side
+    lump(0.26, 0.07, 0.18, '#6f8a3a', Math.cos(1.25) * 0.62, 0.3, Math.sin(1.25) * 0.62, 1, 1.25),
+    lump(0.24, 0.06, 0.16, '#7b9441', Math.cos(4.35) * 0.6, 0.28, Math.sin(4.35) * 0.6, 1, 4.35),
+    lump(0.14, 0.36, 0.12, '#6f8a3a', -0.46, 0.85, -0.16, 1),
+    // shelf fungi
+    lump(0.15, 0.035, 0.1, '#e3c79a', 0.52, 0.62, -0.08, 1, 0.2),
+    lump(0.12, 0.03, 0.08, '#e8d0a8', 0.54, 0.8, 0.08, 1, -0.3),
+  ];
+}
+BUILDERS.oldtree = () => oldTree();
+
 for (const t of ['common', 'military', 'orange', 'vault', 'casino', 'airdrop', 'heli', 'treasure']) {
   const col = { common: '#b98552', military: '#5f7a43', orange: '#ef8a2e', vault: '#8a979c', casino: '#d4ac2b', airdrop: '#3a78c2', heli: '#46525c', treasure: '#9a6a3f' }[t]!;
   BUILDERS['crate_' + t] = () => [box(0.9, 0.6, 0.65, col), box(0.94, 0.18, 0.69, new THREE.Color(col).offsetHSL(0, 0, 0.08), 0, 0.6), box(0.14, 0.16, 0.04, '#f1c40f', 0, 0.5, 0.35)];

@@ -1047,9 +1047,6 @@ button.greet { font: inherit; text-align: left; cursor: pointer; border: 0; }
 .daily { background: var(--c-paper); border-radius: 14px; box-shadow: inset 0 0 0 2px #edd27e; padding: 8px 12px 10px; margin-bottom: 12px; }
 .daily-head { display: flex; align-items: center; gap: 8px; margin-bottom: 4px; }
 .daily-head b { font-weight: normal; font-size: 15.5px; color: var(--c-ink); }
-.streak { margin-left: auto; display: flex; gap: 3px; }
-.sdot { width: 20px; height: 20px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 11px; background: #efe0bd; color: var(--c-ink2); }
-.sdot.on { background: var(--c-gold); color: #5a3d00; }
 .daily-row { display: flex; align-items: center; gap: 8px; padding: 5px 0; border-top: 2px dashed var(--c-edge); }
 .daily-row:first-of-type { border-top: 0; }
 .daily-main { flex: 1; min-width: 0; color: var(--c-ink); font-size: 14px; }
@@ -1401,7 +1398,7 @@ body.editing #ui > *:not(.toasts):not(.pop-host):not(.sheet-host):not(.ed) { dis
 /* nothing under 12px */
 .t-ver, .t-credit { font-size: 12.5px; opacity: 1; text-shadow: 0 1px 2px rgba(0, 0, 0, .75), 0 0 6px rgba(0, 0, 0, .45); }
 .store-note { font-size: 12.5px; }
-.sdot, .gs-slot .tile-name, .gs-chips .stat-k, .gs-line span { font-size: 12px; }
+.gs-slot .tile-name, .gs-chips .stat-k, .gs-line span { font-size: 12px; }
 .daily-row.done .chk::after { font-size: 12px; }
 /* equipment status: the star is painted like the other icons; the two effect lists sit side by side */
 .stat-ic .ui-art-wrap { display: inline-flex; width: 18px; height: 18px; }

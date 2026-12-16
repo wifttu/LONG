@@ -1053,7 +1053,7 @@ export class World {
       }
     }
 
-    // a new day: daily tasks and the login reward; finished tasks pay out
+    // a new day: daily tasks; finished tasks pay out
     if (!p.bot && this.tick % 20 === p.id % 20 && updateDaily(this, p)) p.dirty = true;
     // region tracking (visit objectives, achievements)
     if (this.tick % 10 === p.id % 10) {

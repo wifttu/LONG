@@ -316,9 +316,9 @@ const VEIN_TINT: Record<string, string> = {
 };
 
 const BARREL_COLORS = ['#f2c14e', '#5b9bd5', '#e05a47', '#6cc26a', '#f2c14e', '#5b9bd5'];
-const TREE_MODEL: Record<string, string> = { oak: 'oak', pine: 'pine', snowpine: 'snowpine', juniper: 'cypress', appletree: 'appletree', autumntree: 'autumntree', deadtree: 'deadtree', old_tree: 'autumntree' };
-/** Trees drawn bigger or darker than their model: the old trees of the hunting island. */
-const TREE_LOOK: Record<string, { color: string; scale: number }> = { old_tree: { color: '#b98a66', scale: 1.5 } };
+const TREE_MODEL: Record<string, string> = { oak: 'oak', pine: 'pine', snowpine: 'snowpine', juniper: 'cypress', appletree: 'appletree', autumntree: 'autumntree', deadtree: 'deadtree', old_tree: 'oldtree' };
+/** A bigger stump where a thick trunk was cut: the old trees of the hunting island. */
+const STUMP_SCALE: Record<string, number> = { old_tree: 1.8 };
 /** Veins with a model of their own rather than a tinted rock. */
 const VEIN_MODEL: Record<string, string> = { frost_crystal: 'node_frost_crystal', sulfur: 'node_sulfur', obsidian: 'node_obsidian' };
 
@@ -362,9 +362,8 @@ function nodeVisual(kind: string, down: boolean, id: number): NodeVisual | null 
     return { key: kind + (f <= 0 ? '_bare' : f > 0.6 ? '_m3' : f > 0.4 ? '_m2' : '_m1'), scale: s };
   }
   if (k.tool === 'axe') {
-    const look = TREE_LOOK[kind];
-    if (down) return { key: 'stump', scale: s * (look?.scale ?? 1) };
-    return { key: TREE_MODEL[kind] ?? 'oak', color: look && new THREE.Color(look.color), scale: s * (look?.scale ?? 1) };
+    if (down) return { key: 'stump', scale: s * (STUMP_SCALE[kind] ?? 1) };
+    return { key: TREE_MODEL[kind] ?? 'oak', scale: s };
   }
   if (k.tool === 'pickaxe') {
     if (down) return null;

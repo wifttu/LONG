@@ -25,8 +25,10 @@ function client(name, pid) {
 }
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const a = client('알파', 'smoke-a');
-const b = client('베타', 'smoke-b');
+// new players each run: the money check is about a player just starting
+const run = Date.now().toString(36);
+const a = client('알파', 'smoke-a-' + run);
+const b = client('베타', 'smoke-b-' + run);
 await sleep(1500);
 const ok = (cond, msg) => {
   console.log((cond ? 'PASS ' : 'FAIL ') + msg);

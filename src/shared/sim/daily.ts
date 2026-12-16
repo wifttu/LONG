@@ -1,9 +1,8 @@
-// Daily tasks and the daily login reward.
+// Daily tasks.
 //
 // Each day (Korean time, reset at midnight) a player gets three small tasks
 // picked from a pool, counted from their running stats, and paid in mk as soon
-// as they are done. Coming back on consecutive days builds a streak that pays
-// a bigger login reward, up to day 7.
+// as they are done. (Coming back on a new day pays nothing by itself.)
 
 import type { DailyState, DailyTask } from './types';
 
@@ -25,9 +24,6 @@ export const DAILY_POOL: DailyKind[] = [
   { kind: 'planted', label: (n) => `씨앗 ${n}개 심기`, range: [2, 5], per: 40 },
   { kind: 'soldMk', label: (n) => `물건을 팔아 ${n.toLocaleString('ko-KR')}mk 벌기`, range: [3, 8], step: 100, per: 0.3 },
 ];
-
-/** Login reward by streak day (1..7). */
-export const LOGIN_REWARD = [100, 150, 200, 250, 300, 400, 500];
 
 /** Today's date in Korean time, e.g. '2026-12-02'. */
 export function dayKey(ms = Date.now()): string {
@@ -68,19 +64,14 @@ export interface DailyHost {
 }
 
 /**
- * New day: new tasks and the login reward. Any day: pay out finished tasks.
+ * New day: new tasks. Any day: pay out finished tasks.
  * Returns true when something changed.
  */
 export function updateDaily(w: DailyHost, p: { pid: string; mk: number; stats: Record<string, number>; daily?: DailyState }, today = dayKey()): boolean {
   let changed = false;
   if (!p.daily || p.daily.day !== today) {
-    const prev = p.daily;
-    const yesterday = dayKey(Date.parse(today + 'T12:00:00Z') - 86400e3);
-    const streak = prev && prev.day === yesterday ? Math.min(LOGIN_REWARD.length, prev.streak + 1) : 1;
-    p.daily = { day: today, streak, tasks: rollTasks(p.pid, today, p.stats) };
-    const bonus = LOGIN_REWARD[streak - 1];
-    p.mk += bonus;
-    w.notice(p, `출석 ${streak}일째! 보상 ${bonus}mk · 오늘의 과제 3개가 도착했어요`, 'event');
+    p.daily = { day: today, tasks: rollTasks(p.pid, today, p.stats) };
+    w.notice(p, '오늘의 과제 3개가 도착했어요', 'event');
     changed = true;
   }
   for (const t of p.daily.tasks) {

@@ -24,7 +24,7 @@ function setup(bots = 0) {
   const w = createWorld({ ...DEFAULT_CONFIG, Bots: bots }, undefined, { bots });
   const p = w.addPlayer({ name: '테스터', skin: 'player_orange', pid: 'test-1' });
   // today's login reward already taken, so money checks stay exact
-  p.daily = { day: dayKey(), streak: 1, tasks: [] };
+  p.daily = { day: dayKey(), tasks: [] };
   return { w, p };
 }
 
@@ -139,7 +139,7 @@ describe('world', () => {
   it('kills a player in PvP, drops a bag, keeps mk, and respawns', () => {
     const { w, p } = setup();
     const q = w.addPlayer({ name: '상대', skin: 'player_blue', pid: 'test-2' });
-    q.daily = { day: dayKey(), streak: 1, tasks: [] };
+    q.daily = { day: dayKey(), tasks: [] };
     q.x = p.x + 30; q.y = p.y;
     // move both out of town
     const far = w.randomLandPoint();
@@ -2315,13 +2315,14 @@ describe('dialogue', () => {
 });
 
 describe('daily', () => {
-  it('gives a login reward and three tasks a day, pays finished tasks, builds a streak', () => {
+  it('gives three tasks a day and pays finished tasks, with no login reward', () => {
     const notes: string[] = [];
     const host = { notice: (_p: unknown, t: string) => notes.push(t) };
     const p = { pid: 'x', mk: 0, stats: {} as Record<string, number>, daily: undefined as ReturnType<typeof Object> };
     expect(updateDaily(host, p as never, '2026-12-01')).toBe(true);
-    expect(p.mk).toBe(100);
-    const d = (p as { daily: { tasks: { kind: string; need: number; reward: number; done: boolean }[]; streak: number } }).daily;
+    // a new day brings tasks, not money
+    expect(p.mk).toBe(0);
+    const d = (p as { daily: { tasks: { kind: string; need: number; reward: number; done: boolean }[] } }).daily;
     expect(d.tasks.length).toBe(3);
     expect(new Set(d.tasks.map((t) => t.kind)).size).toBe(3);
     // do the first task
@@ -2329,15 +2330,13 @@ describe('daily', () => {
     p.stats[t.kind] = t.need;
     updateDaily(host, p as never, '2026-12-01');
     expect(t.done).toBe(true);
-    expect(p.mk).toBe(100 + t.reward);
-    // the next day: streak 2, a bigger login reward
+    expect(p.mk).toBe(t.reward);
+    // the next day: new tasks, and still no money for coming back
     const before = p.mk;
-    updateDaily(host, p as never, '2026-12-02');
-    expect((p as { daily: { streak: number } }).daily.streak).toBe(2);
-    expect(p.mk).toBe(before + 150);
-    // a day missed: back to 1
-    updateDaily(host, p as never, '2026-12-05');
-    expect((p as { daily: { streak: number } }).daily.streak).toBe(1);
+    expect(updateDaily(host, p as never, '2026-12-02')).toBe(true);
+    expect((p as { daily: { day: string } }).daily.day).toBe('2026-12-02');
+    expect(p.mk).toBe(before);
+    expect(notes.some((n) => n.includes('출석'))).toBe(false);
     // the same player and day always get the same tasks
     expect(rollTasks('x', '2026-12-09', {})).toEqual(rollTasks('x', '2026-12-09', {}));
   });
@@ -2477,7 +2476,7 @@ describe('teams and trading', () => {
   const two = () => {
     const { w, p } = setup();
     const q = w.addPlayer({ name: '친구', skin: 'player_blue', pid: 'test-2' });
-    q.daily = { day: dayKey(), streak: 1, tasks: [] };
+    q.daily = { day: dayKey(), tasks: [] };
     q.x = p.x + 40;
     q.y = p.y;
     return { w, p, q };
@@ -2866,7 +2865,7 @@ describe("players' request board", () => {
     const board = await import('../src/shared/sim/board');
     const { w, p } = setup();
     const q = w.addPlayer({ name: '이웃', skin: 'player_pink', pid: 'test-2' });
-    q.daily = { day: dayKey(), streak: 1, tasks: [] };
+    q.daily = { day: dayKey(), tasks: [] };
     p.inv.fill(null);
     q.inv.fill(null);
     return { board, w, p, q, b: board.newBoard() };
@@ -3061,7 +3060,7 @@ describe('auction board', () => {
     const { w, p } = setup();
     const q = w.addPlayer({ name: '이웃', skin: 'player_pink', pid: 'test-2' });
     const r = w.addPlayer({ name: '셋째', skin: 'player_orange', pid: 'test-3' });
-    for (const x of [q, r]) x.daily = { day: dayKey(), streak: 1, tasks: [] };
+    for (const x of [q, r]) x.daily = { day: dayKey(), tasks: [] };
     for (const x of [p, q, r]) x.inv.fill(null);
     return { auc, w, p, q, r, s: auc.newAuctions() };
   }

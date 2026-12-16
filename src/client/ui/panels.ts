@@ -10,7 +10,7 @@ import { RECIPES, matchCooking, storeWorth, type Recipe } from '../../shared/dat
 import { SHOPS } from '../../shared/data/shops';
 import { STORE_SKINS } from '../../shared/data/skins';
 import { talkLine } from '../../shared/data/dialogue';
-import { LOGIN_REWARD, taskLabel } from '../../shared/sim/daily';
+import { taskLabel } from '../../shared/sim/daily';
 import type { ContestView } from '../../shared/sim/contest';
 import type { PetOffer } from '../../shared/sim/pets';
 import { fmtSize, fmtWeight } from '../../shared/sim/fishsize';
@@ -436,7 +436,7 @@ function compTabView(me: MeState): HTMLElement {
   );
 }
 
-/** Today's three tasks, their progress and the login streak. */
+/** Today's three tasks and their progress. */
 function dailyCard(me: MeState): HTMLElement | null {
   const d = me.daily;
   if (!d) return null;
@@ -450,11 +450,10 @@ function dailyCard(me: MeState): HTMLElement | null {
       h('span', { class: 'tag gold' }, `+${t.reward}mk`),
     );
   });
-  const dots = h('div', { class: 'streak' }, ...LOGIN_REWARD.map((mkN, i) => h('span', { class: 'sdot' + (i < d.streak ? ' on' : ''), title: `${i + 1}일째 ${mkN}mk` }, String(i + 1))));
   return h(
     'div',
     { class: 'daily' },
-    h('div', { class: 'daily-head' }, h('b', null, '오늘의 과제'), h('span', { class: 'cap' }, `출석 ${d.streak}일째 · 자정에 새 과제`), dots),
+    h('div', { class: 'daily-head' }, h('b', null, '오늘의 과제'), h('span', { class: 'cap' }, '자정에 새 과제')),
     ...rows,
   );
 }

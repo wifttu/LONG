@@ -26,7 +26,7 @@ import { standHeight } from '../src/shared/world/height';
 function setup(bots = 0) {
   const w = createWorld({ ...DEFAULT_CONFIG, Bots: bots }, undefined, { bots });
   const p = w.addPlayer({ name: '테스터', skin: 'player_orange', pid: 'test-1' });
-  p.daily = { day: dayKey(), streak: 1, tasks: [] };
+  p.daily = { day: dayKey(), tasks: [] };
   return { w, p };
 }
 

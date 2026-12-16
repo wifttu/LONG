@@ -100,12 +100,12 @@ add({ id: 'fossil', name: '화석', icon: '🦴', cat: 'valuable', value: 500, s
 add({ id: 'titanium_ingot', name: '티타늄 주괴', icon: '🧱', cat: 'part', value: 180, stack: 20, tint: '#8aa0b8' });
 add({ id: 'gold_ingot', name: '금괴', icon: '🥇', cat: 'valuable', value: 800, stack: 10 });
 add({ id: 'pearl', name: '진주', icon: '🦪', cat: 'valuable', value: 350, stack: 20, desc: '난파선 상자와 바닷가 진주조개에서 나온다. 잡화점에서 팔 수 있다.' });
-// regional materials, each from one part of the islands only (not in the
-// compendiums: a full compendium already earned stays full)
-add({ id: 'frost_crystal', name: '서리 수정', icon: '❄️', cat: 'resource', value: 90, stack: 30, tint: '#bfe6ff', cookTags: ['ice'], desc: '군사섬 설원의 서리 수정에서 캔다. 늘 차갑다.' });
+// regional materials, each from one part of the islands only (the stones
+// are in the mineral compendium; wood, like all wood, is not)
+add({ id: 'frost_crystal', name: '서리 수정', icon: '❄️', cat: 'resource', value: 90, stack: 30, tint: '#bfe6ff', cookTags: ['ice'], comp: 'mineral', desc: '군사섬 설원의 서리 수정에서 캔다. 늘 차갑다.' });
 add({ id: 'old_wood', name: '고목', icon: '🪵', cat: 'resource', value: 12, stack: 100, tint: '#5d4a36', desc: '사냥섬 숲의 오래된 고목에서 얻는 단단한 나무.' });
-add({ id: 'sulfur', name: '유황', icon: '🟡', cat: 'resource', value: 40, stack: 50, tint: '#e8d44d', desc: '화산섬 분기공에서 캔다. 불이 잘 붙는다.' });
-add({ id: 'obsidian', name: '흑요석', icon: '🌑', cat: 'resource', value: 70, stack: 30, tint: '#4a4458', desc: '화산섬의 검고 매끈한 돌. 날카롭게 깨진다.' });
+add({ id: 'sulfur', name: '유황', icon: '🟡', cat: 'resource', value: 40, stack: 50, tint: '#e8d44d', comp: 'mineral', desc: '화산섬 분기공에서 캔다. 불이 잘 붙는다.' });
+add({ id: 'obsidian', name: '흑요석', icon: '🌑', cat: 'resource', value: 70, stack: 30, tint: '#4a4458', comp: 'mineral', desc: '화산섬의 검고 매끈한 돌. 날카롭게 깨진다.' });
 add({ id: 'tarp', name: '방수포', icon: '🟦', cat: 'part', value: 40 });
 add({ id: 'metal_sheet', name: '금속판', icon: '⬜', cat: 'part', value: 40 });
 add({ id: 'metal_block', name: '금속 블록', icon: '⬛', cat: 'part', value: 40 });
@@ -151,8 +151,9 @@ trophy('boar_tusk', '멧돼지 엄니', 120, '🐗', undefined, false);
 trophy('lynx_pelt', '스라소니 가죽', 300, '🐈', undefined, false);
 trophy('hare_pelt', '토끼 가죽', 60, '🐇', undefined, false);
 trophy('seal_pelt', '물범 가죽', 220, '🦭', undefined, false);
-trophy('polar_pelt', '북극곰 가죽', 600, '🐻', '#e9f1f5', false);
-trophy('deer_hide', '사슴 가죽', 220, '🦌', '#c08a55', false);
+// the new regions' animals: their hides are trophies for the compendium
+trophy('polar_pelt', '북극곰 가죽', 600, '🐻', '#e9f1f5');
+trophy('deer_hide', '사슴 가죽', 220, '🦌', '#c08a55');
 
 add({ id: 'bird_meat', name: '새고기', icon: '🍗', cat: 'meat', value: 8, raw: true, cookTags: ['meat', 'bird'], cooksTo: 'cooked_bird' });
 add({ id: 'meat', name: '생고기', icon: '🥩', cat: 'meat', value: 10, raw: true, cookTags: ['meat'], cooksTo: 'steak' });
@@ -238,8 +239,8 @@ for (const p of PLANTS) {
   }
 }
 
-// the swamp's own mushroom (not in the plant compendium, like the materials above)
-add({ id: 'poison_mushroom', name: '독버섯', icon: '🍄', cat: 'mushroom', value: 15, stack: 40, tint: '#9b59b6', food: { energy: -30 }, cookTags: ['poison'], desc: '늪섬에서만 자란다. 그냥 먹으면 탈이 나지만, 고기와 함께 푹 끓이면 몸이 따뜻해진다.' });
+// the swamp's own mushroom (in the plant compendium with the rest)
+add({ id: 'poison_mushroom', name: '독버섯', icon: '🍄', cat: 'mushroom', value: 15, stack: 40, tint: '#9b59b6', comp: 'plant', food: { energy: -30 }, cookTags: ['poison'], desc: '늪섬에서만 자란다. 그냥 먹으면 탈이 나지만, 고기와 함께 푹 끓이면 몸이 따뜻해진다.' });
 
 // ---------------------------------------------------------------- bought ingredients
 add({ id: 'oil', name: '식용유', icon: '🫒', cat: 'ingredient', value: 30, cookTags: ['oil'] });

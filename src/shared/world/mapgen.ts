@@ -258,7 +258,7 @@ nk({ kind: 'amethyst', name: '자수정 결정', item: 'amethyst', min: 1, max: 
 // pearl oysters on the fishing island's beaches, sulfur vents and obsidian on
 // the volcano (the swamp's poison mushroom is with the plants below)
 nk({ kind: 'frost_crystal', name: '서리 수정', item: 'frost_crystal', min: 1, max: 2, tool: 'pickaxe', hp: 14, regrow: 1200, radius: 12 });
-nk({ kind: 'old_tree', name: '고목', item: 'old_wood', min: 2, max: 4, tool: 'axe', hp: 20, regrow: 1200, radius: 11 });
+nk({ kind: 'old_tree', name: '고목', item: 'old_wood', min: 2, max: 4, tool: 'axe', hp: 20, regrow: 1200, radius: 14 });
 nk({ kind: 'pearl_oyster', name: '진주조개', item: 'oyster', min: 1, max: 2, tool: 'hand', regrow: 600, radius: 0, extra: { item: 'pearl', p: 0.12, min: 1, max: 1 } });
 nk({ kind: 'sulfur', name: '유황 분기공', item: 'sulfur', min: 1, max: 3, tool: 'pickaxe', hp: 10, regrow: 900, radius: 12, height: 0.62 });
 nk({ kind: 'obsidian', name: '흑요석 바위', item: 'obsidian', min: 1, max: 2, tool: 'pickaxe', hp: 16, regrow: 1200, radius: 12, extra: { item: 'stone', p: 0.5, min: 1, max: 2 } });

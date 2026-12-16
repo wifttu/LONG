@@ -319,7 +319,6 @@ export interface DailyTask {
 }
 export interface DailyState {
   day: string;
-  streak: number;
   tasks: DailyTask[];
 }
 
