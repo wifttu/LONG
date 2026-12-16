@@ -9,15 +9,20 @@ import { hash2, fbm } from '../../shared/rng';
 
 export const CHUNK = 16;
 const WALL_H = 1.5;
+/** How far the lava's surface lies below the ground round it (tile units). */
+const LAVA_DROP = 0.3;
 
 const TOP: Record<number, string> = {
   [T.GRASS]: '#5cb545', [T.FOREST]: '#4ea63c', [T.SAND]: '#eedc9f', [T.SNOW]: '#f1f5f9', [T.AUTUMN]: '#d98f42', [T.SWAMP]: '#6f8146',
   [T.ROCK]: '#a9a59c', [T.CLIFF]: '#a09a8f', [T.ROAD]: '#caac7a', [T.FLOOR]: '#b78a5c', [T.CONCRETE]: '#adb4b8', [T.CAVE]: '#5d5349',
-  [T.ICE]: '#d4ecf8', [T.PLANK]: '#a86f3e', [T.WALL]: '#7b6b5d', [T.ARENA]: '#d0b57f',
+  [T.ICE]: '#d4ecf8', [T.PLANK]: '#a86f3e', [T.WALL]: '#7b6b5d', [T.ARENA]: '#d0b57f', [T.ASH]: '#5f5853', [T.LAVA]: '#ff7a1a',
 };
 const SIDE_BY_BIOME: Record<number, string> = {
   [Biome.NORMAL]: '#b59d7e', [Biome.COLD]: '#a7b5c3', [Biome.WARM]: '#bd7c4e', [Biome.SWAMP]: '#76705a', [Biome.CAVE]: '#7a6c5e', [Biome.OCEAN]: '#b59d7e',
+  [Biome.VOLCANO]: '#4f4844',
 };
+/** The volcano's own tops: black sand on its beaches, dark basalt for its rocks. */
+const VOLCANO_TOP: Record<number, string> = { [T.SAND]: '#57514c', [T.ROCK]: '#7a726b' };
 
 /** Board stripes for man-made sides: piers, floors, walls. */
 function stripeTexture(): THREE.Texture {
@@ -215,7 +220,7 @@ function caveBend(x: number, y: number, z: number, out: THREE.Vector3): THREE.Ve
 }
 
 /** Ground that is natural terrain (gets grass edges and stones on its cliffs). */
-const NATURAL = new Set<number>([T.GRASS, T.FOREST, T.AUTUMN, T.SNOW, T.SWAMP, T.ROCK, T.CLIFF, T.SAND]);
+const NATURAL = new Set<number>([T.GRASS, T.FOREST, T.AUTUMN, T.SNOW, T.SWAMP, T.ROCK, T.CLIFF, T.SAND, T.ASH]);
 /** Tops whose cover hangs over the cliff edge. */
 const GRASSY = new Set<number>([T.GRASS, T.FOREST, T.AUTUMN, T.SNOW, T.SWAMP]);
 /** Unit stone shape (non-indexed triangles). */
@@ -252,6 +257,7 @@ export class Terrain {
   caveMat: THREE.Material;
   water: THREE.Mesh;
   waterMat: THREE.ShaderMaterial;
+  lavaMat: THREE.ShaderMaterial;
   private tmpC = new THREE.Color();
 
   constructor(private map: WorldMap) {
@@ -260,6 +266,7 @@ export class Terrain {
     this.builtMat = toon({ vertexColors: true, map: stripeTexture(), side: THREE.DoubleSide }, 0.1);
     this.caveMat = toon({ vertexColors: true, map: rockTexture(), side: THREE.DoubleSide }, 0.05);
     this.waterMat = makeWaterMaterial(map);
+    this.lavaMat = makeLavaMaterial();
     const wg = new THREE.PlaneGeometry(map.w + 200, map.h + 200, 1, 1);
     wg.rotateX(-Math.PI / 2);
     wg.translate(map.w / 2, WATER_Y, map.h / 2);
@@ -344,6 +351,8 @@ export class Terrain {
     if (isWaterTile(t)) return [SEABED_Y, SEABED_Y, SEABED_Y, SEABED_Y];
     const c = tileCorners(m, tx, ty);
     if (t === T.WALL) return [c[0] + WALL_H, c[1] + WALL_H, c[2] + WALL_H, c[3] + WALL_H];
+    // lava lies a little below the crater floor, so the ash ends in a low rim
+    if (t === T.LAVA) return [c[0] - LAVA_DROP, c[1] - LAVA_DROP, c[2] - LAVA_DROP, c[3] - LAVA_DROP];
     return c;
   }
 
@@ -357,6 +366,7 @@ export class Terrain {
     const side = newBuf();
     const built = newBuf();
     const rock = newBuf();
+    const lava = newBuf();
     const x0 = cx * CHUNK;
     const z0 = cz * CHUNK;
     const col = this.tmpC;
@@ -383,10 +393,11 @@ export class Terrain {
           nx /= l;
           ny /= l;
           nz /= l;
-          top.pos.push(ax, ay, az, bx, by, bz, cx2, cy, cz2);
-          top.nor.push(nx, ny, nz, nx, ny, nz, nx, ny, nz);
-          top.col.push(ca.r, ca.g, ca.b, cb.r, cb.g, cb.b, cc.r, cc.g, cc.b);
-          top.uv.push(ax * 0.35, az * 0.35, bx * 0.35, bz * 0.35, cx2 * 0.35, cz2 * 0.35);
+          const b = t === T.LAVA ? lava : top;
+          b.pos.push(ax, ay, az, bx, by, bz, cx2, cy, cz2);
+          b.nor.push(nx, ny, nz, nx, ny, nz, nx, ny, nz);
+          b.col.push(ca.r, ca.g, ca.b, cb.r, cb.g, cb.b, cc.r, cc.g, cc.b);
+          b.uv.push(ax * 0.35, az * 0.35, bx * 0.35, bz * 0.35, cx2 * 0.35, cz2 * 0.35);
         };
         tri(tx, nw, ty, cNW, tx, sw, ty + 1, cSW, tx + 1, se, ty + 1, cSE);
         tri(tx, nw, ty, cNW, tx + 1, se, ty + 1, cSE, tx + 1, ne, ty, cNE);
@@ -437,6 +448,7 @@ export class Terrain {
       mesh.receiveShadow = true;
       g.add(mesh);
     }
+    if (lava.pos.length) g.add(new THREE.Mesh(toGeometry(lava), this.lavaMat));
     return g;
   }
 
@@ -445,12 +457,13 @@ export class Terrain {
     const m = this.map;
     const i = ty * m.w + tx;
     const t = m.tiles[i];
-    out.set(TOP[t] ?? '#ff00ff');
+    out.set((m.biome[i] === Biome.VOLCANO && VOLCANO_TOP[t]) || (TOP[t] ?? '#ff00ff'));
     if (t === T.CLIFF && m.biome[i] === Biome.CAVE) return out.set('#3e3630');
     let k = 1;
     if (t === T.GRASS || t === T.FOREST || t === T.AUTUMN || t === T.SNOW) k = 0.96 + (fbm(tx / 9, ty / 9, 5, 2) - 0.5) * 0.18 + (fbm(tx / 3.1, ty / 3.1, 6, 2) - 0.5) * 0.05;
     else if (t === T.ROAD || t === T.SAND) k = 0.98 + (fbm(tx / 5, ty / 5, 8, 2) - 0.5) * 0.08;
     else if (t === T.CAVE) k = 0.94 + (fbm(tx / 4, ty / 4, 9, 2) - 0.5) * 0.34 + (hash2(tx, ty, 10) - 0.5) * 0.06;
+    else if (t === T.ASH) k = 0.95 + (fbm(tx / 7, ty / 7, 12, 2) - 0.5) * 0.3 + (fbm(tx / 2.3, ty / 2.3, 13, 2) - 0.5) * 0.08;
     if (m.ramp[i]) k *= 0.94;
     return out.multiplyScalar(k);
   }
@@ -489,7 +502,7 @@ export class Terrain {
     const c = new THREE.Color();
     if (t === T.WALL) return c.set('#ece3d3');
     if (t === T.PLANK) return c.set('#7a4b28');
-    if (t === T.SAND) return c.set('#d9c48b');
+    if (t === T.SAND) return c.set(this.map.biome[i] === Biome.VOLCANO ? '#46403c' : '#d9c48b');
     if (t === T.CLIFF && this.map.biome[i] === Biome.CAVE) {
       // cave walls: dark rock (its patches come from the wall builder)
       return c.set('#64584c');
@@ -670,6 +683,7 @@ export class Terrain {
   setLight(k: number, time: number) {
     this.waterMat.uniforms.uTime.value = time;
     this.waterMat.uniforms.uLight.value = k;
+    this.lavaMat.uniforms.uTime.value = time;
   }
 }
 
@@ -798,6 +812,56 @@ function makeWaterMaterial(map: WorldMap): THREE.ShaderMaterial {
         float tw = step(0.965, hh) * smoothstep(0.09, 0.02, length(local)) * (0.5 + 0.5 * sin(uTime * 2.5 + hh * 50.0));
         col += vec3(tw) * 0.85 * (1.0 - foam) * (1.0 - s.g);
         gl_FragColor = vec4(col * uLight, 1.0);
+        #include <colorspace_fragment>
+        #include <fog_fragment>
+      }`,
+  });
+}
+
+/** Molten rock: bright, slowly drifting, with dark crust breaking over it.
+ * It makes its own light, so the night does not darken it. */
+function makeLavaMaterial(): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    fog: true,
+    uniforms: {
+      ...THREE.UniformsUtils.clone(THREE.UniformsLib.fog),
+      uTime: { value: 0 },
+      uHot: { value: new THREE.Color('#ff5a0a') },
+      uBright: { value: new THREE.Color('#ffd24a') },
+      uCrust: { value: new THREE.Color('#3b1710') },
+    },
+    vertexShader: /* glsl */ `
+      varying vec2 vWorld;
+      #include <fog_pars_vertex>
+      void main() {
+        vec4 wp = modelMatrix * vec4(position, 1.0);
+        vWorld = wp.xz;
+        vec4 mvPosition = viewMatrix * wp;
+        gl_Position = projectionMatrix * mvPosition;
+        #include <fog_vertex>
+      }`,
+    fragmentShader: /* glsl */ `
+      uniform float uTime;
+      uniform vec3 uHot;
+      uniform vec3 uBright;
+      uniform vec3 uCrust;
+      varying vec2 vWorld;
+      #include <fog_pars_fragment>
+      float hash(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
+      float noise(vec2 p) {
+        vec2 i = floor(p);
+        vec2 f = fract(p);
+        f = f * f * (3.0 - 2.0 * f);
+        return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), f.x), mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), f.x), f.y);
+      }
+      void main() {
+        vec2 p = vWorld * 0.6;
+        float n = noise(p + vec2(uTime * 0.07, uTime * 0.04)) * 0.6 + noise(p * 2.4 - vec2(uTime * 0.11, -uTime * 0.06)) * 0.4;
+        float crust = smoothstep(0.44, 0.3, n);
+        vec3 col = mix(uHot, uBright, smoothstep(0.52, 0.85, n));
+        col = mix(col, uCrust, crust * 0.8);
+        col *= 0.9 + 0.1 * sin(uTime * 1.4 + n * 7.0);
+        gl_FragColor = vec4(col, 1.0);
         #include <colorspace_fragment>
         #include <fog_fragment>
       }`,

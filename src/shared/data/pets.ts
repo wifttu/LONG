@@ -25,6 +25,7 @@ export const PETS: PetDef[] = [
   { id: 'hare', icon: '🐇', price: 1500 },
   { id: 'fox', icon: '🦊', price: 2500 },
   { id: 'goat', icon: '🐐', price: 2500 },
+  { id: 'deer', icon: '🦌', price: 3000 },
   { id: 'reindeer', icon: '🦌', price: 3000 },
   { id: 'boar', icon: '🐗', price: 3000 },
   { id: 'lynx', icon: '🐈', price: 4000 },
@@ -32,6 +33,7 @@ export const PETS: PetDef[] = [
   { id: 'wolf', icon: '🐺', price: 4500 },
   { id: 'moose', icon: '🫎', price: 5000 },
   { id: 'bear', icon: '🐻', price: 6000 },
+  { id: 'polar_bear', icon: '🐻‍❄️', price: 7000 },
 ];
 
 export const PET_BY_ID: Record<string, PetDef> = Object.fromEntries(PETS.map((p) => [p.id, p]));

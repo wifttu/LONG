@@ -319,7 +319,7 @@ function gearEffects(me: MeState): string[] {
       spread: `탄퍼짐 ${pct(v - 1)}`, dmgDealt: `주는 피해 ${pct(v - 1)}`, dmgTaken: `받는 피해 ${pct(v - 1)}`, fishSpeed: `낚시 속도 ${pct(v - 1)}`,
       showFish: '낚시터의 어종이 보임', harvest: `수확 2배 확률 ${Math.round(v * 100)}%`, regen: `기력 서서히 회복`, speed: `이동 속도 ${pct(v - 1)}`,
       sellBonus: `판매 가격 ${pct(v - 1)}`, fareDiscount: `뱃삯 ${pct(v - 1)}`, wood: `벌목 나무 ×${v}`, lootDouble: `보급 상자 2배 확률 ${Math.round(v * 100)}%`,
-      cookSpeed: `요리 속도 ${pct(v - 1)}`, mine: `채굴량 ${pct(v - 1)}`,
+      cookSpeed: `요리 속도 ${pct(v - 1)}`, mine: `채굴량 ${pct(v - 1)}`, cold: `추위 피해 ${pct(v - 1)}`,
     };
     if (line[k]) out.push(line[k]);
   }
@@ -1722,10 +1722,12 @@ export function mapImage(): HTMLCanvasElement {
   const COL: Record<number, [number, number, number]> = {
     0: [31, 86, 131], 1: [60, 147, 210], 2: [234, 214, 160], 3: [136, 190, 79], 4: [96, 155, 61], 5: [238, 244, 248], 6: [217, 153, 76], 7: [111, 128, 73],
     8: [163, 158, 145], 9: [94, 88, 81], 10: [198, 166, 117], 11: [171, 122, 75], 12: [156, 166, 172], 13: [77, 68, 58], 14: [210, 235, 247], 15: [148, 97, 48],
-    16: [80, 64, 52], 17: [83, 110, 74], 18: [203, 176, 122],
+    16: [80, 64, 52], 17: [83, 110, 74], 18: [203, 176, 122], 19: [95, 88, 83], 20: [255, 112, 28],
   };
+  // the volcano's beaches are black sand and its rocks dark basalt
+  const VOLC: Record<number, [number, number, number]> = { 2: [87, 81, 76], 8: [122, 114, 107] };
   for (let i = 0; i < m.tiles.length; i++) {
-    const [r, gg, b] = COL[m.tiles[i]] ?? [255, 0, 255];
+    const [r, gg, b] = (m.biome[i] === Biome.VOLCANO && VOLC[m.tiles[i]]) || (COL[m.tiles[i]] ?? [255, 0, 255]);
     img.data[i * 4] = r;
     img.data[i * 4 + 1] = gg;
     img.data[i * 4 + 2] = b;
@@ -1797,11 +1799,13 @@ function drawCaveMap(cv: HTMLCanvasElement) {
 function drawFullMap(cv: HTMLCanvasElement, names: boolean) {
   if (state.me?.climate === Biome.CAVE) return drawCaveMap(cv);
   const rect = cv.getBoundingClientRect();
-  const size = Math.min(rect.width, rect.height || rect.width);
+  // the island world is wider than it is tall (it grew east): the canvas keeps its shape
+  const W = rect.width;
+  const H = (W * SURFACE_H) / state.map.w;
   const dpr = Math.min(2, window.devicePixelRatio || 1);
-  cv.width = size * dpr;
-  cv.height = size * dpr;
-  cv.style.height = size + 'px';
+  cv.width = W * dpr;
+  cv.height = H * dpr;
+  cv.style.height = H + 'px';
   const g = cv.getContext('2d')!;
   g.imageSmoothingEnabled = false;
   // the island world only (the caves below it are not on the map)

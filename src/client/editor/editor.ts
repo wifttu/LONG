@@ -51,6 +51,8 @@ const PAINTS: [T, string, string][] = [
   [T.ICE, '얼음', '#d2ebf7'],
   [T.SWAMP, '늪', '#6f8049'],
   [T.SWAMP_WATER, '늪물', '#536e4a'],
+  [T.ASH, '화산재', '#5f5853'],
+  [T.LAVA, '용암', '#ff7a1a'],
   [T.WATER, '물', '#3c93d2'],
   [T.DEEP, '깊은 물', '#1f5683'],
 ];
@@ -68,8 +70,8 @@ const CAVE_PAINTS: [T, string, string][] = [
 ];
 
 const PROP_GROUPS: [string, string[]][] = [
-  ['나무', ['oak', 'pine', 'snowpine', 'juniper', 'appletree', 'autumntree', 'deadtree']],
-  ['바위·광맥', ['rock', 'ore', 'titanium']],
+  ['나무', ['oak', 'pine', 'snowpine', 'juniper', 'appletree', 'autumntree', 'deadtree', 'old_tree']],
+  ['바위·광맥', ['rock', 'ore', 'titanium', 'frost_crystal', 'sulfur', 'obsidian', 'pearl_oyster']],
   ['덤불·꽃', Object.keys(NODE_KINDS).filter((k) => k.startsWith('bush_') || k.startsWith('plant_'))],
   ['장식', ['deco_bench', 'deco_picnic', 'deco_lamp', 'deco_crate', 'deco_barrel', 'deco_pallet', 'deco_flatrock', 'deco_stump', 'deco_logbench', 'deco_fishrack', 'deco_hut', 'deco_reed', 'deco_lily']],
 ];

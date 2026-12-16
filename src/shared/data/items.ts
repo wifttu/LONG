@@ -70,7 +70,9 @@ export interface ItemDef {
 
 export type HatEffect =
   | 'spread' | 'dmgDealt' | 'dmgTaken' | 'fishSpeed' | 'showFish' | 'harvest' | 'regen'
-  | 'speed' | 'sellBonus' | 'fareDiscount' | 'wood' | 'lootDouble' | 'cookSpeed' | 'mine';
+  | 'speed' | 'sellBonus' | 'fareDiscount' | 'wood' | 'lootDouble' | 'cookSpeed' | 'mine'
+  /** cold damage multiplier (0.4: 60% less) */
+  | 'cold';
 
 export const ITEMS: Record<string, ItemDef> = {};
 
@@ -98,6 +100,12 @@ add({ id: 'fossil', name: '화석', icon: '🦴', cat: 'valuable', value: 500, s
 add({ id: 'titanium_ingot', name: '티타늄 주괴', icon: '🧱', cat: 'part', value: 180, stack: 20, tint: '#8aa0b8' });
 add({ id: 'gold_ingot', name: '금괴', icon: '🥇', cat: 'valuable', value: 800, stack: 10 });
 add({ id: 'pearl', name: '진주', icon: '🦪', cat: 'valuable', value: 350, stack: 20, desc: '난파선 상자와 바닷가 진주조개에서 나온다. 잡화점에서 팔 수 있다.' });
+// regional materials, each from one part of the islands only (not in the
+// compendiums: a full compendium already earned stays full)
+add({ id: 'frost_crystal', name: '서리 수정', icon: '❄️', cat: 'resource', value: 90, stack: 30, tint: '#bfe6ff', cookTags: ['ice'], desc: '군사섬 설원의 서리 수정에서 캔다. 늘 차갑다.' });
+add({ id: 'old_wood', name: '고목', icon: '🪵', cat: 'resource', value: 12, stack: 100, tint: '#5d4a36', desc: '사냥섬 숲의 오래된 고목에서 얻는 단단한 나무.' });
+add({ id: 'sulfur', name: '유황', icon: '🟡', cat: 'resource', value: 40, stack: 50, tint: '#e8d44d', desc: '화산섬 분기공에서 캔다. 불이 잘 붙는다.' });
+add({ id: 'obsidian', name: '흑요석', icon: '🌑', cat: 'resource', value: 70, stack: 30, tint: '#4a4458', desc: '화산섬의 검고 매끈한 돌. 날카롭게 깨진다.' });
 add({ id: 'tarp', name: '방수포', icon: '🟦', cat: 'part', value: 40 });
 add({ id: 'metal_sheet', name: '금속판', icon: '⬜', cat: 'part', value: 40 });
 add({ id: 'metal_block', name: '금속 블록', icon: '⬛', cat: 'part', value: 40 });
@@ -143,9 +151,13 @@ trophy('boar_tusk', '멧돼지 엄니', 120, '🐗', undefined, false);
 trophy('lynx_pelt', '스라소니 가죽', 300, '🐈', undefined, false);
 trophy('hare_pelt', '토끼 가죽', 60, '🐇', undefined, false);
 trophy('seal_pelt', '물범 가죽', 220, '🦭', undefined, false);
+trophy('polar_pelt', '북극곰 가죽', 600, '🐻', '#e9f1f5', false);
+trophy('deer_hide', '사슴 가죽', 220, '🦌', '#c08a55', false);
 
 add({ id: 'bird_meat', name: '새고기', icon: '🍗', cat: 'meat', value: 8, raw: true, cookTags: ['meat', 'bird'], cooksTo: 'cooked_bird' });
 add({ id: 'meat', name: '생고기', icon: '🥩', cat: 'meat', value: 10, raw: true, cookTags: ['meat'], cooksTo: 'steak' });
+add({ id: 'crab_meat', name: '게살', icon: '🦀', cat: 'meat', value: 14, raw: true, cookTags: ['crab'], cooksTo: 'cooked_crab', desc: '낚시섬 바닷가의 게에게서 얻는다. 익혀 먹는다.' });
+add({ id: 'oyster', name: '굴', icon: '🦪', cat: 'meat', value: 18, raw: true, cookTags: ['oyster'], cooksTo: 'grilled_oyster', desc: '낚시섬 바닷가의 진주조개를 캐면 나온다. 가끔 진주도 함께 나온다.' });
 
 // ---------------------------------------------------------------- fish
 interface FishRow { id: string; name: string; rarity: Rarity; energy: number; value: number; heavy?: boolean; cookedName?: string }
@@ -226,6 +238,9 @@ for (const p of PLANTS) {
   }
 }
 
+// the swamp's own mushroom (not in the plant compendium, like the materials above)
+add({ id: 'poison_mushroom', name: '독버섯', icon: '🍄', cat: 'mushroom', value: 15, stack: 40, tint: '#9b59b6', food: { energy: -30 }, cookTags: ['poison'], desc: '늪섬에서만 자란다. 그냥 먹으면 탈이 나지만, 고기와 함께 푹 끓이면 몸이 따뜻해진다.' });
+
 // ---------------------------------------------------------------- bought ingredients
 add({ id: 'oil', name: '식용유', icon: '🫒', cat: 'ingredient', value: 30, cookTags: ['oil'] });
 add({ id: 'milk', name: '우유', icon: '🥛', cat: 'ingredient', value: 25, cookTags: ['milk'] });
@@ -290,6 +305,12 @@ dish('poison_extract', '메제레움 농축액', '🧪', -80, { comp: false });
 dish('poison_bread', '빵', '🍞', -60, { comp: false, desc: '갓 구운 빵. (어딘가 수상하다)' });
 dish('burnt_food', '탄 음식', '🫓', 2, { comp: false });
 dish('energy_bar', '에너지바', '🍫', 25, { comp: false });
+// regional dishes
+dish('cooked_crab', '조리된 게살', '🦀', 18, { cookTags: ['crab'] });
+dish('grilled_oyster', '굴 구이', '🦪', 22);
+dish('seafood_soup', '해물 수프', '🍲', 60, { heavy: true, buff: { id: 'fish_luck', dur: 300 }, desc: '좋은 물고기 확률 증가 (5분)' });
+dish('frost_sorbet', '서리 셔벗', '🍧', 30, { buff: { id: 'speed_15', dur: 180 }, desc: '이동 속도 15% 증가 (3분)' });
+dish('swamp_stew', '늪 버섯 스튜', '🍲', 55, { heavy: true, buff: { id: 'cold_resist_60', dur: 600 }, desc: '추위 피해 60% 감소 (10분)' });
 
 // ---------------------------------------------------------------- tools & weapons
 add({ id: 'hatchet', name: '손도끼', icon: '🪓', cat: 'tool', value: 250, stack: 1, equip: 'hand', tool: 'axe', weapon: { kind: 'melee', dmg: 4, rate: 1.2, range: 38, chop: 1, structDmg: 1 }, desc: '나무를 벤다. 돌은 캘 수 없다.' });
@@ -301,6 +322,9 @@ add({ id: 'rod', name: '낚싯대', icon: '🎣', cat: 'tool', value: 60, stack:
 add({ id: 'rod_tele', name: '텔레스코픽 릴 낚싯대', icon: '🎣', cat: 'tool', value: 600, stack: 1, equip: 'hand', tool: 'rod', tint: '#3f7fd1', rod: { speed: 1.2, range: 200 } });
 add({ id: 'rod_bait', name: '베이트 버스터', icon: '🎣', cat: 'tool', value: 1500, stack: 1, equip: 'hand', tool: 'rod', tint: '#9b51e0', rod: { speed: 1.5, range: 250 } });
 add({ id: 'rod_fortune', name: '행운의 릴', icon: '🎣', cat: 'tool', value: 4000, stack: 1, equip: 'hand', tool: 'rod', tint: '#e2a400', rod: { speed: 0.85, range: 110, noDeplete: true }, desc: '낚시터가 고갈되지 않지만 15% 느리다.' });
+// regional tools (no harder hitting than the tools they stand beside)
+add({ id: 'obsidian_pickaxe', name: '흑요석 곡괭이', icon: '⛏️', cat: 'tool', value: 1200, stack: 1, equip: 'hand', tool: 'pickaxe', tint: '#4a4458', weapon: { kind: 'melee', dmg: 3, rate: 2, range: 38, mine: 1 }, desc: '날이 날카로워 곡괭이보다 빨리 캔다. 무기로는 곡괭이와 같다.' });
+add({ id: 'pearl_rod', name: '진주 릴 낚싯대', icon: '🎣', cat: 'tool', value: 1000, stack: 1, equip: 'hand', tool: 'rod', tint: '#7fd3d0', rod: { speed: 1.3, range: 220 }, desc: '진주로 꾸민 릴. 텔레스코픽보다 조금 빠르고 멀리 던진다.' });
 
 const gun = (id: string, name: string, value: number, w: Omit<WeaponDef, 'kind'>, extra: Partial<ItemDef> = {}) =>
   add({ id, name, icon: '🔫', cat: 'weapon', value, stack: 1, equip: 'hand', weapon: { kind: 'gun', speed: 900, ammo: 'ammo', ...w }, ...extra });
@@ -324,8 +348,8 @@ add({ id: 'ammo_box', name: '탄약', icon: '🟡', cat: 'ammo', value: 6, stack
 add({ id: 'arrow_box', name: '화살', icon: '➶', cat: 'ammo', value: 60, stack: 25, tool: 'arrow_box', desc: '석궁용. 사용하면 화살통에 넣는다.' });
 
 // ---------------------------------------------------------------- wearables
-const hat = (id: string, name: string, value: number, fx: ItemDef['hat'], desc: string, tint?: string) =>
-  add({ id, name, icon: '🎩', cat: 'hat', value, stack: 1, equip: 'hat', hat: fx, desc, tint });
+const hat = (id: string, name: string, value: number, fx: ItemDef['hat'], desc: string, tint?: string, icon = '🎩') =>
+  add({ id, name, icon, cat: 'hat', value, stack: 1, equip: 'hat', hat: fx, desc, tint });
 hat('hat_hunting', '사냥모자', 600, { spread: 0.1 }, '탄퍼짐 90% 감소. 산탄총 탄이 일직선으로 나간다.', '#c0392b');
 hat('hat_combat', '전투모자', 1500, { dmgDealt: 1.3, dmgTaken: 1.3 }, '주는 피해와 받는 피해가 30% 증가.', '#556b2f');
 hat('hat_fishing', '어부모자', 600, { fishSpeed: 1.35, showFish: 1 }, '낚시 속도 35% 증가, 낚시터의 어종을 보여준다.', '#3f7fd1');
@@ -339,12 +363,15 @@ hat('hat_lumberjack', '나무꾼 모자', 1200, { wood: 2 }, '벌목 시 나무 
 hat('hat_lucky', '행운의 약탈자 모자', 3000, { lootDouble: 0.1 }, '보급 상자에서 10% 확률로 아이템 2배.', '#8e44ad');
 hat('hat_chef', '요리 모자', 600, { cookSpeed: 1.5 }, '요리 속도 150%.', '#ecf0f1');
 hat('hat_mining', '채굴 모자', 600, { mine: 1.5 }, '채굴량 50% 증가.', '#f1c40f');
+hat('hat_polar', '북극곰 털모자', 1800, { cold: 0.4 }, '추위 피해 60% 감소. 북극곰 가죽으로 만든다.', '#e9f1f5', '🐻‍❄️');
 add({ id: 'backpack_hike', name: '하이킹 배낭', icon: '🎒', cat: 'back', value: 2500, stack: 1, equip: 'back', slots: 8, desc: '배낭 8칸 증가.' });
 add({ id: 'ghost_bag', name: '유령 가방', icon: '👻', cat: 'back', value: 6000, stack: 1, equip: 'back', slots: 12, desc: '배낭 12칸 증가.' });
+add({ id: 'deer_pack', name: '사슴 가죽 배낭', icon: '🎒', cat: 'back', value: 3500, stack: 1, equip: 'back', slots: 10, tint: '#c08a55', desc: '배낭 10칸 증가. 사슴 가죽과 고목 틀로 만든다.' });
 add({ id: 'satcom', name: '위성 통신기', icon: '📡', cat: 'gadget', value: 1200, stack: 1, equip: 'gadget', desc: '좌표 표시, 전체·팀 채팅 사용 가능.' });
 add({ id: 'ammo_pouch', name: '탄약 파우치', icon: '👝', cat: 'belt', value: 1500, stack: 1, equip: 'belt', desc: '탄약 최대치 2배.' });
 add({ id: 'blueberry_pack', name: '블루베리 팩', icon: '🫐', cat: 'misc', value: 400, stack: 10, tool: 'bait', desc: '낚시 미끼. 쓰면 10분 동안 좋은 물고기가 걸릴 확률이 10%p 올라간다.' });
 add({ id: 'hot_pack', name: '핫팩', icon: '🔥', cat: 'misc', value: 120, stack: 10, tool: 'hot_pack', desc: '5분 동안 추위 피해 90% 감소.' });
+add({ id: 'sulfur_pack', name: '유황 핫팩', icon: '🔥', cat: 'misc', value: 150, stack: 10, tool: 'hot_pack', tint: '#e8d44d', desc: '10분 동안 추위 피해 90% 감소. 화산섬 유황으로 만든다.' });
 add({ id: 'saddle', name: '안장', icon: '🐎', cat: 'tool', value: 3000, stack: 1, desc: '예전에 야생 순록을 길들이던 안장. 이제 탈것 순록은 본섬 탈것·펫 상인에게서 산다. 잡화점에 팔 수 있다.' });
 add({ id: 'boat', name: '노 젓는 보트', icon: '🛶', cat: 'tool', value: 2500, stack: 1, place: 'boat', desc: '물 위에 띄워 놓고 타는 보트. 깊은 바다도 건널 수 있다. 내리면 그 자리에 묶어 두고, 회수하면 가방으로 돌아온다.' });
 add({ id: 'map_item', name: '지도', icon: '🗺️', cat: 'tool', value: 100, stack: 1, tool: 'map', desc: '모든 섬과 이름, 좌표를 보여준다.' });
@@ -443,6 +470,11 @@ furn('disassembler', '분해기', '🔧', 5000, '물건을 부품으로 분해�
 furn('greenhouse', '온실', '🏡', 23000, '씨앗을 한 번 넣으면 계속 자동 재배(최대 33개).', 1);
 furn('sauna', '사우나', '🧖', 8000, '들어가면 빠르게 회복된다.', 1);
 furn('shooting_plate', '사격판', '🛡️', 2000, '총알을 막는다. 부서지지 않는다.', 5);
+// regional furniture
+furn('frost_lamp', '서리 수정 등', '💠', 1200, '밤이 되면 서리 수정이 푸르게 빛난다. 전기가 필요 없다.');
+furn('mushroom_lamp', '버섯 등불', '🍄', 700, '병에 담긴 독버섯이 밤에 보랏빛으로 빛난다. 전기가 필요 없다.');
+furn('old_table', '고목 탁자', '🪵', 900, '고목을 통째로 깎아 만든 탁자. 올라설 수 있다.');
+furn('obsidian_brazier', '흑요석 화로', '🔥', 2500, '바깥 전용. 꺼지지 않는 불로 요리하고 몸을 녹인다.', 2);
 
 export function item(id: string): ItemDef {
   const d = ITEMS[id];

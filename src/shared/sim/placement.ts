@@ -3,12 +3,12 @@
 
 import { CLAIM_RADIUS, TILE } from '../constants';
 import { MAX_STEP, groundAt } from '../world/height';
-import { NODE_KINDS, T, isWaterTile, nodeGap, type WorldMap } from '../world/mapgen';
+import { NODE_KINDS, T, isSolidTile, isWaterTile, nodeGap, type WorldMap } from '../world/mapgen';
 import type { Struct } from './types';
 import { STACKABLE, onStruct, roomRect, structShape } from './world';
 
 export const ANYWHERE = new Set(['tent', 'fence', 'fence_mint', 'fence_blush', 'gate', 'stone_wall', 'planter', 'slab_planter', 'matches', 'bonfire', 'lock_door', 'shooting_plate', 'scarecrow', 'sign', 'boat']);
-export const OUTSIDE_ONLY = new Set(['matches', 'bonfire', 'garden_firepit', 'tent', 'greenhouse', 'sauna', 'vending', 'shop_counter', 'boat']);
+export const OUTSIDE_ONLY = new Set(['matches', 'bonfire', 'garden_firepit', 'obsidian_brazier', 'tent', 'greenhouse', 'sauna', 'vending', 'shop_counter', 'boat']);
 export const INSIDE_HOUSE = new Set(['fireplace']);
 export const NEAR_TENT = new Set(['workbench', 'adv_workbench']);
 /** no tents this close (px) to a loot crate */
@@ -131,7 +131,7 @@ export function placeProblem(c: PlaceCtx, kind: string, x: number, y: number, ro
       if (NEAR_TENT.has(kind) || INSIDE_HOUSE.has(kind)) return '텐트나 집 안에 들어가서 설치하세요.';
       if (c.townAt(x, y)) return '마을 안에는 설치할 수 없습니다.';
       if (Math.abs(groundAt(c.map, x, y) - groundAt(c.map, c.px, c.py)) > 0.8) return '높이가 달라 설치할 수 없습니다.';
-      if (isWaterTile(t) || t === T.CLIFF || t === T.WALL) return '여기에는 설치할 수 없습니다.';
+      if (isWaterTile(t) || isSolidTile(t)) return '여기에는 설치할 수 없습니다.';
       if (kind === 'tent') {
         if ([T.ROAD, T.FLOOR, T.CONCRETE, T.PLANK, T.CAVE, T.ARENA].includes(t)) return '여기에는 텐트를 칠 수 없습니다.';
         for (const o of c.structs) if (o.house && Math.hypot(o.x - x, o.y - y) < CLAIM_RADIUS * 2) return '다른 집과 너무 가깝습니다.';

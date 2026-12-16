@@ -460,7 +460,7 @@ const matCache = new Map<string, THREE.MeshToonMaterial>();
 let outline: THREE.MeshBasicMaterial | null = null;
 
 /** A rigged, outlined, toon-shaded model, or null if the key has no GLB. */
-export function makeRig(key: string, height: number, hue = 0, withOutline = true, kind: RigKind = 'biped'): Rig | null {
+export function makeRig(key: string, height: number, hue = 0, withOutline = true, kind: RigKind = 'biped', paint = ''): Rig | null {
   const sk = skinnedGeometry(key, kind);
   if (!sk) return null;
   const { geo, layout } = sk;
@@ -471,11 +471,11 @@ export function makeRig(key: string, height: number, hue = 0, withOutline = true
     if (p >= 0) bones[p].add(bones[i]);
   });
   const skeleton = new THREE.Skeleton(bones);
-  const mkey = key + ':' + hue;
+  const mkey = key + ':' + hue + ':' + paint;
   let mat = matCache.get(mkey);
   if (!mat) {
     const src = getModel(key)!.material as THREE.MeshToonMaterial;
-    mat = toon({ map: src.map ?? null }, 0.45, hue);
+    mat = toon({ map: src.map ?? null }, 0.45, hue, false, paint);
     matCache.set(mkey, mat);
   }
   const bodyMat = mat.clone();

@@ -12,12 +12,15 @@
 
 // (mapgen imports this module and this one imports mapgen: nothing here may
 // use what it takes from mapgen until a function runs)
-import { CAVE_TOP, SURFACE_H, TILE } from '../constants';
-import { Biome, FISH_TABLES, NODE_KINDS, T, TILE_COUNT, isWaterTile, trappedAreas, type WorldMap } from './mapgen';
+import { CAVE_TOP, MAP_W0, SURFACE_H, TILE } from '../constants';
+import { Biome, FISH_TABLES, NODE_KINDS, T, TILE_COUNT, isSolidTile, isWaterTile, trappedAreas, type FishSpot, type NodeSpawn, type WorldMap } from './mapgen';
 
 /** Positions are map pixels; a yaw (radians) of null means the usual way for the kind. */
 export interface MapPatch {
   v: 1;
+  /** how many tiles wide the map was that the tile indices in `cells` count
+   * by; left out: PATCH_W0 (the map before it grew east) */
+  w?: number;
   /** changed tiles, four numbers each: tile index, tile type, level, ramp */
   cells: number[];
   /** generated props taken away: kind, x, y */
@@ -37,6 +40,36 @@ export interface MapPatch {
    * laid into them so far, the sends merged and the official edits before,
    * so the editor can tell a copy on a phone that is in the official map already */
   merged?: string[];
+}
+
+/** How many tiles wide the map was when the patches that don't say (`w`) were made. */
+export const PATCH_W0 = MAP_W0;
+
+const widthOf = (p: MapPatch | null | undefined) => p?.w ?? PATCH_W0;
+
+/**
+ * A patch's changed tiles with their indices counted for a map `w` tiles wide
+ * (the ground stays where it was: same column, same row). A tile beyond that
+ * width, or an index that is no tile, becomes -1, which names no tile.
+ */
+export function cellsFor(p: MapPatch | null | undefined, w: number): number[] {
+  const c = p?.cells ?? [];
+  const pw = widthOf(p);
+  if (pw === w) return c;
+  const out: number[] = [];
+  for (let k = 0; k + 3 < c.length; k += 4) {
+    const i = c[k];
+    const x = i % pw;
+    const ok = Number.isInteger(i) && i >= 0 && x < w;
+    out.push(ok ? ((i - x) / pw) * w + x : -1, c[k + 1], c[k + 2], c[k + 3]);
+  }
+  return out;
+}
+
+/** The patch with its tile indices counted for a map `w` tiles wide (the same patch if they are). */
+export function patchFor<P extends MapPatch | null | undefined>(p: P, w: number): P {
+  if (!p || widthOf(p) === w) return p;
+  return { ...p, w, cells: cellsFor(p, w) } as P;
 }
 
 /** Biggest island (tiles) `boatOnly` can name: anything larger is no small island. */
@@ -98,7 +131,7 @@ export function applyPatch(map: WorldMap, patch: MapPatch | null | undefined): n
   if (!patch) return 0;
   let missed = 0;
   const n = map.w * map.h;
-  const c = patch.cells ?? [];
+  const c = cellsFor(patch, map.w);
   for (let k = 0; k + 3 < c.length; k += 4) {
     const [i, t, e, r] = [c[k], c[k + 1], c[k + 2], c[k + 3]];
     if (!(i >= 0 && i < n && t >= 0 && t < TILE_COUNT && e >= 0 && e <= 7 && r >= 0 && r < 128) || !Number.isInteger(i)) {
@@ -139,15 +172,18 @@ export function applyPatch(map: WorldMap, patch: MapPatch | null | undefined): n
       if (rot !== null) nd.rot = rot;
     }
   }
+  const handNodes: NodeSpawn[] = [];
   for (const [kind, x, y, rot] of patch.added ?? []) {
     if (!NODE_KINDS[kind] || kind === GONE || !finite(x, y) || !yawOk(rot)) {
       missed++;
       continue;
     }
-    nodes.push(rot === null ? { id: 0, kind, x, y, added: true } : { id: 0, kind, x, y, rot, added: true });
-    alive.push(true);
+    handNodes.push(rot === null ? { id: 0, kind, x, y, added: true } : { id: 0, kind, x, y, rot, added: true });
   }
-  map.nodes = nodes.filter((_, i) => alive[i]);
+  // props placed by hand go after the map code's older ones and before those
+  // it laid later (late), so every number that was stays the same
+  const kept = nodes.filter((_, i) => alive[i]);
+  map.nodes = [...kept.filter((nd) => !nd.late), ...handNodes, ...kept.filter((nd) => nd.late)];
   map.nodes.forEach((nd, i) => (nd.id = i + 1));
   const spots = map.fishSpots;
   const spotAlive = spots.map(() => true);
@@ -160,15 +196,16 @@ export function applyPatch(map: WorldMap, patch: MapPatch | null | undefined): n
       else spotAlive[i] = false;
     }
   }
+  const handSpots: FishSpot[] = [];
   for (const [table, x, y] of patch.fishAdded ?? []) {
     if (!FISH_TABLES[table] || !finite(x, y)) {
       missed++;
       continue;
     }
-    spots.push({ id: 0, x, y, table, added: true });
-    spotAlive.push(true);
+    handSpots.push({ id: 0, x, y, table, added: true });
   }
-  map.fishSpots = spots.filter((_, i) => spotAlive[i]);
+  const keptSpots = spots.filter((_, i) => spotAlive[i]);
+  map.fishSpots = [...keptSpots.filter((f) => !f.late), ...handSpots, ...keptSpots.filter((f) => f.late)];
   map.fishSpots.forEach((f, i) => (f.id = i + 1));
   const isles = boatOnlyTiles(map, patch.boatOnly);
   map.boatOnly = isles.tiles.size ? isles.tiles : undefined;
@@ -264,7 +301,7 @@ export function patchOf(map: WorldMap, cells: number[], earlier?: Pick<MapPatch,
     else if (nd.rot !== undefined || (nd.from && (nd.from[0] !== nd.x || nd.from[1] !== nd.y))) moved.push([nd.kind, ...(nd.from ?? [nd.x, nd.y]), nd.x, nd.y, nd.rot ?? null]);
   }
   const fishAdded: [string, number, number][] = map.fishSpots.filter((f) => f.added).map((f) => [f.table, f.x, f.y]);
-  const p: MapPatch = { v: 1, cells };
+  const p: MapPatch = map.w === PATCH_W0 ? { v: 1, cells } : { v: 1, w: map.w, cells };
   if (gone.length) p.gone = gone;
   if (moved.length) p.moved = moved;
   if (added.length) p.added = added;
@@ -297,7 +334,15 @@ function hash53(s: string): string {
  */
 export function patchKey(p: MapPatch | null | undefined): string {
   const sorted = (a?: readonly unknown[]) => (a ?? []).map((e) => JSON.stringify(e)).sort();
-  return hash53(JSON.stringify([mergeCells([], p?.cells ?? []), sorted(p?.gone), sorted(p?.moved), sorted(p?.added), sorted(p?.fishGone), sorted(p?.fishAdded)]));
+  // the tiles counted as on the map before it grew east, so a fingerprint taken
+  // then still holds for the same edits now; edits reaching past it are
+  // counted by their own width, which is then part of the fingerprint
+  const pw = widthOf(p);
+  const c = p?.cells ?? [];
+  let within = true;
+  for (let k = 0; within && k < c.length; k += 4) within = c[k] % pw < PATCH_W0;
+  const cells = within ? mergeCells([], cellsFor(p, PATCH_W0)) : [pw, ...mergeCells([], c)];
+  return hash53(JSON.stringify([cells, sorted(p?.gone), sorted(p?.moved), sorted(p?.added), sorted(p?.fishGone), sorted(p?.fishAdded)]));
 }
 
 /** `a` without the entries of `b` (each entry of `b` takes away one equal entry of `a`). */
@@ -321,6 +366,11 @@ function without<E>(a: readonly E[] = [], b: readonly E[] = []): E[] {
  * left as `onto` has it.
  */
 export function rebasePatch(onto: MapPatch | null, from: MapPatch | null, to: MapPatch): MapPatch {
+  // all three counted by one width: the one `onto` has
+  const W = widthOf(onto ?? to);
+  onto = patchFor(onto, W);
+  from = patchFor(from, W);
+  to = patchFor(to, W);
   const was = new Map<number, string>();
   const fc = from?.cells ?? [];
   for (let k = 0; k + 3 < fc.length; k += 4) was.set(fc[k], fc[k + 1] + ',' + fc[k + 2] + ',' + fc[k + 3]);
@@ -329,7 +379,8 @@ export function rebasePatch(onto: MapPatch | null, from: MapPatch | null, to: Ma
   for (let k = 0; k + 3 < tc.length; k += 4) if (was.get(tc[k]) !== tc[k + 1] + ',' + tc[k + 2] + ',' + tc[k + 3]) changed.push(tc[k], tc[k + 1], tc[k + 2], tc[k + 3]);
   // put in what `to` has beyond `from`, take out of `onto` what `from` had beyond `to`
   const redo = <E>(o?: readonly E[], f?: readonly E[], t?: readonly E[]): E[] => [...without(o, without(f, t)), ...without(without(t, f), o)];
-  const p: MapPatch = { v: 1, cells: mergeCells(onto?.cells ?? [], changed) };
+  const cells = mergeCells(onto?.cells ?? [], changed);
+  const p: MapPatch = W === PATCH_W0 ? { v: 1, cells } : { v: 1, w: W, cells };
   const gone = redo(onto?.gone, from?.gone, to.gone);
   // a generated prop moved again: the last place it was put wins
   const movedAt = new Map<string, [string, number, number, number, number, number | null]>();
@@ -406,9 +457,9 @@ export interface CellWriter {
 
 const DIRS: [number, number][] = [[0, -1], [1, 0], [0, 1], [-1, 0]];
 
-/** Ground one walks on (not water, rock masses, walls). Planks count. */
+/** Ground one walks on (not water, rock masses, walls, lava). Planks count. */
 export function walkable(t: number): boolean {
-  return !isWaterTile(t) && t !== T.CLIFF && t !== T.WALL;
+  return !isWaterTile(t) && !isSolidTile(t);
 }
 
 /** The tiles of the ramp that tile i is part of (top first), or [] if none. */

@@ -282,13 +282,16 @@ function useItem(w: World, p: Player, i: number) {
       w.notice(p, '블루베리 미끼를 달았습니다. 10분 동안 좋은 물고기가 더 잘 걸립니다.', 'good');
       p.dirty = true;
       return;
-    case 'hot_pack':
+    case 'hot_pack': {
+      // the volcano's sulfur pack keeps warm twice as long
+      const mins = s.id === 'sulfur_pack' ? 10 : 5;
       removeItem(p.inv, s.id, 1);
       p.buffs = p.buffs.filter((b) => b.id !== 'cold_resist_90');
-      p.buffs.push({ id: 'cold_resist_90', until: now + 300 });
-      w.notice(p, '핫팩을 흔들었습니다. 5분 동안 따뜻합니다.', 'good');
+      p.buffs.push({ id: 'cold_resist_90', until: now + mins * 60 });
+      w.notice(p, `${s.id === 'sulfur_pack' ? '유황 핫팩' : '핫팩'}을 흔들었습니다. ${mins}분 동안 따뜻합니다.`, 'good');
       p.dirty = true;
       return;
+    }
     case 'research_bp': {
       const all = Object.values(ITEMS).filter((d) => d.blueprint).map((d) => d.blueprint!);
       const unknown = all.filter((b) => !p.blueprints.includes(b));
@@ -1395,6 +1398,8 @@ function gatherNode(w: World, p: Player, id: number) {
   let amount = w.rng.int(k.min ?? 1, k.max ?? 1);
   if (w.rng.chance(p.hatFx('harvest', 0))) amount *= 2;
   w.give(p, k.item, amount);
+  // (a pearl oyster now and then holds a pearl)
+  if (k.extra && w.rng.chance(k.extra.p)) w.give(p, k.extra.item, w.rng.int(k.extra.min, k.extra.max));
   w.nodeDownUntil.set(id, w.time + k.regrow);
   w.emitAll({ k: 'node', id, up: false });
   if (ITEMS[k.item]?.cat === 'berry') w.unlockAch(p, 'berry');

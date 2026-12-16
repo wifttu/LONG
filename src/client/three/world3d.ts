@@ -2,7 +2,7 @@
 // terraced islands like the original game; reads ClientState and sends input.
 
 import * as THREE from 'three';
-import { CAVE_TOP, CLAIM_RADIUS, FISH_SPOT_MAX, SURFACE_H, TILE } from '../../shared/constants';
+import { CAVE_TOP, CLAIM_RADIUS, FISH_SPOT_MAX, MAP_W0, SURFACE_H, TILE } from '../../shared/constants';
 import { CREATURES } from '../../shared/data/creatures';
 import { petHeight } from '../../shared/data/pets';
 import { ITEMS } from '../../shared/data/items';
@@ -25,7 +25,7 @@ import { hasClip, playClip, sfx, startLoop, type ClipLoop } from '../sound';
 import { LabelLayer, type Label } from './labels';
 import { Terrain } from './terrain';
 import { GrassField } from './grass';
-import { getModel, hasAsset, loadModelManifest, type Model } from './models';
+import { MUSHROOM_CAPS, getModel, hasAsset, loadModelManifest, type Model } from './models';
 import { FishSpots, SPOT_FISH, type SpotView } from './fishspots';
 import { STRIKE_HIT, animateRig, makeRig, reachFor, slashHold, toolGrip, type Rig, type RigKind } from './rig';
 import { fadeUniforms, inkUniforms, outlineMat, toon } from './toon';
@@ -202,7 +202,11 @@ const RIG_KIND: Record<string, RigKind> = {
   hare: 'hop', seal: 'seal', duck: 'bird', capercaillie: 'bird', hazel_hen: 'bird', ptarmigan: 'bird', peacock: 'bird', ghost: 'float',
 };
 const HUMANOIDS = new Set(['soldier', 'soldier_boss', 'bunker_guard', 'casino_guard', 'commander', 'hermit', 'traveler']);
-const MODEL_ALIAS: Record<string, string> = { ghost_big: 'ghost' };
+const MODEL_ALIAS: Record<string, string> = { ghost_big: 'ghost', polar_bear: 'bear', deer: 'reindeer' };
+/** Animals drawn as another one's model in other colours (see PAINTS). */
+const RIG_PAINT: Record<string, string> = { polar_bear: 'polar', deer: 'deer' };
+/** Small animals made in code rather than from a picture: how tall they stand against their sprite size. */
+const MADE_ANIMALS: Record<string, number> = { crab: 0.45 };
 /** Model height relative to the sprite size (sprites include empty margins). */
 const KIND_SCALE: Partial<Record<RigKind, number>> = { quad: 0.85, hop: 0.75, bird: 0.7, seal: 0.6, float: 0.95 };
 
@@ -312,7 +316,11 @@ const VEIN_TINT: Record<string, string> = {
 };
 
 const BARREL_COLORS = ['#f2c14e', '#5b9bd5', '#e05a47', '#6cc26a', '#f2c14e', '#5b9bd5'];
-const TREE_MODEL: Record<string, string> = { oak: 'oak', pine: 'pine', snowpine: 'snowpine', juniper: 'cypress', appletree: 'appletree', autumntree: 'autumntree', deadtree: 'deadtree' };
+const TREE_MODEL: Record<string, string> = { oak: 'oak', pine: 'pine', snowpine: 'snowpine', juniper: 'cypress', appletree: 'appletree', autumntree: 'autumntree', deadtree: 'deadtree', old_tree: 'autumntree' };
+/** Trees drawn bigger or darker than their model: the old trees of the hunting island. */
+const TREE_LOOK: Record<string, { color: string; scale: number }> = { old_tree: { color: '#b98a66', scale: 1.5 } };
+/** Veins with a model of their own rather than a tinted rock. */
+const VEIN_MODEL: Record<string, string> = { frost_crystal: 'node_frost_crystal', sulfur: 'node_sulfur', obsidian: 'node_obsidian' };
 
 interface NodeVisual {
   key: string;
@@ -353,13 +361,21 @@ function nodeVisual(kind: string, down: boolean, id: number): NodeVisual | null 
     const f = left / fruitPicks(id, kind);
     return { key: kind + (f <= 0 ? '_bare' : f > 0.6 ? '_m3' : f > 0.4 ? '_m2' : '_m1'), scale: s };
   }
-  if (k.tool === 'axe') return down ? { key: 'stump', scale: s } : { key: TREE_MODEL[kind] ?? 'oak', scale: s };
+  if (k.tool === 'axe') {
+    const look = TREE_LOOK[kind];
+    if (down) return { key: 'stump', scale: s * (look?.scale ?? 1) };
+    return { key: TREE_MODEL[kind] ?? 'oak', color: look && new THREE.Color(look.color), scale: s * (look?.scale ?? 1) };
+  }
   if (k.tool === 'pickaxe') {
     if (down) return null;
-    const tint = VEIN_TINT[kind];
+    if (VEIN_MODEL[kind]) return { key: VEIN_MODEL[kind], scale: s, free: true };
+    // plain rocks on the volcano are dark basalt
+    const tint = kind === 'rock' && (state.map.nodes[id - 1]?.x ?? 0) >= MAP_W0 * TILE ? '#8c8682' : VEIN_TINT[kind];
     const color = tint ? new THREE.Color(tint) : undefined;
     return { key: 'rock', color, scale: s };
   }
+  // oysters picked off the shore leave nothing behind
+  if (kind === 'pearl_oyster') return down ? null : { key: 'pearl_oyster', scale: s, free: true };
   // cloudberries grow in the snow: cold, muted bushes rather than summer green
   const frost = kind === 'bush_cloudberry' ? new THREE.Color('#b9cdd0') : undefined;
   if (kind.startsWith('bush_')) return { key: down ? (hasAsset('bush') ? 'bush' : 'bush_empty') : hasAsset('bush_berry') ? 'bush_berry' : kind, color: frost, scale: s * 0.95 };
@@ -493,7 +509,7 @@ interface StructView {
   key: string;
   roof?: THREE.Object3D;
   label?: Label;
-  light?: { x: number; y: number; z: number; r: number; when: 'night' | 'always' };
+  light?: { x: number; y: number; z: number; r: number; when: 'night' | 'always'; color?: number };
   /** picture boards that lean toward the camera around their placed heading */
   boards?: THREE.Object3D[];
 }
@@ -2240,6 +2256,39 @@ export class World3D implements SceneApi {
       add('chest', 0, s.color);
     } else if (k === 'cabinet') {
       add('cabinet', 0, s.color);
+    } else if (k === 'frost_lamp') {
+      // a frost crystal in an iron cage: it glows blue at night, no power needed
+      add('frost_lamp');
+      const gem = new THREE.Mesh(new THREE.OctahedronGeometry(0.13, 0), new THREE.MeshBasicMaterial({ color: '#c9f0ff' }));
+      gem.position.y = 1.24;
+      gem.scale.y = 1.5;
+      g.add(gem);
+      view.light = { x, y: gy + 1.25, z, r: 6, when: 'night', color: 0x9fdcff };
+    } else if (k === 'mushroom_lamp') {
+      // poison mushrooms that give a soft purple light
+      add('mushroom_lamp');
+      const capMat = new THREE.MeshBasicMaterial({ color: '#b071e0' });
+      const spotMat = new THREE.MeshBasicMaterial({ color: '#f6eaff' });
+      for (const [cx, cz, ch, cr] of MUSHROOM_CAPS) {
+        const cap = new THREE.Mesh(new THREE.SphereGeometry(cr, 10, 6, 0, Math.PI * 2, 0, Math.PI / 2), capMat);
+        cap.position.set(cx, ch - 0.02, cz);
+        cap.scale.y = 0.7;
+        g.add(cap);
+        for (let q = 0; q < 3; q++) {
+          const a = q * 2.1 + cx * 9;
+          const dot = new THREE.Mesh(new THREE.SphereGeometry(cr * 0.16, 5, 4), spotMat);
+          dot.position.set(cx + Math.cos(a) * cr * 0.5, ch - 0.02 + cr * 0.55, cz + Math.sin(a) * cr * 0.5);
+          g.add(dot);
+        }
+      }
+      view.light = { x, y: gy + 0.5, z, r: 4, when: 'night', color: 0xc58cff };
+    } else if (k === 'old_table') {
+      add('old_table');
+    } else if (k === 'obsidian_brazier') {
+      // a black stone bowl on three legs with a fire in it, warm like a bonfire
+      add('obsidian_brazier');
+      this.addFire(0, 0.62, 0, 0.7, g);
+      view.light = { x, y: gy + 1.1, z, r: 8, when: 'always' };
     } else if (k === 'lamp_post' || k === 'village_lamp') {
       add('lamp', 0, undefined, 0, 0, k === 'village_lamp' ? 1.2 : 1);
       if (s.powered) view.light = { x, y: gy + 2.1, z, r: k === 'village_lamp' ? 8 : 6, when: 'night' };
@@ -2287,10 +2336,11 @@ export class World3D implements SceneApi {
     const modelKey = MODEL_ALIAS[key] ?? key;
     const kind = RIG_KIND[modelKey] ?? (modelKey.startsWith('player_') || modelKey.startsWith('npc_') || HUMANOIDS.has(modelKey) ? 'biped' : null);
     let rig: Rig | null = null;
-    if (kind && hasAsset(modelKey)) rig = makeRig(modelKey, size * (KIND_SCALE[kind] ?? 1), 0, true, kind);
+    if (kind && hasAsset(modelKey)) rig = makeRig(modelKey, size * (KIND_SCALE[kind] ?? 1), 0, true, kind, RIG_PAINT[key] ?? '');
     else if (key.startsWith('player_')) rig = makeRig('player_orange', size, SKIN_HUE[key] ?? 0);
     else if (isLookCode(key)) rig = makeChibiRig(key, size);
-    const glb = !!rig || hasAsset(key);
+    const made = MADE_ANIMALS[key];
+    const glb = !!rig || hasAsset(key) || !!made;
     if (rig) {
       body = rig.root;
       mats.push(...rig.mats);
@@ -2301,7 +2351,7 @@ export class World3D implements SceneApi {
       mats.push(mat);
       const mesh = new THREE.Mesh(model.geometry, mat);
       mesh.castShadow = true;
-      mesh.scale.setScalar(size / model.height);
+      mesh.scale.setScalar((size * (made ?? 1)) / model.height);
       body = mesh;
       shadow.visible = false;
     } else {
@@ -2868,7 +2918,7 @@ export class World3D implements SceneApi {
           slash: striking && SLASH_TOOLS.has(hid) ? strikeK : undefined,
           throwK: throwK,
           recoil: v.shotT0 !== undefined ? Math.max(0, 1 - (now - v.shotT0) / (110 + 60 * (v.kickAmp ?? 1))) * (v.kickAmp ?? 1) : 0,
-          strikeLow: hid === 'pickaxe' || hid === 'e_pickaxe',
+          strikeLow: hid === 'pickaxe' || hid === 'obsidian_pickaxe' || hid === 'e_pickaxe',
           gun: boat ? 0 : gunKind, aim: gunKind > 0 && now < (v.aimUntil ?? 0),
           power: front && !boat ? { use: !!v.powerOn, k: v.powerK ?? 0, jack: hid === 'e_pickaxe' } : undefined,
           row: boat && !boatFish ? v.rowT ?? 0 : undefined, rowing: boat && !boatFish && v.speed > 0.3,
@@ -3357,7 +3407,7 @@ export class World3D implements SceneApi {
       for (let dx = -1; dx <= 1; dx++) {
         for (const id of nodesInChunk(cx + dx, cz + dz)) {
           const n = state.map.nodes[id - 1];
-          if (n.kind === 'autumntree' && Math.hypot(n.x - px, n.y - py) < LEAF_REACH) return true;
+          if ((n.kind === 'autumntree' || n.kind === 'old_tree') && Math.hypot(n.x - px, n.y - py) < LEAF_REACH) return true;
         }
       }
     }
@@ -4216,7 +4266,7 @@ export class World3D implements SceneApi {
     };
     for (const s of this.staticLights) push(s);
     for (const s of this.nodeLights.values()) push(s);
-    for (const v of this.structs.values()) if (v.light) push({ ...v.light, color: v.light.when === 'night' ? 0xfff0c0 : 0xffa040 });
+    for (const v of this.structs.values()) if (v.light) push({ ...v.light, color: v.light.color ?? (v.light.when === 'night' ? 0xfff0c0 : 0xffa040) });
     cands.sort((a, b) => a.d - b.d);
     this.pointLights.forEach((l, i) => {
       const c = cands[i];
@@ -5648,7 +5698,7 @@ function stretchLine(m: THREE.Object3D, a: THREE.Vector3, b: THREE.Vector3) {
   m.scale.set(1, Math.max(L, 1e-4), 1);
 }
 
-const STRIKE_TOOLS = new Set(['hatchet', 'pickaxe', 'machete']);
+const STRIKE_TOOLS = new Set(['hatchet', 'pickaxe', 'obsidian_pickaxe', 'machete']);
 /** Of those, the ones swung sideways (a slash) rather than brought down overhead. */
 const SLASH_TOOLS = new Set(['hatchet', 'machete']);
 /** Where the hands hold each power tool (tool space): right = rear grip, left = front/side handle. */
@@ -5967,7 +6017,7 @@ function angleDiff(a: number, b: number): number {
 const ROD_REACH = Math.max(...Object.values(ITEMS).map((d) => d.rod?.range ?? 0)) + 20;
 
 /** Fires that burn (and crackle): placed ones; the map's campfires burn too. */
-const FIRES = new Set(['bonfire', 'matches', 'garden_firepit', 'fireplace']);
+const FIRES = new Set(['bonfire', 'matches', 'garden_firepit', 'fireplace', 'obsidian_brazier']);
 /** How far round an autumn tree its fallen leaves lie (px): about its canopy. */
 const LEAF_REACH = TILE * 1.8;
 
@@ -5984,7 +6034,7 @@ function groundKind(px: number, py: number): string {
   if (t === T.SNOW || t === T.ICE) return 'snow';
   if (t === T.PLANK || t === T.FLOOR) return 'wood';
   if (t === T.GRASS || t === T.FOREST || t === T.AUTUMN || t === T.SWAMP) return 'grass';
-  if (t === T.ROAD) return 'dirt';
+  if (t === T.ROAD || t === T.ASH) return 'dirt';
   if (isWaterTile(t)) return 'water';
   return 'stone';
 }

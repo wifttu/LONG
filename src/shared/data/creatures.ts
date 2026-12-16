@@ -66,6 +66,13 @@ def({ id: 'hare', name: '북극토끼', sprite: 'hare', hp: 6, speed: 185, radiu
   drops: [{ id: 'meat', min: 1, max: 1, p: 1 }, { id: 'hare_pelt', min: 1, max: 1, p: 0.7 }], respawn: 240 });
 def({ id: 'seal', name: '물범', sprite: 'seal', hp: 35, speed: 70, radius: 14, size: 40, behavior: 'flee', facesLeft: true, sight: 140,
   drops: [{ id: 'meat', min: 2, max: 3, p: 1 }, { id: 'seal_pelt', min: 1, max: 1, p: 0.8 }], respawn: 420 });
+// regional animals: the polar bear on the snow, deer in the autumn woods, crabs on the fishing island's beaches
+def({ id: 'polar_bear', name: '북극곰', sprite: 'polar_bear', hp: 160, speed: 140, radius: 19, size: 70, behavior: 'aggressive', facesLeft: true, dmg: 20, attackRange: 38, attackRate: 0.8, sight: 240,
+  drops: [{ id: 'polar_pelt', min: 1, max: 1, p: 0.9 }, { id: 'meat', min: 2, max: 4, p: 1 }], respawn: 720 });
+def({ id: 'deer', name: '사슴', sprite: 'deer', hp: 30, speed: 175, radius: 13, size: 50, behavior: 'flee', facesLeft: false, sight: 230,
+  drops: [{ id: 'deer_hide', min: 1, max: 1, p: 0.85 }, { id: 'meat', min: 1, max: 2, p: 1 }], respawn: 360 });
+def({ id: 'crab', name: '게', sprite: 'crab', hp: 8, speed: 80, radius: 9, size: 26, behavior: 'flee', facesLeft: false, sight: 110,
+  drops: [{ id: 'crab_meat', min: 1, max: 2, p: 1 }], respawn: 240 });
 def({ id: 'mount_elk', name: '야생 탈것 순록', sprite: 'mount_elk', hp: 60, speed: 170, radius: 15, size: 58, behavior: 'mount', facesLeft: true, sight: 160,
   drops: [{ id: 'meat', min: 1, max: 2, p: 1 }], respawn: 900 });
 

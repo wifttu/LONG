@@ -665,7 +665,7 @@ function updateStats() {
   }
   els.buffs.style.display = buffKey ? '' : 'none';
   const reg = state.map.regions.find((r) => r.id === me.region);
-  const climate = me.climate === Biome.COLD ? 'ui_snow' : me.climate === Biome.WARM ? 'ui_leaf' : me.climate === Biome.SWAMP ? 'ui_fog' : me.climate === Biome.CAVE ? 'ui_cave' : '';
+  const climate = me.climate === Biome.COLD ? 'ui_snow' : me.climate === Biome.WARM ? 'ui_leaf' : me.climate === Biome.SWAMP ? 'ui_fog' : me.climate === Biome.CAVE ? 'ui_cave' : me.climate === Biome.VOLCANO ? 'ui_sun' : '';
   setIcon(els.region, climate);
   setText(els.region, reg?.name ?? '');
   els.region.style.display = climate || reg ? '' : 'none';
@@ -1148,7 +1148,7 @@ function noteGains() {
   }
   // chopping or mining: show it when the blow lands, not when the swing starts
   const hand = me.equip?.hand?.id ?? '';
-  const swingRate = ['hatchet', 'pickaxe', 'machete'].includes(hand) ? ITEMS[hand]?.weapon?.rate ?? 0 : 0;
+  const swingRate = ['hatchet', 'pickaxe', 'obsidian_pickaxe', 'machete'].includes(hand) ? ITEMS[hand]?.weapon?.rate ?? 0 : 0;
   const wait = swingRate ? Math.min(800, 920 / swingRate) * 0.5 + 40 : 0;
   gains.slice(0, 3).forEach(([id, n], i) => setTimeout(() => flyGain(id, n), wait + i * 120));
 }

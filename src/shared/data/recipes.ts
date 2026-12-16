@@ -104,6 +104,16 @@ craft('fence_mint', [['fence', 1], ['paint_mint', 1]], { n: 1 });
 craft('stone_wall', [['stone', 20], ['metal_scrap', 2]]);
 craft('shooting_plate', [['metal_sheet', 4], ['titanium_ingot', 1]]);
 craft('hot_pack', [['fuel', 1], ['tarp', 1]], { n: 3 });
+// regional things: each needs what only one part of the islands gives
+craft('hat_polar', [['polar_pelt', 2], ['wolf_pelt', 1]]);
+craft('frost_lamp', [['frost_crystal', 4], ['metal_scrap', 2]]);
+craft('mushroom_lamp', [['poison_mushroom', 4], ['empty_bottle', 1]]);
+craft('deer_pack', [['deer_hide', 3], ['old_wood', 4]]);
+craft('old_table', [['old_wood', 8]]);
+craft('pearl_rod', [['rod', 1], ['pearl', 2], ['metal_parts', 1]]);
+craft('obsidian_pickaxe', [['pickaxe', 1], ['obsidian', 4]]);
+craft('obsidian_brazier', [['obsidian', 6], ['sulfur', 3], ['stone', 10]]);
+craft('sulfur_pack', [['sulfur', 2], ['tarp', 1]], { n: 3 });
 // Seeds from 4 harvested plants (berries make bush seeds).
 for (const id of ['cloudberry', 'mezereon', 'raspberry', 'blackberry', 'blueberry', 'lingonberry', 'kingcup', 'windflower', 'hepatica', 'poppy', 'black_lotus', 'wheat', 'sugar_beet', 'pumpkin', 'potato', 'chili', 'carrot', 'onion', 'cucumber', 'cabbage']) {
   craft('seed_' + id, [[id, 4]]);
@@ -157,6 +167,10 @@ cook('coffee', [['tag:coffee', 3], 'tag:water']);
 cook('tea', [['tag:tea', 3], 'tag:water']);
 cook('poison_extract', [['id:mezereon', 2]]);
 cook('poison_bread', ['id:bread', 'id:poison_extract']);
+// regional dishes
+cook('seafood_soup', ['tag:crab', 'tag:oyster', 'tag:water']);
+cook('frost_sorbet', ['tag:ice', ['tag:berry', 2], 'tag:sugar']);
+cook('swamp_stew', [['tag:poison', 2], 'tag:meat', 'tag:water']);
 
 export function recipe(id: string): Recipe | undefined {
   return byId[id];

@@ -1,9 +1,9 @@
 // Deterministic archipelago generator. The client and the server both run it
 // with the same seed, so only dynamic state has to travel over the network.
 
-import { CAVE_TOP, MAP_H, MAP_W, SURFACE_H, TILE } from '../constants';
+import { CAVE_TOP, MAP_H, MAP_W, MAP_W0, SURFACE_H, TILE } from '../constants';
 import { Rng, fbm, hash2 } from '../rng';
-import { applyPatch, type MapPatch } from './mapedit';
+import { applyPatch, patchFor, type MapPatch } from './mapedit';
 import MAP_EDITS from './mapedits.json';
 
 export enum T {
@@ -26,8 +26,12 @@ export enum T {
   WALL = 16,
   SWAMP_WATER = 17,
   ARENA = 18,
+  /** the volcano's ground: dark ash and cinders */
+  ASH = 19,
+  /** molten rock in the volcano's crater: no one walks on it */
+  LAVA = 20,
 }
-export const TILE_COUNT = 19;
+export const TILE_COUNT = 21;
 
 export enum Biome {
   OCEAN = 0,
@@ -36,12 +40,19 @@ export enum Biome {
   WARM = 3,
   SWAMP = 4,
   CAVE = 5,
+  /** the volcano island: warm, ash and lava */
+  VOLCANO = 6,
 }
 
 export function isWaterTile(t: number): boolean {
   return t === T.WATER || t === T.DEEP || t === T.SWAMP_WATER;
 }
+/** Ground nothing walks into: rock masses, walls, and lava. */
 export function isSolidTile(t: number): boolean {
+  return t === T.CLIFF || t === T.WALL || t === T.LAVA;
+}
+/** Ground that stands up and blocks sight and shots: rock masses and walls (lava lies flat: one sees and shoots over it). */
+export function isWallTile(t: number): boolean {
   return t === T.CLIFF || t === T.WALL;
 }
 
@@ -61,6 +72,10 @@ export interface NodeSpawn {
   added?: boolean;
   /** taken away in the editor while it is open (kind 'gone'): what it was */
   was?: string;
+  /** laid by the map code after the hand edits were first made (the regions'
+   * own things, the volcano): kept after the props placed by hand, so every
+   * prop that was there before keeps its number */
+  late?: boolean;
 }
 export interface FishSpot {
   id: number;
@@ -69,6 +84,8 @@ export interface FishSpot {
   table: string;
   /** placed by hand in the map editor */
   added?: boolean;
+  /** made after the hand edits were first made (see NodeSpawn.late) */
+  late?: boolean;
 }
 export interface CrateSpawn {
   id: number;
@@ -237,10 +254,18 @@ nk({ kind: 'coal', name: '석탄 광맥', item: 'coal', min: 1, max: 3, tool: 'p
 nk({ kind: 'quartz', name: '석영 결정', item: 'quartz', min: 1, max: 2, tool: 'pickaxe', hp: 14, regrow: 1200, radius: 12 });
 nk({ kind: 'gold', name: '금 광맥', item: 'gold_ore', min: 1, max: 2, tool: 'pickaxe', hp: 18, regrow: 1500, radius: 12 });
 nk({ kind: 'amethyst', name: '자수정 결정', item: 'amethyst', min: 1, max: 1, tool: 'pickaxe', hp: 20, regrow: 1800, radius: 12 });
+// each region's own: frost crystal on the snow, old trees in the autumn woods,
+// pearl oysters on the fishing island's beaches, sulfur vents and obsidian on
+// the volcano (the swamp's poison mushroom is with the plants below)
+nk({ kind: 'frost_crystal', name: '서리 수정', item: 'frost_crystal', min: 1, max: 2, tool: 'pickaxe', hp: 14, regrow: 1200, radius: 12 });
+nk({ kind: 'old_tree', name: '고목', item: 'old_wood', min: 2, max: 4, tool: 'axe', hp: 20, regrow: 1200, radius: 11 });
+nk({ kind: 'pearl_oyster', name: '진주조개', item: 'oyster', min: 1, max: 2, tool: 'hand', regrow: 600, radius: 0, extra: { item: 'pearl', p: 0.12, min: 1, max: 1 } });
+nk({ kind: 'sulfur', name: '유황 분기공', item: 'sulfur', min: 1, max: 3, tool: 'pickaxe', hp: 10, regrow: 900, radius: 12, height: 0.62 });
+nk({ kind: 'obsidian', name: '흑요석 바위', item: 'obsidian', min: 1, max: 2, tool: 'pickaxe', hp: 16, regrow: 1200, radius: 12, extra: { item: 'stone', p: 0.5, min: 1, max: 2 } });
 for (const p of ['cloudberry', 'mezereon', 'raspberry', 'blackberry', 'blueberry', 'lingonberry']) {
   nk({ kind: 'bush_' + p, name: p, item: p, min: 2, max: 4, tool: 'hand', regrow: 300, radius: 0, plant: true });
 }
-for (const p of ['kingcup', 'windflower', 'hepatica', 'poppy', 'black_lotus', 'wheat', 'sugar_beet', 'pumpkin', 'potato', 'chili', 'carrot', 'onion', 'cucumber', 'cabbage', 'chanterelle']) {
+for (const p of ['kingcup', 'windflower', 'hepatica', 'poppy', 'black_lotus', 'wheat', 'sugar_beet', 'pumpkin', 'potato', 'chili', 'carrot', 'onion', 'cucumber', 'cabbage', 'chanterelle', 'poison_mushroom']) {
   nk({ kind: 'plant_' + p, name: p, item: p, min: 1, max: 2, tool: 'hand', regrow: 360, radius: 0, plant: true });
 }
 
@@ -400,7 +425,14 @@ export const ISLANDS: IslandDef[] = [
   ...([[380, 55, 9, 7], [700, 60, 10, 8], [690, 200, 8, 7], [40, 610, 7, 6], [250, 860, 9, 7], [960, 790, 9, 8], [690, 575, 7, 6], [450, 38, 6, 5], [978, 420, 6, 5]] as const).map(
     ([cx, cy, rx, ry], k): IslandDef => ({ id: 'islet' + k, name: '작은 섬', cx, cy, r: Math.max(rx, ry), biome: Biome.NORMAL, base: T.GRASS, parts: [[cx, cy, rx, ry, k * 0.7]] }),
   ),
+  // the volcano, east of all the rest (the map grew east for it): ash slopes
+  // rising in rings to a crater of lava, black sand round it, a small port on
+  // its west shore. (Last in the list, so nothing before it changes.)
+  { id: 'volcano', name: '화산섬', cx: 1112, cy: 500, r: 88, biome: Biome.VOLCANO, base: T.ASH,
+    parts: [[1115, 497, 86, 74, 0.25], [1062, 552, 40, 32, -0.3], [1150, 430, 40, 30, 0.6]] },
 ];
+/** the middle of the volcano's crater (tiles) */
+export const CRATER = { x: 1117, y: 492 };
 /** open sea, for tiles that belong to no island */
 const SEA: IslandDef = { id: 'sea', name: '바다', cx: 0, cy: 0, r: 99, biome: Biome.OCEAN, base: T.DEEP, parts: [] };
 
@@ -426,7 +458,7 @@ export function generateWorld(seed: number, edits: MapPatch | null | undefined =
 /** The hand edits made in the map editor that belong to the map for a seed. */
 export function officialEdits(seed: number): MapPatch | undefined {
   // JSON imports type tuples as loose arrays; applyPatch checks every entry anyway
-  return (MAP_EDITS as unknown as Record<string, MapPatch | undefined>)[String(seed)];
+  return patchFor((MAP_EDITS as unknown as Record<string, MapPatch | undefined>)[String(seed)], MAP_W);
 }
 
 /** Use a map loaded from a baked file (it's the one this seed would make). */
@@ -533,11 +565,25 @@ export function buildWorld(seed: number): WorldMap {
       } else if (t === T.AUTUMN) {
         const m = fbm(x / 20, y / 20, seed + 97, 3);
         if (m > 0.75 && landValue[i] > 0.3) tiles[i] = T.ROCK;
+      } else if (t === T.ASH) {
+        // the volcano: patches of bare rock in the ash
+        const m = fbm(x / 16, y / 16, seed + 601, 3);
+        if (m > 0.7 && landValue[i] > 0.2) tiles[i] = T.ROCK;
       }
     }
   }
 
   // ---------------------------------------------------------------- elevation (terraces)
+  /** the volcano's cone: rings of ground rising to the crater's rim, the crater floor a level below the rim */
+  const volcanoLevel = (x: number, y: number, lv: number) => {
+    if (lv < 0.1) return 0;
+    const d = Math.hypot(x - CRATER.x, y - CRATER.y) * (0.88 + 0.24 * fbm(x / 13, y / 13, seed + 613, 2));
+    if (d < 11) return 2;
+    if (d < 18) return 3;
+    if (d < 34) return 2;
+    if (d < 54) return 1;
+    return 0;
+  };
   const elev = new Uint8Array(w * h);
   for (let y = 0; y < h; y++) {
     for (let x = 0; x < w; x++) {
@@ -546,6 +592,10 @@ export function buildWorld(seed: number): WorldMap {
       const isl = islOf(i);
       if (isl.biome === Biome.SWAMP || isl.r < 20) continue;
       const lv = landValue[i];
+      if (isl.biome === Biome.VOLCANO) {
+        elev[i] = volcanoLevel(x, y, lv);
+        continue;
+      }
       const e = fbm(x / 19, y / 19, seed + 301, 3);
       let L = 0;
       if (e > 0.55 && lv > 0.18) L = 1;
@@ -1399,6 +1449,19 @@ export function buildWorld(seed: number): WorldMap {
   }
   void M;
 
+  // ---------------------------------------------------------------- 화산섬 (east of the old edge of the map)
+  // a small port on the west shore, a road up the slopes and through a gap in
+  // the crater's rim onto its floor; the lava goes into the crater once the
+  // ground is shaped (below). Made after everything else and far from it:
+  // nothing on the other islands changes.
+  {
+    region('volcano_island', '화산섬', 1112, 500, 95);
+    town('volcano', '화산섬 항구', 1046, 552, 7, { dockDir: [-1, 0], fare: 899, vending: ['volcano_shop'], turrets: 1 });
+    road(1053, 552, 1098, 516, 3);
+    road(1098, 516, CRATER.x, CRATER.y + 9, 3);
+    region('volcano_crater', '분화구', CRATER.x, CRATER.y, 18);
+  }
+
   // ---------------------------------------------------------------- tidy terraces
   // Slivers the eye misses and the feet don't: a one- or two-tile gap at the
   // foot of a cliff (stepping off the top drops into it, and the level one
@@ -1675,7 +1738,7 @@ export function buildWorld(seed: number): WorldMap {
     if (isWaterTile(tiles[i])) elev[i] = 0;
     else if (tiles[i] === T.CLIFF) elev[i] = Math.min(3, elev[i] + 1); // rock masses stand above their surroundings
   }
-  const walkT = (t: number) => !isWaterTile(t) && t !== T.CLIFF && t !== T.WALL;
+  const walkT = (t: number) => !isWaterTile(t) && !isSolidTile(t);
   const DIRS: [number, number][] = [[0, -1], [1, 0], [0, 1], [-1, 0]];
   const lowerNeighbor = (x: number, y: number, d: number) => {
     const [dx, dy] = DIRS[d];
@@ -1853,9 +1916,25 @@ export function buildWorld(seed: number): WorldMap {
     }
     tidyTerraces(keepRamps);
   };
+  /** the crater: a pool of lava in the middle of its floor, a ring of floor
+   * left round it (and clear of the ramps down into it). Laid before each
+   * look for trapped ground, so a way round it is made if it cuts any off. */
+  const craterLava = () => {
+    const L = elev[idx(CRATER.x, CRATER.y)];
+    const R = 6.5;
+    for (let y = Math.floor(CRATER.y - R); y <= CRATER.y + R; y++) for (let x = Math.floor(CRATER.x - R); x <= CRATER.x + R; x++) {
+      if (Math.hypot(x - CRATER.x, y - CRATER.y) > R) continue;
+      const i = idx(x, y);
+      if (!walkT(tiles[i]) || tiles[i] === T.ROAD || elev[i] !== L) continue;
+      let nearRamp = false;
+      for (let oy = -2; oy <= 2 && !nearRamp; oy++) for (let ox = -2; ox <= 2 && !nearRamp; ox++) if (ramp[idx(x + ox, y + oy)]) nearRamp = true;
+      if (!nearRamp) tiles[i] = T.LAVA;
+    }
+  };
   for (let round = 0; round < 12; round++) {
     dropNubs();
     lengthenRamps();
+    craterLava();
     tidyAroundRamps();
     const traps = trappedAreas({ w, h, tiles, elev, ramp, biome });
     if (!traps.length) break;
@@ -2106,6 +2185,10 @@ export function buildWorld(seed: number): WorldMap {
         }
       } else if (t === T.SAND) {
         if (r < 0.006) place('rock', x, y);
+      } else if (t === T.ASH) {
+        // the volcano: burnt trees low down, rocks, and its own sulfur and obsidian
+        if (r < 0.008 && elev[i] <= 1) place('deadtree', x, y);
+        else if (r < 0.03) place(r2 < 0.3 ? 'rock' : r2 < 0.65 ? 'obsidian' : 'sulfur', x, y);
       }
     }
   }
@@ -2144,7 +2227,7 @@ export function buildWorld(seed: number): WorldMap {
       else if (inLake) table = 'lake';
       else if (t === T.SWAMP_WATER || isl.biome === Biome.SWAMP) table = 'swamp';
       else if (isl.biome === Biome.COLD) table = 'cold';
-      else if (isl.biome === Biome.WARM || (isl.id === 'fish' && r < 0.02)) table = 'warm';
+      else if (isl.biome === Biome.WARM || isl.biome === Biome.VOLCANO || (isl.id === 'fish' && r < 0.02)) table = 'warm';
       else if (isl.id === 'boss' || isl.id === 'casino' || isl.id === 'arena') table = 'deep';
       fishSpots.push({ id: fishId++, x: px(x), y: px(y), table });
     }
@@ -2203,9 +2286,52 @@ export function buildWorld(seed: number): WorldMap {
   addSpawns('contest', 'duck', 3, 2, [T.GRASS, T.SAND]);
   addSpawns('contest', 'hare', 2, 2, [T.GRASS]);
 
+  // ---------------------------------------------------------------- regional resources and animals
+  const lateFrom = nodes.length;
+  // Each region's own things, laid after everything above so none of it moves:
+  // frost crystals on the snow, poison mushrooms in the swamp, old trees in
+  // the autumn woods, pearl oysters along the fishing island's shore (the
+  // volcano's sulfur and obsidian are scattered with the rest, above)
+  const byWater = (x: number, y: number) => DIRS.some(([dx, dy]) => {
+    const t = get(x + dx, y + dy);
+    return t === T.WATER || t === T.DEEP;
+  });
+  for (let y = 2; y < SURFACE_H - 2; y++) {
+    for (let x = 2; x < MAP_W0; x++) {
+      const i = idx(x, y);
+      if (occupied[i] || reserveAt(x, y)) continue;
+      const t = tiles[i];
+      const r = hash2(x, y, seed + 707);
+      const isl = islandOf(x, y);
+      if (isl === 'military' && (t === T.SNOW || t === T.ROCK)) {
+        if (r < 0.0012) place('frost_crystal', x, y);
+      } else if (isl === 'swamp' && t === T.SWAMP) {
+        if (r < 0.0016) place('plant_poison_mushroom', x, y);
+      } else if (isl === 'hunt' && t === T.AUTUMN) {
+        if (r < 0.0006) place('old_tree', x, y);
+      } else if (isl === 'fish' && t === T.SAND && byWater(x, y)) {
+        if (r < 0.04) place('pearl_oyster', x, y);
+      }
+    }
+  }
+  addSpawns('military', 'polar_bear', 3, 1, [T.SNOW]);
+  addSpawns('hunt', 'deer', 5, 2, [T.AUTUMN]);
+  addSpawns('fish', 'crab', 5, 3, [T.SAND]);
+
   npcs.push(...lateNpcs);
+  // what the map held before it grew east comes first, as it was (and numbered
+  // as it was); the regions' own things and the volcano's after it, marked late
+  nodes.forEach((n, k) => {
+    if (k >= lateFrom || n.x >= MAP_W0 * TILE) n.late = true;
+  });
+  for (const f of fishSpots) if (f.x >= MAP_W0 * TILE) f.late = true;
+  const oldFirst = <E extends { id: number; late?: boolean }>(list: E[]) => {
+    const sorted = [...list.filter((e) => !e.late), ...list.filter((e) => e.late)];
+    sorted.forEach((e, k) => (e.id = k + 1));
+    return sorted;
+  };
   return {
-    seed, w, h, tiles, biome, nodes, fishSpots, crates, spawns, npcs, docks, towns, gates, regions,
+    seed, w, h, tiles, biome, nodes: oldFirst(nodes), fishSpots: oldFirst(fishSpots), crates, spawns, npcs, docks, towns, gates, regions,
     campfires, signs, researchTables, airstrips, startOutposts, elev, ramp, buildings, caves, boats: mainLake.boats,
   };
 }
@@ -2221,7 +2347,7 @@ const RAMP_DIRS: [number, number][] = [[0, -1], [1, 0], [0, 1], [-1, 0]];
 export function trappedAreas(m: Pick<WorldMap, 'w' | 'h' | 'tiles' | 'elev' | 'ramp' | 'biome'>): number[][] {
   const { w, h, tiles, elev, ramp, biome } = m;
   const N = w * h;
-  const walk = (i: number) => tiles[i] !== T.CLIFF && tiles[i] !== T.WALL;
+  const walk = (i: number) => !isSolidTile(tiles[i]);
   const lvl = (i: number) => (isWaterTile(tiles[i]) ? 0 : elev[i]);
   // areas: same level joined, and two levels joined by a ramp
   const par = new Int32Array(N);

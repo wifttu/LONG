@@ -552,6 +552,106 @@ for (const [k, c] of Object.entries(BERRY)) {
   BUILDERS['bush_' + k] = () => [...BUILDERS.bush(), ...[0, 1, 2, 3, 4, 5, 6, 7].map((i) => blob(0.07, c, Math.cos(i * 0.8) * 0.42, 0.35 + (i % 3) * 0.15, Math.sin(i * 0.8) * 0.42, 1, 0))];
 }
 BUILDERS.bush_empty = BUILDERS.bush;
+
+// ---- regional things: frost crystals, sulfur vents, obsidian, poison mushrooms, oysters
+/** A six-sided crystal of radius r and height h with a pointed tip, leaning (tx, tz) from upright, standing at (x, z). */
+function crystal(r: number, h: number, color: THREE.ColorRepresentation, x: number, z: number, tx = 0, tz = 0): Part {
+  const body = new THREE.CylinderGeometry(r, r * 0.85, h, 6);
+  body.translate(0, h / 2, 0);
+  const tip = new THREE.ConeGeometry(r, r * 1.6, 6);
+  tip.translate(0, h + r * 0.8, 0);
+  const g = mergeGeometries([body.toNonIndexed(), tip.toNonIndexed()], false)!;
+  g.applyMatrix4(new THREE.Matrix4().makeRotationFromEuler(new THREE.Euler(tx, 0, tz)));
+  g.translate(x, 0, z);
+  return colorize(prep(g), color, 0.03);
+}
+BUILDERS.node_frost_crystal = () => [
+  blob(0.42, '#c9d3d8', 0, 0.12, 0, 0.5, 0),
+  blob(0.36, '#f4f8fb', 0.05, 0.2, 0.02, 0.32, 0),
+  crystal(0.13, 0.75, '#bfe6ff', 0, 0, 0.05, -0.08),
+  crystal(0.1, 0.5, '#9fd4f5', 0.2, 0.08, 0.15, -0.45),
+  crystal(0.09, 0.42, '#d8f1ff', -0.18, 0.1, 0.35, 0.4),
+  crystal(0.08, 0.35, '#a9dbf7', 0.02, -0.2, -0.5, 0.1),
+  crystal(0.06, 0.25, '#e6f6ff', -0.12, -0.12, -0.3, 0.5),
+];
+BUILDERS.node_sulfur = () => [
+  blob(0.55, '#6e655d', 0, 0.2, 0, 0.55, 0),
+  blob(0.36, '#5e564f', 0.32, 0.18, -0.2, 0.6, 0),
+  cyl(0.2, 0.3, 0.42, '#5a524b', 0, 0.12, 0, 7),
+  cyl(0.15, 0.15, 0.03, '#2f2a27', 0, 0.53, 0, 7),
+  ...[0, 1, 2, 3, 4, 5].map((k) => lump(0.15 + (k % 3) * 0.04, 0.05, 0.11, k % 2 ? '#e3cf3f' : '#f0de5a', Math.cos(k * 1.1) * 0.36, 0.3 + (k % 3) * 0.05, Math.sin(k * 1.1) * 0.36, 0, k)),
+  lump(0.2, 0.06, 0.2, '#ead24a', 0, 0.5, 0, 0),
+];
+BUILDERS.node_obsidian = () => [
+  blob(0.55, '#2b2833', 0, 0.5, 0, 0.95, 0),
+  blob(0.38, '#3a3346', 0.42, 0.32, 0.18, 0.9, 0),
+  blob(0.3, '#231f2a', -0.36, 0.26, -0.14, 0.9, 0),
+  lump(0.1, 0.24, 0.04, '#6e5d8a', 0.12, 0.72, 0.36, 0, 0.3),
+  lump(0.08, 0.18, 0.03, '#5a4b73', -0.25, 0.56, 0.27, 0, -0.4),
+];
+BUILDERS.plant_poison_mushroom = () => [
+  ...[[0, 0, 0.2], [0.13, 0.07, 0.14], [-0.11, 0.09, 0.12]].map(([x, z, h]) => cyl(0.025, 0.035, h, '#efe6d6', x, 0, z, 6)),
+  ...[[0, 0, 0.2, 0.11], [0.13, 0.07, 0.14, 0.08], [-0.11, 0.09, 0.12, 0.07]].map(([x, z, h, r]) => blob(r, '#7b3fa0', x, h, z, 0.55, 1)),
+  ...[[0.04, 0.03, 0.25], [-0.05, -0.02, 0.25], [0.0, -0.06, 0.24], [0.15, 0.09, 0.18], [-0.1, 0.11, 0.16], [0.11, 0.04, 0.17]].map(([x, z, y]) => blob(0.016, '#fdfaf2', x, y, z, 0.6, 0)),
+  cone(0.12, 0.06, '#4c6b35', 0.02, 0, -0.05, 6),
+];
+// ---- a shore crab (facing +z): a flat shell, eyes on stalks, two claws and four legs a side
+BUILDERS.crab = () => [
+  lump(0.42, 0.18, 0.32, '#d9542b', 0, 0.26, 0, 1),
+  lump(0.36, 0.08, 0.27, '#e9784a', 0, 0.36, -0.02, 1),
+  ...[-1, 1].flatMap((k) => [pole([k * 0.1, 0.36, 0.2], [k * 0.13, 0.5, 0.25], 0.025, '#c9472a'), blob(0.045, '#1d1a18', k * 0.13, 0.52, 0.26, 1, 0)]),
+  ...[-1, 1].flatMap((k) => [
+    pole([k * 0.3, 0.26, 0.16], [k * 0.42, 0.3, 0.36], 0.05, '#d9542b'),
+    lump(0.13, 0.09, 0.16, '#e0603a', k * 0.44, 0.32, 0.47, 1),
+    lump(0.05, 0.04, 0.12, '#f08a5a', k * 0.37, 0.34, 0.6, 0, k * 0.3),
+  ]),
+  ...[-1, 1].flatMap((k) => [0, 1, 2, 3].flatMap((j) => {
+    const z = 0.1 - j * 0.11;
+    const knee: [number, number, number] = [k * 0.56, 0.32, z - 0.02];
+    return [pole([k * 0.34, 0.24, z], knee, 0.03, '#c9472a'), pole(knee, [k * 0.68, 0.0, z - 0.06], 0.025, '#c9472a')];
+  })),
+];
+// ---- furniture made from them (their glowing parts are added where they are placed)
+BUILDERS.frost_lamp = () => [
+  box(0.38, 0.08, 0.38, '#46515b'),
+  box(0.28, 0.06, 0.28, '#5d6a75', 0, 0.08),
+  cyl(0.035, 0.045, 0.95, '#56626d', 0, 0.12, 0, 6),
+  cyl(0.17, 0.17, 0.04, '#46515b', 0, 1.04, 0, 6),
+  ...[0, 1, 2, 3].map((k) => box(0.03, 0.36, 0.03, '#5d6a75', Math.cos(k * Math.PI / 2 + Math.PI / 4) * 0.15, 1.06, Math.sin(k * Math.PI / 2 + Math.PI / 4) * 0.15)),
+  cone(0.2, 0.16, '#46515b', 0, 1.42, 0, 6),
+  blob(0.03, '#9fd4f5', 0, 1.6, 0, 1, 0),
+];
+BUILDERS.mushroom_lamp = () => [
+  cyl(0.2, 0.22, 0.07, '#6d4c41', 0, 0, 0, 10),
+  cyl(0.16, 0.18, 0.04, '#4e6b3a', 0, 0.07, 0, 10),
+  ...[[0, 0, 0.42], [0.1, 0.06, 0.3], [-0.09, 0.07, 0.26]].map(([x, z, h]) => cyl(0.022, 0.03, h - 0.08, '#efe6d6', x, 0.1, z, 6)),
+];
+/** Where the mushroom lamp's three glowing caps sit: x, z, height, radius. */
+export const MUSHROOM_CAPS: [number, number, number, number][] = [[0, 0, 0.42, 0.12], [0.1, 0.06, 0.3, 0.09], [-0.09, 0.07, 0.26, 0.08]];
+BUILDERS.old_table = () => [
+  box(0.96, 0.12, 0.96, '#7a5236', 0, 0.68),
+  box(0.98, 0.03, 0.98, '#5e3f28', 0, 0.66),
+  ...[[-1, -1], [1, -1], [-1, 1], [1, 1]].map(([sx, sz]) => box(0.14, 0.68, 0.14, '#5e3f28', sx * 0.36, 0, sz * 0.36)),
+  box(0.72, 0.08, 0.08, '#6b4730', 0, 0.2, 0.36),
+  box(0.72, 0.08, 0.08, '#6b4730', 0, 0.2, -0.36),
+  ...[0, 1, 2].map((k) => box(0.92, 0.005, 0.02, '#5a3a24', 0, 0.8, -0.28 + k * 0.28)),
+];
+BUILDERS.obsidian_brazier = () => [
+  ...[0, 1, 2].map((k) => pole([Math.cos(k * 2.09) * 0.38, 0, Math.sin(k * 2.09) * 0.38], [Math.cos(k * 2.09) * 0.2, 0.56, Math.sin(k * 2.09) * 0.2], 0.04, '#2b2833')),
+  cyl(0.46, 0.24, 0.3, '#2b2833', 0, 0.52, 0, 9),
+  cyl(0.48, 0.48, 0.05, '#3a3346', 0, 0.8, 0, 9),
+  cyl(0.4, 0.4, 0.02, '#1c1a20', 0, 0.78, 0, 9),
+  ...[0, 1, 2, 3, 4, 5].map((k) => lump(0.06, 0.12, 0.04, k % 2 ? '#4a3f5c' : '#6e5d8a', Math.cos(k * 1.05) * 0.47, 0.82, Math.sin(k * 1.05) * 0.47, 0, -k * 1.05)),
+];
+BUILDERS.pearl_oyster = () => [
+  blob(0.22, '#8b8f86', 0, 0.06, 0, 0.35, 0),
+  ...[[0, 0, 0], [0.2, 0.1, 1.2], [-0.17, 0.13, 2.5]].flatMap(([x, z, turn]) => [
+    lump(0.15, 0.05, 0.11, '#7d8b96', x, 0.11, z, 1, turn),
+    lump(0.14, 0.04, 0.1, '#a3adb4', x + Math.cos(turn) * 0.01, 0.16, z - Math.sin(turn) * 0.01, 1, turn + 0.15),
+  ]),
+  lump(0.11, 0.02, 0.08, '#e9e3d8', 0.01, 0.14, 0.0, 1, 0.4),
+];
+
 for (const t of ['common', 'military', 'orange', 'vault', 'casino', 'airdrop', 'heli', 'treasure']) {
   const col = { common: '#b98552', military: '#5f7a43', orange: '#ef8a2e', vault: '#8a979c', casino: '#d4ac2b', airdrop: '#3a78c2', heli: '#46525c', treasure: '#9a6a3f' }[t]!;
   BUILDERS['crate_' + t] = () => [box(0.9, 0.6, 0.65, col), box(0.94, 0.18, 0.69, new THREE.Color(col).offsetHSL(0, 0, 0.08), 0, 0.6), box(0.14, 0.16, 0.04, '#f1c40f', 0, 0.5, 0.35)];

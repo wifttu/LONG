@@ -1,7 +1,9 @@
 // Global tunables shared by client, local simulation and server.
 
 export const TILE = 32;              // pixels per tile
-export const MAP_W = 1000;           // tiles
+export const MAP_W = 1250;           // tiles
+/** the map's width before it grew east for the volcano island: west of it, everything is as it was */
+export const MAP_W0 = 1000;          // tiles
 /** rows of the island world; below them (out of reach and off the maps) lies the underground */
 export const SURFACE_H = 1000;       // tiles
 /** first row of the underground caves */

@@ -1,10 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { CAVE_TOP, SURFACE_H, TILE } from '../src/shared/constants';
-import { Biome, T, generateWorld, trappedAreas, type WorldMap } from '../src/shared/world/mapgen';
+import { CAVE_TOP, MAP_W, SURFACE_H, TILE } from '../src/shared/constants';
+import { Biome, T, generateWorld, officialEdits, trappedAreas, type WorldMap } from '../src/shared/world/mapgen';
+import MAP_EDITS from '../src/shared/world/mapedits.json';
 import {
   BOAT_ONLY_MAX,
   CAVE_WALL,
   GONE,
+  PATCH_W0,
   applyPatch,
   boatOnlyTiles,
   copyGround,
@@ -17,6 +19,7 @@ import {
   liftTiles,
   mergeCells,
   paintTiles,
+  patchFor,
   patchKey,
   patchOf,
   pickEditorBase,
@@ -69,6 +72,7 @@ describe('map edits: the patch', () => {
     const m = base();
     const patch: MapPatch = {
       v: 1,
+      w: 24,
       cells: [5 * 24 + 5, T.SAND, 0, 0],
       gone: [['oak', 200, 200], ['oak', 999, 999]],
       moved: [['rock', 300, 300, 320, 310, 1.5]],
@@ -89,7 +93,7 @@ describe('map edits: the patch', () => {
 
   it('reads the whole patch back from an edited map', () => {
     // the official edits, then more made in the editor on top
-    const first: MapPatch = { v: 1, cells: [], gone: [['oak', 200, 200]], moved: [['rock', 300, 300, 320, 310, null]], added: [['deco_lamp', 64, 64, null]], fishAdded: [['lake', 112, 48]] };
+    const first: MapPatch = { v: 1, w: 24, cells: [], gone: [['oak', 200, 200]], moved: [['rock', 300, 300, 320, 310, null]], added: [['deco_lamp', 64, 64, null]], fishAdded: [['lake', 112, 48]] };
     const live = base();
     applyPatch(live, first);
     expect(patchOf(live, [], first)).toEqual(first);
@@ -282,7 +286,13 @@ describe('map edits: the real map', () => {
     const missed = applyPatch(copy, { v: 1, cells: [], gone: [['oak', tree.x, tree.y]], added: [['deco_bench', tree.x, tree.y, Math.PI]] });
     expect(missed).toBe(0);
     expect(copy.nodes.length).toBe(n);
-    expect(copy.nodes.at(-1)).toMatchObject({ id: n, kind: 'deco_bench', rot: Math.PI });
+    // the hand-placed prop comes after the map code's older props and before
+    // the ones it laid later (late: the regions' own, the volcano's), so the
+    // older ones keep their numbers
+    const firstLate = copy.nodes.findIndex((nd) => nd.late);
+    expect(firstLate).toBeGreaterThan(0);
+    expect(copy.nodes[firstLate - 1]).toMatchObject({ id: firstLate, kind: 'deco_bench', rot: Math.PI });
+    expect(copy.nodes.slice(firstLate).every((nd) => nd.late)).toBe(true);
     expect(copy.nodes.every((nd, i) => nd.id === i + 1)).toBe(true);
   });
 
@@ -400,5 +410,44 @@ describe('map edits: the copy kept on a phone', () => {
     const p = rebasePatch(onto, from, to);
     expect(p.moved).toEqual([['oak', 1, 1, 9, 9, 0.5]]);
     expect(p.gone).toEqual([['rock', 3, 3], ['oak', 7, 7]]);
+  });
+});
+
+describe('map edits: the map grown east', () => {
+  it('a patch made on the narrower map changes the same tiles, with the same fingerprint', () => {
+    expect(MAP_W).toBeGreaterThan(PATCH_W0);
+    // made when the map was PATCH_W0 tiles wide (it says no width): tile (7, 3)
+    const old: MapPatch = { v: 1, cells: [3 * PATCH_W0 + 7, T.SAND, 1, 0], added: [['deco_crate', 100, 100, null]] };
+    const now = patchFor(old, MAP_W);
+    expect(now.w).toBe(MAP_W);
+    expect(now.cells).toEqual([3 * MAP_W + 7, T.SAND, 1, 0]);
+    expect(now.added).toEqual(old.added);
+    expect(patchFor(now, MAP_W)).toBe(now);
+    expect(patchKey(now)).toBe(patchKey(old));
+    // laid on a map that wide, it changes tile (7, 3)
+    const m = islandMap(MAP_W, 8);
+    expect(applyPatch(m, old)).toBe(0);
+    expect([m.tiles[3 * MAP_W + 7], m.elev[3 * MAP_W + 7]]).toEqual([T.SAND, 1]);
+    // edits past the old width tell apart from the tiles their numbers named before
+    const east: MapPatch = { v: 1, w: MAP_W, cells: [3 * MAP_W + PATCH_W0 + 5, T.SAND, 0, 0] };
+    const sameNumber: MapPatch = { v: 1, cells: [3 * MAP_W + PATCH_W0 + 5, T.SAND, 0, 0] };
+    expect(patchKey(east)).not.toBe(patchKey(sameNumber));
+  });
+
+  it('the official edits land where they were made, and a copy of them on a phone still opens them', () => {
+    const raw = (MAP_EDITS as unknown as Record<string, MapPatch>)['20260214'];
+    expect(raw.w ?? PATCH_W0).toBe(PATCH_W0);
+    const off = officialEdits(20260214)!;
+    expect(off.w).toBe(MAP_W);
+    const m = generateWorld(20260214);
+    for (let k = 0; k < raw.cells.length; k += 4) {
+      const x = raw.cells[k] % PATCH_W0;
+      const y = Math.floor(raw.cells[k] / PATCH_W0);
+      expect(off.cells[k]).toBe(y * MAP_W + x);
+      expect([m.tiles[y * m.w + x], m.elev[y * m.w + x], m.ramp[y * m.w + x]]).toEqual(raw.cells.slice(k + 1, k + 4));
+    }
+    // a copy kept from before the map grew, the same as the official edits
+    expect(pickEditorBase(off, { patch: raw, base: raw }).from).toBe('official');
+    expect(pickEditorBase(off, { patch: patchFor(raw, MAP_W), base: null }).from).toBe('official');
   });
 });

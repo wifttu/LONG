@@ -3,7 +3,7 @@
 // sent. The map it changes is the very one the game's world and the renderer
 // use, so a change shows (and can be walked on) at once.
 
-import { TILE } from '../../shared/constants';
+import { MAP_W, TILE } from '../../shared/constants';
 import { forgetPaths } from '../../shared/sim/path';
 import type { World } from '../../shared/sim/world';
 import {
@@ -18,6 +18,7 @@ import {
   liftTiles,
   mergeCells,
   paintTiles,
+  patchFor,
   patchOf,
   propFits,
   spotFits,
@@ -115,13 +116,16 @@ export class EditSession {
   private pathsAt = 0;
   readonly writer: CellWriter;
 
+  /** the edits the map was opened with (this browser's copy, or the official ones), counted for this map's width */
+  readonly base: MapPatch | null;
+
   constructor(
     readonly map: WorldMap,
     readonly world: World,
-    /** the edits the map was opened with (this browser's copy, or the official ones) */
-    readonly base: MapPatch | null,
+    base: MapPatch | null,
     private readonly view: EditView,
   ) {
+    this.base = patchFor(base, map.w);
     this.start = copyGround(map);
     this.startSpots = map.fishSpots.filter((f) => !f.added);
     this.writer = {
@@ -505,8 +509,10 @@ export function loadLocalEdits(seed: number): (DraftEdits & { at: number }) | nu
     if (!raw) return null;
     const d = JSON.parse(raw) as { seed: number; at: number; patch: MapPatch; base?: MapPatch | null };
     if (d.seed !== seed || d.patch?.v !== 1 || !Array.isArray(d.patch.cells)) return null;
-    const base = d.base === null || (d.base?.v === 1 && Array.isArray(d.base.cells)) ? d.base : undefined;
-    return base === undefined ? { patch: d.patch, at: d.at } : { patch: d.patch, base, at: d.at };
+    // (a copy kept before the map grew east counts its tiles by the old width)
+    const patch = patchFor(d.patch, MAP_W);
+    const base = d.base === null || (d.base?.v === 1 && Array.isArray(d.base.cells)) ? patchFor(d.base, MAP_W) : undefined;
+    return base === undefined ? { patch, at: d.at } : { patch, base, at: d.at };
   } catch {
     return null;
   }

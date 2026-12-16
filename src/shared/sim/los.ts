@@ -3,7 +3,7 @@
 // tree trunks or rocks stop them, and they only hit bodies standing on about
 // the same level. Sight uses the same blockers between two pairs of eyes.
 
-import { NODE_KINDS, NODE_REACH, isSolidTile, nodeTurn, type NodeSpawn } from '../world/mapgen';
+import { NODE_KINDS, NODE_REACH, isWallTile, nodeTurn, type NodeSpawn } from '../world/mapgen';
 import { groundAt, standHeight } from '../world/height';
 import { structShape, type World } from './world';
 
@@ -101,7 +101,7 @@ export function rayBlock(w: World, x1: number, y1: number, z1: number, x2: numbe
     const x = x1 + (x2 - x1) * t;
     const y = y1 + (y2 - y1) * t;
     const z = z1 + (z2 - z1) * t;
-    if (isSolidTile(w.tileAt(x, y)) || groundAt(w.map, x, y) > z) return { x, y };
+    if (isWallTile(w.tileAt(x, y)) || groundAt(w.map, x, y) > z) return { x, y };
   }
   // trunks and rocks
   const mx = (x1 + x2) / 2;

@@ -283,6 +283,8 @@ export class Player {
 /** the island world ends here (px); the underground caves start here */
 const SURFACE_PX = SURFACE_H * TILE;
 const CAVE_TOP_PX = CAVE_TOP * TILE;
+/** how many tiles out from the volcano's lava one still feels its warmth */
+const LAVA_WARMTH = 2;
 
 export class World {
   cfg: ServerConfig;
@@ -1006,7 +1008,7 @@ export class World {
         if (b.id === 'cold_resist_80') resist = Math.max(resist, 0.8);
         if (b.id === 'cold_resist_90') resist = Math.max(resist, 0.9);
       }
-      cold *= 1 - resist;
+      cold *= Math.min(1 - resist, p.hatFx('cold', 1));
       drain += cold;
     }
     const heat = this.nearHeat(p.x, p.y);
@@ -1082,6 +1084,14 @@ export class World {
   /** Energy per second gained from nearby heat sources (0 if none). */
   nearHeat(x: number, y: number): number {
     for (const c of this.map.campfires) if (Math.abs(c.x - x) < HEAT_RANGE && Math.abs(c.y - y) < HEAT_RANGE) return ENERGY_HEAT_REGEN;
+    // the volcano's lava warms like a campfire, a couple of tiles out from its edge
+    if (this.biomeAt(x, y) === Biome.VOLCANO) {
+      const tx = Math.floor(x / TILE);
+      const ty = Math.floor(y / TILE);
+      for (let oy = -LAVA_WARMTH; oy <= LAVA_WARMTH; oy++) {
+        for (let ox = -LAVA_WARMTH; ox <= LAVA_WARMTH; ox++) if (this.tileAt((tx + ox + 0.5) * TILE, (ty + oy + 0.5) * TILE) === T.LAVA) return ENERGY_HEAT_REGEN;
+      }
+    }
     for (const id of this.gridQuery(this.structGrid, x, y, HEAT_RANGE + 10)) {
       const s = this.structs.get(id);
       if (!s) continue;
@@ -1881,6 +1891,7 @@ export const HEAT_SOURCES: Record<string, number> = {
   bonfire: ENERGY_HEAT_REGEN * 1.2,
   fireplace: ENERGY_HEAT_REGEN * 1.4,
   garden_firepit: ENERGY_HEAT_REGEN * 1.4,
+  obsidian_brazier: ENERGY_HEAT_REGEN * 1.4,
   sauna: ENERGY_HEAT_REGEN * 3,
 };
 
@@ -1889,6 +1900,7 @@ export const COOK_SPEED: Record<string, number> = {
   bonfire: 3.5,
   fireplace: 2.2,
   garden_firepit: 2.2,
+  obsidian_brazier: 2.2,
   grill: 1.1,
   gas_stove: 1.1,
 };
@@ -1931,11 +1943,12 @@ export const STRUCT_TOP: Record<string, number> = {
   scarecrow: 1.7, greenhouse: 2.4, sauna: 2.4, planter: 0.5, slab_planter: 0.5, fountain: 1.3, elec_well: 1.1, disassembler: 1.2,
   portable_gen: 0.7, solar_panel: 0.9, sofa: 0.85, bench: 0.6, table: 0.8, fireplace: 1.6, grill: 1, trimmed_bush: 0.9, stool: 0.55,
   vase: 0.6, sign: 1.3, bonfire: 0.5, matches: 0.3, garden_firepit: 0.5, boat: 0.6,
+  frost_lamp: 1.4, mushroom_lamp: 0.75, old_table: 0.8, obsidian_brazier: 0.9,
 };
 /** Furniture with a top to stand on. */
-export const STANDABLE = new Set(['bench', 'stool', 'table', 'container', 'planter', 'slab_planter']);
+export const STANDABLE = new Set(['bench', 'stool', 'table', 'old_table', 'container', 'planter', 'slab_planter']);
 /** ...and the ones that stack two high (one on another). Big or special things (vending machines, greenhouses, saunas, turrets) never do. */
-export const STACKABLE = new Set(['bench', 'stool', 'table', 'container']);
+export const STACKABLE = new Set(['bench', 'stool', 'table', 'old_table', 'container']);
 /** The highest step up onto furniture: a bench is just low enough. */
 export const FURN_STEP = 0.65;
 /** Top of a placed thing, from the ground (tiles). */
@@ -1999,7 +2012,14 @@ export function structShape(s: Struct): Shape | null {
     case 'sofa':
     case 'bench':
     case 'table':
+    case 'old_table':
       return { type: 'rect', w: 32, h: 32 };
+    case 'frost_lamp':
+      return { type: 'circle', r: 9 };
+    case 'mushroom_lamp':
+      return { type: 'circle', r: 7 };
+    case 'obsidian_brazier':
+      return { type: 'circle', r: 14 };
     case 'garden_firepit':
       return { type: 'circle', r: 21 };
     case 'fireplace':

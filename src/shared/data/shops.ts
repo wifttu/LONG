@@ -110,6 +110,7 @@ s({
     { id: 'caper_feather', price: 600 }, { id: 'caper_feather_p', price: 1200 }, { id: 'antler', price: 320 }, { id: 'antler_p', price: 2250 },
     { id: 'wolf_tooth', price: 90 }, { id: 'wolf_pelt', price: 150 }, { id: 'bear_pelt', price: 400 }, { id: 'fox_pelt', price: 180 },
     { id: 'wolverine_pelt', price: 260 }, { id: 'goat_horn', price: 140 }, { id: 'moose_antler', price: 500 }, { id: 'boar_tusk', price: 120 }, { id: 'lynx_pelt', price: 300 }, { id: 'hare_pelt', price: 60 }, { id: 'seal_pelt', price: 220 },
+    { id: 'polar_pelt', price: 600 }, { id: 'deer_hide', price: 220 },
     { id: 'meat', price: 8 }, { id: 'bird_meat', price: 6 },
   ],
   quests: ['farm_basics', 'farm_fund_b'],
@@ -121,6 +122,11 @@ s({
   ],
   sells: [{ id: 'pickaxe', price: 300 }, { id: 'hot_pack', price: 120 }],
   quests: ['dig'],
+});
+s({
+  id: 'volcano_shop', name: '화산섬 항구 자판기', kind: 'vending', color: '#c0392b', greet: '유황과 흑요석을 삽니다. 화산 탐사 물품도 팔아요.',
+  sells: [{ id: 'pickaxe', price: 300 }, { id: 'water_bottle', price: 20 }, { id: 'energy_bar', price: 40 }, { id: 'matches', price: 20 }],
+  buys: [{ id: 'sulfur', price: 45 }, { id: 'obsidian', price: 80 }, { id: 'stone', price: 2 }],
 });
 s({
   id: 'mystery', name: '미라의 수상한 상점', kind: 'vending', color: '#8e44ad', greet: '오늘은 뭐가 들어왔을까?', special: 'mystery',

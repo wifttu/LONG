@@ -1104,6 +1104,26 @@ function hatParts(id: string, E: number): Hat | null {
       }
       return h;
     }
+    case 'hat_polar': {
+      // a white fur hat from polar bear pelts: a soft dome, a thick fur roll round the
+      // edge and two round bear ears with grey-pink insides
+      const r0 = rimR(0.1, E);
+      const top = Math.max(1.12, E + 0.92);
+      const cr = crownOf(domePts(r0, E, top, 2.2), 0.1);
+      h.add(cr.geo(), (p) => (p.y > top - 0.3 ? '#f7f5ef' : '#efebe1'));
+      const roll: V3[] = [];
+      for (let i = 0; i < 48; i++) {
+        const th = (i / 48) * TAU;
+        roll.push(V(Math.sin(th) * (r0 + 0.07), E + 0.07, Math.cos(th) * (r0 + 0.07)));
+      }
+      h.add(fleece(roll, 0.12, true), '#fbfaf6');
+      for (const k of [-1, 1]) {
+        const p = cr.point(k * 0.95, cr.sAt(top - 0.2), 0.02);
+        h.add(blob(0.17, 1, 0.95, 0.5).translate(p.x, p.y + 0.09, p.z), '#f3f0e8');
+        h.add(blob(0.095, 1, 0.9, 0.3).translate(p.x, p.y + 0.08, p.z + 0.075), '#d5c2bc', 'bare');
+      }
+      return h;
+    }
     case 'hat_chef': {
       // a chef's hat: a pleated white band and a big soft puff on top
       const r0 = rimR(0.06, E);
@@ -1161,6 +1181,21 @@ function backParts(id: string): THREE.Group | null {
     const strap = new THREE.BoxGeometry(0.04, 0.26, 0.03);
     add(g, strap, '#6b3d1c', 0.1, 0.05, -0.18, 0, 0, 0, false);
     add(g, strap, '#6b3d1c', -0.1, 0.05, -0.18, 0, 0, 0, false);
+    return g;
+  }
+  if (id === 'deer_pack') {
+    // deer hide sewn over a frame of old wood: a spotted pack, a darker flap, two side poles
+    add(g, new THREE.BoxGeometry(0.3, 0.32, 0.15), '#9a6a43', 0, 0.05, -0.27);
+    add(g, new THREE.BoxGeometry(0.31, 0.11, 0.16), '#7d5233', 0, 0.17, -0.27);
+    const spot = new THREE.SphereGeometry(0.022, 8, 6);
+    spot.scale(1, 1, 0.3);
+    for (const [sx, sy] of [[-0.08, 0.04], [0.06, 0.01], [0.0, -0.05], [0.09, -0.06], [-0.06, -0.05], [-0.1, 0.1], [0.04, 0.1]]) add(g, spot, '#f1e3c8', sx, sy + 0.03, -0.348, 0, 0, 0, false);
+    const pole = new THREE.CylinderGeometry(0.018, 0.018, 0.44, 8);
+    add(g, pole, '#6b4a30', 0.165, 0.06, -0.27, 0, 0, 0, false);
+    add(g, pole, '#6b4a30', -0.165, 0.06, -0.27, 0, 0, 0, false);
+    const strap = new THREE.BoxGeometry(0.04, 0.26, 0.03);
+    add(g, strap, '#4e3220', 0.1, 0.05, -0.18, 0, 0, 0, false);
+    add(g, strap, '#4e3220', -0.1, 0.05, -0.18, 0, 0, 0, false);
     return g;
   }
   if (id === 'ghost_bag') {

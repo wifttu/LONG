@@ -19,7 +19,7 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
 import { DEFAULT_CONFIG } from '../src/shared/config';
-import { applyPatch, boatOnlyTiles, findProblems, patchKey, patchSize, type MapPatch } from '../src/shared/world/mapedit';
+import { applyPatch, boatOnlyTiles, findProblems, patchFor, patchKey, patchSize, type MapPatch } from '../src/shared/world/mapedit';
 import { buildWorld } from '../src/shared/world/mapgen';
 
 const EDITS = 'src/shared/world/mapedits.json';
@@ -63,8 +63,11 @@ else if (Array.isArray(input.parts)) {
 }
 if (patch.v !== 1 || !Array.isArray(patch.cells) || patch.cells.length % 4) fail('not a map patch (v1)');
 
-// check it against the islands as the map code makes them now
+// check it against the islands as the map code makes them now (its tiles
+// counted for the map's width: a send from before the map grew east counts
+// them by the old one)
 const map = buildWorld(seed);
+patch = patchFor(patch, map.w);
 const missed = applyPatch(map, patch);
 const w = map.w;
 const near = new Uint8Array(w * map.h);

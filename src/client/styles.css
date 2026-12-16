@@ -227,7 +227,8 @@ h4 { margin: 12px 0 6px; font-weight: normal; color: var(--gold); }
 .foot { border-top: 1px solid var(--line); padding-top: 8px; margin-top: 10px; }
 .info { margin: 8px 0; display: flex; flex-direction: column; gap: 3px; color: #e3ddd2; font-size: 14px; }
 .map-wrap { display: flex; justify-content: center; }
-.map-canvas { width: min(88vw, 78vh, 820px); aspect-ratio: 1; border-radius: 12px; image-rendering: pixelated; }
+/* the island world: MAP_W x SURFACE_H tiles (1250 x 1000) */
+.map-canvas { width: min(88vw, 97.5vh, 1025px); aspect-ratio: 5 / 4; border-radius: 12px; image-rendering: pixelated; }
 
 .pop-host { position: absolute; inset: 0; display: none; align-items: center; justify-content: center; background: rgba(0,0,0,.4); z-index: 40; padding: 16px; }
 .pop-host.open { display: flex; }
@@ -388,7 +389,7 @@ summary { cursor: pointer; padding: 6px 0; }
 .fishing { bottom: calc(10px + var(--sab)); width: min(46vw, 280px); }
 .fishing .btn.small { min-height: 28px; padding: 3px 10px; }
 
-.tp-map { display: block; width: min(80vw, 70vh); height: auto; aspect-ratio: 1; margin-top: 8px; border-radius: 10px; image-rendering: pixelated; touch-action: manipulation; }
+.tp-map { display: block; width: min(80vw, 87.5vh); height: auto; aspect-ratio: 5 / 4; margin-top: 8px; border-radius: 10px; image-rendering: pixelated; touch-action: manipulation; }
 
 /* ================================================================ panels v2: centred cards, item cards, two panes */
 .sheet-host { align-items: center; background: rgba(8,12,20,.5); -webkit-backdrop-filter: blur(3px); backdrop-filter: blur(3px); }
@@ -965,7 +966,7 @@ li.done .chk::after { content: '✓'; position: absolute; inset: -3px 0 0 1px; c
 .head-note { flex: 1; color: #e3f6f2; font-size: 12.5px; padding-left: 4px; }
 .rlist { grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); }
 .btn.store-open { background: linear-gradient(90deg, #7b45e0, #b06cff); box-shadow: 0 3px 0 #5a2fb0; }
-.map-canvas { width: min(88vw, calc(92vh - 96px), 820px); }
+.map-canvas { width: min(88vw, calc((92vh - 96px) * 1.25), 1025px); }
 
 /* control sizes from the settings */
 .stick-base { width: calc(112px * var(--stick-k, 1)); height: calc(112px * var(--stick-k, 1)); margin: calc(-56px * var(--stick-k, 1)) 0 0 calc(-56px * var(--stick-k, 1)); }
