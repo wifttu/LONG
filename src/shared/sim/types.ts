@@ -163,6 +163,8 @@ export interface PlayerSave {
   unlocks: string[];
   daily?: DailyState;
   contestClaimed?: string;
+  /** fish caught at the contest venue, not yet handed in (see sim/contest) */
+  contestFish?: { week: string; fish: Record<string, number> };
   fishBest?: Record<string, FishSize>;
   friends?: { pid: string; name: string }[];
   pets?: string[];

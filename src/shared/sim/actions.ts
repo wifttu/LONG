@@ -14,7 +14,7 @@ import { addItem, count, emptySlots, hasAll, moveSlot, removeItem, room, splitSl
 import { FIGHT, FISH_FIGHT } from './fishing';
 import { beats, fmtSize, rollFishSize, type FishSize } from './fishsize';
 import { friendOp, teamChat, teamOp, tradeOp } from './social';
-import { contestCatch, contestClaimable, contestView } from './contest';
+import { CONTEST_POINTS, contestClaimable, contestNote, contestSubmit, contestView } from './contest';
 import { boardCancel, boardCollect, boardFill, boardPost, boardView, itemLabel } from './board';
 import { auctionBid, auctionCancel, auctionCollect, auctionPost, auctionView, stash, type AuctionResult } from './auction';
 import { petOp, petView } from './pets';
@@ -685,7 +685,7 @@ function openShop(w: World, p: Player, shopId: string, x: number, y: number) {
   if (!locked) Object.assign(data, shopLines(w, p, def));
   if (def.special === 'dock') data.docks = dockList(w, p);
   if (def.special === 'plane') data.flights = flightList(w, p);
-  if (def.special === 'contest') data.contest = contestView(w, p);
+  if (def.special === 'contest') data.contest = contestView(w, p, Date.now(), (id) => count(p.inv, id));
   if (def.special === 'board') data.board = boardView(w.board, p);
   if (def.special === 'auction') data.auction = auctionView(w.auction, p);
   if (def.special === 'pets') data.pets = petView(p);
@@ -1547,8 +1547,10 @@ function reel(w: World, p: Player) {
     const size = rollFishSize(f.fish, w.rng.float(), w.rng.float(), w.rng.float());
     w.emitTo(p, { k: 'catch', fish: f.fish, cm: size.cm, g: size.g, best: fishRecords(w, p, f.fish, size) });
     if (spot?.table === 'contest') {
-      const r = contestCatch(w, p, f.fish);
-      w.notice(p, `대회 +${r.points}점 · 이번 주 ${r.score}점 (${r.rank}위)`, 'good');
+      // it scores only once it's handed in to the host
+      contestNote(p, f.fish);
+      const row = FISH.find((x) => x.id === f.fish);
+      w.notice(p, `대회 물고기! 대회 진행자에게 제출하면 +${row ? CONTEST_POINTS[row.rarity] : 0}점`, 'good');
     }
     w.emitNear(p.x, p.y, { k: 'fx', fx: 'splash', x: spot?.x ?? p.x, y: spot?.y ?? p.y });
     if (spot && !rod?.rod?.noDeplete) {
@@ -1566,7 +1568,15 @@ function contestOp(w: World, p: Player, op: string, m: ActionMsg) {
   const shop = str(m.shop);
   const def = findShopAt(w, p, shop, num(m.x), num(m.y));
   if (!def || def.special !== 'contest') return;
-  if (op === 'claim') {
+  if (op === 'submit') {
+    const r = contestSubmit(w, p, (id) => count(p.inv, id), (id, n) => removeItem(p.inv, id, n));
+    if (!r) {
+      w.notice(p, '제출할 대회 물고기가 없습니다. 대회장 호수에서 잡은 물고기만 제출할 수 있어요.', 'bad');
+    } else {
+      p.dirty = true;
+      w.notice(p, `대회 제출: 물고기 ${r.fish}마리 +${r.points}점 · 이번 주 ${r.score}점 (${r.rank}위)`, 'good');
+    }
+  } else if (op === 'claim') {
     const c = contestClaimable(w, p);
     if (!c) return w.notice(p, '받을 보상이 없습니다.', 'bad');
     for (const it of c.prize.items) if (room(p.inv, it.id) < it.n) return w.notice(p, '가방에 빈 칸이 없습니다.', 'bad');

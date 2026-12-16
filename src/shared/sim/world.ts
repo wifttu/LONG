@@ -28,7 +28,7 @@ import { updateDaily } from './daily';
 import { FIGHT } from './fishing';
 import { checkTrades, endTrade, type PTrade } from './social';
 import { syncStructHp } from './structhp';
-import { newContest, type ContestState } from './contest';
+import { newContest, type ContestCreel, type ContestState } from './contest';
 import { newBoard, type BoardState } from './board';
 import { auctionExpire, auctionNews, newAuctions, type AuctionState } from './auction';
 import type { FishRecord, FishSize } from './fishsize';
@@ -212,6 +212,8 @@ export class Player {
   daily?: DailyState;
   /** the contest week whose prize I've collected */
   contestClaimed = '';
+  /** fish I caught at the contest venue and haven't handed in yet */
+  contestFish: ContestCreel | null = null;
   /** my biggest fish of each kind */
   fishBest: Record<string, FishSize> = {};
   /** people I'm friends with (by pid; the name as it was last seen) */
@@ -523,7 +525,7 @@ export class World {
       ammo: p.ammo, arrows: p.arrows, fuel: p.fuel, comp: clone(p.comp), quests: clone(p.quests), questsDone: [...p.questsDone],
       ach: [...p.ach], stats: { ...p.stats }, blueprints: [...p.blueprints], known: [...p.known], fame: p.fame, houseSlots: p.houseSlots,
       vaultUnlocked: p.vaultUnlocked, vault: clone(p.vault), pins: [...p.pins], visited: [...p.visited], hasMount: p.hasMount,
-      treasure: clone(p.treasure), team: p.team, unlocks: [...p.unlocks], daily: p.daily ? clone(p.daily) : undefined, contestClaimed: p.contestClaimed || undefined, fishBest: { ...p.fishBest }, friends: p.friends.map((f) => ({ ...f })), pets: p.pets.length ? [...p.pets] : undefined, pet: p.pet || undefined, dead: p.dead, inside: p.inside, inBoat: p.inBoat || undefined,
+      treasure: clone(p.treasure), team: p.team, unlocks: [...p.unlocks], daily: p.daily ? clone(p.daily) : undefined, contestClaimed: p.contestClaimed || undefined, contestFish: p.contestFish ? clone(p.contestFish) : undefined, fishBest: { ...p.fishBest }, friends: p.friends.map((f) => ({ ...f })), pets: p.pets.length ? [...p.pets] : undefined, pet: p.pet || undefined, dead: p.dead, inside: p.inside, inBoat: p.inBoat || undefined,
       boatPub: (p.inBoat && p.boatPub) || undefined,
     };
   }
@@ -540,8 +542,9 @@ export class World {
     p.boatY = s.y;
     p.energy = s.energy;
     p.mk = s.mk;
-    p.inv = s.inv;
-    p.equip = s.equip;
+    p.inv = s.inv.map(known);
+    p.equip = { ...s.equip };
+    for (const k of Object.keys(p.equip) as (keyof typeof p.equip)[]) p.equip[k] = known(p.equip[k]);
     p.ammo = s.ammo;
     p.arrows = s.arrows;
     p.fuel = s.fuel ?? 0;
@@ -555,7 +558,7 @@ export class World {
     p.fame = s.fame;
     p.houseSlots = s.houseSlots;
     p.vaultUnlocked = s.vaultUnlocked;
-    p.vault = s.vault?.length ? s.vault : emptySlots(VAULT_SLOTS);
+    p.vault = s.vault?.length ? s.vault.map(known) : emptySlots(VAULT_SLOTS);
     p.pins = s.pins;
     p.visited = s.visited;
     p.hasMount = s.hasMount;
@@ -564,6 +567,7 @@ export class World {
     p.unlocks = s.unlocks ?? [];
     p.daily = s.daily;
     p.contestClaimed = s.contestClaimed ?? '';
+    p.contestFish = s.contestFish ?? null;
     p.fishBest = s.fishBest ?? {};
     p.pets = (s.pets ?? []).filter((id) => PET_BY_ID[id]);
     p.pet = s.pet && p.pets.includes(s.pet) ? s.pet : '';
@@ -1850,6 +1854,8 @@ export class World {
     for (const p of s.players) this.saves.set(p.pid, p);
     for (const st of s.structs) {
       syncStructHp(st);
+      if (st.inv) st.inv = st.inv.map(known);
+      if (st.vend) st.vend.sells = st.vend.sells.filter((x) => known(x.stack));
       this.structs.set(st.id, st);
       this.structGrid[this.cellOf(st.x, st.y)].push(st.id);
     }
@@ -1885,6 +1891,11 @@ export class World {
 }
 
 // ---------------------------------------------------------------- helpers
+
+/** A saved stack of something since taken out of the game (the pearl reel rod) loads as nothing. */
+function known<T extends { id: string }>(s: T | null | undefined): T | null {
+  return s && ITEMS[s.id] ? s : null;
+}
 
 export const HEAT_SOURCES: Record<string, number> = {
   matches: ENERGY_HEAT_REGEN,

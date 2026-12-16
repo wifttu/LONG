@@ -2613,9 +2613,11 @@ describe('weekly fishing contest', () => {
     expect(weekStart(Date.parse('2026-12-09T03:00:00Z'))).toBe(Date.parse('2026-12-06T15:00:00Z'));
   });
 
-  it('scores catches at contest spots by rarity, and only there', async () => {
+  it('counts only fish caught at the venue and handed in to the host, by rarity', async () => {
     const { handleAction } = await import('../src/shared/sim/actions');
     const { FISH_FIGHT } = await import('../src/shared/sim/fishing');
+    const { contestView } = await import('../src/shared/sim/contest');
+    const { count, removeItem } = await import('../src/shared/sim/inventory');
     const { w, p } = setup();
     w.creatures.clear();
     p.equip.hand = { id: 'rod', n: 1 };
@@ -2631,11 +2633,49 @@ describe('weekly fishing contest', () => {
     land(contest, 'perch'); // common: 1
     land(contest, 'trout'); // rare: 3
     land(other, 'pike'); // not at the venue
+    land(other, 'perch'); // a perch from elsewhere: still only one perch goes in
+    // nothing scores until it's handed in
+    expect(w.contest.entries.find((x) => x.pid === p.pid)).toBeUndefined();
+    expect(p.events.some((ev) => ev.k === 'notice' && ev.text.includes('진행자에게 제출하면 +3점'))).toBe(true);
+    // what's waiting is kept with the player's save
+    const saved = JSON.parse(JSON.stringify(w.serialize())).players.find((x: { pid: string }) => x.pid === p.pid);
+    expect(saved.contestFish.fish).toEqual({ perch: 1, trout: 1 });
+    const host = w.map.npcs.find((n) => n.shop === 'contest_host')!;
+    const submit = (near = true) => {
+      if (near) {
+        p.x = host.x;
+        p.y = host.y + 40;
+      }
+      w.handle(p.id, { t: 'act', a: 'contest', op: 'submit', shop: 'contest_host', x: host.x, y: host.y });
+    };
+    // not from afar
+    submit(false);
+    expect(w.contest.entries.length).toBe(0);
+    // at the host: the venue fish go in, the rest stay in the bag
+    p.x = host.x;
+    p.y = host.y + 40;
+    expect(contestView(w, p, Date.now(), (id) => count(p.inv, id)).creel.map((c) => [c.id, c.n, c.points])).toEqual([['perch', 1, 1], ['trout', 1, 3]]);
+    submit();
     const e = w.contest.entries.find((x) => x.pid === p.pid)!;
     expect(e.score).toBe(4);
     expect(e.catches).toBe(2);
     expect(e.best).toBe('trout');
-    expect(p.events.some((ev) => ev.k === 'notice' && ev.text.startsWith('대회 +3점'))).toBe(true);
+    expect([count(p.inv, 'perch'), count(p.inv, 'trout'), count(p.inv, 'pike')]).toEqual([1, 0, 1]);
+    expect(p.contestFish).toBeNull();
+    // nothing more to hand in: the perch from elsewhere doesn't count
+    submit();
+    expect(e.score).toBe(4);
+    // a venue fish sold before it was handed in is gone for good
+    land(contest, 'trout');
+    removeItem(p.inv, 'trout', 1);
+    submit();
+    expect(e.score).toBe(4);
+    // and last week's catches don't go into this week
+    land(contest, 'trout');
+    p.contestFish!.week = '2000-01-03';
+    submit();
+    expect(e.score).toBe(4);
+    expect(count(p.inv, 'trout')).toBe(1);
   });
 
   it('fixes the places when the week ends; the prize is collected from the host once', async () => {

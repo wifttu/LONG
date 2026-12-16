@@ -151,7 +151,7 @@ describe('what only the regions make', () => {
   const regional = new Set(['frost_crystal', 'polar_pelt', 'poison_mushroom', 'old_wood', 'deer_hide', 'crab_meat', 'oyster', 'pearl', 'sulfur', 'obsidian']);
 
   it('makes every regional thing from a regional material, and no weapons', () => {
-    const outs = ['hat_polar', 'frost_lamp', 'mushroom_lamp', 'deer_pack', 'old_table', 'pearl_rod', 'obsidian_pickaxe', 'obsidian_brazier', 'sulfur_pack'];
+    const outs = ['hat_polar', 'frost_lamp', 'mushroom_lamp', 'deer_pack', 'old_table', 'obsidian_pickaxe', 'obsidian_brazier', 'sulfur_pack'];
     for (const out of outs) {
       const r = RECIPES.find((q) => q.out === out && q.station !== 'cook');
       expect(r, out).toBeTruthy();
@@ -163,6 +163,26 @@ describe('what only the regions make', () => {
     const obs = ITEMS.obsidian_pickaxe.weapon!;
     expect(obs.rate).toBeGreaterThan(pick.rate);
     expect(obs.dmg * obs.rate).toBeLessThanOrEqual(pick.dmg * pick.rate);
+  });
+
+  it('has no pearl reel rod, and a save that still holds one loads without it', () => {
+    expect(ITEMS.pearl_rod).toBeUndefined();
+    expect(RECIPES.some((r) => r.out === 'pearl_rod')).toBe(false);
+    const { w, p } = setup();
+    w.give(p, 'pearl', 2);
+    const save = JSON.parse(JSON.stringify(w.serialize()));
+    // as a v94 save had it: one in the hand, one in the bag, one in a chest
+    const ps = save.players.find((x: { pid: string }) => x.pid === p.pid);
+    ps.equip.hand = { id: 'pearl_rod', n: 1 };
+    ps.inv[5] = { id: 'pearl_rod', n: 1 };
+    const chestId = 990001;
+    save.structs.push({ id: chestId, kind: 'container', x: p.x + 60, y: p.y, rot: 0, owner: p.pid, ownerName: p.name, team: '', hp: 100, maxHp: 100, inv: [{ id: 'pearl_rod', n: 1 }, { id: 'wood', n: 5 }] });
+    const w2 = createWorld({ ...DEFAULT_CONFIG, Bots: 0 }, save, { bots: 0 });
+    const p2 = w2.addPlayer({ name: '테스터', skin: 'player_orange', pid: p.pid });
+    expect(p2.equip.hand).toBeNull();
+    expect(p2.inv.some((s) => s?.id === 'pearl_rod')).toBe(false);
+    expect(p2.inv.find((s) => s?.id === 'pearl')?.n).toBe(2);
+    expect(w2.structs.get(chestId)?.inv).toEqual([null, { id: 'wood', n: 5 }]);
   });
 
   it('records the regional stones, the swamp mushroom and the new hides in the compendiums', () => {

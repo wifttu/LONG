@@ -319,6 +319,12 @@ const BARREL_COLORS = ['#f2c14e', '#5b9bd5', '#e05a47', '#6cc26a', '#f2c14e', '#
 const TREE_MODEL: Record<string, string> = { oak: 'oak', pine: 'pine', snowpine: 'snowpine', juniper: 'cypress', appletree: 'appletree', autumntree: 'autumntree', deadtree: 'deadtree', old_tree: 'oldtree' };
 /** A bigger stump where a thick trunk was cut: the old trees of the hunting island. */
 const STUMP_SCALE: Record<string, number> = { old_tree: 1.8 };
+/** A dead tree leaves a dead stump, not a living tree's orange one with moss. */
+const STUMP_MODEL: Record<string, string> = { deadtree: 'stump_dead' };
+/** What flies off a felled tree when it lands: [crown bits, wood chips]. A dead tree has no leaves. */
+const FALL_BITS: Record<string, [number, number]> = { deadtree: [0x7a6158, 0x9c8378] };
+/** The berry bush asset with its berries the colour of the berry it gives (the asset's own are red). */
+const BERRY_MODEL: Record<string, string> = { bush_blueberry: 'bush_berry_blueberry', bush_blackberry: 'bush_berry_blackberry', bush_cloudberry: 'bush_berry_cloudberry' };
 /** Veins with a model of their own rather than a tinted rock. */
 const VEIN_MODEL: Record<string, string> = { frost_crystal: 'node_frost_crystal', sulfur: 'node_sulfur', obsidian: 'node_obsidian' };
 
@@ -362,7 +368,7 @@ function nodeVisual(kind: string, down: boolean, id: number): NodeVisual | null 
     return { key: kind + (f <= 0 ? '_bare' : f > 0.6 ? '_m3' : f > 0.4 ? '_m2' : '_m1'), scale: s };
   }
   if (k.tool === 'axe') {
-    if (down) return { key: 'stump', scale: s * (STUMP_SCALE[kind] ?? 1) };
+    if (down) return { key: STUMP_MODEL[kind] ?? 'stump', scale: s * (STUMP_SCALE[kind] ?? 1) };
     return { key: TREE_MODEL[kind] ?? 'oak', scale: s };
   }
   if (k.tool === 'pickaxe') {
@@ -377,7 +383,7 @@ function nodeVisual(kind: string, down: boolean, id: number): NodeVisual | null 
   if (kind === 'pearl_oyster') return down ? null : { key: 'pearl_oyster', scale: s, free: true };
   // cloudberries grow in the snow: cold, muted bushes rather than summer green
   const frost = kind === 'bush_cloudberry' ? new THREE.Color('#b9cdd0') : undefined;
-  if (kind.startsWith('bush_')) return { key: down ? (hasAsset('bush') ? 'bush' : 'bush_empty') : hasAsset('bush_berry') ? 'bush_berry' : kind, color: frost, scale: s * 0.95 };
+  if (kind.startsWith('bush_')) return { key: down ? (hasAsset('bush') ? 'bush' : 'bush_empty') : hasAsset('bush_berry') ? BERRY_MODEL[kind] ?? 'bush_berry' : kind, color: frost, scale: s * 0.95 };
   return { key: down ? 'sprout' : kind, scale: 1 };
 }
 
@@ -591,7 +597,7 @@ export class World3D implements SceneApi {
   /** nodes wobbling from a hit: start time and the way the blow pushed them (world x,z) */
   private nodeShakes = new Map<number, { t0: number; dx: number; dz: number }>();
   /** trees falling over and rocks breaking apart after the last hit */
-  private fallers: { obj: THREE.Object3D; t0: number; axis: THREE.Vector3; base: THREE.Quaternion; rock: boolean; s: THREE.Vector3 }[] = [];
+  private fallers: { obj: THREE.Object3D; t0: number; axis: THREE.Vector3; base: THREE.Quaternion; rock: boolean; s: THREE.Vector3; kind: string }[] = [];
   private nodeChunks = new Map<string, number[]>();
   /** when each shown node chunk was last in view (ms): chunks linger a while after turning away */
   private nodeChunkSeen = new Map<string, number>();
@@ -1967,7 +1973,7 @@ export class World3D implements SceneApi {
     // topple away from the chopper: rotate about the horizontal axis across the push
     const axis = new THREE.Vector3(p.dz, 0, -p.dx).normalize();
     const rock = kind.tool === 'pickaxe';
-    this.fallers.push({ obj, t0: performance.now(), axis, base: q.clone(), rock, s: sc.clone() });
+    this.fallers.push({ obj, t0: performance.now(), axis, base: q.clone(), rock, s: sc.clone(), kind: n.kind });
     if (rock) {
       // chunks and dust
       this.burst(pos.x, pos.y + 0.5, pos.z, 0x8d8d8d, 14);
@@ -2034,8 +2040,9 @@ export class World3D implements SceneApi {
       if (t >= 1.1 && !f.obj.userData.thud) {
         f.obj.userData.thud = true;
         const tip = this.tmpV2.set(0, 2.2 * f.s.y, 0).applyQuaternion(f.obj.quaternion).add(f.obj.position);
-        this.burst(tip.x, tip.y + 0.2, tip.z, 0x6d8b3a, 10);
-        this.burst(f.obj.position.x, f.obj.position.y + 0.3, f.obj.position.z, 0xa1887f, 6);
+        const [crown, chips] = FALL_BITS[f.kind] ?? [0x6d8b3a, 0xa1887f];
+        this.burst(tip.x, tip.y + 0.2, tip.z, crown, 10);
+        this.burst(f.obj.position.x, f.obj.position.y + 0.3, f.obj.position.z, chips, 6);
         if (!playClip('tree_fall', this.volAtW(f.obj.position.x, f.obj.position.z))) sfx('chop', 0.9);
       }
       if (t > 1.6) f.obj.position.y -= 0.02;

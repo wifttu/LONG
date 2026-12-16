@@ -367,7 +367,7 @@ function build(kind: Kind, acc: number | undefined): THREE.Group {
 // Tool space: grip at the origin, handle running up +y to the working end.
 // In the hand +y follows the forearm forward, so swings carry the tool along.
 
-const TOOL_IDS = new Set(['hatchet', 'machete', 'chainsaw', 'pickaxe', 'obsidian_pickaxe', 'e_pickaxe', 'rod', 'rod_tele', 'rod_bait', 'rod_fortune', 'pearl_rod', 'grenade', 'dynamite', 'big_grenade', 'c4']);
+const TOOL_IDS = new Set(['hatchet', 'machete', 'chainsaw', 'pickaxe', 'obsidian_pickaxe', 'e_pickaxe', 'rod', 'rod_tele', 'rod_bait', 'rod_fortune', 'grenade', 'dynamite', 'big_grenade', 'c4']);
 
 export function hasToolModel(id: string): boolean {
   return TOOL_IDS.has(id);
@@ -465,9 +465,8 @@ function buildTool(id: string): THREE.Group {
     case 'rod':
     case 'rod_tele':
     case 'rod_bait':
-    case 'rod_fortune':
-    case 'pearl_rod': {
-      const col = id === 'rod_tele' ? 0x3f7fd1 : id === 'rod_bait' ? 0x8e5bd6 : id === 'rod_fortune' ? 0xe2a400 : id === 'pearl_rod' ? 0x6fc4c1 : 0xb07a45;
+    case 'rod_fortune': {
+      const col = id === 'rod_tele' ? 0x3f7fd1 : id === 'rod_bait' ? 0x8e5bd6 : id === 'rod_fortune' ? 0xe2a400 : 0xb07a45;
       const rodMat = toon({ color: col }, 0.4);
       b.box(0.04, 0.2, 0.04, toon({ color: 0x8a5a3c }, 0.2), 0, 0.0, 0); // cork grip
       cyl(0.014, 1.15, rodMat, 0, 0.66, 0, 0, 0, 0.006);
@@ -495,8 +494,6 @@ function buildTool(id: string): THREE.Group {
       b.g.add(tip);
       b.g.userData.tip = tip;
       if (id === 'rod_fortune') b.add(new THREE.SphereGeometry(0.03, 8, 6), toon({ color: 0x4caf50 }, 0.4), 0.04, 0.2, 0.03);
-      // a pearl set in the reel
-      if (id === 'pearl_rod') b.add(new THREE.SphereGeometry(0.026, 10, 8), toon({ color: 0xf6efe6 }, 0.8), 0.075, 0.14, 0);
       break;
     }
     case 'grenade':

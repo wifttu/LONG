@@ -1,7 +1,10 @@
 // The weekly fishing contest at 낚시대회섬.
 //
-// Fish caught at the venue's spots (the lake in the middle of the island) score
-// by rarity. The board is everyone who fished there this week plus a few island
+// Fish caught at the venue's spots (the lake in the middle of the island) count
+// only once they are handed in to the host there; each one handed in scores by
+// rarity, and the fish stays with the host. Fish caught anywhere else can't be
+// entered, and catches not handed in by the week's end don't count. The board
+// is everyone who entered fish this week plus a few island
 // regulars whose totals climb as the week goes on, so there is someone to beat
 // when you fish alone. A week runs Monday to Sunday, Korean time. When it ends
 // the places are fixed, and each entrant collects their prize from the host once.
@@ -62,6 +65,14 @@ interface ContestPlayer {
   pid: string;
   name: string;
   contestClaimed?: string;
+  /** fish caught at the venue and not yet handed in */
+  contestFish?: ContestCreel | null;
+}
+
+/** Fish caught at the venue in one contest week, waiting to be handed in: kind → how many. */
+export interface ContestCreel {
+  week: string;
+  fish: Record<string, number>;
 }
 
 const DAY = 86400e3;
@@ -124,7 +135,7 @@ export function prizeFor(rank: number): ContestPrize {
   return CONTEST_PRIZES.find((p) => rank <= p.upTo)!;
 }
 
-/** A fish caught at a contest spot: points for it. */
+/** A fish handed in to the host: points for it. */
 export function contestCatch(w: ContestHost, p: ContestPlayer, fish: string, ms = Date.now()): { points: number; score: number; rank: number } {
   contestRoll(w, ms);
   const c = w.contest;
@@ -141,6 +152,45 @@ export function contestCatch(w: ContestHost, p: ContestPlayer, fish: string, ms 
   return { points, score: e.score, rank: board.findIndex((r) => r.pid === p.pid) + 1 };
 }
 
+/** A fish caught at a contest spot: it can be handed in this week. */
+export function contestNote(p: ContestPlayer, fish: string, ms = Date.now()) {
+  const wk = weekKey(ms);
+  if (p.contestFish?.week !== wk) p.contestFish = { week: wk, fish: {} };
+  p.contestFish.fish[fish] = (p.contestFish.fish[fish] ?? 0) + 1;
+}
+
+/** This week's venue catches, as many of each as are still in the bag (`have`). */
+export function contestCreel(p: ContestPlayer, have: (id: string) => number, ms = Date.now()): { id: string; n: number; caught: number; points: number }[] {
+  if (!p.contestFish || p.contestFish.week !== weekKey(ms)) return [];
+  return Object.entries(p.contestFish.fish).map(([id, caught]) => {
+    const n = Math.min(caught, have(id));
+    const row = FISH.find((f) => f.id === id);
+    return { id, n, caught, points: n * (row ? CONTEST_POINTS[row.rarity] : 0) };
+  });
+}
+
+/**
+ * Hand in this week's venue catches still in the bag: each scores, and `take`
+ * removes it from the bag. Catches sold or eaten meanwhile are gone for good.
+ */
+export function contestSubmit(w: ContestHost, p: ContestPlayer, have: (id: string) => number, take: (id: string, n: number) => void, ms = Date.now()): { fish: number; points: number; score: number; rank: number } | null {
+  const rows = contestCreel(p, have, ms).filter((r) => r.n > 0);
+  p.contestFish = null;
+  if (!rows.length) return null;
+  let fish = 0;
+  let points = 0;
+  let last = { points: 0, score: 0, rank: 0 };
+  for (const r of rows) {
+    take(r.id, r.n);
+    for (let k = 0; k < r.n; k++) {
+      last = contestCatch(w, p, r.id, ms);
+      points += last.points;
+      fish++;
+    }
+  }
+  return { fish, points, score: last.score, rank: last.rank };
+}
+
 /** The prize waiting for this player from last week, if any. */
 export function contestClaimable(w: ContestHost, p: ContestPlayer, ms = Date.now()) {
   contestRoll(w, ms);
@@ -152,7 +202,7 @@ export function contestClaimable(w: ContestHost, p: ContestPlayer, ms = Date.now
 }
 
 /** What the host shows: this week's board, my place, last week's prize. */
-export function contestView(w: ContestHost, p: ContestPlayer, ms = Date.now()) {
+export function contestView(w: ContestHost, p: ContestPlayer, ms = Date.now(), have: (id: string) => number = () => 0) {
   contestRoll(w, ms);
   const c = w.contest;
   const start = weekStart(ms);
@@ -174,6 +224,8 @@ export function contestView(w: ContestHost, p: ContestPlayer, ms = Date.now()) {
     entrants: board.length,
     board: top,
     claim: contestClaimable(w, p, ms),
+    /** venue catches waiting to be handed in (n: how many are still in the bag) */
+    creel: contestCreel(p, have, ms),
     last: c.last && lastRank ? { week: c.last.week, rank: lastRank, score: c.last.board[lastRank - 1].score } : null,
     points: CONTEST_POINTS,
     prizes: CONTEST_PRIZES.map((x) => ({ upTo: Number.isFinite(x.upTo) ? x.upTo : 0, mk: x.mk, items: x.items })),

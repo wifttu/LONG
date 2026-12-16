@@ -1160,12 +1160,22 @@ function contestCards(v: ContestView, where: Record<string, unknown>): HTMLEleme
     h('div', { class: 'contest-stats' },
       h('div', null, h('small', null, '내 점수'), h('b', null, `${v.score}점`)),
       h('div', null, h('small', null, '순위'), h('b', null, v.rank ? `${v.rank}위` : '-'), h('small', null, ` / ${v.entrants}명`)),
-      h('div', null, h('small', null, '잡은 수'), h('b', null, `${v.catches}마리`)),
+      h('div', null, h('small', null, '제출한 수'), h('b', null, `${v.catches}마리`)),
     ),
     h('div', { class: 'muted' }, `순위 확정까지 ${timeLeft(v.endsAt - v.now)}` + (v.best ? ` · 최고 기록: ${itemName(v.best)}` : '')),
   );
-  if (!v.score) mine.append(h('div', { class: 'muted' }, '대회장 호수의 낚시 포인트에서 물고기를 잡으면 점수가 올라갑니다.'));
   out.push(mine);
+  // venue catches to hand in: only these score
+  const ready = v.creel.filter((c) => c.n > 0);
+  const readyN = ready.reduce((a, c) => a + c.n, 0);
+  const readyPts = ready.reduce((a, c) => a + c.points, 0);
+  out.push(h('div', { class: 'card' + (ready.length ? ' ask' : '') },
+    h('div', { class: 'card-title' }, '📋 물고기 제출'),
+    ready.length
+      ? h('div', { class: 'contest-creel' }, ...ready.map((c) => icon(c.id, c.n)))
+      : h('div', { class: 'muted' }, '대회장 호수에서 잡은 물고기를 여기서 제출해야 점수가 됩니다.'),
+    ready.length ? h('button', { class: 'btn', onclick: () => act('contest', { ...where, op: 'submit' }) }, `${readyN}마리 제출하기 (+${readyPts}점)`) : null,
+  ));
   // last week's prize
   if (v.claim) {
     out.push(h('div', { class: 'card ask' },
@@ -1197,7 +1207,7 @@ function contestCards(v: ContestView, where: Record<string, unknown>): HTMLEleme
   });
   out.push(h('div', { class: 'card' },
     h('div', { class: 'card-title' }, '대회 규칙'),
-    h('div', { class: 'muted' }, `대회장 호수에서 잡은 물고기만 점수가 됩니다. 점수: ${pts}점`),
+    h('div', { class: 'muted' }, `대회장 호수에서 잡아 진행자에게 제출한 물고기만 점수가 됩니다. 제출한 물고기는 돌려받지 않고, 그 주 안에 제출하지 않은 물고기는 점수가 되지 않습니다. 점수: ${pts}점`),
     h('div', { class: 'muted' }, '매주 월요일 0시(한국 시간)에 순위가 확정되고, 보상은 다음 주에 진행자에게 받습니다.'),
     ...prizes,
   ));

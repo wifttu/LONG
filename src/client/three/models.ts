@@ -116,6 +116,7 @@ const BUILDERS: Record<string, () => Part[]> = {
   appletree: () => [cyl(0.2, 0.26, 1.2, TRUNK), blob(1.0, '#6fb447', 0, 2.0, 0, 0.85), ...[0, 1, 2, 3, 4, 5].map((k) => blob(0.12, '#e53935', Math.cos(k) * 0.8, 1.8 + (k % 3) * 0.25, Math.sin(k) * 0.8, 1, 0))],
   deadtree: () => [cyl(0.12, 0.22, 2.2, '#6b5242'), box(0.12, 0.9, 0.12, '#6b5242', 0.3, 1.3, 0, 0.5), box(0.1, 0.7, 0.1, '#6b5242', -0.3, 1.6, 0.1, -0.4)],
   stump: () => [cyl(0.24, 0.28, 0.4, TRUNK), cyl(0.22, 0.22, 0.04, '#d9b98a', 0, 0.4)],
+  deadstump: () => [cyl(0.24, 0.28, 0.4, '#7c6157'), cyl(0.22, 0.22, 0.04, '#ab9285', 0, 0.4)],
   rock: () => [blob(0.6, '#a3a39d', 0, 0.42, 0, 0.75, 0), blob(0.4, '#959590', 0.45, 0.3, 0.2, 0.7, 0)],
   bush: () => [blob(0.45, '#4f9a3a', 0, 0.4), blob(0.35, '#5aa843', 0.35, 0.35, 0.1), blob(0.33, '#4a9036', -0.33, 0.32, -0.05)],
   barrel: () => [cyl(0.36, 0.36, 0.95, '#c8c8c8', 0, 0, 0, 12), cyl(0.37, 0.37, 0.06, '#9a9a9a', 0, 0.2, 0, 12), cyl(0.37, 0.37, 0.06, '#9a9a9a', 0, 0.7, 0, 12)],
@@ -1095,10 +1096,103 @@ async function loadGlb(key: string, src: string | ArrayBuffer, height?: number, 
   models.set(key, { key, geometry, material: mat, height: target, fromAsset: true });
 }
 
+// ---------------------------------------------------------------- recoloured assets
+/** Repaints one texel in place (r, g, b in 0..255). */
+type Paint = (c: [number, number, number]) => void;
+
+function hexRgb(hex: string): [number, number, number] {
+  const n = parseInt(hex.slice(1), 16);
+  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+}
+
+/** The berry bush's red berries in another colour; its leaves and twigs stay as they are. */
+function berryPaint(hex: string): Paint {
+  const t = hexRgb(hex);
+  return (c) => {
+    if (c[0] < 90) return;
+    const k = Math.min(1, (c[0] - Math.max(c[1], c[2]) - 65) / 45);
+    if (k <= 0) return;
+    // keep the berry's shading (how red it is) and its shine (how much green and blue)
+    const shade = Math.min(1.25, c[0] / 205);
+    const shine = Math.min(c[1], c[2]) / 255;
+    for (let i = 0; i < 3; i++) {
+      const v = Math.min(255, t[i] * shade);
+      c[i] += (v + (255 - v) * shine * 0.9 - c[i]) * k;
+    }
+  };
+}
+
+/** By brightness, from the stump's orange bark, pale rings and moss to the dead tree's ashy brown wood. */
+const DEAD_WOOD: [number, [number, number, number]][] = [
+  [50, [64, 46, 40]], [80, [98, 74, 64]], [100, [124, 96, 85]], [125, [142, 113, 101]], [175, [170, 147, 136]], [205, [190, 170, 160]],
+];
+const deadPaint: Paint = (c) => {
+  const l = 0.3 * c[0] + 0.59 * c[1] + 0.11 * c[2];
+  let k = 0;
+  while (k < DEAD_WOOD.length - 2 && l > DEAD_WOOD[k + 1][0]) k++;
+  const [l0, a] = DEAD_WOOD[k];
+  const [l1, b] = DEAD_WOOD[k + 1];
+  const f = Math.min(1, Math.max(0, (l - l0) / (l1 - l0)));
+  for (let i = 0; i < 3; i++) c[i] = a[i] + (b[i] - a[i]) * f;
+};
+
+/**
+ * Assets drawn again in other colours, from a repainted copy of their texture:
+ * berry bushes whose berries aren't red, and the stump a dead tree leaves.
+ * `stand` is drawn instead when the asset isn't there.
+ */
+const RECOLOURED: Record<string, { from: string; paint: Paint; stand: string }> = {
+  bush_berry_blueberry: { from: 'bush_berry', paint: berryPaint('#3d5fc4'), stand: 'bush_blueberry' },
+  bush_berry_blackberry: { from: 'bush_berry', paint: berryPaint('#2e2340'), stand: 'bush_blackberry' },
+  bush_berry_cloudberry: { from: 'bush_berry', paint: berryPaint('#f2a22e'), stand: 'bush_cloudberry' },
+  stump_dead: { from: 'stump', paint: deadPaint, stand: 'deadstump' },
+};
+
+function recoloured(key: string): Model | null {
+  const r = RECOLOURED[key];
+  const base = r && models.get(r.from);
+  const src = (base?.material as THREE.MeshToonMaterial | undefined)?.map;
+  const img = src?.image as (CanvasImageSource & { width: number; height: number }) | undefined;
+  if (!base || !src || !img?.width) return null;
+  // half size at most: plenty for a bush or a stump, and quick to repaint
+  const cv = document.createElement('canvas');
+  cv.width = Math.min(img.width, 512);
+  cv.height = Math.min(img.height, 512);
+  const g = cv.getContext('2d', { willReadFrequently: true });
+  if (!g) return null;
+  g.drawImage(img, 0, 0, cv.width, cv.height);
+  const data = g.getImageData(0, 0, cv.width, cv.height);
+  const d = data.data;
+  const c: [number, number, number] = [0, 0, 0];
+  for (let i = 0; i < d.length; i += 4) {
+    c[0] = d[i];
+    c[1] = d[i + 1];
+    c[2] = d[i + 2];
+    r.paint(c);
+    d[i] = c[0];
+    d[i + 1] = c[1];
+    d[i + 2] = c[2];
+  }
+  g.putImageData(data, 0, 0);
+  const tex = src.clone();
+  tex.source = new THREE.Source(cv);
+  tex.needsUpdate = true;
+  const material = toon({ map: tex, color: 0xffffff }, 0.25, 0, true);
+  return { key, geometry: base.geometry, material, height: base.height, fromAsset: true };
+}
+
 /** Get a model by key, building a procedural one when there is no asset. */
 export function getModel(key: string): Model | null {
   const m = models.get(key);
   if (m) return m;
+  if (RECOLOURED[key]) {
+    const v = recoloured(key);
+    if (v) {
+      models.set(key, v);
+      return v;
+    }
+    return getModel(RECOLOURED[key].stand);
+  }
   const b = BUILDERS[key];
   if (!b) return null;
   const geometry = merge(b());

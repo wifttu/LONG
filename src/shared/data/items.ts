@@ -325,7 +325,6 @@ add({ id: 'rod_bait', name: '베이트 버스터', icon: '🎣', cat: 'tool', va
 add({ id: 'rod_fortune', name: '행운의 릴', icon: '🎣', cat: 'tool', value: 4000, stack: 1, equip: 'hand', tool: 'rod', tint: '#e2a400', rod: { speed: 0.85, range: 110, noDeplete: true }, desc: '낚시터가 고갈되지 않지만 15% 느리다.' });
 // regional tools (no harder hitting than the tools they stand beside)
 add({ id: 'obsidian_pickaxe', name: '흑요석 곡괭이', icon: '⛏️', cat: 'tool', value: 1200, stack: 1, equip: 'hand', tool: 'pickaxe', tint: '#4a4458', weapon: { kind: 'melee', dmg: 3, rate: 2, range: 38, mine: 1 }, desc: '날이 날카로워 곡괭이보다 빨리 캔다. 무기로는 곡괭이와 같다.' });
-add({ id: 'pearl_rod', name: '진주 릴 낚싯대', icon: '🎣', cat: 'tool', value: 1000, stack: 1, equip: 'hand', tool: 'rod', tint: '#7fd3d0', rod: { speed: 1.3, range: 220 }, desc: '진주로 꾸민 릴. 텔레스코픽보다 조금 빠르고 멀리 던진다.' });
 
 const gun = (id: string, name: string, value: number, w: Omit<WeaponDef, 'kind'>, extra: Partial<ItemDef> = {}) =>
   add({ id, name, icon: '🔫', cat: 'weapon', value, stack: 1, equip: 'hand', weapon: { kind: 'gun', speed: 900, ammo: 'ammo', ...w }, ...extra });

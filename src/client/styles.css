@@ -1106,6 +1106,7 @@ button.greet { font: inherit; text-align: left; cursor: pointer; border: 0; }
 
 /* the weekly fishing contest (host's window) */
 .contest-stats { display: flex; gap: 8px; margin: 6px 0 4px; }
+.contest-creel { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 8px; }
 .contest-stats > div { flex: 1; background: #f7ead0; border-radius: 10px; padding: 5px 8px; display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 4px; }
 .contest-stats small { color: var(--c-ink2); font-size: 12.5px; }
 .contest-stats > div > small:first-child { flex-basis: 100%; }
