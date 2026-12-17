@@ -65,6 +65,8 @@ h4 { margin: 12px 0 6px; font-weight: normal; color: var(--gold); }
 .icon { position: relative; width: 44px; height: 44px; border-radius: 10px; display: flex; align-items: center; justify-content: center;
   font-size: 26px; background: rgba(255,255,255,.07); font-family: 'Apple Color Emoji','Segoe UI Emoji','Noto Color Emoji', var(--font); flex: none; }
 .icon.small { width: 32px; height: 32px; font-size: 19px; border-radius: 8px; }
+/* a repainted emoji (an image drawn a fifth larger than the glyph): the same size as the emoji text */
+.emo { display: inline-block; width: 1.2em; height: 1.2em; background: center / contain no-repeat; vertical-align: middle; }
 .icon.unknown { color: var(--muted); font-family: var(--font); font-size: 20px; }
 .icon.empty { opacity: .3; }
 .icon .count { position: absolute; right: 2px; bottom: 0; font-size: 12px; font-family: var(--font); color: #fff; text-shadow: 0 1px 2px #000, 0 0 2px #000; }

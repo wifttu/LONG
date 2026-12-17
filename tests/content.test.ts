@@ -119,6 +119,37 @@ describe('fish sizes and records', () => {
     expect(p.fishBest[ev!.fish]).toEqual({ cm: ev!.cm, g: ev!.g });
     expect(ITEMS[ev!.fish].cat).toBe('fish');
   });
+
+  it('only a kind never caught before gets the big catch card', () => {
+    const { w, p } = setup();
+    p.equip.hand = { id: 'rod', n: 1 };
+    const spot = w.map.fishSpots[0];
+    p.x = spot.x + 60;
+    p.y = spot.y;
+    // land one fish, made `fish` once it bites
+    const land = (fish?: string) => {
+      // (the spot's edge may be water: cast from the bank each time)
+      p.x = spot.x + 60;
+      p.y = spot.y;
+      p.swimming = false;
+      w.handle(p.id, { t: 'act', a: 'fishCast', spot: spot.id });
+      for (let k = 0; k < 20 * 10 && p.fishing?.phase !== 'bite'; k++) w.step(TICK_DT);
+      if (fish && p.fishing) p.fishing.fish = fish;
+      p.events = [];
+      for (let k = 0; k < 400 && p.fishing; k++) {
+        if (p.fishing.fight && (p.fishing.tension ?? 0) > 60) p.fishing.tension = 40;
+        w.handle(p.id, { t: 'act', a: 'reel' });
+      }
+      return p.events.find((e) => e.k === 'catch') as { fish: string; again?: boolean } | undefined;
+    };
+    const first = land('perch');
+    expect(first).toMatchObject({ fish: 'perch' });
+    expect(first!.again).toBeUndefined();
+    expect(land('perch')).toMatchObject({ fish: 'perch', again: true });
+    // a fish already in the compendium from an older save counts as caught before
+    p.comp.fish.push('trout');
+    expect(land('trout')).toMatchObject({ fish: 'trout', again: true });
+  });
 });
 
 describe('shipwreck event', () => {

@@ -1540,12 +1540,15 @@ function reel(w: World, p: Player) {
   if (f.progress >= 100) {
     const spot = w.map.fishSpots.find((s) => s.id === f.spot);
     p.fishing = null;
+    // a kind landed before gets a short line on screen, not the big card
+    const def = ITEMS[f.fish];
+    const again = !!p.fishBest[f.fish] || !!(def?.comp && def.comp !== 'blueprint' && p.comp[def.comp].includes(f.fish));
     w.give(p, f.fish, 1);
     p.stats.fish = (p.stats.fish ?? 0) + 1;
     w.unlockAch(p, 'first_fish');
     for (const q of p.quests) QUESTS[q.id]?.objectives.forEach((o, k) => o.type === 'catch' && (q.counters[k] = (q.counters[k] ?? 0) + 1));
     const size = rollFishSize(f.fish, w.rng.float(), w.rng.float(), w.rng.float());
-    w.emitTo(p, { k: 'catch', fish: f.fish, cm: size.cm, g: size.g, best: fishRecords(w, p, f.fish, size) });
+    w.emitTo(p, { k: 'catch', fish: f.fish, cm: size.cm, g: size.g, best: fishRecords(w, p, f.fish, size), again: again || undefined });
     if (spot?.table === 'contest') {
       // it scores only once it's handed in to the host
       contestNote(p, f.fish);

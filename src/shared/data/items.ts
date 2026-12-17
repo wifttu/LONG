@@ -49,6 +49,7 @@ export interface ItemDef {
   stack: number;
   desc?: string;
   tint?: string;       // icon background colour
+  emojiColor?: string; // the emoji's red parts drawn in this colour instead (no painted icon)
   food?: FoodDef;
   raw?: boolean;       // must be cooked before eating
   cookTags?: string[]; // used by cooking recipes
@@ -240,7 +241,7 @@ for (const p of PLANTS) {
 }
 
 // the swamp's own mushroom (in the plant compendium with the rest)
-add({ id: 'poison_mushroom', name: '독버섯', icon: '🍄', cat: 'mushroom', value: 15, stack: 40, tint: '#9b59b6', comp: 'plant', food: { energy: -30 }, cookTags: ['poison'], desc: '늪섬에서만 자란다. 그냥 먹으면 탈이 나지만, 고기와 함께 푹 끓이면 몸이 따뜻해진다.' });
+add({ id: 'poison_mushroom', name: '독버섯', icon: '🍄', emojiColor: '#7b3fa0', cat: 'mushroom', value: 15, stack: 40, tint: '#9b59b6', comp: 'plant', food: { energy: -30 }, cookTags: ['poison'], desc: '늪섬에서만 자란다. 그냥 먹으면 탈이 나지만, 고기와 함께 푹 끓이면 몸이 따뜻해진다.' });
 
 // ---------------------------------------------------------------- bought ingredients
 add({ id: 'oil', name: '식용유', icon: '🫒', cat: 'ingredient', value: 30, cookTags: ['oil'] });

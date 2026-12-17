@@ -25,10 +25,7 @@ import { applyBackup, backupFileName, exportCode, readCode } from '../backup';
 import { screenRows, setRow, slider, soundRows } from './devset';
 import { state } from '../state';
 import { Biome, T } from '../../shared/world/mapgen';
-import {
-  amountBox, art, clear, drawArt, iconArt, closePopup, closeSheet, compPct, confirmBox, currentSheet, fmtTime, h, icon, itemName, mk, openSheet, popup,
-  rarityLabel, refreshSheet, sheetOpen, toast,
-} from './core';
+import { amountBox, art, clear, closePopup, closeSheet, compPct, confirmBox, currentSheet, drawArt, emojiIcon, fmtTime, h, icon, iconArt, itemName, mk, openSheet, popup, rarityLabel, refreshSheet, sheetOpen, toast } from './core';
 import { drawNpcPin, drawQuestPin, questTargets } from './questnav';
 
 const act = (a: string, extra: Record<string, unknown> = {}) => ctx.act(a, extra);
@@ -231,7 +228,7 @@ function itemCard(id: string, n: number, buttons: HTMLElement[]): HTMLElement {
     h(
       'div',
       { class: 'item-card-head' },
-      h('div', { class: 'item-card-icon' }, iconArt(id) ?? d.icon ?? '?', n > 1 ? h('span', { class: 'item-card-n' }, '×' + n) : null),
+      h('div', { class: 'item-card-icon' }, iconArt(id) ?? emojiIcon(id), n > 1 ? h('span', { class: 'item-card-n' }, '×' + n) : null),
       h(
         'div',
         { class: 'item-card-text' },

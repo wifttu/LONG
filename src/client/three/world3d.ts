@@ -32,6 +32,7 @@ import { fadeUniforms, inkUniforms, outlineMat, toon } from './toon';
 import { wear, type Worn } from './wear';
 import { WeatherFx, type Fall } from './weather';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { footstep, updateSoundscape } from '../ambience';
 import { buzz, settings } from '../settings';
 import { hasGunModel, hasHeldModel, makeHeld } from './guns';
@@ -41,13 +42,13 @@ import { disposeFace, drawFace, makeFace, type Face } from './face';
 import { makeChibiRig, type Detail } from './chibi';
 import ATLAS from '../icon-atlas.json';
 import { artHtml } from '../ui/core';
+import { EMOJI_FONT, emojiCanvas } from '../emoji';
 import { MOUNT_SPEED, RUN_SPEED, WALK_SPEED } from '../../shared/constants';
 
 const HORIZON = new THREE.Color('#cfe8f7');
 const FOG_NEAR = 16;
 const FOG_FAR = 34;
 const NODE_CHUNK = 6; // tiles
-const EMOJI_FONT = '"Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji",sans-serif';
 
 const px2w = (v: number) => v / TILE;
 
@@ -102,8 +103,8 @@ function charTexture(key: string): THREE.Texture {
   }
   return t;
 }
-function emojiTexture(emoji: string, bg?: string): THREE.Texture {
-  const key = 'e:' + emoji + (bg ?? '');
+function emojiTexture(emoji: string, bg?: string, color?: string): THREE.Texture {
+  const key = 'e:' + emoji + (bg ?? '') + (color ?? '');
   let t = texCache.get(key);
   if (!t) {
     const c = document.createElement('canvas');
@@ -115,10 +116,15 @@ function emojiTexture(emoji: string, bg?: string): THREE.Texture {
       g.arc(48, 48, 44, 0, Math.PI * 2);
       g.fill();
     }
-    g.font = `64px ${EMOJI_FONT}`;
-    g.textAlign = 'center';
-    g.textBaseline = 'middle';
-    g.fillText(emoji, 48, 52);
+    if (color) {
+      // the glyph repainted (drawn at 80px there, 64px here)
+      g.drawImage(emojiCanvas(emoji, color), 9.6, 9.6, 76.8, 76.8);
+    } else {
+      g.font = `64px ${EMOJI_FONT}`;
+      g.textAlign = 'center';
+      g.textBaseline = 'middle';
+      g.fillText(emoji, 48, 52);
+    }
     t = new THREE.CanvasTexture(c);
     t.colorSpace = THREE.SRGBColorSpace;
     texCache.set(key, t);
@@ -136,7 +142,7 @@ function loadAtlas() {
 }
 function itemTexture(id: string, bg?: string): THREE.Texture {
   const k = (ATLAS.ids as Record<string, number>)[id];
-  if (k === undefined) return emojiTexture(ITEMS[id]?.icon ?? '❔', bg);
+  if (k === undefined) return emojiTexture(ITEMS[id]?.icon ?? '❔', bg, ITEMS[id]?.emojiColor);
   const key = 'i:' + id + (bg ?? '');
   let t = texCache.get(key);
   if (t) return t;
@@ -879,6 +885,54 @@ export class World3D implements SceneApi {
       b.castShadow = true;
       mouth.add(b);
     }
+    // behind the arch, rock up to the top of the crag: no gap behind it to walk into or look down through
+    // (the sim keeps walkers out of it too)
+    // It is made of the terrain's own top and cliff side, its top level with the crag's, so it reads as the crag going on.
+    const fx = Math.cos(c.face);
+    const fy = Math.sin(c.face);
+    let crest = mouth.position.y;
+    for (const [a, p] of [[-2.5, 0], [-2, 2.5], [-2, -2.5], [0, 2.5], [0, -2.5]] as const) {
+      crest = Math.max(crest, groundAt(m, c.out.x + (fx * a - fy * p) * TILE, c.out.y + (fy * a + fx * p) * TILE));
+    }
+    const top = Math.max(1.2, crest - mouth.position.y + 0.01); // a hair above, over the old notch's cliff lips
+    const [fw, fd, fz] = [3.6, 2.4, -0.32 - 1.2];
+    const geo = new THREE.BoxGeometry(fw, top, fd);
+    geo.translate(0, top / 2, fz);
+    mouth.updateMatrix();
+    const pos = geo.getAttribute('position');
+    const uv = geo.getAttribute('uv');
+    const cols: number[] = [];
+    const crown = new THREE.Color('#a09a8f');
+    const face = new THREE.Color('#958c80');
+    const v = new THREE.Vector3();
+    // BoxGeometry: 4 vertices a face, in the order +x, -x, +y, -y, +z, -z
+    for (let i = 0; i < pos.count; i++) {
+      v.fromBufferAttribute(pos, i).applyMatrix4(mouth.matrix);
+      const f = Math.floor(i / 4);
+      if (f === 2) {
+        uv.setXY(i, v.x * 0.35, v.z * 0.35); // the terrain top's own texture scale, in world space
+        cols.push(crown.r, crown.g, crown.b);
+      } else {
+        const span = f < 2 ? fd : fw;
+        uv.setXY(i, uv.getX(i) * span * 0.5, (v.y - mouth.position.y) * 0.5);
+        const shade = 0.8 + 0.2 * Math.min(1, Math.max(0, (v.y + 0.9) / 3));
+        cols.push(face.r * shade, face.g * shade, face.b * shade);
+      }
+    }
+    geo.setAttribute('color', new THREE.Float32BufferAttribute(cols, 3));
+    const sideMat = this.terrain.sideMat;
+    const fill = new THREE.Mesh(geo, [sideMat, sideMat, this.terrain.topMat, sideMat, sideMat, sideMat]);
+    fill.castShadow = true;
+    fill.receiveShadow = true;
+    mouth.add(fill);
+    // a rough brow of rock over the arch
+    for (const [x, y, s] of [[-0.95, -0.28, 0.5], [0.85, -0.2, 0.46], [0, -0.05, 0.42]] as const) {
+      const b = new THREE.Mesh(new THREE.DodecahedronGeometry(s, 0), rock);
+      b.position.set(x, top + y, -0.45);
+      b.rotation.set(x, y * 3, 0.4);
+      b.castShadow = true;
+      mouth.add(b);
+    }
     this.scene.add(mouth);
     const sign = this.labels.add('name npc', c.name);
     sign.outdoor = true;
@@ -1032,7 +1086,7 @@ export class World3D implements SceneApi {
       const z = px2w(n.y);
       const gy = Math.max(WATER_Y, y(x, z), y(x, z - 0.45), y(x, z + 0.45), y(x - 0.45, z), y(x + 0.45, z));
       if (n.kind === 'vending') {
-        const v = makeVending(def.color);
+        const v = makeVending(shopVendLook(n.shop));
         v.position.set(x, gy, z);
         this.scene.add(v);
       } else if (n.kind === 'board') {
@@ -2236,7 +2290,9 @@ export class World3D implements SceneApi {
     } else if (k === 'mini_turret' || k === 'auto_defender' || k === 'marksman') {
       add('turret', 0, (s.turret?.disabledUntil ?? 0) > state.serverTime ? '#777777' : k === 'auto_defender' ? '#d06050' : k === 'marksman' ? '#9a6bc0' : undefined);
     } else if (k === 'vending') {
-      g.add(makeVending('#16a085'));
+      // a player's machine shows what its owner put in it
+      const goods = [...new Set((s.vend?.sells ?? []).map((l) => l.stack.id))].filter((id) => ITEMS[id] && !VEND_HIDE.has(ITEMS[id].cat));
+      g.add(makeVending({ kind: 'display', color: '#16a085', goods, key: 'mine:' + goods.join(',') }));
       if (!ghost) {
         view.label = this.labels.add('name npc', `${escapeHtml(s.ownerName)}의 자판기`);
         view.label.pos.set(x, gy + 2.3, z);
@@ -5394,31 +5450,369 @@ export function makeShopCounter(color: string): THREE.Group {
   return g;
 }
 
-export function makeVending(color: string): THREE.Group {
+// ---------------------------------------------------------------- vending machines
+/**
+ * How a vending machine looks (its front faces +z): a glass-front showcase of what it deals in,
+ * or a kiosk with a touch screen. Nothing like snacks behind the glass, and no round machines.
+ */
+export interface VendLook {
+  kind: 'display' | 'kiosk';
+  color: string;
+  /** item ids shown behind the glass or on the screen ('?' draws a question mark) */
+  goods: string[];
+  wide?: boolean;
+  dark?: boolean;
+  /** what its pictures are cached under */
+  key: string;
+}
+
+/** Which shop gets which machine; the screens of shops that sell nothing show what they are about. */
+const VEND_SHOPS: Record<string, { kind: VendLook['kind']; show?: string[]; wide?: boolean; dark?: boolean }> = {
+  kitchen: { kind: 'display' },
+  equipment: { kind: 'display', wide: true },
+  farm_a: { kind: 'display' },
+  farm_b: { kind: 'display' },
+  outpost: { kind: 'display' },
+  volcano_shop: { kind: 'display' },
+  general: { kind: 'kiosk', show: ['ui_coin', 'wood', 'cave_crab', 'black_lotus', 'stone'] },
+  feathers: { kind: 'kiosk' },
+  minerals: { kind: 'kiosk' },
+  mystery: { kind: 'kiosk', show: ['?'] },
+  secret: { kind: 'kiosk', dark: true, show: ['ui_lock', 'pistol', 'ammo_box', 'grenade', 'battery'] },
+  lri: { kind: 'kiosk', show: ['ui_house', 'container', 'ui_lock', 'ui_coin', 'ui_house'] },
+  vendo: { kind: 'kiosk', show: ['ui_coin', 'cash', 'gold_ingot', 'ui_coin', 'cash'] },
+  pix: { kind: 'kiosk' },
+};
+/** never behind the glass: food would look like a real machine's snacks */
+const VEND_HIDE = new Set(['cooked', 'ingredient', 'fish', 'meat']);
+
+/** A map shop's machine: showcases show what they sell (then buy), kiosks what they buy (then sell). */
+export function shopVendLook(shop: string): VendLook {
+  const d = SHOPS[shop];
+  const o = VEND_SHOPS[shop] ?? { kind: 'display' };
+  const sells = (d?.sells ?? []).map((l) => l.id);
+  const buys = (d?.buys ?? []).map((l) => l.id);
+  const trades = (d?.trades ?? []).flatMap((t) => [...t.give, ...t.get].map((l) => l.id));
+  const all = o.kind === 'display' ? [...sells, ...buys, ...trades] : [...trades, ...buys, ...sells];
+  const goods = o.show ?? [...new Set(all)].filter((id) => ITEMS[id] && !VEND_HIDE.has(ITEMS[id].cat));
+  return { kind: o.kind, color: d?.color ?? '#16a085', goods, wide: o.wide, dark: o.dark, key: 'shop:' + shop };
+}
+
+const vendMats = new Map<string, THREE.Material>();
+function vendMat(key: string, make: () => THREE.Material): THREE.Material {
+  let m = vendMats.get(key);
+  if (!m) vendMats.set(key, (m = make()));
+  return m;
+}
+const vendTex = new Map<string, THREE.Texture>();
+
+/** Draws an item's icon (painted, or its emoji) into a canvas. */
+function drawVendIcon(g: CanvasRenderingContext2D, id: string, x: number, y: number, s: number, ink = '#ffffff') {
+  if (id === '?') {
+    g.fillStyle = ink;
+    g.font = `bold ${Math.round(s * 0.9)}px sans-serif`;
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    g.fillText('?', x + s / 2, y + s * 0.55);
+    return;
+  }
+  const k = (ATLAS.ids as Record<string, number>)[id];
+  if (k !== undefined) {
+    if (!atlasImg?.complete || !atlasImg.naturalWidth) return;
+    const cell = ATLAS.cell;
+    g.drawImage(atlasImg, (k % ATLAS.cols) * cell, Math.floor(k / ATLAS.cols) * cell, cell, cell, x, y, s, s);
+    return;
+  }
+  const def = ITEMS[id];
+  if (!def) return;
+  if (def.emojiColor) {
+    g.drawImage(emojiCanvas(def.icon, def.emojiColor), x, y, s, s);
+    return;
+  }
+  g.font = `${Math.round(s * 0.8)}px ${EMOJI_FONT}`;
+  g.textAlign = 'center';
+  g.textBaseline = 'middle';
+  g.fillText(def.icon, x + s / 2, y + s * 0.55);
+}
+
+/** A picture on the machine, drawn now and again once the icon atlas is in. */
+function vendPicture(key: string, w: number, h: number, paint: (g: CanvasRenderingContext2D) => void): THREE.Texture {
+  let t = vendTex.get(key);
+  if (t) return t;
+  const c = document.createElement('canvas');
+  c.width = w;
+  c.height = h;
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  const draw = () => {
+    const g = c.getContext('2d')!;
+    g.clearRect(0, 0, w, h);
+    paint(g);
+    tex.needsUpdate = true;
+  };
+  loadAtlas();
+  draw();
+  if (!atlasImg!.complete || !atlasImg!.naturalWidth) atlasWaiting.push(draw);
+  vendTex.set(key, (t = tex));
+  return t;
+}
+
+function roundRect(g: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number) {
+  g.beginPath();
+  g.moveTo(x + r, y);
+  g.arcTo(x + w, y, x + w, y + h, r);
+  g.arcTo(x + w, y + h, x, y + h, r);
+  g.arcTo(x, y + h, x, y, r);
+  g.arcTo(x, y, x + w, y, r);
+  g.closePath();
+}
+
+/** Behind the glass: lit shelves with the machine's goods standing on them, price tags under each. */
+function showcasePicture(look: VendLook, cols: number, w: number, h: number): THREE.Texture {
+  return vendPicture(`vend:glass:${look.key}:${cols}`, w, h, (g) => {
+    const back = g.createLinearGradient(0, 0, 0, h);
+    back.addColorStop(0, '#46525f');
+    back.addColorStop(1, '#232a33');
+    g.fillStyle = back;
+    g.fillRect(0, 0, w, h);
+    // the lamp along the top
+    const lamp = g.createLinearGradient(0, 0, 0, 46);
+    lamp.addColorStop(0, 'rgba(255,255,240,0.55)');
+    lamp.addColorStop(1, 'rgba(255,255,240,0)');
+    g.fillStyle = lamp;
+    g.fillRect(0, 0, w, 46);
+    const rows = 4;
+    const pad = 10;
+    const rowH = (h - pad * 2) / rows;
+    const colW = (w - pad * 2) / cols;
+    const s = Math.min(rowH - 34, colW - 10);
+    for (let r = 0; r < rows; r++) {
+      const y0 = pad + (r + 1) * rowH - 16;
+      for (let c = 0; c < cols && look.goods.length; c++) {
+        const id = look.goods[(r * cols + c) % look.goods.length];
+        const cx = pad + (c + 0.5) * colW;
+        // a soft shadow on the shelf, then the thing itself
+        g.fillStyle = 'rgba(0,0,0,0.28)';
+        g.beginPath();
+        g.ellipse(cx, y0 - 1, s * 0.36, 4, 0, 0, Math.PI * 2);
+        g.fill();
+        drawVendIcon(g, id, cx - s / 2, y0 - s - 1, s);
+        // the price tag on the shelf's edge
+        g.fillStyle = '#fffdf6';
+        g.fillRect(cx - 15, y0 + 5, 30, 10);
+        g.fillStyle = look.color;
+        g.fillRect(cx - 10, y0 + 8, 20, 4);
+      }
+      // the shelf
+      g.fillStyle = '#aab4be';
+      g.fillRect(pad - 4, y0, w - pad * 2 + 8, 5);
+      g.fillStyle = '#e3e9ee';
+      g.fillRect(pad - 4, y0, w - pad * 2 + 8, 2);
+      g.fillStyle = 'rgba(0,0,0,0.25)';
+      g.fillRect(pad - 4, y0 + 16, w - pad * 2 + 8, 3);
+    }
+    // glare on the glass
+    g.fillStyle = 'rgba(255,255,255,0.13)';
+    g.beginPath();
+    g.moveTo(w * 0.18, 0);
+    g.lineTo(w * 0.5, 0);
+    g.lineTo(w * 0.12, h);
+    g.lineTo(-w * 0.2, h);
+    g.fill();
+    g.fillStyle = 'rgba(255,255,255,0.08)';
+    g.beginPath();
+    g.moveTo(w * 0.62, 0);
+    g.lineTo(w * 0.72, 0);
+    g.lineTo(w * 0.34, h);
+    g.lineTo(w * 0.24, h);
+    g.fill();
+    // darker in the corners: the case has depth
+    g.strokeStyle = 'rgba(0,0,0,0.35)';
+    g.lineWidth = 12;
+    g.strokeRect(0, 0, w, h);
+  });
+}
+
+/** The lit sign across the top of a showcase machine. */
+function signPicture(look: VendLook, w: number, h: number): THREE.Texture {
+  return vendPicture(`vend:sign:${look.key}:${w}`, w, h, (g) => {
+    const tint = '#' + new THREE.Color(look.color).lerp(new THREE.Color('#ffffff'), 0.82).getHexString();
+    const bg = g.createLinearGradient(0, 0, 0, h);
+    bg.addColorStop(0, '#ffffff');
+    bg.addColorStop(1, tint);
+    g.fillStyle = bg;
+    g.fillRect(0, 0, w, h);
+    g.fillStyle = look.color;
+    g.fillRect(0, h - 12, w, 12);
+    // the shop's mark in the middle, its goods either side
+    const s = h - 26;
+    g.fillStyle = look.color;
+    roundRect(g, w / 2 - s * 0.75, 5, s * 1.5, s + 4, 10);
+    g.fill();
+    drawVendIcon(g, look.goods[0] ?? 'ui_coin', w / 2 - s / 2 + 1, 7, s);
+    for (let k = 1; k <= 2; k++) {
+      const id = look.goods[k % Math.max(1, look.goods.length)];
+      if (!id) continue;
+      drawVendIcon(g, id, w / 2 - s * 0.75 - k * (s + 10), 9, s - 4, look.color);
+      drawVendIcon(g, id, w / 2 + s * 0.75 + 10 + (k - 1) * (s + 10), 9, s - 4, look.color);
+    }
+  });
+}
+
+/** A kiosk's touch screen: a bar with the shop's mark, then four big buttons with its goods. */
+function screenPicture(look: VendLook, w: number, h: number): THREE.Texture {
+  return vendPicture(`vend:screen:${look.key}`, w, h, (g) => {
+    const base = new THREE.Color(look.color);
+    const top = '#' + (look.dark ? new THREE.Color('#1e2b3b') : base.clone().lerp(new THREE.Color('#ffffff'), 0.8)).getHexString();
+    const bottom = '#' + (look.dark ? new THREE.Color('#0d141d') : base.clone().lerp(new THREE.Color('#ffffff'), 0.93)).getHexString();
+    const bg = g.createLinearGradient(0, 0, 0, h);
+    bg.addColorStop(0, top);
+    bg.addColorStop(1, bottom);
+    g.fillStyle = bg;
+    g.fillRect(0, 0, w, h);
+    const bar = look.dark ? '#2f8fbf' : look.color;
+    g.fillStyle = bar;
+    g.fillRect(0, 0, w, 50);
+    g.fillStyle = '#ffffff';
+    g.beginPath();
+    g.arc(32, 25, 20, 0, Math.PI * 2);
+    g.fill();
+    const goods = look.goods.length ? look.goods : ['ui_coin'];
+    drawVendIcon(g, goods[0], 16, 9, 32, bar);
+    g.fillStyle = 'rgba(255,255,255,0.92)';
+    roundRect(g, 62, 14, w * 0.46, 9, 4.5);
+    g.fill();
+    g.fillStyle = 'rgba(255,255,255,0.6)';
+    roundRect(g, 62, 30, w * 0.3, 7, 3.5);
+    g.fill();
+    // the four buttons
+    const gap = 10;
+    const bw = (w - gap * 3) / 2;
+    const bh = (h - 50 - gap * 3) / 2;
+    for (let k = 0; k < 4; k++) {
+      const x = gap + (k % 2) * (bw + gap);
+      const y = 50 + gap + Math.floor(k / 2) * (bh + gap);
+      g.fillStyle = 'rgba(0,0,0,0.16)';
+      roundRect(g, x + 1, y + 3, bw, bh, 10);
+      g.fill();
+      g.fillStyle = look.dark ? '#26384c' : '#ffffff';
+      roundRect(g, x, y, bw, bh, 10);
+      g.fill();
+      const s = Math.min(bh - 24, bw - 20);
+      drawVendIcon(g, goods[(k + 1) % goods.length], x + bw / 2 - s / 2, y + 4, s, bar);
+      g.fillStyle = bar;
+      roundRect(g, x + bw / 2 - 18, y + bh - 15, 36, 9, 4.5);
+      g.fill();
+    }
+  });
+}
+
+/** Builds a vending machine standing on y = 0, its front facing +z. */
+export function makeVending(look: VendLook): THREE.Group {
   const g = new THREE.Group();
-  const model = hasAsset('vending') ? getModel('vending') : null;
-  if (model) {
-    const mat = (model.material as THREE.MeshToonMaterial).clone();
-    mat.color.set(color).lerp(new THREE.Color('#ffffff'), 0.45);
-    const m = new THREE.Mesh(model.geometry, mat);
+  const parts = new Map<THREE.Material, THREE.BufferGeometry[]>();
+  const put = (mat: THREE.Material, geo: THREE.BufferGeometry, x: number, y: number, z: number) => {
+    geo.translate(x, y, z);
+    let list = parts.get(mat);
+    if (!list) parts.set(mat, (list = []));
+    list.push(geo.index ? geo.toNonIndexed() : geo);
+  };
+  const rbox = (w: number, h: number, d: number, r: number) => new RoundedBoxGeometry(w, h, d, 2, r);
+  const box = (w: number, h: number, d: number) => new THREE.BoxGeometry(w, h, d);
+  const tone = (hex: string, k: number) => '#' + new THREE.Color(hex).lerp(new THREE.Color(k > 0 ? '#ffffff' : '#000000'), Math.abs(k)).getHexString();
+  const shell = vendMat('shell:' + look.color, () => toon({ color: tone(look.color, 0.1) }, 0.22));
+  const deep = vendMat('deep:' + look.color, () => toon({ color: tone(look.color, -0.22) }, 0.2));
+  const ink = vendMat('ink', () => toon({ color: '#2a2e35' }, 0.15));
+  const black = vendMat('black', () => toon({ color: '#16181c' }, 0.1));
+  const steel = vendMat('steel', () => toon({ color: '#c3cad1' }, 0.4));
+  const plate = vendMat('plate', () => toon({ color: '#eef1f3' }, 0.2));
+  const smoke = vendMat('smoke', () => toon({ color: '#59616b' }, 0.3));
+  const lcd = vendMat('lcd', () => new THREE.MeshBasicMaterial({ color: '#7fe9cf' }));
+  const led = vendMat('led', () => new THREE.MeshBasicMaterial({ color: '#41f08b' }));
+  const pad = vendMat('pad', () => new THREE.MeshBasicMaterial({ color: '#a6ecff' }));
+  const pic = (tex: THREE.Texture, w: number, h: number, x: number, y: number, z: number) => {
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ map: tex }));
+    m.position.set(x, y, z);
+    g.add(m);
+  };
+  if (look.kind === 'display') {
+    const W = look.wide ? 1.42 : 1.0;
+    const H = 1.9;
+    const D = 0.72;
+    const f = D / 2;
+    put(black, box(W - 0.1, 0.08, D - 0.1), 0, 0.04, 0);
+    put(shell, rbox(W, H - 0.14, D, 0.06), 0, 0.08 + (H - 0.14) / 2, 0);
+    put(deep, rbox(W + 0.04, 0.08, D + 0.04, 0.03), 0, H - 0.04, 0);
+    // the lit sign up top
+    put(plate, rbox(W - 0.08, 0.22, 0.05, 0.02), 0, 1.72, f + 0.01);
+    pic(signPicture(look, look.wide ? 512 : 368, 80), W - 0.12, 0.18, 0, 1.72, f + 0.037);
+    // the glass case, framed, with the goods inside
+    const gx0 = -W / 2 + 0.07;
+    const gw = W - 0.38;
+    const gh = 0.95;
+    const gy = 1.07;
+    const gcx = gx0 + gw / 2;
+    const cols = look.wide ? 5 : 3;
+    const ph = 416;
+    pic(showcasePicture(look, cols, Math.round((ph * gw) / gh), ph), gw, gh, gcx, gy, f + 0.004);
+    const t = 0.035;
+    put(ink, box(gw + t * 2, t, 0.05), gcx, gy + gh / 2 + t / 2, f + 0.02);
+    put(ink, box(gw + t * 2, t, 0.05), gcx, gy - gh / 2 - t / 2, f + 0.02);
+    put(ink, box(t, gh, 0.05), gx0 - t / 2, gy, f + 0.02);
+    put(ink, box(t, gh, 0.05), gx0 + gw + t / 2, gy, f + 0.02);
+    // the column of controls beside it
+    const px = W / 2 - 0.165;
+    put(plate, rbox(0.22, gh + 0.07, 0.03, 0.012), px, gy, f + 0.012);
+    put(ink, box(0.17, 0.11, 0.012), px, 1.44, f + 0.03);
+    put(lcd, box(0.15, 0.08, 0.004), px, 1.44, f + 0.038);
+    for (let r = 0; r < 4; r++) for (let c = 0; c < 3; c++) put(r === 3 && c === 2 ? deep : ink, box(0.036, 0.026, 0.014), px - 0.05 + c * 0.05, 1.34 - r * 0.042, f + 0.03);
+    put(steel, box(0.05, 0.085, 0.014), px - 0.04, 1.09, f + 0.03);
+    put(black, box(0.01, 0.055, 0.016), px - 0.04, 1.09, f + 0.032);
+    put(black, box(0.07, 0.03, 0.014), px + 0.045, 1.09, f + 0.03);
+    put(black, box(0.13, 0.11, 0.04), px, 0.92, f + 0.035);
+    put(led, box(0.016, 0.016, 0.004), px + 0.045, 0.95, f + 0.056);
+    put(black, box(0.08, 0.07, 0.014), px, 0.73, f + 0.03);
+    // where the goods drop out
+    put(black, box(gw, 0.27, 0.012), gcx, 0.36, f + 0.006);
+    put(smoke, box(gw - 0.06, 0.17, 0.02), gcx, 0.37, f + 0.015);
+    put(steel, box(Math.min(0.3, gw * 0.5), 0.026, 0.03), gcx, 0.47, f + 0.032);
+    // a white stripe down each side
+    for (const sx of [-1, 1]) put(plate, box(0.012, 1.25, 0.09), sx * (W / 2 + 0.003), 1.05, f - 0.12);
+  } else {
+    const W = 0.9;
+    const H = 1.78;
+    const D = 0.6;
+    const f = D / 2;
+    const body = look.dark ? vendMat('kiosk:dark', () => toon({ color: '#2f3640' }, 0.25)) : vendMat('kiosk', () => toon({ color: '#f4ecdc' }, 0.22));
+    put(deep, rbox(W + 0.03, 0.13, D + 0.03, 0.04), 0, 0.065, 0);
+    put(body, rbox(W, H - 0.13, D, 0.1), 0, 0.13 + (H - 0.13) / 2, 0);
+    put(shell, rbox(W + 0.04, 0.13, D + 0.04, 0.05), 0, H - 0.02, 0);
+    // the hood over the screen, the screen in its bezel
+    put(shell, rbox(W - 0.06, 0.045, 0.14, 0.015), 0, 1.67, f + 0.06);
+    put(ink, rbox(0.76, 0.66, 0.04, 0.03), 0, 1.29, f + 0.006);
+    pic(screenPicture(look, 272, 240), 0.69, 0.6, 0, 1.29, f + 0.028);
+    // a ledge with a card reader, the slots below it
+    put(shell, box(0.76, 0.05, 0.11), 0, 0.9, f + 0.04);
+    put(ink, box(0.15, 0.05, 0.09), 0.23, 0.95, f + 0.045);
+    put(pad, box(0.09, 0.004, 0.055), 0.23, 0.977, f + 0.045);
+    put(black, box(0.17, 0.016, 0.012), -0.19, 0.83, f + 0.004);
+    put(steel, box(0.06, 0.08, 0.012), -0.19, 0.73, f + 0.004);
+    put(black, box(0.01, 0.05, 0.014), -0.19, 0.73, f + 0.006);
+    put(led, box(0.018, 0.018, 0.004), 0.13, 0.83, f + 0.004);
+    // the tray where things come out, framed in the shop's colour
+    put(shell, rbox(0.64, 0.3, 0.03, 0.02), 0, 0.42, f + 0.004);
+    put(black, box(0.56, 0.22, 0.012), 0, 0.42, f + 0.017);
+    put(look.dark ? smoke : plate, box(0.5, 0.13, 0.02), 0, 0.43, f + 0.025);
+    // colour down the sides
+    for (const sx of [-1, 1]) put(shell, box(0.012, 1.12, 0.2), sx * (W / 2 + 0.002), 1.0, 0.05);
+  }
+  for (const [mat, list] of parts) {
+    const m = new THREE.Mesh(mergeGeometries(list, false)!, mat);
     m.castShadow = true;
     m.receiveShadow = true;
     g.add(m);
-    return g;
   }
-  const body = new THREE.Mesh(new THREE.BoxGeometry(0.95, 1.85, 0.62), new THREE.MeshLambertMaterial({ color }));
-  body.position.y = 0.925;
-  body.castShadow = true;
-  body.receiveShadow = true;
-  const glass = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.95, 0.04), new THREE.MeshLambertMaterial({ color: '#cdeeff', emissive: '#3a6a88', emissiveIntensity: 0.35 }));
-  glass.position.set(-0.08, 1.15, 0.32);
-  const panel = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.5, 0.04), new THREE.MeshLambertMaterial({ color: '#2b2b2b' }));
-  panel.position.set(0.33, 1.2, 0.32);
-  const slot = new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.18, 0.04), new THREE.MeshLambertMaterial({ color: '#1e1e1e' }));
-  slot.position.set(-0.08, 0.35, 0.32);
-  const top = new THREE.Mesh(new THREE.BoxGeometry(0.98, 0.14, 0.65), new THREE.MeshLambertMaterial({ color: new THREE.Color(color).offsetHSL(0, 0, 0.12) }));
-  top.position.y = 1.9;
-  g.add(body, glass, panel, slot, top);
   return g;
 }
 
@@ -6009,7 +6403,8 @@ function ripe(pl: { plantedAt: number; grow: number }): boolean {
 function structKey(s: Struct): string {
   const plots = s.plots?.map((p) => (p ? p.seed + (ripe(p) ? 'R' : 'G') : '-')).join(',') ?? '';
   const h = s.house;
-  return [s.kind, s.rot, s.lift ?? 0, s.color, s.text, s.powered, s.open, s.turret && s.turret.disabledUntil > state.serverTime, h?.stage, h?.color, h?.darkFloor, h?.floors, h?.windmill, h?.solar, plots, s.ownerName].join('|');
+  const goods = s.vend ? [...new Set(s.vend.sells.map((l) => l.stack.id))].join(',') : '';
+  return [s.kind, s.rot, s.lift ?? 0, s.color, s.text, s.powered, s.open, s.turret && s.turret.disabledUntil > state.serverTime, h?.stage, h?.color, h?.darkFloor, h?.floors, h?.windmill, h?.solar, plots, s.ownerName, goods].join('|');
 }
 
 function angleDiff(a: number, b: number): number {

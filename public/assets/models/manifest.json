@@ -258,10 +258,6 @@
   "crate": {
     "file": "crate.glb"
   },
-  "vending": {
-    "file": "vending.glb",
-    "yaw": -1.5707963267948966
-  },
   "town_turret": {
     "file": "town_turret.glb",
     "yaw": -1.5707963267948966

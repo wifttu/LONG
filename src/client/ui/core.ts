@@ -4,6 +4,7 @@ import { ITEMS, compendiumItems, type CompendiumCat } from '../../shared/data/it
 import type { MeState } from '../../shared/sim/types';
 import { sfx } from '../sound';
 import ATLAS from '../icon-atlas.json';
+import { emojiUrl } from '../emoji';
 
 type Child = Node | string | number | null | undefined | false;
 type Attrs = Record<string, unknown> & { class?: string; style?: string; onclick?: (e: MouseEvent) => void };
@@ -87,13 +88,20 @@ export function artHtml(id: string, cls = 'ui-art'): string {
   return iconArt(id, cls)?.outerHTML ?? '';
 }
 
+/** An item's emoji, shown where it has no painted icon: repainted when its emoji is the wrong colour. */
+export function emojiIcon(id: string): Node | string {
+  const def = ITEMS[id];
+  if (!def) return '❔';
+  return def.emojiColor ? h('span', { class: 'emo', style: `background-image:url(${emojiUrl(def.icon, def.emojiColor)})` }) : def.icon;
+}
+
 /** Square item icon with optional count badge. */
 export function icon(id: string, n?: number, opts: { small?: boolean; unknown?: boolean } = {}): HTMLElement {
   const def = ITEMS[id];
   const art = iconArt(id);
   const el = art && !opts.unknown
     ? h('div', { class: 'icon art' + (opts.small ? ' small' : '') }, art)
-    : h('div', { class: 'icon' + (opts.small ? ' small' : '') + (opts.unknown ? ' unknown' : ''), style: def?.tint && !opts.unknown ? `background:${def.tint}55` : '' }, opts.unknown ? '?' : def?.icon ?? '❔');
+    : h('div', { class: 'icon' + (opts.small ? ' small' : '') + (opts.unknown ? ' unknown' : ''), style: def?.tint && !opts.unknown ? `background:${def.tint}55` : '' }, opts.unknown ? '?' : emojiIcon(id));
   if (n !== undefined && n > 1) el.append(h('span', { class: 'count' }, n > 999 ? Math.floor(n / 1000) + 'k' : n));
   if (def?.rarity && !opts.unknown) el.classList.add('r-' + def.rarity);
   return el;

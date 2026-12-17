@@ -534,7 +534,7 @@ function lilyPads(): Part[] {
 
 // plants: flowers, crops, mushrooms
 const FLOWER: Record<string, [string, string]> = {
-  kingcup: ['#ffca28', '#ff8f00'], windflower: ['#f8bbd0', '#fff59d'], hepatica: ['#7e57c2', '#fff59d'], poppy: ['#e53935', '#212121'], black_lotus: ['#37474f', '#9575cd'],
+  kingcup: ['#ffca28', '#ff8f00'], windflower: ['#f7f5ef', '#ffd23f'], hepatica: ['#7e57c2', '#fff59d'], poppy: ['#e53935', '#212121'], black_lotus: ['#37474f', '#9575cd'],
 };
 for (const [k, [petal, center]] of Object.entries(FLOWER)) {
   BUILDERS['plant_' + k] = () => [cyl(0.02, 0.02, 0.35, '#4f8f32'), ...[0, 1, 2, 3, 4].map((i) => blob(0.07, petal, Math.cos((i / 5) * 6.28) * 0.08, 0.38, Math.sin((i / 5) * 6.28) * 0.08, 0.6, 0)), blob(0.05, center, 0, 0.4, 0, 1, 0), cone(0.1, 0.12, '#5aa33c', 0, 0)];

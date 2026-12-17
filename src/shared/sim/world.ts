@@ -690,6 +690,8 @@ export class World {
     }
     // a shipwreck on the beach: its hull is solid
     if (hitsWreck(this.wreck, x, y, r)) return true;
+    // a cave mouth: solid rock behind its arch (it is gone into from in front)
+    for (const c of this.map.caves) if (behindCaveMouth(c, x, y, r)) return true;
     // map gates
     for (const g of this.map.gates) {
       if (Math.abs(g.x - x) > 80 || Math.abs(g.y - y) > 80) continue;
@@ -1891,6 +1893,16 @@ export class World {
 }
 
 // ---------------------------------------------------------------- helpers
+
+/** Within the rock a cave mouth's arch is set into: behind the arch, across the cut it stands in. */
+export function behindCaveMouth(c: WorldMap['caves'][number], x: number, y: number, r: number): boolean {
+  const fx = Math.cos(c.face);
+  const fy = Math.sin(c.face);
+  const dx = x - c.out.x;
+  const dy = y - c.out.y;
+  const along = dx * fx + dy * fy; // out in front of the arch: more than 0
+  return along - r < -0.3 * TILE && along > -3 * TILE && Math.abs(dx * fy - dy * fx) < 1.8 * TILE;
+}
 
 /** A saved stack of something since taken out of the game (the pearl reel rod) loads as nothing. */
 function known<T extends { id: string }>(s: T | null | undefined): T | null {

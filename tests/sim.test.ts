@@ -14,7 +14,7 @@ import type { Struct } from '../src/shared/sim/types';
 import { HOUSE_COLORS, placeCtx } from '../src/shared/sim/actions';
 import { placeProblem } from '../src/shared/sim/placement';
 import { roomRect } from '../src/shared/sim/world';
-import { Biome, DECK_EDGE, FISH_TABLES, NODE_KINDS, TABLE_LUCK, T as TT, boxTiles, fruitPicks, generateWorld, isWaterTile, nodeGap, nodeTurn, officialEdits, trappedAreas, type NodeSpawn, type WorldMap } from '../src/shared/world/mapgen';
+import { Biome, DECK_EDGE, FISH_TABLES, NODE_KINDS, TABLE_LUCK, T as TT, boxTiles, fruitPicks, generateWorld, isSolidTile, isWaterTile, nodeGap, nodeTurn, officialEdits, trappedAreas, type NodeSpawn, type WorldMap } from '../src/shared/world/mapgen';
 import { boatOnlyTiles } from '../src/shared/world/mapedit';
 import { benchFacing } from '../src/shared/world/facing';
 import { spotToward } from '../src/shared/sim/fishing';
@@ -2140,6 +2140,32 @@ describe('mining cave', () => {
     // swimming south off the edge of the island world is blocked
     expect(w.blocked(500 * 32, 999.8 * 32, 10, p)).toBe(true);
     expect(w.blocked(500 * 32, 1020 * 32, 10, p)).toBe(true);
+  });
+
+  it('nobody can walk in behind the mouth\'s arch, and the way in still works from in front of it', () => {
+    const { w, p } = setup();
+    const c = w.map.caves[0];
+    const fx = Math.cos(c.face);
+    const fy = Math.sin(c.face);
+    const at = (along: number) => ({ x: c.out.x + fx * along * 32, y: c.out.y + fy * along * 32 });
+    // the notch's floor goes on a little behind the arch: that bit is shut now
+    const behind = at(-0.8);
+    expect(isSolidTile(w.map.tiles[Math.floor(behind.y / 32) * w.map.w + Math.floor(behind.x / 32)])).toBe(false);
+    expect(w.blocked(behind.x, behind.y, p.radius, p)).toBe(true);
+    expect(w.blocked(c.outStand.x, c.outStand.y, p.radius, p)).toBe(false);
+    // walking straight at the mouth stops in front of the arch
+    p.x = c.outStand.x;
+    p.y = c.outStand.y;
+    p.input.mx = -fx;
+    p.input.my = -fy;
+    for (let k = 0; k < 40; k++) w.step(TICK_DT);
+    p.input.mx = 0;
+    p.input.my = 0;
+    const along = (p.x - c.out.x) * fx + (p.y - c.out.y) * fy;
+    expect(along).toBeGreaterThan(-0.3 * 32);
+    expect(Math.hypot(p.x - c.out.x, p.y - c.out.y)).toBeLessThan(40);
+    w.handle(p.id, { t: 'act', a: 'cave', id: c.id, dir: 'in' });
+    expect(w.biomeAt(p.x, p.y)).toBe(Biome.CAVE);
   });
 
   it('the way out is a tunnel in the end wall of a passage, not a hole in the roof', () => {

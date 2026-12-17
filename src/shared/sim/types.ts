@@ -300,7 +300,7 @@ export type GameEvent =
   | { k: 'marker'; id: string; x: number; y: number; label: string; until: number }
   | { k: 'ach'; id: string }
   /** a fish landed: its size, and whether it beat my record ('me') or the island's ('island') */
-  | { k: 'catch'; fish: string; cm?: number; g?: number; best?: 'me' | 'island' }
+  | { k: 'catch'; fish: string; cm?: number; g?: number; best?: 'me' | 'island'; again?: boolean }
   /** a shipwreck washed up on a beach (null: it sank) */
   | { k: 'wreck'; wreck: WreckState | null }
   /** the island's biggest fish of a kind changed hands */

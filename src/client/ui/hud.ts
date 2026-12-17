@@ -338,7 +338,7 @@ export function initHud(root: HTMLElement) {
     const a = ACHIEVEMENTS.find((x) => x.id === (ev as { id: string }).id);
     if (a) achPopup(a.name, a.desc);
   });
-  state.on('catch', (ev) => catchPopup(ev as { fish: string; cm?: number; g?: number; best?: 'me' | 'island' }));
+  state.on('catch', (ev) => catchPopup(ev as { fish: string; cm?: number; g?: number; best?: 'me' | 'island'; again?: boolean }));
   setInterval(() => {
     updateInteract();
     updateFishButton();
@@ -1225,9 +1225,15 @@ function achPopup(name: string, desc: string) {
   setTimeout(() => el.remove(), 4200);
 }
 
-function catchPopup(ev: { fish: string; cm?: number; g?: number; best?: 'me' | 'island' }) {
+function catchPopup(ev: { fish: string; cm?: number; g?: number; best?: 'me' | 'island'; again?: boolean }) {
   const d = ITEMS[ev.fish];
   const size = ev.cm && ev.g ? fmtSize({ cm: ev.cm, g: ev.g }) : '';
+  if (ev.again) {
+    // a kind caught before: a short line at the top, the big card is for new kinds
+    const rec = ev.best === 'island' ? ' · 🏆 섬 기록!' : ev.best === 'me' ? ' · 개인 기록!' : '';
+    toast(`${d.name} 낚음${size ? ' · ' + size : ''}${rec}`, ev.best ? 'event' : 'good');
+    return;
+  }
   const badge = ev.best === 'island' ? h('span', { class: 'rec-badge island' }, '🏆 섬 기록!') : ev.best === 'me' ? h('span', { class: 'rec-badge' }, '개인 기록!') : null;
   const el = h('div', { class: 'catch-pop r-' + (d.rarity ?? 'common') }, icon(ev.fish),
     h('div', null, h('div', { class: 'muted' }, rarityLabel(d.rarity) + ' 물고기'), h('b', null, d.name + ' 낚음!'),
