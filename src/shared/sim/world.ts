@@ -1150,7 +1150,8 @@ export class World {
       p.mk -= bagMk;
     }
     if (bag.length || bagMk) {
-      const d: Drop = { id: this.newId(), x: p.x, y: p.y, bag, bagMk, ownerName: p.name, expires: this.time + DROP_DESPAWN };
+      // dying in a tent or house room leaves the bag on that room's floor
+      const d: Drop = { id: this.newId(), x: p.x, y: p.y, bag, bagMk, ownerName: p.name, expires: this.time + DROP_DESPAWN, ...(p.inside ? { room: p.inside } : {}) };
       this.drops.set(d.id, d);
     }
     p.stats.deaths = (p.stats.deaths ?? 0) + 1;
@@ -2044,6 +2045,7 @@ export function structShape(s: Struct): Shape | null {
       return { type: 'circle', r: 14 };
     case 'garden_firepit':
       return { type: 'circle', r: 21 };
+    case 'sprinkler': // its turning arms reach about this far
     case 'fireplace':
     case 'solar_panel':
       return { type: 'circle', r: 12 };
@@ -2054,7 +2056,6 @@ export function structShape(s: Struct): Shape | null {
     case 'gas_stove':
       return { type: 'circle', r: 8 };
     case 'vase':
-    case 'sprinkler':
     case 'matches':
       return { type: 'circle', r: 7 };
     case 'sign':

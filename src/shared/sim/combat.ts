@@ -11,7 +11,7 @@ import { addItem, removeItem } from './inventory';
 import { SHOT_Z, bodyCovers, feetZ, rayBlock, shotClear } from './los';
 import type { Struct } from './types';
 import { STRUCT_HP } from './structhp';
-import { STRUCT_TOP, roomRect, structShape, structTop, type Creature, type Player, type Proj, type World } from './world';
+import { STRUCT_TOP, roomRect, structShape, structTop, type Creature, type Drop, type Player, type Proj, type World } from './world';
 
 /** Trees and rocks show 25 HP per hit they can take (a 4-hit oak: 100). */
 export const NODE_HP_UNIT = 25;
@@ -315,7 +315,7 @@ function meleeHit(w: World, p: Player, wpn: WeaponDef) {
     const hit = Math.max(1, Math.round(wpn.dmg));
     s.hp = Math.max(0, s.hp - hit);
     s.hitAt = w.time;
-    w.emitNear(s.x, s.y, { k: 'fx', fx: 'shit', x: s.x, y: s.y, id: s.id, v: hit, on: 'struct', h: s.hp, mx: s.maxHp });
+    w.emitNear(s.x, s.y, { k: 'fx', fx: 'shit', x: s.x, y: s.y, id: s.id, v: hit, on: 'struct', h: s.hp, mx: s.maxHp, room: s.room ?? 0 });
     if (s.hp <= 0) {
       const drop = (st: { id: string; n: number }) => {
         const d = w.dropItem(s.x, s.y, st);
@@ -464,17 +464,21 @@ export function damageStruct(w: World, s: Struct, dmg: number, attacker: Player 
   }
   s.hp -= dmg;
   s.hitAt = w.time;
-  w.emitNear(s.x, s.y, { k: 'fx', fx: 'shit', x: s.x, y: s.y, id: s.id, v: Math.round(dmg), on: 'struct', h: Math.max(0, Math.round(s.hp)), mx: s.maxHp });
+  const room = s.room ?? 0;
+  w.emitNear(s.x, s.y, { k: 'fx', fx: 'shit', x: s.x, y: s.y, id: s.id, v: Math.round(dmg), on: 'struct', h: Math.max(0, Math.round(s.hp)), mx: s.maxHp, room });
   if (s.hp <= 0) {
-    // spill contents
-    if (s.inv) for (const it of s.inv) if (it) w.dropItem(s.x, s.y, it);
-    if (s.show) w.dropItem(s.x, s.y, { id: s.show.fish, n: 1 });
+    // spill contents (furniture in a room spills on the room's floor, not into the yard outside)
+    const spill = (d: Drop) => {
+      if (room) d.room = room;
+    };
+    if (s.inv) for (const it of s.inv) if (it) spill(w.dropItem(s.x, s.y, it));
+    if (s.show) spill(w.dropItem(s.x, s.y, { id: s.show.fish, n: 1 }));
     if (s.vend) {
-      for (const v of s.vend.sells) w.dropItem(s.x, s.y, v.stack);
-      if (s.vend.escrow) w.dropMk(s.x, s.y, s.vend.escrow);
+      for (const v of s.vend.sells) spill(w.dropItem(s.x, s.y, v.stack));
+      if (s.vend.escrow) spill(w.dropMk(s.x, s.y, s.vend.escrow));
     }
     w.removeStruct(s.id);
-    w.emitNear(s.x, s.y, { k: 'fx', fx: 'break', x: s.x, y: s.y });
+    w.emitNear(s.x, s.y, { k: 'fx', fx: 'break', x: s.x, y: s.y, room });
   } else if (w.tick % 4 === 0) {
     w.updateStruct(s);
   }
@@ -777,20 +781,26 @@ function stepProj(w: World, b: Proj, dt: number) {
 function explode(w: World, b: Proj) {
   w.projs.delete(b.id);
   const owner = w.players.get(b.owner) ?? null;
-  w.emitNear(b.x, b.y, { k: 'fx', fx: 'boom', x: b.x, y: b.y, v: b.radius });
+  // a tent or house room shares its ground with the yard outside, but it is its own space:
+  // a blast in the room reaches only what is in that room, and one outside never reaches in
+  const room = b.room ?? 0;
+  w.emitNear(b.x, b.y, { k: 'fx', fx: 'boom', x: b.x, y: b.y, v: b.radius, room });
   for (const p of w.players.values()) {
-    if (p.inside !== (b.room ?? 0)) continue; // a room is its own space
+    if (p.inside !== room) continue;
     const d = Math.hypot(p.x - b.x, p.y - b.y);
     if (d < b.radius + p.radius) damagePlayer(w, p, b.dmg * (1 - (d / (b.radius + p.radius)) * 0.5), owner === p ? null : owner, { gun: false });
   }
-  for (const c of w.creatures.values()) {
-    if (c.state === 'dead') continue;
-    const d = Math.hypot(c.x - b.x, c.y - b.y);
-    if (d < b.radius + CREATURES[c.type].radius) damageCreature(w, c, b.dmg * (1 - (d / b.radius) * 0.5), owner);
+  // animals are only ever outside
+  if (!room) {
+    for (const c of w.creatures.values()) {
+      if (c.state === 'dead') continue;
+      const d = Math.hypot(c.x - b.x, c.y - b.y);
+      if (d < b.radius + CREATURES[c.type].radius) damageCreature(w, c, b.dmg * (1 - (d / b.radius) * 0.5), owner);
+    }
   }
   for (const id of w.gridQuery(w.structGrid, b.x, b.y, b.radius + 100)) {
     const s = w.structs.get(id);
-    if (!s) continue;
+    if (!s || (s.room ?? 0) !== room) continue;
     const sh = structShape(s);
     const extent = sh ? (sh.type === 'circle' ? sh.r : Math.max(sh.w ?? 0, sh.h ?? 0) / 2) : 12;
     const d = Math.hypot(s.x - b.x, s.y - b.y);

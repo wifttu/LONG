@@ -1,5 +1,6 @@
 // Fish displays, built in code: a glass tank on a wooden cabinet, and a fish
-// mounted on a wooden plaque. The fish itself is its item picture.
+// mounted on a wooden plaque. The mounted fish is its item picture; the tank's
+// fish swims about in 3D (tankfish.ts) and is added by the caller.
 import * as THREE from 'three';
 
 const mats = new Map<string, THREE.Material>();
@@ -20,13 +21,9 @@ function box(g: THREE.Group, w: number, h: number, d: number, m: THREE.Material,
   return b;
 }
 
-/** Where the fish hangs in the tank (its middle), for the gentle swim. */
-export const TANK_FISH_Y = 0.8;
-
 /**
- * A fish tank or mount, front facing +z. `fish` is the shown fish's picture,
- * or null when it is empty. The tank's fish is marked as a picture board
- * (it turns a little toward the camera) and with its resting height.
+ * A fish tank or mount, front facing +z. `fish` is the mounted fish's picture,
+ * or null when it is empty (a tank never takes one: its fish is a TankFish).
  */
 export function makeFishShow(kind: string, fish: THREE.Texture | null): THREE.Group {
   const g = new THREE.Group();
@@ -56,18 +53,17 @@ export function makeFishShow(kind: string, fish: THREE.Texture | null): THREE.Gr
     stone.position.set(0.18, 0.64, -0.1);
     stone.scale.y = 0.6;
     g.add(stone);
-    if (fish) {
-      const f = new THREE.Mesh(new THREE.PlaneGeometry(0.4, 0.4), new THREE.MeshLambertMaterial({ map: fish, alphaTest: 0.4, side: THREE.DoubleSide }));
-      f.position.y = TANK_FISH_Y;
-      f.userData.board = true;
-      f.userData.swim = TANK_FISH_Y;
-      g.add(f);
-    }
-    // water, then the glass round it (both see-through, drawn after the fish)
-    const water = box(g, 0.84, 0.42, 0.42, mat('water', () => new THREE.MeshLambertMaterial({ color: '#5fb6d8', transparent: true, opacity: 0.38, depthWrite: false })), 0, 0.64, 0, false);
+    // the water: its far walls and floor seen from inside, so it shows blue round the fish
+    // and behind it but never over it; a faint sheen on top, and the glass (all drawn after the fish)
+    const water = box(g, 0.84, 0.418, 0.42, mat('water', () => new THREE.MeshLambertMaterial({ color: '#4fa9cf', transparent: true, opacity: 0.42, depthWrite: false, side: THREE.BackSide })), 0, 0.642, 0, false);
     water.renderOrder = 1;
-    const glass = box(g, 0.87, 0.48, 0.45, mat('glass', () => new THREE.MeshLambertMaterial({ color: '#e6f6ff', transparent: true, opacity: 0.14, depthWrite: false })), 0, 0.59, 0, false);
-    glass.renderOrder = 2;
+    const top = new THREE.Mesh(new THREE.PlaneGeometry(0.84, 0.42), mat('water-top', () => new THREE.MeshLambertMaterial({ color: '#9ad8f0', transparent: true, opacity: 0.16, depthWrite: false })));
+    top.rotation.x = -Math.PI / 2;
+    top.position.set(0, 1.045, 0);
+    top.renderOrder = 2;
+    g.add(top);
+    const glass = box(g, 0.87, 0.48, 0.45, mat('glass', () => new THREE.MeshLambertMaterial({ color: '#e6f6ff', transparent: true, opacity: 0.08, depthWrite: false })), 0, 0.59, 0, false);
+    glass.renderOrder = 3;
   } else {
     // the mount: a plaque on a post, a brass plate under the fish
     box(g, 0.56, 0.06, 0.34, wood('#4e3423'));

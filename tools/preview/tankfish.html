@@ -1,0 +1,99 @@
+<!doctype html>
+<html><head><meta charset="utf-8"></head><body style="margin:0;background:#cfe3ea">
+<script type="module">
+// The tank fish made 3D from their pictures: every kind side by side (window.__sheet),
+// and one tank with a fish swimming in it, frame by frame (window.__tank).
+//   node tools/preview/fish.cjs   (dev server on :5173)
+import * as THREE from 'three';
+import ATLAS from '/src/client/icon-atlas.json';
+import { FISH } from '/src/shared/data/items.ts';
+import { TankFish } from '/src/client/three/tankfish.ts';
+import { makeFishShow } from '/src/client/three/fishshow.ts';
+
+const img = new Image();
+img.src = '/assets/icons.webp';
+await img.decode();
+const r = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+r.outputColorSpace = THREE.SRGBColorSpace;
+document.body.appendChild(r.domElement);
+const lights = (scene) => {
+  scene.add(new THREE.HemisphereLight(0xffffff, 0x8aa0b0, 1.9));
+  const sun = new THREE.DirectionalLight(0xfff4e0, 2.0);
+  sun.position.set(2, 5, 4);
+  scene.add(sun);
+};
+const fishOf = (id, seed = 1) => {
+  const f = new TankFish(id, seed);
+  f.build(img, ATLAS.ids[id], ATLAS.cols, ATLAS.cell);
+  return f;
+};
+
+// every kind, still, from a little above and in front
+window.__sheet = (yaw = 0.5) => {
+  const cols = 7, cw = 220, ch = 170;
+  const ids = FISH.map((f) => f.id);
+  const rows = Math.ceil(ids.length / cols);
+  r.setSize(cols * cw, rows * ch);
+  r.setScissorTest(true);
+  ids.forEach((id, i) => {
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0xcfe3ea);
+    lights(scene);
+    const f = fishOf(id, i + 1);
+    f.obj.position.set(0, 0, 0);
+    f.obj.rotation.set(0, yaw, 0);
+    scene.add(f.obj);
+    const cam = new THREE.PerspectiveCamera(30, cw / ch, 0.01, 10);
+    cam.position.set(0, 0.22, 0.75);
+    cam.lookAt(0, 0, 0);
+    const x = (i % cols) * cw, y = (rows - 1 - Math.floor(i / cols)) * ch;
+    r.setViewport(x, y, cw, ch);
+    r.setScissor(x, y, cw, ch);
+    r.render(scene, cam);
+  });
+  r.setScissorTest(false);
+  return r.domElement.toDataURL('image/png');
+};
+
+// one tank, as the game's camera sees it (or up close), after `t` seconds of swimming
+let tank = null;
+window.__tank = (id, t, size = 520, close = false) => {
+  if (!tank || tank.id !== id) {
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x9cc7a0);
+    lights(scene);
+    const g = makeFishShow('fish_tank', null);
+    const f = fishOf(id, 7);
+    g.add(f.obj);
+    scene.add(g);
+    tank = { id, scene, f, t: 0 };
+  }
+  while (tank.t < t) { tank.f.update(1 / 30); tank.t += 1 / 30; }
+  r.setSize(size, size * 0.75);
+  const cam = new THREE.PerspectiveCamera(32, 4 / 3, 0.01, 20);
+  if (close) cam.position.set(0.1, 1.0, 1.0);
+  else cam.position.set(0.25, 1.75, 1.9);
+  cam.lookAt(0, close ? 0.84 : 0.8, 0);
+  r.render(tank.scene, cam);
+  return r.domElement.toDataURL('image/png');
+};
+// one kind alone and big, turned `yaw` about its up line, after `t` seconds of its swimming wave
+window.__one = (id, yaw = 0, t = 0, w = 900, h = 420) => {
+  const scene = new THREE.Scene();
+  scene.background = new THREE.Color(0xcfe3ea);
+  lights(scene);
+  const f = fishOf(id, 3);
+  for (let k = 0; k < t * 30; k++) f.update(1 / 30);
+  f.obj.position.set(0, 0, 0);
+  f.obj.rotation.set(0, yaw, 0);
+  scene.add(f.obj);
+  r.setSize(w, h);
+  const cam = new THREE.PerspectiveCamera(24, w / h, 0.01, 10);
+  cam.position.set(0, 0.12, 1.15);
+  cam.lookAt(0, 0, 0);
+  r.render(scene, cam);
+  return r.domElement.toDataURL('image/png');
+};
+window.__ready = true;
+</script>
+</body></html>

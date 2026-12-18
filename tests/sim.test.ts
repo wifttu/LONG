@@ -3532,3 +3532,76 @@ describe('fishing spots', () => {
     expect(w.fishLeft.get(spot.id)).toBe(FISH_SPOT_MAX - 1);
   });
 });
+
+describe('tent rooms are their own space', () => {
+  // a tent away from town with a stool and a chest inside its room, and a stool in the yard
+  // at the very same spot (a room shares its ground with the yard outside)
+  function tentYard() {
+    const { w, p } = setup();
+    let hx = 0, hy = 0;
+    for (let i = 0; i < 4000 && !hx; i++) {
+      const x = 2000 + (i % 60) * 160, y = 2000 + Math.floor(i / 60) * 160;
+      if (x > w.map.w * 32 - 400 || y > w.map.h * 32 - 400) continue;
+      if (w.townAt(x, y) || w.blocked(x + 80, y + 60, 12, null) || w.blocked(x + 8, y + 60, 12, null)) continue;
+      if (w.inWater(x, y) || w.inWater(x + 80, y + 60) || w.inWater(x + 8, y + 60)) continue;
+      if (Math.abs(groundAt(w.map, x + 80, y + 60) - groundAt(w.map, x + 8, y + 60)) > 0.2) continue;
+      hx = x; hy = y;
+    }
+    expect(hx).toBeGreaterThan(0);
+    const h = { id: w.newId(), kind: 'tent', x: hx, y: hy, rot: 0, owner: p.pid, ownerName: p.name, team: '', hp: 1500, maxHp: 1500,
+      house: { stage: 'tent', floors: 1, color: '#2f6fb5' } as Struct['house'] } as Struct;
+    w.addStruct(h);
+    const thing = (kind: string, room: number | undefined, hp: number, extra: Partial<Struct> = {}) => {
+      const s = { id: w.newId(), kind, x: hx + 80, y: hy + 60, rot: 0, owner: p.pid, ownerName: p.name, team: '', hp, maxHp: hp, ...(room ? { room } : {}), ...extra } as Struct;
+      w.addStruct(s);
+      return s;
+    };
+    const inStool = thing('stool', h.id, 5000);
+    const outStool = thing('stool', undefined, 5000);
+    const chest = thing('container', h.id, 1, { inv: [{ id: 'wood', n: 5 }] } as Partial<Struct>);
+    return { w, p, h, inStool, outStool, chest };
+  }
+  function bomb(w: ReturnType<typeof setup>['w'], p: ReturnType<typeof setup>['p'], x: number, y: number) {
+    p.x = x; p.y = y; p.energy = 100; p.dead = false;
+    w.give(p, 'grenade', 1);
+    w.handle(p.id, { t: 'act', a: 'equip', slot: p.inv.findIndex((s) => s?.id === 'grenade') });
+    w.handle(p.id, { t: 'act', a: 'throw', ax: 1, ay: 0, f: 0 });
+    expect([...w.projs.values()].some((b) => b.kind === 'throw')).toBe(true);
+    for (let k = 0; k < 20 * 3 && [...w.projs.values()].some((b) => b.kind === 'throw'); k++) w.step(TICK_DT);
+    expect([...w.projs.values()].some((b) => b.kind === 'throw')).toBe(false);
+  }
+
+  it('a bomb in the room breaks only what is in the room; its fire is not shown outside', () => {
+    const { w, p, h, inStool, outStool, chest } = tentYard();
+    p.inside = h.id;
+    p.events.length = 0;
+    bomb(w, p, h.x + 8, h.y + 60);
+    expect(inStool.hp).toBeLessThan(5000);
+    expect(outStool.hp).toBe(5000);
+    expect(w.structs.has(outStool.id)).toBe(true);
+    // the chest broke and spilled on the room's floor, not in the yard
+    expect(w.structs.has(chest.id)).toBe(false);
+    const wood = [...w.drops.values()].find((d) => d.stack?.id === 'wood')!;
+    expect(wood.room).toBe(h.id);
+    const boom = p.events.find((e) => e.k === 'fx' && e.fx === 'boom') as { room?: number } | undefined;
+    expect(boom?.room).toBe(h.id);
+  });
+
+  it('a bomb in the yard does not reach into the room', () => {
+    const { w, p, h, inStool, outStool } = tentYard();
+    p.inside = 0;
+    bomb(w, p, h.x + 8, h.y + 60);
+    expect(outStool.hp).toBeLessThan(5000);
+    expect(inStool.hp).toBe(5000);
+  });
+
+  it('dying in the room leaves the bag on the room floor', () => {
+    const { w, p, h } = tentYard();
+    p.inside = h.id;
+    p.x = h.x; p.y = h.y + 30;
+    w.give(p, 'wood', 3);
+    w.killPlayer(p, 'kill', null);
+    const bag = [...w.drops.values()].find((d) => d.bag?.some((s) => s?.id === 'wood'))!;
+    expect(bag.room).toBe(h.id);
+  });
+});

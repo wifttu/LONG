@@ -43,6 +43,8 @@ import { disposeFace, drawFace, makeFace, type Face } from './face';
 import { makeChibiRig, type Detail } from './chibi';
 import ATLAS from '../icon-atlas.json';
 import { makeFishShow } from './fishshow';
+import { TankFish } from './tankfish';
+import { Sprinkler } from './sprinkler';
 import { artHtml } from '../ui/core';
 import { EMOJI_FONT, emojiCanvas } from '../emoji';
 import { MOUNT_SPEED, RUN_SPEED, WALK_SPEED } from '../../shared/constants';
@@ -141,6 +143,12 @@ function loadAtlas() {
   atlasImg = new Image();
   atlasImg.onload = () => atlasWaiting.splice(0).forEach((f) => f());
   atlasImg.src = 'assets/icons.webp';
+}
+/** Run `f` with the icon sheet once it has loaded. */
+function withAtlas(f: (img: HTMLImageElement) => void) {
+  loadAtlas();
+  if (atlasImg!.complete && atlasImg!.naturalWidth) f(atlasImg!);
+  else atlasWaiting.push(() => f(atlasImg!));
 }
 function itemTexture(id: string, bg?: string): THREE.Texture {
   const k = (ATLAS.ids as Record<string, number>)[id];
@@ -525,6 +533,8 @@ interface StructView {
   light?: { x: number; y: number; z: number; r: number; when: 'night' | 'always'; color?: number };
   /** picture boards that lean toward the camera around their placed heading */
   boards?: THREE.Object3D[];
+  /** something on it that moves while it is near: the fish in a tank, a running sprinkler */
+  anim?: { update(dt: number): void; dispose(): void };
 }
 
 interface LightSrc {
@@ -616,6 +626,8 @@ export class World3D implements SceneApi {
   /** pets out, by their owner's entity id */
   private pets = new Map<number, PetView>();
   private structs = new Map<number, StructView>();
+  /** struct views with a fish swimming in them */
+  private anims = new Set<StructView>();
   private crates = new Map<number, { obj: THREE.Object3D; key: string; label?: Label }>();
   /** shipwrecks on the beach; one that has sunk keeps going down for a few seconds */
   private wrecks: { id: number; g: THREE.Group; sinkAt: number }[] = [];
@@ -2159,6 +2171,16 @@ export class World3D implements SceneApi {
     this.wrecks.push({ id: wr.id, g, sinkAt: 0 });
   }
 
+  /** Fish swim about in their tanks, and sprinklers turn and spray, when they are on show near the camera. */
+  private updateAnims(dt: number) {
+    for (const v of this.anims) {
+      if (!v.obj.visible) continue;
+      const p = v.obj.position;
+      if (Math.abs(p.x - this.myX) > 28 || Math.abs(p.z - this.myZ) > 28) continue;
+      v.anim!.update(dt);
+    }
+  }
+
   /** A sunk wreck slides under the water over four seconds, then is gone. */
   private sinkWrecks(dt: number, now: number) {
     for (const o of [...this.wrecks]) {
@@ -2180,6 +2202,10 @@ export class World3D implements SceneApi {
     this.scene.remove(v.obj);
     if (v.roof) this.scene.remove(v.roof);
     this.labels.remove(v.label);
+    if (v.anim) {
+      v.anim.dispose();
+      this.anims.delete(v);
+    }
     this.structs.delete(id);
   }
 
@@ -2191,6 +2217,7 @@ export class World3D implements SceneApi {
     const v = this.buildStruct(s, false);
     v.key = key;
     this.structs.set(s.id, v);
+    if (v.anim) this.anims.add(v);
   }
 
   private buildStruct(s: Struct, ghost: boolean): StructView {
@@ -2261,6 +2288,11 @@ export class World3D implements SceneApi {
       if (hasAsset('fireplace')) add('fireplace');
       else g.add(makeStandee(k, 1.4));
       view.light = { x, y: gy + 0.6, z, r: 7, when: 'always' };
+    } else if (k === 'sprinkler' && hasAsset('sprinkler')) {
+      // its head turns and it sprays only while the house's power runs it
+      const sp = new Sprinkler(getModel('sprinkler')!, !!s.powered && !ghost, !ghost);
+      g.add(sp.obj);
+      if (sp.running) view.anim = sp;
     } else if (hasAsset(k) && FURNITURE_3D.has(k)) {
       add(k);
     } else if (k === 'planter' || k === 'slab_planter') {
@@ -2344,8 +2376,17 @@ export class World3D implements SceneApi {
       }
       view.light = { x, y: gy + 0.5, z, r: 4, when: 'night', color: 0xc58cff };
     } else if (k === 'fish_tank' || k === 'fish_mount') {
-      // a caught fish on show, with its catcher's record on a little plate above
-      g.add(makeFishShow(k, s.show ? itemTexture(s.show.fish) : null));
+      // a caught fish on show, with its catcher's record on a little plate above:
+      // mounted as its picture, or alive in the tank, swimming about in 3D
+      const show = makeFishShow(k, s.show && k === 'fish_mount' ? itemTexture(s.show.fish) : null);
+      g.add(show);
+      const atlasAt = s.show ? (ATLAS.ids as Record<string, number>)[s.show.fish] : undefined;
+      if (k === 'fish_tank' && s.show && atlasAt !== undefined) {
+        const tank = new TankFish(s.show.fish, s.id);
+        show.add(tank.obj);
+        withAtlas((img) => tank.build(img, atlasAt, ATLAS.cols, ATLAS.cell));
+        view.anim = tank;
+      }
       if (s.show && !ghost) {
         const sz = s.show.cm && s.show.g ? ' · ' + fmtSize({ cm: s.show.cm, g: s.show.g }) : '';
         view.label = this.labels.add('sign-text', escapeHtml((ITEMS[s.show.fish]?.name ?? s.show.fish) + sz));
@@ -4007,10 +4048,15 @@ export class World3D implements SceneApi {
     const m = state.map;
     const x = px2w(ev.x);
     const z = px2w(ev.y);
-    const y = groundAt(m, ev.x, ev.y);
+    const y = this.floorAt(ev.x, ev.y);
     const meE = state.myEnt();
     const dist = meE ? Math.hypot(ev.x - meE.rx, ev.y - meE.ry) : 0;
     const vol = Math.max(0, Math.min(1, 1 - dist / 900));
+    // a tent room and the yard outside share their ground: what happens in the other one is only heard, muffled
+    if (ev.room !== undefined && ev.room !== (state.me?.inside ?? 0)) {
+      if (ev.fx === 'boom') sfx('boom', vol * 0.35);
+      return;
+    }
     if (ev.h !== undefined && ev.id && ev.on) this.showHp(ev.on, ev.id, ev.h, ev.mx ?? 100, x, y, z);
     switch (ev.fx) {
       case 'shot':
@@ -4373,6 +4419,7 @@ export class World3D implements SceneApi {
     this.guard('tracers', () => this.updateTracers(dt));
     this.guard('ents', () => this.updateEnts(dt, now));
     this.guard('pets', () => this.updatePets(dt, now));
+    this.guard('anims', () => this.updateAnims(dt));
     const me = state.myEnt();
     if (this.editMode) {
       this.myX = this.editFocus.x;
@@ -4426,14 +4473,7 @@ export class World3D implements SceneApi {
       // from behind, lean toward the nearer side of the back
       if (Math.abs(d) > Math.PI / 2) d = d > 0 ? d - Math.PI : d + Math.PI;
       const lim = 1.05;
-      for (const b of v.boards) {
-        b.rotation.y = Math.max(-lim, Math.min(lim, d));
-        // a fish in a tank drifts and bobs a little
-        if (b.userData.swim !== undefined) {
-          b.position.x = Math.sin(now / 2600 + b.id) * 0.12;
-          b.position.y = b.userData.swim + Math.sin(now / 700 + b.id) * 0.02;
-        }
-      }
+      for (const b of v.boards) b.rotation.y = Math.max(-lim, Math.min(lim, d));
     }
     // things inside a room exist only for those in it; outside things vanish inside
     const inRoom = state.me?.inside ?? 0;
