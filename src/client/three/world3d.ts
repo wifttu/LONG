@@ -11,7 +11,7 @@ import { SHOPS } from '../../shared/data/shops';
 import { EntFlags, type EntSnap, type GameEvent, type Struct } from '../../shared/sim/types';
 import type { WreckState } from '../../shared/sim/wreck';
 import { fmtSize } from '../../shared/sim/fishsize';
-import { doorDir, roomRect, structShape, furnitureTopAt, structTop } from '../../shared/sim/world';
+import { ROOM_WALL, doorDir, roomHome, roomRect, stairsRect, structShape, furnitureTopAt, structTop } from '../../shared/sim/world';
 import { ANYWHERE, footprint, placeProblem, stackOnto } from '../../shared/sim/placement';
 import { throwDistance, throwMinDistance } from '../../shared/sim/combat';
 import { spotToward } from '../../shared/sim/fishing';
@@ -2224,7 +2224,7 @@ export class World3D implements SceneApi {
     const m = state.map;
     const x = px2w(s.x);
     const z = px2w(s.y);
-    const host = s.room ? state.structs.get(s.room) : undefined;
+    const host = s.room ? state.structs.get(roomHome(s.room)) : undefined;
     // stacked furniture sits on top of the piece below
     const gy = (host ? standHeight(m, host.x, host.y) + 0.03 : groundAt(m, s.x, s.y)) + (s.lift ?? 0);
     const g = new THREE.Group();
@@ -2494,12 +2494,14 @@ export class World3D implements SceneApi {
   }
 
   private syncInterior() {
-    const id = state.me?.inside ?? 0;
-    const h = id ? state.structs.get(id) : undefined;
-    const key = h ? `${id}:${h.house?.stage}:${h.house?.color}:${h.house?.floors}` : '';
+    // the room: a tent's or house's ground floor (its id), or upstairs (minus its id)
+    const room = state.me?.inside ?? 0;
+    const h = room ? state.structs.get(roomHome(room)) : undefined;
+    const hd = h?.house;
+    const key = h ? `${room}:${hd?.stage}:${hd?.color}:${hd?.floors}:${hd?.darkFloor ? 1 : 0}` : '';
     if ((this.interior?.key ?? '') === key) return;
     this.leaveInterior();
-    if (h) this.enterInterior(h, key);
+    if (h) this.enterInterior(h, room, key);
   }
 
   private leaveInterior() {
@@ -2516,9 +2518,9 @@ export class World3D implements SceneApi {
     for (const v of this.ents.values()) v.ry = undefined; // re-seat on the outside ground
   }
 
-  private enterInterior(h: Struct, key: string) {
+  private enterInterior(h: Struct, room: number, key: string) {
     const floor = standHeight(state.map, h.x, h.y) + 0.03;
-    const group = this.buildRoom(h, floor);
+    const group = this.buildRoom(h, floor, room < 0);
     // hide the outside world: terrain, water, sky, trees, other buildings...
     const keep = new Set<THREE.Object3D>([this.hemi, this.sun, this.sun.target, group]);
     for (const v of this.ents.values()) keep.add(v.root);
@@ -2531,7 +2533,7 @@ export class World3D implements SceneApi {
     }
     this.scene.add(group);
     const fog = this.scene.fog as THREE.Fog;
-    this.interior = { id: h.id, key, group, hidden, floor, bg: (this.scene.background as THREE.Color | null) ?? null, fog: [fog.near, fog.far] };
+    this.interior = { id: room, key, group, hidden, floor, bg: (this.scene.background as THREE.Color | null) ?? null, fog: [fog.near, fog.far] };
     this.labels.indoor = true;
     this.scene.background = new THREE.Color('#1a140f');
     fog.near = 200;
@@ -2539,16 +2541,21 @@ export class World3D implements SceneApi {
     for (const v of this.ents.values()) v.ry = undefined;
   }
 
-  /** Floor, walls, door and a warm lamp for a tent or house room. */
-  private buildRoom(h: Struct, floorY: number): THREE.Group {
+  /**
+   * Floor, walls, door and a warm lamp for a tent or house room. A two-floor
+   * house has stairs up along the left wall downstairs; upstairs has no door,
+   * and the stairwell there looks down the stairs, railed in.
+   */
+  private buildRoom(h: Struct, floorY: number, upstairs = false): THREE.Group {
     const R = roomRect(h);
     const house = h.house?.stage === 'house';
+    const st = stairsRect(h);
     const g = new THREE.Group();
     const cx = px2w(R.x + R.w / 2);
     const cz = px2w(R.y + R.h / 2);
     const W = R.w / TILE;
     const D = R.h / TILE;
-    const T = 10 / TILE;
+    const T = ROOM_WALL / TILE;
     const H = house ? 2.7 : 2.1;
     // floor: planks
     const c = document.createElement('canvas');
@@ -2566,12 +2573,25 @@ export class World3D implements SceneApi {
     const ftex = new THREE.CanvasTexture(c);
     ftex.colorSpace = THREE.SRGBColorSpace;
     ftex.wrapS = ftex.wrapT = THREE.RepeatWrapping;
-    ftex.repeat.set(W / 4, D / 4);
-    const floor = new THREE.Mesh(new THREE.PlaneGeometry(W, D), toon({ map: ftex }, 0.1));
-    floor.rotation.x = -Math.PI / 2;
-    floor.position.set(cx, floorY, cz);
-    floor.receiveShadow = true;
-    g.add(floor);
+    const floorMat = toon({ map: ftex }, 0.1);
+    // a piece of floor over [x0, x1] x [y0, y1] (px), its planks in line with the rest
+    const piece = (x0: number, y0: number, x1: number, y1: number) => {
+      const w = (x1 - x0) / TILE;
+      const d = (y1 - y0) / TILE;
+      const geo = new THREE.PlaneGeometry(w, d);
+      const uv = geo.attributes.uv as THREE.BufferAttribute;
+      for (let i = 0; i < uv.count; i++) uv.setXY(i, (x0 / TILE + uv.getX(i) * w) / 4, (-y1 / TILE + uv.getY(i) * d) / 4);
+      const m = new THREE.Mesh(geo, floorMat);
+      m.rotation.x = -Math.PI / 2;
+      m.position.set(px2w((x0 + x1) / 2), floorY, px2w((y0 + y1) / 2));
+      m.receiveShadow = true;
+      g.add(m);
+    };
+    if (upstairs && st) {
+      // the floor round the stairwell
+      piece(st.x1, R.y, R.x + R.w, R.y + R.h);
+      piece(R.x, st.y1, st.x1, R.y + R.h);
+    } else piece(R.x, R.y, R.x + R.w, R.y + R.h);
     // rug in the middle of a tent, mat at the door
     if (!house) {
       const rug = new THREE.Mesh(new THREE.CircleGeometry(1.4, 28), toon({ color: '#b5473a' }, 0.1));
@@ -2580,10 +2600,12 @@ export class World3D implements SceneApi {
       rug.scale.set(1.3, 0.85, 1);
       g.add(rug);
     }
-    const mat = new THREE.Mesh(new THREE.PlaneGeometry(1.4, 0.7), toon({ color: '#d9c49a' }, 0.1));
-    mat.rotation.x = -Math.PI / 2;
-    mat.position.set(px2w(R.doorX), floorY + 0.012, px2w(R.doorY) + 0.15);
-    g.add(mat);
+    if (!upstairs) {
+      const mat = new THREE.Mesh(new THREE.PlaneGeometry(1.4, 0.7), toon({ color: '#d9c49a' }, 0.1));
+      mat.rotation.x = -Math.PI / 2;
+      mat.position.set(px2w(R.doorX), floorY + 0.012, px2w(R.doorY) + 0.15);
+      g.add(mat);
+    }
     // walls (fade when between the camera and the player)
     const wallCol = house ? h.house?.color ?? '#c0392b' : '#e8892f';
     const wallMat = toon({ color: house ? shade(wallCol, 0.35) : wallCol }, 0.25, 0, true);
@@ -2601,20 +2623,25 @@ export class World3D implements SceneApi {
       wg.add(m, band);
       g.add(wg);
       walls.push({ g: wg, axis, at: axis === 'x' ? x : z, out });
+      return wg;
     };
     const doorW = 1.5;
-    wall(W, T, cx, cz - D / 2 + T / 2, 'z', -1);
+    const back = wall(W, T, cx, cz - D / 2 + T / 2, 'z', -1);
     wall(T, D, cx - W / 2 + T / 2, cz, 'x', -1);
     wall(T, D, cx + W / 2 - T / 2, cz, 'x', 1);
-    const side = (W - doorW) / 2;
-    wall(side, T, cx - W / 2 + side / 2, cz + D / 2 - T / 2, 'z', 1);
-    wall(side, T, cx + W / 2 - side / 2, cz + D / 2 - T / 2, 'z', 1);
+    if (upstairs) wall(W, T, cx, cz + D / 2 - T / 2, 'z', 1);
+    else {
+      const side = (W - doorW) / 2;
+      wall(side, T, cx - W / 2 + side / 2, cz + D / 2 - T / 2, 'z', 1);
+      wall(side, T, cx + W / 2 - side / 2, cz + D / 2 - T / 2, 'z', 1);
+      // dark doorway
+      const gap = new THREE.Mesh(new THREE.PlaneGeometry(doorW, 0.06), new THREE.MeshBasicMaterial({ color: '#0d0a08' }));
+      gap.rotation.x = -Math.PI / 2;
+      gap.position.set(cx, floorY + 0.015, cz + D / 2 - T / 2);
+      g.add(gap);
+    }
     g.userData.walls = walls;
-    // dark doorway
-    const gap = new THREE.Mesh(new THREE.PlaneGeometry(doorW, 0.06), new THREE.MeshBasicMaterial({ color: '#0d0a08' }));
-    gap.rotation.x = -Math.PI / 2;
-    gap.position.set(cx, floorY + 0.015, cz + D / 2 - T / 2);
-    g.add(gap);
+    if (st) this.buildStairs(g, st, R, floorY, H, upstairs, back, T);
     // warm lamp
     const lamp = new THREE.PointLight(0xffc98a, 2.2, Math.max(W, D) * 1.2, 1.2);
     lamp.position.set(cx, floorY + H - 0.3, cz);
@@ -2623,6 +2650,89 @@ export class World3D implements SceneApi {
     bulb.position.copy(lamp.position);
     g.add(bulb);
     return g;
+  }
+
+  /**
+   * The stairs of a two-floor house: downstairs they rise along the left wall
+   * from the front to the back wall, railed on their open side; upstairs the
+   * stairwell shows them going down, with a railing round it that is open at
+   * the top step (where the way down starts) and two windows on the back wall.
+   */
+  private buildStairs(g: THREE.Group, st: NonNullable<ReturnType<typeof stairsRect>>, R: ReturnType<typeof roomRect>, floorY: number, H: number, upstairs: boolean, back: THREE.Group, T: number) {
+    const wood = toon({ color: '#9a6a43' }, 0.2, 0, true);
+    const treadMat = toon({ color: '#c08f5f' }, 0.15, 0, true);
+    const railMat = toon({ color: '#6e4a2e' }, 0.2, 0, true);
+    const N = 10;
+    const sw = (st.x1 - st.x0) / TILE;
+    const len = (st.y1 - st.y0) / TILE;
+    const rise = (H - 0.25) / N;
+    const dep = len / N;
+    const xs = px2w((st.x0 + st.x1) / 2);
+    const z0 = px2w(st.y1); // the foot, at the front
+    const steps = (base: number) => {
+      const bodies: THREE.BufferGeometry[] = [];
+      const treads: THREE.BufferGeometry[] = [];
+      for (let i = 0; i < N; i++) {
+        const top = (i + 1) * rise;
+        const zc = z0 - (i + 0.5) * dep;
+        bodies.push(new THREE.BoxGeometry(sw, top, dep).translate(xs, base + top / 2, zc));
+        treads.push(new THREE.BoxGeometry(sw + 0.04, 0.05, dep + 0.03).translate(xs, base + top + 0.01, zc + 0.015));
+      }
+      const body = new THREE.Mesh(mergeGeometries(bodies)!, wood);
+      const tread = new THREE.Mesh(mergeGeometries(treads)!, treadMat);
+      body.castShadow = true;
+      body.receiveShadow = tread.receiveShadow = true;
+      g.add(body, tread);
+    };
+    const parts: THREE.BufferGeometry[] = [];
+    if (!upstairs) {
+      steps(floorY);
+      // a handrail sloping up with the steps on posts, on the open (right) side
+      const xr = px2w(st.x1) - 0.05;
+      for (const i of [0, 3, 6, 9]) parts.push(new THREE.BoxGeometry(0.06, 0.85, 0.06).translate(xr, floorY + (i + 1) * rise + 0.425, z0 - (i + 0.5) * dep));
+      const dz = (N - 1) * dep;
+      const dh = (N - 1) * rise;
+      parts.push(new THREE.BoxGeometry(0.08, 0.06, Math.hypot(dz, dh)).rotateX(Math.atan2(dh, dz)).translate(xr, floorY + ((N + 1) * rise) / 2 + 0.85, z0 - (N * dep) / 2));
+    } else {
+      // looking down the stairwell: the stairs one floor below, in a dark shaft
+      const shaft = new THREE.Mesh(new THREE.BoxGeometry(sw, H, len), toon({ color: '#2a1d14', side: THREE.BackSide }, 0.1));
+      shaft.position.set(xs, floorY - H / 2, px2w((st.y0 + st.y1) / 2));
+      g.add(shaft);
+      steps(floorY - H);
+      // a railing round the opening, open beside the top step
+      const rh = 0.9;
+      const xa = px2w(st.x0);
+      const xb = px2w(st.x1);
+      const za = px2w(st.y0 + 48);
+      const zb = px2w(st.y1);
+      const post = (x: number, z: number) => parts.push(new THREE.BoxGeometry(0.07, rh, 0.07).translate(x, floorY + rh / 2, z));
+      const bar = (x0: number, z0b: number, x1: number, z1: number) => {
+        const along = Math.hypot(x1 - x0, z1 - z0b);
+        for (const y of [rh, rh * 0.5]) parts.push(new THREE.BoxGeometry(x0 === x1 ? 0.07 : along + 0.07, 0.06, x0 === x1 ? along + 0.07 : 0.07).translate((x0 + x1) / 2, floorY + y, (z0b + z1) / 2));
+      };
+      bar(xa, zb, xb, zb);
+      bar(xb, za, xb, zb);
+      for (let x = xa + 0.05; x < xb - 0.1; x += 0.4) post(x, zb);
+      for (let z = za; z < zb; z += 0.4) post(xb, z);
+      post(xb, zb);
+      // two windows on the back wall (they drop with it when it is cut away)
+      const glass = new THREE.MeshBasicMaterial({ color: '#bfe3f7' });
+      const frame = toon({ color: '#f2ece2' }, 0.2);
+      const right = R.x + R.w - ROOM_WALL;
+      for (const f of [0.3, 0.72]) {
+        const wx = px2w(st.x1 + (right - st.x1) * f) - back.position.x;
+        const fr = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.9, 0.05), frame);
+        fr.position.set(wx, 1.6, T / 2 + 0.01);
+        const gl = new THREE.Mesh(new THREE.PlaneGeometry(0.9, 0.7), glass);
+        gl.position.set(wx, 1.6, T / 2 + 0.04);
+        back.add(fr, gl);
+      }
+    }
+    if (parts.length) {
+      const rail = new THREE.Mesh(mergeGeometries(parts)!, railMat);
+      rail.castShadow = true;
+      g.add(rail);
+    }
   }
 
   /** Rowing boat facing +z (the character's forward) with two animated oars. */
@@ -4115,6 +4225,9 @@ export class World3D implements SceneApi {
       case 'door':
         if (!playClip('door', vol)) sfx('pick', vol);
         break;
+      case 'stairs':
+        for (let i = 0; i < 4; i++) setTimeout(() => footstep('wood', vol), i * 150);
+        break;
       case 'toss': {
         const v = ev.id ? this.ents.get(ev.id) : undefined;
         // my own throw already started when I let go
@@ -5202,7 +5315,21 @@ export class World3D implements SceneApi {
       const across = this.placing!.rot % 2;
       return { x: Math.round(bx / 32) * 32 + (across ? 0 : 16), y: Math.round(by / 32) * 32 + (across ? 16 : 0) };
     }
-    return { x: Math.round(bx), y: Math.round(by) };
+    let x = Math.round(bx);
+    let y = Math.round(by);
+    // in a room: never past a wall, and close to one it goes flush against it
+    const room = state.me?.inside ?? 0;
+    const home = room ? state.structs.get(Math.abs(room)) : undefined;
+    if (home?.house && this.placing) {
+      const R = roomRect(home);
+      const f = footprint({ kind: this.placing.kind, x: 0, y: 0, rot: this.placing.rot });
+      const lo = { x: R.x + ROOM_WALL - f.x0, y: R.y + ROOM_WALL - f.y0 };
+      const hi = { x: R.x + R.w - ROOM_WALL - f.x1, y: R.y + R.h - ROOM_WALL - f.y1 };
+      const SNAP = 14;
+      if (lo.x <= hi.x) x = x < lo.x + SNAP ? lo.x : x > hi.x - SNAP ? hi.x : x;
+      if (lo.y <= hi.y) y = y < lo.y + SNAP ? lo.y : y > hi.y - SNAP ? hi.y : y;
+    }
+    return { x, y };
   }
   ghostTarget() {
     return this.ghostPos();

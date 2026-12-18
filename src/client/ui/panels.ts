@@ -1472,10 +1472,16 @@ function houseView(house: Record<string, unknown> | null): HTMLElement {
   );
   // power
   const power = house.power as string;
+  // materials go in bit by bit: what is in / what it takes (and what the bag still has)
+  const paidAll = (house.paid ?? {}) as Record<string, Record<string, number>>;
   const up = (what: string) => {
     const u = HOUSE_UPGRADES[what];
-    const ok = u.cost.every((c) => count(me.inv, c.id) >= c.n);
-    return h('div', { class: 'line' }, h('div', { class: 'line-main' }, h('div', null, u.name), h('div', { class: 'muted' }, u.cost.map((c) => `${itemName(c.id)} ${count(me.inv, c.id)}/${c.n}`).join(' · '))), h('button', { class: 'btn small' + (ok ? '' : ' disabled'), onclick: () => act('house', { id, op: 'upgrade', what }) }, '건설'));
+    const paid = paidAll[what] ?? {};
+    const inNow = (c: { id: string; n: number }) => Math.min(c.n, paid[c.id] ?? 0);
+    const canPut = u.cost.some((c) => inNow(c) < c.n && count(me.inv, c.id) > 0);
+    const finishes = u.cost.every((c) => inNow(c) + count(me.inv, c.id) >= c.n);
+    const parts = u.cost.map((c) => (inNow(c) >= c.n ? `${itemName(c.id)} ${c.n}/${c.n} ✓` : `${itemName(c.id)} ${inNow(c)}/${c.n} (가방 ${count(me.inv, c.id)})`));
+    return h('div', { class: 'line' }, h('div', { class: 'line-main' }, h('div', null, u.name), h('div', { class: 'muted' }, parts.join(' · '))), h('button', { class: 'btn small' + (canPut ? '' : ' disabled'), onclick: () => act('house', { id, op: 'upgrade', what }) }, finishes ? '건설' : '넣기'));
   };
   const pw = h('div', { class: 'card' }, h('div', { class: 'card-title' }, '전력'));
   if (!house.transmitter) pw.append(up('transmitter'));

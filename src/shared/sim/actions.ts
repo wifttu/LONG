@@ -20,7 +20,7 @@ import { auctionBid, auctionCancel, auctionCollect, auctionPost, auctionView, st
 import { petOp, petView } from './pets';
 import { PET_SHOP } from '../data/pets';
 import type { ActionMsg, ClientMsg, Equip, Slot, Struct } from './types';
-import { COOK_STATIONS, HEAT_SOURCES, doorDir, doorOutside, roomRect, structShape, type Player, type World, structTop } from './world';
+import { COOK_STATIONS, HEAT_SOURCES, doorDir, doorOutside, roomHome, roomRect, stairsRect, structShape, type Player, type World, structTop } from './world';
 import { INSIDE_HOUSE, NEAR_TENT, placeProblem, stackOnto, type PlaceCtx } from './placement';
 
 const NEAR = INTERACT_RANGE + 30;
@@ -64,8 +64,7 @@ const ACTIONS: Record<string, Handler> = {
     if (!s) return;
     const n = Math.max(1, Math.min(s.n, num(m.n, s.n)));
     s.n -= n;
-    const d = w.dropItem(p.x, p.y, { id: s.id, n });
-    if (p.inside) d.room = p.inside;
+    const d = w.dropItem(p.x, p.y, { id: s.id, n }, p.inside);
     d.lockPid = p.pid;
     d.lockUntil = w.time + 1.5;
     if (s.n <= 0) p.inv[i] = null;
@@ -76,10 +75,9 @@ const ACTIONS: Record<string, Handler> = {
     const n = Math.floor(Math.max(0, Math.min(p.mk, num(m.n))));
     if (!n) return;
     p.mk -= n;
-    const d = w.dropMk(p.x, p.y, n);
+    const d = w.dropMk(p.x, p.y, n, p.inside);
     d.lockPid = p.pid;
     d.lockUntil = w.time + 1.5;
-    if (p.inside) d.room = p.inside;
     p.dirty = true;
     w.emitNear(p.x, p.y, { k: 'fx', fx: 'drop', x: p.x, y: p.y, id: p.id });
   },
@@ -106,6 +104,7 @@ const ACTIONS: Record<string, Handler> = {
   open: (w, p, m) => openTarget(w, p, str(m.kind), m),
   enter: (w, p, m) => enterRoom(w, p, num(m.id)),
   exit: (w, p) => exitRoom(w, p),
+  stairs: (w, p, m) => takeStairs(w, p, !!m.up),
   take: (w, p, m) => moveBetween(w, p, str(m.src), num(m.i, -1), 'inv', m),
   put: (w, p, m) => moveBetween(w, p, 'inv', num(m.slot, -1), str(m.dst), m),
   takeAll: (w, p, m) => {
@@ -618,8 +617,9 @@ function openTarget(w: World, p: Player, kind: string, m: ActionMsg) {
   }
   if (kind === 'struct') {
     const s = w.structs.get(id);
-    if (!s || (!near(p, s.x, s.y, 120) && p.inside !== s.id)) return;
-    if ((s.room ?? 0) !== p.inside && s.id !== p.inside) return;
+    const home = roomHome(p.inside);
+    if (!s || (!near(p, s.x, s.y, 120) && home !== s.id)) return;
+    if ((s.room ?? 0) !== p.inside && s.id !== home) return;
     if (!w.canAccess(p, s)) {
       if (s.house?.stage === 'house') return w.emitTo(p, { k: 'ui', ui: 'pin', data: { id: s.id, owner: s.ownerName } });
       if (s.vend) return w.emitTo(p, { k: 'ui', ui: 'vend', data: vendView(w, s) });
@@ -1049,11 +1049,11 @@ function pickupStruct(w: World, p: Player, id: number) {
   if (s.inv) for (const it of s.inv) if (it) w.give(p, it.id, it.n);
   if (s.show) w.give(p, s.show.fish, 1);
   if (s.vend) {
-    for (const v of s.vend.sells) w.dropItem(s.x, s.y, v.stack);
+    for (const v of s.vend.sells) w.dropItem(s.x, s.y, v.stack, s.room);
     // the order money held, and the takings not yet collected
     p.mk += s.vend.escrow + (s.earned ?? 0);
   }
-  if (s.plots) for (const pl of s.plots) if (pl) w.dropItem(s.x, s.y, { id: 'seed_' + pl.seed, n: 1 });
+  if (s.plots) for (const pl of s.plots) if (pl) w.dropItem(s.x, s.y, { id: 'seed_' + pl.seed, n: 1 }, s.room);
   if (s.kind !== 'crop' && s.kind !== 'matches') w.give(p, s.kind, 1);
   if (s.house && s.house.woodIn) w.give(p, 'wood', s.house.woodIn);
   w.removeStruct(s.id);
@@ -1067,7 +1067,7 @@ const UPGRADES: Record<string, { name: string; cost: { id: string; n: number }[]
   windmill: { name: '풍차', cost: [{ id: 'titanium_ingot', n: 3 }, { id: 'metal_parts', n: 12 }, { id: 'wood', n: 50 }], needs: 'sustainable' },
   generator: { name: '대형 발전기', cost: [{ id: 'metal_parts', n: 20 }, { id: 'titanium_ingot', n: 5 }, { id: 'fuel', n: 2 }], needs: 'fuel' },
   dark: { name: '어두운 바닥 인테리어', cost: [{ id: 'wood', n: 90 }, { id: 'metal_sheet', n: 30 }] },
-  floor2: { name: '2층 (방이 넓어져 가구를 더 놓을 수 있음)', cost: [{ id: 'plank', n: 70 }, { id: 'bulb', n: 10 }] },
+  floor2: { name: '2층 (1층 계단으로 올라가는 2층 방, 1층도 넓어짐)', cost: [{ id: 'plank', n: 70 }, { id: 'bulb', n: 10 }] },
   shop: { name: '상점 (집 앞 카운터에서 16칸 판매)', cost: [{ id: 'plank', n: 40 }, { id: 'metal_parts', n: 10 }, { id: 'bulb', n: 2 }] },
 };
 export const HOUSE_UPGRADES = UPGRADES;
@@ -1146,8 +1146,24 @@ function houseOp(w: World, p: Player, id: number, op: string, m: ActionMsg) {
         break;
       }
       if (flags[what]) return w.notice(p, '이미 완료된 업그레이드입니다.', 'bad');
-      if (!hasAll(p.inv, u.cost)) return w.notice(p, '재료가 부족합니다.', 'bad');
-      for (const c of u.cost) removeItem(p.inv, c.id, c.n);
+      // materials go in bit by bit (whatever the bag has, up to what is still
+      // needed); the upgrade is built the moment the last of them is in
+      const paid = ((hd.paid ??= {})[what] ??= {});
+      let put = 0;
+      for (const c of u.cost) {
+        const n = Math.min(c.n - (paid[c.id] ?? 0), count(p.inv, c.id));
+        if (n <= 0) continue;
+        removeItem(p.inv, c.id, n);
+        paid[c.id] = (paid[c.id] ?? 0) + n;
+        put += n;
+      }
+      if (u.cost.some((c) => (paid[c.id] ?? 0) < c.n)) {
+        if (!put) return w.notice(p, '넣을 재료가 가방에 없습니다.', 'bad');
+        w.notice(p, `${u.name}: 재료를 넣었습니다. 다 채우면 바로 완성돼요.`, 'good');
+        break;
+      }
+      delete hd.paid[what];
+      if (!Object.keys(hd.paid).length) delete hd.paid;
       if (what === 'transmitter') hd.transmitter = true;
       if (what === 'solar') hd.solar = true;
       if (what === 'windmill') hd.windmill = true;
@@ -1162,7 +1178,7 @@ function houseOp(w: World, p: Player, id: number, op: string, m: ActionMsg) {
         w.notice(p, '🏪 상점 완료! 상점 카운터를 집 앞(내 구역 안)에 놓으면 손님이 집에 들어오지 않고 카운터에서 물건을 사요.', 'good');
         break;
       }
-      w.notice(p, what === 'floor2' ? '2층 완료! 집 안이 넓어졌습니다.' : `${u.name} 완료!`, 'good');
+      w.notice(p, what === 'floor2' ? '2층 완료! 1층 왼쪽 계단으로 2층에 올라갈 수 있어요.' : `${u.name} 완료!`, 'good');
       break;
     }
     case 'fuel': {
@@ -1189,7 +1205,7 @@ export function shopCounterOf(w: World, h: Struct): Struct | null {
 /** Hand over a shop counter (at the feet when the bag is full). */
 function giveCounter(w: World, p: Player) {
   if (room(p.inv, 'shop_counter') > 0) addItem(p.inv, 'shop_counter', 1);
-  else w.dropItem(p.x, p.y, { id: 'shop_counter', n: 1 });
+  else w.dropItem(p.x, p.y, { id: 'shop_counter', n: 1 }, p.inside);
 }
 
 function enterPin(w: World, p: Player, id: number, pin: string, door = 0) {
@@ -1242,7 +1258,7 @@ function enterRoom(w: World, p: Player, id: number) {
 }
 
 export function exitRoom(w: World, p: Player) {
-  const h = w.structs.get(p.inside);
+  const h = w.structs.get(roomHome(p.inside));
   p.inside = 0;
   p.dirty = true;
   if (!h) return;
@@ -1253,18 +1269,43 @@ export function exitRoom(w: World, p: Player) {
   p.face = Math.atan2(dy, dx);
 }
 
+/** Up or down the stairs of a two-floor house (from the foot of the stairs, or from the top of them upstairs). */
+function takeStairs(w: World, p: Player, up: boolean) {
+  if (!p.inside || p.dead) return;
+  const h = w.structs.get(roomHome(p.inside));
+  const st = h && stairsRect(h);
+  if (!h || !st) return;
+  if (up) {
+    if (p.inside !== h.id || !near(p, st.footX, st.footY, 64)) return;
+    p.inside = -h.id;
+    p.x = st.topX;
+    p.y = st.topY;
+    p.face = 0;
+  } else {
+    if (p.inside !== -h.id || !near(p, st.topX, st.topY, 64)) return;
+    p.inside = h.id;
+    p.x = st.footX;
+    p.y = st.footY;
+    p.face = Math.PI / 2;
+  }
+  p.fishing = null;
+  p.dirty = true;
+  w.emitTo(p, { k: 'fx', fx: 'stairs', x: p.x, y: p.y, id: p.id });
+}
+
 /** Furniture placed inside the room the player is in. */
 function placeInRoom(w: World, p: Player, i: number, x: number, y: number, rot: number, under: Struct | null = null) {
   const s = p.inv[i]!;
   const kind = ITEMS[s.id].place!;
-  const h = w.structs.get(p.inside);
+  const h = w.structs.get(roomHome(p.inside));
   if (!h?.house) return;
   if (!w.canAccess(p, h)) return w.notice(p, '다른 사람의 집에는 설치할 수 없습니다.', 'bad');
-  const probe: Struct = { id: 0, kind, x, y, rot, owner: p.pid, ownerName: p.name, team: p.team, hp: 1, maxHp: 1, room: h.id };
-  for (const o of w.players.values()) if (!o.dead && o.inside === h.id && w.structBlocks(probe, o.x, o.y, o.radius, null)) return w.notice(p, '사람이 서 있는 곳에는 설치할 수 없습니다.', 'bad');
+  const room = p.inside; // this floor's room
+  const probe: Struct = { id: 0, kind, x, y, rot, owner: p.pid, ownerName: p.name, team: p.team, hp: 1, maxHp: 1, room };
+  for (const o of w.players.values()) if (!o.dead && o.inside === room && w.structBlocks(probe, o.x, o.y, o.radius, null)) return w.notice(p, '사람이 서 있는 곳에는 설치할 수 없습니다.', 'bad');
   removeItem(p.inv, s.id, 1);
   const hp = STRUCT_HP[kind] ?? 100;
-  const st: Struct = { id: w.newId(), kind, x, y, rot, owner: p.pid, ownerName: p.name, team: p.team, hp, maxHp: hp, room: h.id };
+  const st: Struct = { id: w.newId(), kind, x, y, rot, owner: p.pid, ownerName: p.name, team: p.team, hp, maxHp: hp, room };
   if (under) {
     st.lift = structTop(under);
     st.stackOn = under.id;

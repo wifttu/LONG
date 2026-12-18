@@ -5,7 +5,7 @@ import { CLAIM_RADIUS, TILE } from '../constants';
 import { MAX_STEP, groundAt } from '../world/height';
 import { NODE_KINDS, T, isSolidTile, isWaterTile, nodeGap, type WorldMap } from '../world/mapgen';
 import type { Struct } from './types';
-import { STACKABLE, onStruct, roomRect, structShape } from './world';
+import { ROOM_WALL, STACKABLE, onStruct, roomHome, roomRect, stairsRect, structShape } from './world';
 
 export const ANYWHERE = new Set(['tent', 'fence', 'fence_mint', 'fence_blush', 'gate', 'stone_wall', 'planter', 'slab_planter', 'matches', 'bonfire', 'lock_door', 'shooting_plate', 'scarecrow', 'sign', 'boat']);
 export const OUTSIDE_ONLY = new Set(['matches', 'bonfire', 'garden_firepit', 'obsidian_brazier', 'tent', 'greenhouse', 'sauna', 'vending', 'shop_counter', 'boat']);
@@ -116,13 +116,19 @@ export function placeProblem(c: PlaceCtx, kind: string, x: number, y: number, ro
   const fp = footprint(probe);
   const room = c.inside;
   if (room) {
-    const h = c.getStruct(room);
+    const h = c.getStruct(roomHome(room));
     if (!h?.house) return '여기에는 설치할 수 없습니다.';
     if (OUTSIDE_ONLY.has(kind)) return '바깥에만 설치할 수 있습니다.';
     if (INSIDE_HOUSE.has(kind) && h.house.stage !== 'house') return '집으로 업그레이드한 뒤에 설치할 수 있습니다.';
     const R = roomRect(h);
-    if (fp.x0 < R.x + 10 || fp.x1 > R.x + R.w - 10 || fp.y0 < R.y + 10 || fp.y1 > R.y + R.h - 10) return '방 안에 놓으세요.';
-    if (Math.hypot(x - R.doorX, y - R.doorY) < 40) return '문 앞은 비워 두세요.';
+    // right up against the walls is fine
+    const e = 0.5;
+    if (fp.x0 < R.x + ROOM_WALL - e || fp.x1 > R.x + R.w - ROOM_WALL + e || fp.y0 < R.y + ROOM_WALL - e || fp.y1 > R.y + R.h - ROOM_WALL + e) return '방 안에 놓으세요.';
+    if (room > 0 && Math.hypot(x - R.doorX, y - R.doorY) < 40) return '문 앞은 비워 두세요.';
+    const st = stairsRect(h);
+    if (st && !fp.floor ? fp.x0 < st.x1 && fp.x1 > st.x0 && fp.y0 < st.y1 + 30 && fp.y1 > st.y0 : st && fp.x0 < st.x1 && fp.x1 > st.x0 && fp.y0 < st.y1 && fp.y1 > st.y0) {
+      return room > 0 ? '계단과 그 앞은 비워 두세요.' : '계단 자리에는 놓을 수 없습니다.';
+    }
   } else {
     const t = c.map.tiles[Math.floor(y / TILE) * c.map.w + Math.floor(x / TILE)];
     if (kind === 'boat') {

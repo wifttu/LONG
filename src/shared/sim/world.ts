@@ -532,7 +532,8 @@ export class World {
   applySave(p: Player, s: PlayerSave) {
     p.name = s.name;
     p.skin = s.skin;
-    p.inside = s.inside && this.structs.get(s.inside)?.house ? s.inside : 0;
+    const home = s.inside ? this.structs.get(roomHome(s.inside)) : undefined;
+    p.inside = home?.house && (s.inside! > 0 || home.house.floors === 2) ? s.inside! : 0;
     p.inBoat = !!s.inBoat && isWaterTile(this.tileAt(s.x, s.y));
     p.boatPub = p.inBoat ? s.boatPub ?? 0 : 0;
     p.x = s.x;
@@ -624,11 +625,14 @@ export class World {
   blocked(x: number, y: number, r: number, who: Player | null, boat = false, from?: { x: number; y: number }): boolean {
     if (who?.inside) {
       // inside a tent or house: only the room walls and the furniture in it
-      const h = this.structs.get(who.inside);
+      const h = this.structs.get(roomHome(who.inside));
       if (h) {
         const R = roomRect(h);
-        const wall = 10;
+        const wall = ROOM_WALL;
         if (x - r < R.x + wall || x + r > R.x + R.w - wall || y - r < R.y + wall || y + r > R.y + R.h - wall) return true;
+        // the stairs (downstairs) or the opening over them (upstairs)
+        const st = stairsRect(h);
+        if (st && circleRect(x, y, r, st.x0, st.y0, st.x1 - st.x0, st.y1 - st.y0)) return true;
         for (const id of this.gridQuery(this.structGrid, x, y, r + 90)) {
           const s = this.structs.get(id);
           if (s && s.room === who.inside && this.structBlocks(s, x, y, r, who) && !this.stepsOut(s, x, y, r, who, from) && !this.overIt(s, who.inside, r, from)) return true;
@@ -912,8 +916,8 @@ export class World {
     const s = this.structs.get(id);
     if (!s) return;
     if (s.house) {
-      for (const p of this.players.values()) if (p.inside === id) { p.inside = 0; p.dirty = true; }
-      for (const o of [...this.structs.values()]) if (o.room === id) this.removeStruct(o.id);
+      for (const p of this.players.values()) if (p.inside && roomHome(p.inside) === id) { p.inside = 0; p.dirty = true; }
+      for (const o of [...this.structs.values()]) if (o.room && roomHome(o.room) === id) this.removeStruct(o.id);
     }
     this.structs.delete(id);
     // whatever was stacked on it comes down to the ground
@@ -1258,21 +1262,25 @@ export class World {
       this.recordFind(p, id);
     }
     if (left > 0 && dropOverflow) {
-      this.dropItem(p.x, p.y, { id, n: left });
+      // at the feet, in the room they stand in
+      this.dropItem(p.x, p.y, { id, n: left }, p.inside);
       this.notice(p, '가방이 가득 차서 바닥에 떨어졌습니다.', 'bad');
       return left;
     }
     return left;
   }
 
-  dropItem(x: number, y: number, stack: Stack) {
+  /** Something on the ground at (x,y): out in the open, or in a tent's or house's room (`room`). */
+  dropItem(x: number, y: number, stack: Stack, room = 0) {
     const d: Drop = { id: this.newId(), x: x + this.rng.range(-14, 14), y: y + this.rng.range(-14, 14), stack: { ...stack }, expires: this.time + DROP_DESPAWN };
+    if (room) d.room = room;
     this.drops.set(d.id, d);
     return d;
   }
 
-  dropMk(x: number, y: number, mk: number) {
+  dropMk(x: number, y: number, mk: number, room = 0) {
     const d: Drop = { id: this.newId(), x: x + this.rng.range(-10, 10), y: y + this.rng.range(-10, 10), mk, expires: this.time + DROP_DESPAWN };
+    if (room) d.room = room;
     this.drops.set(d.id, d);
     return d;
   }
@@ -1947,6 +1955,31 @@ export function doorOutside(h: Struct, gap = 22): { x: number; y: number } {
   const sh = structShape(h);
   const ext = sh?.type === 'house' ? (dx ? sh.w / 2 : sh.h / 2) : sh?.type === 'circle' ? sh.r : 18;
   return { x: h.x + dx * (ext + gap), y: h.y + dy * (ext + gap) };
+}
+
+/** How thick a room's walls are (px): its floor starts this far in from its rectangle. */
+export const ROOM_WALL = 10;
+
+/** The tent or house a room belongs to: a two-floor house's upstairs room carries its id negated. */
+export function roomHome(room: number): number {
+  return Math.abs(room);
+}
+
+/**
+ * The stairs of a two-floor house, along the left wall at the back: they climb
+ * from their foot (toward the front) up to the back wall. Upstairs the same spot
+ * is the opening down. Walkers and furniture keep off it on both floors. (They
+ * stand in the strip the second floor added to the room, so nothing placed
+ * before that is in their way.)
+ */
+export function stairsRect(h: Struct): { x0: number; y0: number; x1: number; y1: number; footX: number; footY: number; topX: number; topY: number } | null {
+  if (h.house?.stage !== 'house' || h.house.floors !== 2) return null;
+  const R = roomRect(h);
+  const x0 = R.x + ROOM_WALL;
+  const x1 = x0 + 52;
+  const y0 = R.y + ROOM_WALL;
+  const y1 = y0 + 128;
+  return { x0, y0, x1, y1, footX: (x0 + x1) / 2, footY: y1 + 22, topX: x1 + 26, topY: y0 + 34 };
 }
 
 export function roomRect(h: Struct): { x: number; y: number; w: number; h: number; doorX: number; doorY: number } {

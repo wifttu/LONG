@@ -11,7 +11,7 @@ import { SHOPS } from '../../shared/data/shops';
 import { EntFlags, type GameEvent, type Struct } from '../../shared/sim/types';
 import { fishBites, fishSky, isNightTime, spotToward } from '../../shared/sim/fishing';
 import { fmtSize } from '../../shared/sim/fishsize';
-import { doorOutside, roomRect, structShape, COOK_STATIONS } from '../../shared/sim/world';
+import { doorOutside, roomHome, roomRect, stairsRect, structShape, COOK_STATIONS } from '../../shared/sim/world';
 import { Biome, FISH_TABLES, NODE_KINDS, isSolidTile, isWaterTile } from '../../shared/world/mapgen';
 import { controls } from '../controls';
 import { ctx } from '../ctx';
@@ -788,11 +788,20 @@ function findInteractables(x: number, y: number): Interactable[] {
   const dist = (ax: number, ay: number) => Math.hypot(ax - x, ay - y);
   if (me.inside) {
     // inside a tent or house: the door, the house storage and the furniture in this room
-    const h = state.structs.get(me.inside);
+    const h = state.structs.get(roomHome(me.inside));
     if (h) {
       const R = roomRect(h);
       const dd = dist(R.doorX, R.doorY + 10);
-      if (dd < 56) out.push({ label: '밖으로 나가기', icon: 'ui_door', d: dd, pri: 0, x: R.doorX, y: R.doorY + 10, run: () => act('exit') });
+      // upstairs has no door out: the stairs lead back down
+      if (me.inside > 0 && dd < 56) out.push({ label: '밖으로 나가기', icon: 'ui_door', d: dd, pri: 0, x: R.doorX, y: R.doorY + 10, run: () => act('exit') });
+      const st = stairsRect(h);
+      if (st) {
+        const up = me.inside > 0;
+        const sx = up ? st.footX : st.topX;
+        const sy = up ? st.footY : st.topY;
+        const ds = dist(sx, sy);
+        if (ds < 60) out.push({ label: up ? '2층으로 올라가기' : '1층으로 내려가기', icon: 'ui_door', d: ds, pri: 0, x: sx, y: sy, run: () => act('stairs', { up }) });
+      }
     }
     for (const s of state.structs.values()) {
       if (s.room !== me.inside) continue;

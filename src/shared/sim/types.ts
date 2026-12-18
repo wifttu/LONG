@@ -66,6 +66,8 @@ export interface HouseData {
   floors: 1 | 2;
   /** the shop upgrade: its counter outside sells while the owner is away */
   shop?: boolean;
+  /** materials already put into unfinished upgrades: upgrade -> item -> count */
+  paid?: Record<string, Record<string, number>>;
   broken?: boolean;   // old saves only (doors used to break); houses can't be broken, cleared on load
   colorSet?: boolean; // the house colour is chosen once and then fixed
 }

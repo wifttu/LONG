@@ -12,8 +12,8 @@ import * as combat from '../src/shared/sim/combat';
 import { STRUCT_HP } from '../src/shared/sim/combat';
 import type { Struct } from '../src/shared/sim/types';
 import { HOUSE_COLORS, placeCtx } from '../src/shared/sim/actions';
-import { placeProblem } from '../src/shared/sim/placement';
-import { roomRect } from '../src/shared/sim/world';
+import { footprint, placeProblem } from '../src/shared/sim/placement';
+import { ROOM_WALL, roomRect, stairsRect } from '../src/shared/sim/world';
 import { Biome, DECK_EDGE, FISH_TABLES, NODE_KINDS, TABLE_LUCK, T as TT, boxTiles, fruitPicks, generateWorld, isSolidTile, isWaterTile, nodeGap, nodeTurn, officialEdits, trappedAreas, type NodeSpawn, type WorldMap } from '../src/shared/world/mapgen';
 import { boatOnlyTiles } from '../src/shared/world/mapedit';
 import { benchFacing } from '../src/shared/world/facing';
@@ -3603,5 +3603,96 @@ describe('tent rooms are their own space', () => {
     w.killPlayer(p, 'kill', null);
     const bag = [...w.drops.values()].find((d) => d.bag?.some((s) => s?.id === 'wood'))!;
     expect(bag.room).toBe(h.id);
+  });
+});
+
+describe('house: real second floor, materials bit by bit, rooms kept apart', () => {
+  function home(floors: 1 | 2) {
+    const { w, p } = setup();
+    const h = { id: w.newId(), kind: 'tent', x: p.x + 600, y: p.y + 600, rot: 0, owner: p.pid, ownerName: p.name, team: '', hp: 1500, maxHp: 1500,
+      house: { stage: 'house', floors, color: '#2f6fb5', power: 'none', wood: 60, transmitter: false, solar: false, windmill: false, generator: false, darkFloor: false } as Struct['house'] } as Struct;
+    w.addStruct(h);
+    return { w, p, h };
+  }
+
+  it('the stairs lead up to a room of its own and back down', () => {
+    const { w, p, h } = home(2);
+    const st = stairsRect(h)!;
+    expect(st).toBeTruthy();
+    p.inside = h.id;
+    p.x = st.footX; p.y = st.footY;
+    expect(w.blocked(p.x, p.y, p.radius, p)).toBe(false);
+    // the stairs themselves are not walked over
+    expect(w.blocked((st.x0 + st.x1) / 2, (st.y0 + st.y1) / 2, 10, p)).toBe(true);
+    w.handle(p.id, { t: 'act', a: 'stairs', up: true });
+    expect(p.inside).toBe(-h.id);
+    expect(w.blocked(p.x, p.y, p.radius, p)).toBe(false);
+    // upstairs the stairwell is a hole, not floor
+    expect(w.blocked((st.x0 + st.x1) / 2, (st.y0 + st.y1) / 2, 10, p)).toBe(true);
+    w.handle(p.id, { t: 'act', a: 'stairs', up: false });
+    expect(p.inside).toBe(h.id);
+    expect(Math.hypot(p.x - st.footX, p.y - st.footY)).toBeLessThan(2);
+    // far from the stairs nothing happens
+    p.x = h.x + 100; p.y = h.y;
+    w.handle(p.id, { t: 'act', a: 'stairs', up: true });
+    expect(p.inside).toBe(h.id);
+    // a one-floor house has no stairs and no upstairs
+    h.house!.floors = 1;
+    expect(stairsRect(h)).toBeNull();
+  });
+
+  it('furniture can sit flush against the walls; upstairs things stay upstairs; the stairs stay clear', () => {
+    const { w, p, h } = home(2);
+    const st = stairsRect(h)!;
+    const R = roomRect(h);
+    const f = footprint({ kind: 'stool', x: 0, y: 0, rot: 0 });
+    const fx = R.x + R.w - ROOM_WALL - f.x1;
+    const fy = R.y + ROOM_WALL - f.y0;
+    p.inside = h.id;
+    p.x = fx - 40; p.y = fy + 40;
+    let c = placeCtx(w, p);
+    expect(placeProblem(c, 'stool', fx, fy, 0)).toBeNull();
+    expect(placeProblem(c, 'stool', fx + 3, fy, 0)).not.toBeNull();
+    // downstairs: not on the stairs, nor right at their foot
+    p.x = st.footX + 40; p.y = st.footY;
+    c = placeCtx(w, p);
+    expect(placeProblem(c, 'stool', (st.x0 + st.x1) / 2, (st.y0 + st.y1) / 2, 0)).not.toBeNull();
+    expect(placeProblem(c, 'stool', st.footX, st.footY, 0)).not.toBeNull();
+    // upstairs: not over the stairwell, and a stool placed there belongs upstairs
+    p.inside = -h.id;
+    p.x = st.topX; p.y = st.topY;
+    c = placeCtx(w, p);
+    expect(placeProblem(c, 'stool', (st.x0 + st.x1) / 2, (st.y0 + st.y1) / 2, 0)).not.toBeNull();
+    w.give(p, 'stool', 1);
+    w.handle(p.id, { t: 'act', a: 'place', slot: p.inv.findIndex((s) => s?.id === 'stool'), x: st.topX + 50, y: st.topY + 30, rot: 0 });
+    const stool = [...w.structs.values()].find((s) => s.kind === 'stool');
+    expect(stool?.room).toBe(-h.id);
+  });
+
+  it('upgrade materials go in bit by bit, and it is built the moment the last are in', () => {
+    const { w, p, h } = home(1);
+    p.x = h.x; p.y = h.y + 100;
+    w.give(p, 'plank', 30);
+    w.give(p, 'bulb', 10);
+    w.handle(p.id, { t: 'act', a: 'house', id: h.id, op: 'upgrade', what: 'floor2' });
+    expect(h.house!.floors).toBe(1);
+    expect(h.house!.paid?.floor2).toEqual({ plank: 30, bulb: 10 });
+    expect(count(p.inv, 'plank')).toBe(0);
+    expect(count(p.inv, 'bulb')).toBe(0);
+    w.give(p, 'plank', 50);
+    w.handle(p.id, { t: 'act', a: 'house', id: h.id, op: 'upgrade', what: 'floor2' });
+    expect(h.house!.floors).toBe(2);
+    expect(count(p.inv, 'plank')).toBe(10); // only what was still needed went in
+    expect(h.house!.paid).toBeUndefined();
+  });
+
+  it('what spills out of a full bag in a room stays in that room', () => {
+    const { w, p, h } = home(1);
+    p.inside = h.id;
+    p.x = h.x; p.y = h.y;
+    for (let i = 0; i < p.inv.length; i++) p.inv[i] = { id: 'hatchet', n: 1 };
+    w.give(p, 'wood', 5);
+    const d = [...w.drops.values()].find((x) => x.stack?.id === 'wood');
+    expect(d?.room).toBe(h.id);
   });
 });

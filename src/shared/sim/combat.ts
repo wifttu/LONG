@@ -11,7 +11,7 @@ import { addItem, removeItem } from './inventory';
 import { SHOT_Z, bodyCovers, feetZ, rayBlock, shotClear } from './los';
 import type { Struct } from './types';
 import { STRUCT_HP } from './structhp';
-import { STRUCT_TOP, roomRect, structShape, structTop, type Creature, type Drop, type Player, type Proj, type World } from './world';
+import { STRUCT_TOP, roomHome, roomRect, structShape, structTop, type Creature, type Drop, type Player, type Proj, type World } from './world';
 
 /** Trees and rocks show 25 HP per hit they can take (a 4-hit oak: 100). */
 export const NODE_HP_UNIT = 25;
@@ -317,10 +317,7 @@ function meleeHit(w: World, p: Player, wpn: WeaponDef) {
     s.hitAt = w.time;
     w.emitNear(s.x, s.y, { k: 'fx', fx: 'shit', x: s.x, y: s.y, id: s.id, v: hit, on: 'struct', h: s.hp, mx: s.maxHp, room: s.room ?? 0 });
     if (s.hp <= 0) {
-      const drop = (st: { id: string; n: number }) => {
-        const d = w.dropItem(s.x, s.y, st);
-        if (s.room) d.room = s.room;
-      };
+      const drop = (st: { id: string; n: number }) => w.dropItem(s.x, s.y, st, s.room);
       if (s.inv) for (const it of s.inv) if (it) drop(it);
       if (s.show) drop({ id: s.show.fish, n: 1 });
       if (s.kind !== 'matches') drop({ id: s.kind, n: 1 });
@@ -582,7 +579,7 @@ function throwObstacle(w: World, b: Proj, x: number, y: number, z: number): Thro
     return { side: true, nx: dx / L, ny: dy / L };
   };
   if (b.room) {
-    const h = w.structs.get(b.room);
+    const h = w.structs.get(roomHome(b.room));
     if (!h) return null;
     const R = roomRect(h);
     if (x < R.x + 12) return { side: true, nx: 1, ny: 0 };
