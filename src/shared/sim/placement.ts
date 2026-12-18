@@ -125,10 +125,11 @@ export function placeProblem(c: PlaceCtx, kind: string, x: number, y: number, ro
     const e = 0.5;
     if (fp.x0 < R.x + ROOM_WALL - e || fp.x1 > R.x + R.w - ROOM_WALL + e || fp.y0 < R.y + ROOM_WALL - e || fp.y1 > R.y + R.h - ROOM_WALL + e) return '방 안에 놓으세요.';
     if (room > 0 && Math.hypot(x - R.doorX, y - R.doorY) < 40) return '문 앞은 비워 두세요.';
+    // the stairs, and the way onto them: their foot downstairs, beside the landing upstairs
     const st = stairsRect(h);
-    if (st && !fp.floor ? fp.x0 < st.x1 && fp.x1 > st.x0 && fp.y0 < st.y1 + 30 && fp.y1 > st.y0 : st && fp.x0 < st.x1 && fp.x1 > st.x0 && fp.y0 < st.y1 && fp.y1 > st.y0) {
-      return room > 0 ? '계단과 그 앞은 비워 두세요.' : '계단 자리에는 놓을 수 없습니다.';
-    }
+    const hit = (x0: number, y0: number, x1: number, y1: number) => fp.x0 < x1 && fp.x1 > x0 && fp.y0 < y1 && fp.y1 > y0;
+    if (st && hit(st.x0, st.y0, st.x1, st.y1)) return room > 0 ? '계단과 그 앞은 비워 두세요.' : '계단 자리에는 놓을 수 없습니다.';
+    if (st && !fp.floor && (room > 0 ? hit(st.x0, st.y1, st.x1, st.y1 + 30) : hit(st.x1, st.y0, st.x1 + 34, st.land))) return '계단과 그 앞은 비워 두세요.';
   } else {
     const t = c.map.tiles[Math.floor(y / TILE) * c.map.w + Math.floor(x / TILE)];
     if (kind === 'boat') {
@@ -168,8 +169,9 @@ export function placeProblem(c: PlaceCtx, kind: string, x: number, y: number, ro
       }
     }
   }
-  // never on top of the one placing it (solid things would trap them)
-  if (!fp.floor && structShape(probe) && kind !== 'boat' && kind !== 'tent') {
+  // never on top of the one placing it (solid things would trap them). In a
+  // room it may go right against a wall: the one placing it steps back instead
+  if (!room && !fp.floor && structShape(probe) && kind !== 'boat' && kind !== 'tent') {
     const cx = Math.max(fp.x0, Math.min(c.px, fp.x1));
     const cy = Math.max(fp.y0, Math.min(c.py, fp.y1));
     if (Math.hypot(c.px - cx, c.py - cy) < 10) return '캐릭터와 겹칩니다.';

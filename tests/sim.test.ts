@@ -13,7 +13,7 @@ import { STRUCT_HP } from '../src/shared/sim/combat';
 import type { Struct } from '../src/shared/sim/types';
 import { HOUSE_COLORS, placeCtx } from '../src/shared/sim/actions';
 import { footprint, placeProblem } from '../src/shared/sim/placement';
-import { ROOM_WALL, roomRect, stairsRect } from '../src/shared/sim/world';
+import { ROOM_WALL, roomRect, stairsHeight, stairsRect } from '../src/shared/sim/world';
 import { Biome, DECK_EDGE, FISH_TABLES, NODE_KINDS, TABLE_LUCK, T as TT, boxTiles, fruitPicks, generateWorld, isSolidTile, isWaterTile, nodeGap, nodeTurn, officialEdits, trappedAreas, type NodeSpawn, type WorldMap } from '../src/shared/world/mapgen';
 import { boatOnlyTiles } from '../src/shared/world/mapedit';
 import { benchFacing } from '../src/shared/world/facing';
@@ -1446,7 +1446,7 @@ describe('placing things', () => {
     expect(w.blocked(low.x, low.y, p.radius, p, false, { x: low.x, y: low.y + 50 })).toBe(true); // straight onto the stack from the ground
     expect(w.blocked(low.x, low.y, p.radius, p, false, { x: low.x - 34, y: low.y })).toBe(false); // from the step up onto the stack
     // from the top of the stack a fence beside it is no obstacle; from the ground it is
-    const fence = { id: w.newId(), kind: 'fence', x: low.x + 32, y: low.y, rot: 1, owner: p.pid, ownerName: p.name, team: '', hp: 100, maxHp: 100 } as Struct;
+    const fence = { id: w.newId(), kind: 'fence', x: low.x + 22, y: low.y, rot: 1, owner: p.pid, ownerName: p.name, team: '', hp: 100, maxHp: 100 } as Struct;
     w.addStruct(fence);
     const walk = (x0: number, y0: number, dx: number) => {
       let x = x0;
@@ -3615,27 +3615,43 @@ describe('house: real second floor, materials bit by bit, rooms kept apart', () 
     return { w, p, h };
   }
 
-  it('the stairs lead up to a room of its own and back down', () => {
+  it('the stairs are walked up to a room of its own and back down', () => {
     const { w, p, h } = home(2);
     const st = stairsRect(h)!;
     expect(st).toBeTruthy();
     p.inside = h.id;
-    p.x = st.footX; p.y = st.footY;
+    p.x = st.footX - 4; p.y = st.footY;
     expect(w.blocked(p.x, p.y, p.radius, p)).toBe(false);
-    // the stairs themselves are not walked over
-    expect(w.blocked((st.x0 + st.x1) / 2, (st.y0 + st.y1) / 2, 10, p)).toBe(true);
-    w.handle(p.id, { t: 'act', a: 'stairs', up: true });
+    // the handrail: not onto the steps from their side
+    expect(w.blocked(st.x1 + 6, (st.y0 + st.y1) / 2, 10, p)).toBe(true);
+    const walk = (mx: number, my: number, done: () => boolean) => {
+      p.input.mx = mx; p.input.my = my;
+      for (let i = 0; i < 600 && !done(); i++) w.step();
+      p.input.mx = p.input.my = 0;
+    };
+    // half way up the steps: still downstairs, high above the floor
+    walk(0, -1, () => p.y < (st.land + st.y1) / 2);
+    expect(p.inside).toBe(h.id);
+    expect(stairsHeight(h, p.x, p.y)).toBeGreaterThan(1);
+    // off the top step onto the landing: upstairs
+    walk(0, -1, () => p.inside !== h.id);
     expect(p.inside).toBe(-h.id);
+    expect(p.y).toBeLessThan(st.land);
+    // from the landing onto the upstairs floor
+    walk(1, 0, () => p.x > st.x1 + 20);
+    expect(p.inside).toBe(-h.id);
+    expect(p.x).toBeGreaterThan(st.x1 + 20);
+    // the stairwell is railed round: not into it from the side or the front
+    expect(w.blocked(st.x1 + 6, (st.land + st.y1) / 2 + 10, 10, p)).toBe(true);
+    expect(w.blocked(st.footX, st.y1 + 6, 10, p)).toBe(true);
+    // back onto the landing and down the stairwell
+    walk(-1, 0, () => p.x < st.footX);
+    walk(0, 1, () => p.inside !== -h.id);
+    expect(p.inside).toBe(h.id);
     expect(w.blocked(p.x, p.y, p.radius, p)).toBe(false);
-    // upstairs the stairwell is a hole, not floor
-    expect(w.blocked((st.x0 + st.x1) / 2, (st.y0 + st.y1) / 2, 10, p)).toBe(true);
-    w.handle(p.id, { t: 'act', a: 'stairs', up: false });
+    walk(0, 1, () => p.y > st.y1 + 14);
     expect(p.inside).toBe(h.id);
-    expect(Math.hypot(p.x - st.footX, p.y - st.footY)).toBeLessThan(2);
-    // far from the stairs nothing happens
-    p.x = h.x + 100; p.y = h.y;
-    w.handle(p.id, { t: 'act', a: 'stairs', up: true });
-    expect(p.inside).toBe(h.id);
+    expect(stairsHeight(h, p.x, p.y)).toBe(0);
     // a one-floor house has no stairs and no upstairs
     h.house!.floors = 1;
     expect(stairsRect(h)).toBeNull();
@@ -3684,6 +3700,27 @@ describe('house: real second floor, materials bit by bit, rooms kept apart', () 
     expect(h.house!.floors).toBe(2);
     expect(count(p.inv, 'plank')).toBe(10); // only what was still needed went in
     expect(h.house!.paid).toBeUndefined();
+    // one material at a time (its own 넣기 button)
+    w.give(p, 'wood', 90); w.give(p, 'metal_sheet', 5);
+    w.handle(p.id, { t: 'act', a: 'house', id: h.id, op: 'upgrade', what: 'dark', item: 'metal_sheet' });
+    expect(h.house!.paid?.dark).toEqual({ metal_sheet: 5 });
+    expect(count(p.inv, 'wood')).toBe(90);
+  });
+
+  it('a door or gate is not shut on someone standing in it', () => {
+    const { w, p } = setup();
+    for (const kind of ['gate', 'lock_door']) {
+      const s = { id: w.newId(), kind, x: p.x + 40, y: p.y, rot: 1, owner: p.pid, ownerName: p.name, team: '', hp: 500, maxHp: 500, open: true } as Struct;
+      w.addStruct(s);
+      const other = w.addPlayer({ name: '친구', skin: 'player_blue', pid: 'test-2-' + kind });
+      other.x = s.x; other.y = s.y;
+      w.handle(p.id, { t: 'act', a: 'gate', id: s.id });
+      expect(s.open).toBe(true);
+      other.x = s.x + 60;
+      w.handle(p.id, { t: 'act', a: 'gate', id: s.id });
+      expect(s.open).toBe(false);
+      w.removePlayer(other.id);
+    }
   });
 
   it('what spills out of a full bag in a room stays in that room', () => {

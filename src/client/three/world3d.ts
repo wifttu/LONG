@@ -11,7 +11,7 @@ import { SHOPS } from '../../shared/data/shops';
 import { EntFlags, type EntSnap, type GameEvent, type Struct } from '../../shared/sim/types';
 import type { WreckState } from '../../shared/sim/wreck';
 import { fmtSize } from '../../shared/sim/fishsize';
-import { ROOM_WALL, doorDir, roomHome, roomRect, stairsRect, structShape, furnitureTopAt, structTop } from '../../shared/sim/world';
+import { ROOM_WALL, STAIRS_RISE, doorDir, roomHome, roomRect, stairsHeight, stairsRect, structShape, furnitureTopAt, structTop } from '../../shared/sim/world';
 import { ANYWHERE, footprint, placeProblem, stackOnto } from '../../shared/sim/placement';
 import { throwDistance, throwMinDistance } from '../../shared/sim/combat';
 import { spotToward } from '../../shared/sim/fishing';
@@ -41,7 +41,7 @@ import { EMOTE_BY_ID } from '../../shared/data/emotes';
 import { DEFAULT_LOOK_CODE, isLookCode } from '../../shared/data/looks';
 import { disposeFace, drawFace, makeFace, type Face } from './face';
 import { makeChibiRig, type Detail } from './chibi';
-import { makeModelHouse } from './house';
+import { makeModelHouse, type HouseLook } from './house';
 import ATLAS from '../icon-atlas.json';
 import { makeFishShow } from './fishshow';
 import { TankFish } from './tankfish';
@@ -583,6 +583,8 @@ export interface SceneApi {
   emotePreviews(ids: string[]): Map<string, string>;
   /** My character standing in what I wear, for the equipment window (the same canvas each call). */
   gearCanvas(): HTMLCanvasElement | null;
+  /** A still picture of a house with these upgrades (a data URL, made between frames and kept), for the upgrade window. */
+  housePicture(look: HouseLook, done: (url: string) => void): void;
   /** Screen point (CSS px) where something just gathered comes from: the node just hit, else my character. */
   gatherScreenPos(): { x: number; y: number } | null;
   /** why the current placement spot is not allowed (null = fine) */
@@ -1717,6 +1719,86 @@ export class World3D implements SceneApi {
     return urls;
   }
 
+  // ---------------------------------------------------------------- house pictures (upgrade window)
+  private housePics = new Map<string, string>();
+  private houseJobs: { key: string; look: HouseLook; done: ((url: string) => void)[] }[] = [];
+  housePicture(look: HouseLook, done: (url: string) => void) {
+    const key = JSON.stringify([look.floors, look.color, !!look.transmitter, !!look.solar, !!look.windmill, !!look.generator]);
+    const have = this.housePics.get(key);
+    if (have) return done(have);
+    const job = this.houseJobs.find((j) => j.key === key);
+    if (job) return void job.done.push(done);
+    this.houseJobs.push({ key, look, done: [done] });
+    if (this.houseJobs.length === 1) requestAnimationFrame(() => this.nextHousePicture());
+  }
+  private nextHousePicture() {
+    const j = this.houseJobs.shift();
+    if (!j) return;
+    let url: string | null = null;
+    try {
+      url = this.drawHouse(j.look);
+    } catch (e) {
+      console.warn('house picture', e);
+    }
+    if (url) {
+      this.housePics.set(j.key, url);
+      for (const d of j.done) d(url);
+    }
+    if (this.houseJobs.length) requestAnimationFrame(() => this.nextHousePicture());
+  }
+  /** The house a little from the left and above, on a soft round shadow, with a clear background. */
+  private drawHouse(look: HouseLook): string | null {
+    const mh = makeModelHouse({ ...look, running: false }, false);
+    if (!mh) return null;
+    const W = 224;
+    const H = 168;
+    const scene = new THREE.Scene();
+    scene.add(new THREE.HemisphereLight(0xffffff, 0x9a8a78, 2.3));
+    const sun = new THREE.DirectionalLight(0xffffff, 1.5);
+    sun.position.set(-3, 6, 5);
+    scene.add(sun);
+    scene.add(mh.group);
+    const box = new THREE.Box3().setFromObject(mh.group);
+    const c = box.getCenter(new THREE.Vector3());
+    const size = box.getSize(new THREE.Vector3());
+    const spot = new THREE.Mesh(new THREE.CircleGeometry(Math.max(size.x, size.z) * 0.62, 32).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.14, depthWrite: false }));
+    spot.position.set(c.x, 0.01, c.z);
+    scene.add(spot);
+    const cam = new THREE.PerspectiveCamera(22, W / H, 0.1, 200);
+    const d = Math.max(size.x * 1.05, size.y * 1.45, size.z) * 2.7;
+    cam.position.set(c.x - d * 0.5, c.y + d * 0.42, c.z + d * 0.8);
+    cam.lookAt(c.x, c.y * 0.92, c.z);
+    const rt = new THREE.WebGLRenderTarget(W, H, { samples: 4 });
+    rt.texture.colorSpace = THREE.SRGBColorSpace;
+    const r = this.renderer;
+    const ink = { res: inkUniforms.uInkRes.value.clone(), px: inkUniforms.uInkPx.value };
+    inkUniforms.uInkRes.value.set(W, H);
+    inkUniforms.uInkPx.value = 1.2;
+    const clear = r.getClearColor(new THREE.Color());
+    const alpha = r.getClearAlpha();
+    r.setRenderTarget(rt);
+    r.setClearColor(0x000000, 0);
+    r.clear();
+    r.render(scene, cam);
+    const buf = new Uint8Array(W * H * 4);
+    r.readRenderTargetPixels(rt, 0, 0, W, H, buf);
+    r.setRenderTarget(null);
+    r.setClearColor(clear, alpha);
+    inkUniforms.uInkRes.value.copy(ink.res);
+    inkUniforms.uInkPx.value = ink.px;
+    rt.dispose();
+    mh.anim?.dispose();
+    spot.geometry.dispose();
+    const cv = document.createElement('canvas');
+    cv.width = W;
+    cv.height = H;
+    const g = cv.getContext('2d')!;
+    const img = g.createImageData(W, H);
+    for (let y = 0; y < H; y++) img.data.set(buf.subarray((H - 1 - y) * W * 4, (H - y) * W * 4), y * W * 4);
+    g.putImageData(img, 0, 0);
+    return cv.toDataURL('image/png');
+  }
+
   // ---------------------------------------------------------------- equipment window picture
   private gear: GearView | null = null;
 
@@ -2599,9 +2681,10 @@ export class World3D implements SceneApi {
       g.add(m);
     };
     if (upstairs && st) {
-      // the floor round the stairwell
+      // the floor round the stairwell, and the landing at its top
       piece(st.x1, R.y, R.x + R.w, R.y + R.h);
       piece(R.x, st.y1, st.x1, R.y + R.h);
+      piece(R.x, R.y, st.x1, st.land);
     } else piece(R.x, R.y, R.x + R.w, R.y + R.h);
     // rug in the middle of a tent, mat at the door
     if (!house) {
@@ -2653,21 +2736,18 @@ export class World3D implements SceneApi {
     }
     g.userData.walls = walls;
     if (st) this.buildStairs(g, st, R, floorY, H, upstairs, back, T);
-    // warm lamp
+    // warm light from above (no bulb to see)
     const lamp = new THREE.PointLight(0xffc98a, 2.2, Math.max(W, D) * 1.2, 1.2);
     lamp.position.set(cx, floorY + H - 0.3, cz);
     g.add(lamp);
-    const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.12, 10, 8), new THREE.MeshBasicMaterial({ color: '#ffe3a8' }));
-    bulb.position.copy(lamp.position);
-    g.add(bulb);
     return g;
   }
 
   /**
    * The stairs of a two-floor house: downstairs they rise along the left wall
-   * from the front to the back wall, railed on their open side; upstairs the
-   * stairwell shows them going down, with a railing round it that is open at
-   * the top step (where the way down starts) and two windows on the back wall.
+   * from the front to a landing at the back wall, railed on their open side;
+   * upstairs the landing is floor and the stairwell shows the steps going down,
+   * railed round except at the landing, with two windows on the back wall.
    */
   private buildStairs(g: THREE.Group, st: NonNullable<ReturnType<typeof stairsRect>>, R: ReturnType<typeof roomRect>, floorY: number, H: number, upstairs: boolean, back: THREE.Group, T: number) {
     const wood = toon({ color: '#9a6a43' }, 0.2, 0, true);
@@ -2675,11 +2755,13 @@ export class World3D implements SceneApi {
     const railMat = toon({ color: '#6e4a2e' }, 0.2, 0, true);
     const N = 10;
     const sw = (st.x1 - st.x0) / TILE;
-    const len = (st.y1 - st.y0) / TILE;
-    const rise = (H - 0.25) / N;
-    const dep = len / N;
+    const run = (st.y1 - st.land) / TILE; // the steps, foot to landing
+    const rise = STAIRS_RISE / N;
+    const dep = run / N;
     const xs = px2w((st.x0 + st.x1) / 2);
     const z0 = px2w(st.y1); // the foot, at the front
+    const zl = px2w(st.land);
+    const landD = (st.land - st.y0) / TILE;
     const steps = (base: number) => {
       const bodies: THREE.BufferGeometry[] = [];
       const treads: THREE.BufferGeometry[] = [];
@@ -2698,24 +2780,33 @@ export class World3D implements SceneApi {
     const parts: THREE.BufferGeometry[] = [];
     if (!upstairs) {
       steps(floorY);
-      // a handrail sloping up with the steps on posts, on the open (right) side
+      // the landing at the top, against the back wall
+      const landing = new THREE.Mesh(new THREE.BoxGeometry(sw, STAIRS_RISE, landD), wood);
+      landing.position.set(xs, floorY + STAIRS_RISE / 2, zl - landD / 2);
+      landing.castShadow = landing.receiveShadow = true;
+      const top = new THREE.Mesh(new THREE.BoxGeometry(sw + 0.04, 0.05, landD), treadMat);
+      top.position.set(xs, floorY + STAIRS_RISE + 0.01, zl - landD / 2);
+      g.add(landing, top);
+      // a handrail sloping up with the steps on posts, on the open (right) side, then level along the landing
       const xr = px2w(st.x1) - 0.05;
       for (const i of [0, 3, 6, 9]) parts.push(new THREE.BoxGeometry(0.06, 0.85, 0.06).translate(xr, floorY + (i + 1) * rise + 0.425, z0 - (i + 0.5) * dep));
       const dz = (N - 1) * dep;
       const dh = (N - 1) * rise;
       parts.push(new THREE.BoxGeometry(0.08, 0.06, Math.hypot(dz, dh)).rotateX(Math.atan2(dh, dz)).translate(xr, floorY + ((N + 1) * rise) / 2 + 0.85, z0 - (N * dep) / 2));
+      parts.push(new THREE.BoxGeometry(0.06, 0.85, 0.06).translate(xr, floorY + STAIRS_RISE + 0.425, zl - landD + 0.1));
+      parts.push(new THREE.BoxGeometry(0.08, 0.06, landD).translate(xr, floorY + STAIRS_RISE + 0.85, zl - landD / 2));
     } else {
-      // looking down the stairwell: the stairs one floor below, in a dark shaft
-      const shaft = new THREE.Mesh(new THREE.BoxGeometry(sw, H, len), toon({ color: '#2a1d14', side: THREE.BackSide }, 0.1));
-      shaft.position.set(xs, floorY - H / 2, px2w((st.y0 + st.y1) / 2));
+      // looking down the stairwell: the steps one floor below, in a dark shaft
+      const shaft = new THREE.Mesh(new THREE.BoxGeometry(sw, STAIRS_RISE, run), toon({ color: '#2a1d14', side: THREE.BackSide }, 0.1));
+      shaft.position.set(xs, floorY - STAIRS_RISE / 2, (z0 + zl) / 2);
       g.add(shaft);
-      steps(floorY - H);
-      // a railing round the opening, open beside the top step
+      steps(floorY - STAIRS_RISE);
+      // a railing round the opening, open at the landing (the way down)
       const rh = 0.9;
       const xa = px2w(st.x0);
       const xb = px2w(st.x1);
-      const za = px2w(st.y0 + 48);
-      const zb = px2w(st.y1);
+      const za = px2w(st.land + 12);
+      const zb = z0;
       const post = (x: number, z: number) => parts.push(new THREE.BoxGeometry(0.07, rh, 0.07).translate(x, floorY + rh / 2, z));
       const bar = (x0: number, z0b: number, x1: number, z1: number) => {
         const along = Math.hypot(x1 - x0, z1 - z0b);
@@ -3002,6 +3093,8 @@ export class World3D implements SceneApi {
           y = Math.max(y, this.objectTop(es.rx, es.ry, y, e.k === 'p'));
           const furn = furnitureTopAt(state.structs.values(), es.rx, es.ry, this.interior?.id ?? 0, 8);
           if (furn > 0) y = Math.max(y, base + furn);
+          // up the stairs of a two-floor house
+          if (this.interior && this.interior.id > 0) y = Math.max(y, base + stairsHeight(state.structs.get(this.interior.id), es.rx, es.ry));
         }
         // how far it went across the ground this frame: walking along a
         // slope raises or lowers it by at most this much (ramps rise
@@ -4236,9 +4329,6 @@ export class World3D implements SceneApi {
       case 'door':
         if (!playClip('door', vol)) sfx('pick', vol);
         break;
-      case 'stairs':
-        for (let i = 0; i < 4; i++) setTimeout(() => footstep('wood', vol), i * 150);
-        break;
       case 'toss': {
         const v = ev.id ? this.ents.get(ev.id) : undefined;
         // my own throw already started when I let go
@@ -5322,6 +5412,23 @@ export class World3D implements SceneApi {
     const bx = (me?.rx ?? 0) + fx * d;
     const by = (me?.ry ?? 0) + fy * d;
     const fenceLike = this.placing && ['fence', 'fence_mint', 'fence_blush', 'stone_wall', 'gate', 'lock_door', 'shooting_plate'].includes(this.placing.kind);
+    const room = state.me?.inside ?? 0;
+    const home = room ? state.structs.get(Math.abs(room)) : undefined;
+    if (fenceLike && home?.house) {
+      // in a room the wall pieces line up with the room's own walls (counted from
+      // the nearer one), so a row of them stands flush against a wall
+      const R = roomRect(home);
+      const across = this.placing!.rot % 2;
+      const line = (v: number, lo: number, hi: number, half: boolean) => {
+        const a = lo + ROOM_WALL;
+        const b = hi - ROOM_WALL;
+        const off = half ? 16 : 0;
+        const at = v - a < b - v ? a + off + Math.round((v - a - off) / 32) * 32 : b - off - Math.round((b - off - v) / 32) * 32;
+        const m = half ? 16 : 6;
+        return Math.max(a + m, Math.min(b - m, at));
+      };
+      return { x: line(bx, R.x, R.x + R.w, !across), y: line(by, R.y, R.y + R.h, !!across) };
+    }
     if (fenceLike) {
       const across = this.placing!.rot % 2;
       return { x: Math.round(bx / 32) * 32 + (across ? 0 : 16), y: Math.round(by / 32) * 32 + (across ? 16 : 0) };
@@ -5329,8 +5436,6 @@ export class World3D implements SceneApi {
     let x = Math.round(bx);
     let y = Math.round(by);
     // in a room: never past a wall, and close to one it goes flush against it
-    const room = state.me?.inside ?? 0;
-    const home = room ? state.structs.get(Math.abs(room)) : undefined;
     if (home?.house && this.placing) {
       const R = roomRect(home);
       const f = footprint({ kind: this.placing.kind, x: 0, y: 0, rot: this.placing.rot });

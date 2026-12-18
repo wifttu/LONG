@@ -1476,3 +1476,42 @@ body.editing #ui > *:not(.toasts):not(.pop-host):not(.sheet-host):not(.ed) { dis
 .prow-name .dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: #b9ab90; margin-right: 6px; vertical-align: 1px; }
 .prow-name .dot.on { background: var(--c-green); box-shadow: 0 0 6px rgba(60,159,102,.7); }
 .chip.away { opacity: .65; }
+
+/* house upgrade window: a builder's board (groups with tags, a picture per upgrade, one line per material) */
+.upg-banner { display: inline-block; background: var(--c-teal); color: #fff; font-size: 15px; padding: 4px 14px 3px; border-radius: 10px; box-shadow: 0 3px 0 var(--c-teal-dd); margin: 0 0 8px; }
+.upg-cols { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; align-items: start; margin-top: 10px; }
+.upg-group { position: relative; background: var(--c-paper); border-radius: 14px; box-shadow: inset 0 0 0 2px var(--c-edge); padding: 18px 10px 6px; margin-top: 12px; }
+.upg-col > .upg-group:first-child { margin-top: 10px; }
+.upg-group.is-off { opacity: .5; }
+.upg-tag { position: absolute; top: -11px; left: 10px; background: #7a5234; color: #fff8e6; font-size: 13px; padding: 3px 12px 2px; border-radius: 999px; box-shadow: 0 2px 0 #573821; }
+.upg-group > .btn { margin: 0 0 6px; }
+.upg-top { display: flex; gap: 12px; align-items: center; background: var(--c-paper); border-radius: 14px; box-shadow: inset 0 0 0 2px var(--c-edge); padding: 8px 10px; }
+.upg-item { display: flex; gap: 8px; align-items: flex-start; padding: 7px 0; }
+.upg-item + .upg-item { border-top: 2px dashed var(--c-edge); }
+.upg-item.is-done .upg-pic { opacity: .75; }
+.upg-item.is-locked .upg-mat { opacity: .55; }
+.upg-body { flex: 1; min-width: 0; }
+.upg-title { margin-bottom: 3px; }
+.upg-name { font-size: 14.5px; color: var(--c-ink); display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.upg-sub { font-size: 12px; color: var(--c-ink2); line-height: 1.35; }
+.upg-sub .btn { margin-left: 6px; }
+.upg-lock { font-size: 12px; color: #b0603a; margin: 2px 0 3px; }
+.upg-badge { font-size: 11.5px; background: var(--c-gold); color: #5a3d00; padding: 1px 7px; border-radius: 999px; }
+.upg-done { font-size: 11.5px; background: var(--c-green); color: #fff; padding: 1px 8px; border-radius: 999px; }
+.upg-pic { width: 92px; height: 69px; flex: none; object-fit: contain; border-radius: 10px; background: linear-gradient(180deg, #e3f1f4 0%, #eef5e1 70%, #dcebc4 100%); box-shadow: inset 0 0 0 2px var(--c-edge); }
+.upg-pic.big { width: 148px; height: 111px; }
+.upg-mat { display: grid; grid-template-columns: 30px auto 1fr auto; align-items: center; gap: 7px; min-height: 34px; margin-top: 3px; }
+.upg-mat .icon.small { width: 30px; height: 30px; }
+.upg-n { font-size: 14px; color: var(--c-ink); font-variant-numeric: tabular-nums; }
+.upg-bag { font-size: 11.5px; color: var(--c-ink2); }
+.upg-bag.none { color: #c3a98a; }
+.upg-why { font-size: 11.5px; font-weight: 700; color: var(--c-ink2); background: #f1e6cf; border-radius: 999px; padding: 4px 9px; white-space: nowrap; }
+.upg-ok { color: var(--c-green); font-size: 16px; }
+.upg-mat.done { opacity: .8; }
+.upg-mat .btn.small { min-height: 30px; padding: 4px 12px; }
+.upg-pin { display: flex; align-items: center; gap: 6px; margin-top: 6px; flex-wrap: wrap; }
+.upg-pin .input { width: 130px; min-height: 32px; padding: 4px 8px; }
+.upg-share { font-size: 12.5px; color: var(--c-ink2); display: flex; align-items: center; gap: 3px; }
+.upg-swatches { display: flex; gap: 8px; margin-top: 4px; }
+.upg-swatches .swatch { width: 32px; height: 32px; }
+.upg-swatches .swatch.off { opacity: .3; }

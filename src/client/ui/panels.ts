@@ -19,6 +19,7 @@ import { auctionFee, auctionable, type AuctionRow, type AuctionView } from '../.
 import { HOUSE_COLORS, HOUSE_UPGRADES, canDisassemble, objectiveValue, recipeAvailable } from '../../shared/sim/actions';
 import { count } from '../../shared/sim/inventory';
 import type { MeState, Slot, Stack, Struct } from '../../shared/sim/types';
+import type { HouseLook } from '../three/house';
 import { ctx } from '../ctx';
 import { clearLocalSave } from '../net';
 import { applyBackup, backupFileName, exportCode, readCode } from '../backup';
@@ -1441,78 +1442,142 @@ function plotsView(s: Struct): HTMLElement {
   return wrap;
 }
 
+/** Short names and what each house upgrade gives, for the upgrade window. */
+const UPG_TEXT: Record<string, [string, string]> = {
+  transmitter: ['전력 송신기', '전기를 쓰려면 먼저 있어야 해요'],
+  floor2: ['2층', '계단으로 올라가는 2층 방 · 1층도 넓어져요'],
+  dark: ['어두운 바닥 인테리어', '방바닥이 짙은 나무로 바뀌어요'],
+  shop: ['상점', '집 앞 카운터에서 16칸 판매'],
+  solar: ['태양광 패널', '지붕에 패널 · 낮에만'],
+  windmill: ['풍력 발전기', '집 옆에 바람개비'],
+  generator: ['대형 발전기', '집 뒤에 발전기 · 연료가 들어요'],
+};
+
+/**
+ * The house window at a workbench, laid out like a builder's board: my house
+ * as it stands now, then the upgrades in groups, each with a picture of the
+ * house wearing it and its materials one line each (in / needed, what the bag
+ * has, and a button to put that one in).
+ */
 function houseView(house: Record<string, unknown> | null): HTMLElement {
   const me = state.me!;
   if (!house) return h('div', { class: 'muted' }, '이 작업대 근처에 내 텐트나 집이 없습니다.');
   const id = house.id as number;
   const stage = house.stage as string;
-  const wrap = h('div');
-  const woodHave = count(me.inv, 'wood');
+  const wrap = h('div', { class: 'upg' });
   const now = state.serverTime;
+  const color = String(house.color ?? HOUSE_COLORS[0]);
+  const look = (extra: Partial<HouseLook>): HouseLook => ({
+    floors: house.floors === 2 ? 2 : 1, color, transmitter: !!house.transmitter, solar: !!house.solar, windmill: !!house.windmill, generator: !!house.generator, ...extra,
+  });
+  const pic = (l: HouseLook, big = false) => {
+    const img = h('img', { class: 'upg-pic' + (big ? ' big' : ''), alt: '' }) as HTMLImageElement;
+    ctx.scene?.housePicture(l, (url) => (img.src = url));
+    return img;
+  };
+  /** one material: in / needed, what the bag has, and its own button */
+  const mat = (itemId: string, have: number, need: number, put: (() => void) | null, why = '') => {
+    const bag = count(me.inv, itemId);
+    if (have >= need) return h('div', { class: 'upg-mat done' }, icon(itemId, undefined, { small: true }), h('span', { class: 'upg-n' }, `${need}/${need}`), h('span', { class: 'upg-ok' }, '✓'));
+    return h('div', { class: 'upg-mat' },
+      icon(itemId, undefined, { small: true }),
+      h('span', { class: 'upg-n' }, `${have}/${need}`),
+      h('span', { class: 'upg-bag' + (bag ? '' : ' none') }, `가방 ${bag}`),
+      why ? h('span', { class: 'upg-why' }, why) : h('button', { class: 'btn small' + (bag && put ? '' : ' disabled'), onclick: () => bag && put?.() }, '넣기'));
+  };
+  // wood goes in through a workbench near the player, as the sim asks
+  const at = state.myEnt()?.snap;
+  const bench = !!at && [...state.structs.values()].some((s) => (s.kind === 'workbench' || s.kind === 'adv_workbench') && Math.hypot(s.x - at.x, s.y - at.y) <= 120);
+  const putWood = () => act('house', { id, op: 'deposit', n: count(me.inv, 'wood') });
+  const woodWhy = bench ? '' : '작업대에서 넣기';
+  const group = (tag: string, ...items: (HTMLElement | null)[]) => h('div', { class: 'upg-group' }, h('div', { class: 'upg-tag' }, tag), ...items);
+  const head = (name: string, sub: string, badge?: string, done?: boolean) =>
+    h('div', { class: 'upg-title' }, h('div', { class: 'upg-name' }, name, badge ? h('span', { class: 'upg-badge' }, badge) : null, done ? h('span', { class: 'upg-done' }, '완료') : null), h('div', { class: 'upg-sub' }, sub));
+
   if (stage === 'tent') {
+    const woodIn = Number(house.woodIn);
     const deadline = Number(state.cfg.TentUpgradeHours ?? 24) * 3600 - (now - Number(house.placedAt));
     wrap.append(
-      h('div', { class: 'card' }, h('div', { class: 'card-title' }, `텐트 → 집 업그레이드: 나무 ${house.woodIn}/100`), h('div', { class: 'bar' }, h('div', { class: 'fill', style: `width:${Number(house.woodIn)}%` })), state.cfg.TentDecay ? h('div', { class: 'muted' }, `남은 시간 ${fmtTime(deadline)} · 시간이 지나면 텐트와 내용물이 사라집니다.`) : null),
-      h('button', { class: 'btn' + (woodHave ? '' : ' disabled'), onclick: () => act('house', { id, op: 'deposit', n: woodHave }) }, `나무 넣기 (보유 ${woodHave})`),
+      h('div', { class: 'upg-banner' }, '텐트 업그레이드'),
+      group('통나무집',
+        h('div', { class: 'upg-item' },
+          pic({ floors: 1, color: HOUSE_COLORS[0] }, true),
+          h('div', { class: 'upg-body' },
+            head('통나무집', '텐트가 집이 돼요. 방이 넓어지고 업그레이드를 할 수 있어요.'),
+            mat('wood', woodIn, 100, putWood, woodWhy),
+            state.cfg.TentDecay ? h('div', { class: 'upg-sub' }, `남은 시간 ${fmtTime(deadline)} · 시간이 지나면 텐트와 내용물이 사라집니다.`) : null))),
     );
     return wrap;
   }
+
+  // my house now: its upkeep wood and who may come in
   const perWood = 6 * 60;
   const wood = Number(house.wood);
+  const pin = h('input', { class: 'input', inputmode: 'numeric', maxlength: '5', placeholder: 'PIN 숫자 5자리', value: String(house.pin ?? '') }) as HTMLInputElement;
   wrap.append(
-    h('div', { class: 'card' }, h('div', { class: 'card-title' }, `부패 방지 나무: ${wood}`), h('div', { class: 'muted' }, `약 ${fmtTime(wood * perWood)} 유지 · 0이 되면 집과 안의 물건이 사라집니다.`), h('button', { class: 'btn' + (woodHave ? '' : ' disabled'), onclick: () => act('house', { id, op: 'deposit', n: woodHave }) }, `나무 넣기 (보유 ${woodHave})`)),
+    h('div', { class: 'upg-banner' }, '집 업그레이드'),
+    h('div', { class: 'upg-top' },
+      pic(look({}), true),
+      h('div', { class: 'upg-body' },
+        head(house.floors === 2 ? '2층 통나무집' : '통나무집', `부패 방지 나무 · 약 ${fmtTime(wood * perWood)} 유지 (0이 되면 집과 안의 물건이 사라져요)`),
+        mat('wood', wood, 600, putWood, woodWhy),
+        h('div', { class: 'upg-pin' }, pin, h('button', { class: 'btn small', onclick: () => act('house', { id, op: 'pin', pin: pin.value }) }, 'PIN 설정'),
+          h('label', { class: 'upg-share' }, h('input', { type: 'checkbox', checked: !!house.shareTeam, onchange: (e: Event) => act('house', { id, op: 'share', on: (e.target as HTMLInputElement).checked }) }), ' 팀원은 PIN 없이')))),
   );
-  // colour & PIN
-  const pin = h('input', { class: 'input', inputmode: 'numeric', maxlength: '5', placeholder: '숫자 5자리', value: String(house.pin ?? '') }) as HTMLInputElement;
-  wrap.append(
-    house.colorSet
-      ? h('div', { class: 'card' }, h('div', { class: 'card-title' }, '색상'), h('div', { class: 'row' }, h('span', { class: 'swatch on', style: `background:${house.color}` }), h('span', { class: 'muted' }, ' 집 색깔은 한 번 정하면 바꿀 수 없습니다.')))
-      : h('div', { class: 'card' }, h('div', { class: 'card-title' }, '색상 (한 번 정하면 바꿀 수 없습니다)'), h('div', { class: 'row' }, ...HOUSE_COLORS.map((c) => h('button', { class: 'swatch' + (house.color === c ? ' on' : ''), style: `background:${c}`, onclick: () => confirmBox('이 색으로 정할까요? 한 번 정하면 바꿀 수 없습니다.', () => act('house', { id, op: 'color', color: c }), '정하기') })))),
-    h('div', { class: 'card' }, h('div', { class: 'card-title' }, 'PIN'), h('div', { class: 'row' }, pin, h('button', { class: 'btn small', onclick: () => act('house', { id, op: 'pin', pin: pin.value }) }, '설정')), h('label', { class: 'row' }, h('input', { type: 'checkbox', checked: !!house.shareTeam, onchange: (e: Event) => act('house', { id, op: 'share', on: (e.target as HTMLInputElement).checked }) }), ' 팀원은 PIN 없이 출입')),
-  );
-  // power
-  const power = house.power as string;
-  // materials go in bit by bit: what is in / what it takes (and what the bag still has)
+
   const paidAll = (house.paid ?? {}) as Record<string, Record<string, number>>;
-  const up = (what: string) => {
+  const flags: Record<string, boolean> = { transmitter: !!house.transmitter, solar: !!house.solar, windmill: !!house.windmill, generator: !!house.generator, dark: !!house.darkFloor, floor2: house.floors === 2, shop: !!house.shop };
+  /** an upgrade: the house wearing it, its name, and its materials (or why they can't go in yet) */
+  const item = (what: string, shows: Partial<HouseLook> | null, badge?: string, locked?: string) => {
     const u = HOUSE_UPGRADES[what];
+    const [name, sub] = UPG_TEXT[what] ?? [u.name, ''];
+    const done = flags[what];
+    const body = h('div', { class: 'upg-body' }, head(name, sub, badge, done));
+    const el = h('div', { class: 'upg-item' + (done ? ' is-done' : '') + (locked ? ' is-locked' : '') }, shows ? pic(look(shows)) : null, body);
+    if (done) return el;
+    if (locked) body.append(h('div', { class: 'upg-lock' }, locked));
     const paid = paidAll[what] ?? {};
-    const inNow = (c: { id: string; n: number }) => Math.min(c.n, paid[c.id] ?? 0);
-    const canPut = u.cost.some((c) => inNow(c) < c.n && count(me.inv, c.id) > 0);
-    const finishes = u.cost.every((c) => inNow(c) + count(me.inv, c.id) >= c.n);
-    const parts = u.cost.map((c) => (inNow(c) >= c.n ? `${itemName(c.id)} ${c.n}/${c.n} ✓` : `${itemName(c.id)} ${inNow(c)}/${c.n} (가방 ${count(me.inv, c.id)})`));
-    return h('div', { class: 'line' }, h('div', { class: 'line-main' }, h('div', null, u.name), h('div', { class: 'muted' }, parts.join(' · '))), h('button', { class: 'btn small' + (canPut ? '' : ' disabled'), onclick: () => act('house', { id, op: 'upgrade', what }) }, finishes ? '건설' : '넣기'));
+    for (const c of u.cost) body.append(mat(c.id, Math.min(c.n, paid[c.id] ?? 0), c.n, locked ? null : () => act('house', { id, op: 'upgrade', what, item: c.id })));
+    return el;
   };
-  const pw = h('div', { class: 'card' }, h('div', { class: 'card-title' }, '전력'));
-  if (!house.transmitter) pw.append(up('transmitter'));
-  else if (power === 'none') {
-    pw.append(h('div', { class: 'muted' }, '전력 방식을 고르세요. 한 번 고르면 바꿀 수 없습니다.'), h('div', { class: 'row' }, h('button', { class: 'btn', onclick: () => act('house', { id, op: 'power', path: 'sustainable' }) }, '지속가능 (풍차 50 + 태양광 25·낮)'), h('button', { class: 'btn', onclick: () => act('house', { id, op: 'power', path: 'fuel' }) }, '연료 (발전기 110)')));
-  } else if (power === 'sustainable') {
-    pw.append(h('div', null, `태양광 ${house.solar ? '완료' : '없음'} · 풍차 ${house.windmill ? '완료' : '없음'}`));
-    if (!house.solar) pw.append(up('solar'));
-    if (!house.windmill) pw.append(up('windmill'));
-  } else {
-    const left = Number(house.fuelUntil) - now;
-    pw.append(h('div', null, `대형 발전기 ${house.generator ? '완료' : '없음'}${house.generator ? ` · 연료 ${left > 0 ? fmtTime(left) : '없음'}` : ''}`));
-    if (!house.generator) pw.append(up('generator'));
-    else pw.append(h('button', { class: 'btn', onclick: () => act('house', { id, op: 'fuel', n: 1 }) }, '연료 1통 넣기 (3시간)'));
-  }
-  wrap.append(pw);
-  const extra = h('div', { class: 'card' }, h('div', { class: 'card-title' }, '추가 업그레이드'));
-  if (!house.darkFloor) extra.append(up('dark'));
-  if (house.floors !== 2) extra.append(up('floor2'));
-  if (!house.shop) extra.append(up('shop'));
-  else {
-    // the shop's counter: out in front, still in the bag, or lost (then a new one, free)
+
+  // paint: picked once
+  const paint = h('div', { class: 'upg-item' },
+    h('div', { class: 'upg-body' },
+      head('페인트', house.colorSet ? '집 색깔은 한 번 정하면 바꿀 수 없어요' : '한 번 정하면 바꿀 수 없어요', undefined, !!house.colorSet),
+      h('div', { class: 'upg-swatches' }, ...HOUSE_COLORS.map((c) => h('button', {
+        class: 'swatch' + (color === c ? ' on' : '') + (house.colorSet && color !== c ? ' off' : ''),
+        style: `background:${c}`,
+        onclick: () => !house.colorSet && confirmBox('이 색으로 정할까요? 한 번 정하면 바꿀 수 없습니다.', () => act('house', { id, op: 'color', color: c }), '정하기'),
+      })))));
+  // the shop's counter once built: out in front, still in the bag, or lost (then a new one, free)
+  let shopLine: HTMLElement | null = null;
+  if (house.shop) {
     const hs = state.structs.get(id);
     const out = !!hs && [...state.structs.values()].some((o) => o.kind === 'shop_counter' && !o.room && o.owner === hs.owner && Math.hypot(o.x - hs.x, o.y - hs.y) <= CLAIM_RADIUS + 60);
     const inBag = count(me.inv, 'shop_counter') > 0;
-    extra.append(h('div', { class: 'line' },
-      h('div', { class: 'line-main' }, h('div', null, '상점'), h('div', { class: 'muted' }, out ? '카운터에서 영업 중' : inBag ? '가방의 상점 카운터를 집 앞에 놓으세요' : '카운터가 없어요')),
-      !out && !inBag ? h('button', { class: 'btn small', onclick: () => act('house', { id, op: 'upgrade', what: 'shop' }) }, '카운터 받기') : null));
+    shopLine = h('div', { class: 'upg-sub' }, out ? '카운터에서 영업 중' : inBag ? '가방의 상점 카운터를 집 앞에 놓으세요' : '카운터가 없어요 ',
+      !out && !inBag ? h('button', { class: 'btn small', onclick: () => act('house', { id, op: 'upgrade', what: 'shop' }) }, '카운터 받기') : null);
   }
-  if (house.darkFloor && house.floors === 2 && house.shop) extra.append(h('div', { class: 'muted' }, '모든 업그레이드 완료'));
-  wrap.append(extra);
+  const shop = item('shop', null);
+  if (shopLine) shop.querySelector('.upg-body')?.append(shopLine);
+  const common = group('공통 업그레이드', item('transmitter', { transmitter: true }), paint, item('floor2', { floors: 2 }), item('dark', null), shop);
+
+  // power: eco or fuel, picked once after the transmitter
+  const power = house.power as string;
+  const pick = (path: 'sustainable' | 'fuel', label: string) => h('button', { class: 'btn small', onclick: () => confirmBox(`${label} 방식으로 정할까요? 한 번 고르면 바꿀 수 없습니다.`, () => act('house', { id, op: 'power', path }), '정하기') }, '이 방식으로 정하기');
+  const lockFor = (path: string) => (!house.transmitter ? '전력 송신기를 먼저 지으세요.' : power === 'none' ? '위에서 이 방식을 먼저 정하세요.' : power !== path ? '다른 전력 방식을 골랐어요.' : undefined);
+  const eco = group('친환경',
+    power === 'none' && house.transmitter ? pick('sustainable', '친환경') : null,
+    item('solar', { solar: true }, '전력 +25 · 낮', lockFor('sustainable')),
+    item('windmill', { windmill: true }, '전력 +50', lockFor('sustainable')));
+  const left = Number(house.fuelUntil) - now;
+  const gen = item('generator', { generator: true }, '전력 +110', lockFor('fuel'));
+  if (house.generator) gen.querySelector('.upg-body')?.append(h('div', { class: 'upg-mat' }, icon('fuel', undefined, { small: true }), h('span', { class: 'upg-n' }, left > 0 ? `연료 ${fmtTime(left)}` : '연료 없음'), h('span', { class: 'upg-bag' + (count(me.inv, 'fuel') ? '' : ' none') }, `가방 ${count(me.inv, 'fuel')}`), h('button', { class: 'btn small' + (count(me.inv, 'fuel') ? '' : ' disabled'), onclick: () => act('house', { id, op: 'fuel', n: 1 }) }, '1통 넣기')));
+  const fuel = group('연료', power === 'none' && house.transmitter ? pick('fuel', '연료') : null, gen);
+  if (power === 'fuel') eco.classList.add('is-off');
+  if (power === 'sustainable') fuel.classList.add('is-off');
+  wrap.append(h('div', { class: 'upg-cols' }, h('div', { class: 'upg-col' }, common), h('div', { class: 'upg-col' }, eco, fuel)));
   return wrap;
 }
 

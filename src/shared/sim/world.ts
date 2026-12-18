@@ -630,9 +630,8 @@ export class World {
         const R = roomRect(h);
         const wall = ROOM_WALL;
         if (x - r < R.x + wall || x + r > R.x + R.w - wall || y - r < R.y + wall || y + r > R.y + R.h - wall) return true;
-        // the stairs (downstairs) or the opening over them (upstairs)
-        const st = stairsRect(h);
-        if (st && circleRect(x, y, r, st.x0, st.y0, st.x1 - st.x0, st.y1 - st.y0)) return true;
+        // the stairs' railings: they are gone up from their foot, and down from the landing upstairs
+        for (const b of stairsRails(h, who.inside)) if (circleRect(x, y, r, b.x, b.y, b.w, b.h)) return true;
         for (const id of this.gridQuery(this.structGrid, x, y, r + 90)) {
           const s = this.structs.get(id);
           if (s && s.room === who.inside && this.structBlocks(s, x, y, r, who) && !this.stepsOut(s, x, y, r, who, from) && !this.overIt(s, who.inside, r, from)) return true;
@@ -797,7 +796,21 @@ export class World {
     return null;
   }
 
-  /** A walker already caught inside a thing (placed on top of it, old saves) may always move away from its centre. */
+  /** Walking the stairs of a two-floor house: off the top step onto the landing upstairs, and from it back down the stairwell. */
+  private stairsWalk(p: Player) {
+    const h = this.structs.get(roomHome(p.inside));
+    const st = h && stairsRect(h);
+    if (!h || !st || p.x < st.x0 || p.x > st.x1 || p.y < st.y0 || p.y > st.y1) return;
+    if (p.inside > 0 && p.y < st.land) p.inside = -h.id;
+    else if (p.inside < 0 && p.y > st.land + 4) {
+      p.inside = h.id;
+      // onto the steps, clear of their handrail
+      p.x = Math.max(st.x0 + p.radius, Math.min(st.x1 - 4 - p.radius, p.x));
+    } else return;
+    p.fishing = null;
+    p.dirty = true;
+  }
+
   /** Height of the furniture top under (x,y) in the open (room 0) or a room. */
   furnTop(x: number, y: number, room: number, margin = 0): number {
     return furnitureTopAt(this.gridQuery(this.structGrid, x, y, 60).map((id) => this.structs.get(id)), x, y, room, margin);
@@ -992,6 +1005,7 @@ export class World {
         if (!this.blocked(nx, p.y, p.radius, p, p.inBoat, p)) p.x = nx;
         if (!this.blocked(p.x, ny, p.radius, p, p.inBoat, p)) p.y = ny;
       }
+      if (p.inside) this.stairsWalk(p);
       if (!p.input.fire) p.face = Math.atan2(my, mx);
     }
     if (p.inBoat && isWaterTile(this.tileAt(p.x, p.y))) {
@@ -1965,21 +1979,46 @@ export function roomHome(room: number): number {
   return Math.abs(room);
 }
 
+/** The landing at the top of the stairs (px from the back wall): upstairs it is floor. */
+export const STAIRS_LANDING = 36;
+/** How high the stairs climb (tiles), from the ground floor up to the landing. */
+export const STAIRS_RISE = 2.45;
+
 /**
  * The stairs of a two-floor house, along the left wall at the back: they climb
- * from their foot (toward the front) up to the back wall. Upstairs the same spot
- * is the opening down. Walkers and furniture keep off it on both floors. (They
- * stand in the strip the second floor added to the room, so nothing placed
- * before that is in their way.)
+ * from their foot (toward the front) up to a landing at the back wall, railed
+ * on their open side. They are walked: off the top step onto the landing is
+ * upstairs, and from the landing down into the stairwell is back downstairs.
+ * Furniture keeps off them on both floors. (They stand in the strip the second
+ * floor added to the room, so nothing placed before that is in their way.)
  */
-export function stairsRect(h: Struct): { x0: number; y0: number; x1: number; y1: number; footX: number; footY: number; topX: number; topY: number } | null {
+export function stairsRect(h: Struct): { x0: number; y0: number; x1: number; y1: number; land: number; footX: number; footY: number; topX: number; topY: number } | null {
   if (h.house?.stage !== 'house' || h.house.floors !== 2) return null;
   const R = roomRect(h);
   const x0 = R.x + ROOM_WALL;
   const x1 = x0 + 52;
   const y0 = R.y + ROOM_WALL;
   const y1 = y0 + 128;
-  return { x0, y0, x1, y1, footX: (x0 + x1) / 2, footY: y1 + 22, topX: x1 + 26, topY: y0 + 34 };
+  return { x0, y0, x1, y1, land: y0 + STAIRS_LANDING, footX: (x0 + x1) / 2, footY: y1 + 22, topX: x1 + 26, topY: y0 + 20 };
+}
+
+/** Height (tiles) above the ground floor of (x,y) on the stairs of a two-floor house; 0 off them. */
+export function stairsHeight(h: Struct | undefined, x: number, y: number): number {
+  const st = h && stairsRect(h);
+  if (!st || x < st.x0 || x > st.x1 || y < st.y0 || y > st.y1) return 0;
+  return STAIRS_RISE * Math.max(0, Math.min(1, (st.y1 - y) / (st.y1 - st.land)));
+}
+
+/** The railings of the stairs on a floor, as thin boxes (px): along the steps downstairs; round the stairwell upstairs (open at the landing). */
+export function stairsRails(h: Struct, room: number): { x: number; y: number; w: number; h: number }[] {
+  const st = stairsRect(h);
+  if (!st) return [];
+  const t = 3;
+  if (room > 0) return [{ x: st.x1 - t, y: st.y0, w: t * 2, h: st.y1 - st.y0 }];
+  return [
+    { x: st.x1 - t, y: st.land + 12, w: t * 2, h: st.y1 - st.land - 12 },
+    { x: st.x0, y: st.y1 - t, w: st.x1 - st.x0 + t, h: t * 2 },
+  ];
 }
 
 export function roomRect(h: Struct): { x: number; y: number; w: number; h: number; doorX: number; doorY: number } {
@@ -2035,6 +2074,11 @@ export function furnitureTopAt(structs: Iterable<Struct | undefined>, x: number,
   return top;
 }
 
+/** A w x h box (px) for a thing facing front; a quarter turn swaps its sides. */
+function box(s: Struct, w: number, h: number): Shape {
+  return (s.rot ?? 0) % 2 ? { type: 'rect', w: h, h: w } : { type: 'rect', w, h };
+}
+
 export function structShape(s: Struct): Shape | null {
   if (s.house) return s.house.stage === 'house' ? ((s.rot ?? 0) % 2 ? { type: 'house', w: 128, h: 160 } : { type: 'house', w: 160, h: 128 }) : { type: 'circle', r: 22 };
   switch (s.kind) {
@@ -2046,13 +2090,23 @@ export function structShape(s: Struct): Shape | null {
     case 'lock_door':
     case 'shooting_plate':
       return (s.rot ?? 0) % 2 ? { type: 'rect', w: 12, h: 32 } : { type: 'rect', w: 32, h: 12 };
-    case 'container':
-    case 'cabinet':
+    // boxy furniture: the size of its model, turned with it, so it can stand flush against a wall
     case 'workbench':
+      return box(s, 40, 24);
     case 'adv_workbench':
+      return box(s, 34, 20);
+    case 'container':
+      return box(s, 28, 20);
+    case 'cabinet':
+      return box(s, 28, 12);
     case 'vending':
+      return box(s, 34, 26);
     case 'disassembler':
+      return box(s, 38, 22);
     case 'portable_gen':
+      return box(s, 28, 22);
+    case 'fireplace':
+      return box(s, 48, 38);
     case 'fountain':
       return { type: 'circle', r: 22 }; // the whole basin
     case 'elec_well':
@@ -2066,8 +2120,11 @@ export function structShape(s: Struct): Shape | null {
       return { type: 'circle', r: 9 };
     // furniture and garden things are solid too: walkers go around them
     case 'sofa':
+      return box(s, 40, 24);
     case 'bench':
+      return box(s, 24, 18);
     case 'table':
+      return box(s, 52, 34);
     case 'old_table':
       return { type: 'rect', w: 32, h: 32 };
     case 'frost_lamp':
@@ -2079,7 +2136,6 @@ export function structShape(s: Struct): Shape | null {
     case 'garden_firepit':
       return { type: 'circle', r: 21 };
     case 'sprinkler': // its turning arms reach about this far
-    case 'fireplace':
     case 'solar_panel':
       return { type: 'circle', r: 12 };
     case 'grill':

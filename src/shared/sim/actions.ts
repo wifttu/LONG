@@ -20,8 +20,8 @@ import { auctionBid, auctionCancel, auctionCollect, auctionPost, auctionView, st
 import { petOp, petView } from './pets';
 import { PET_SHOP } from '../data/pets';
 import type { ActionMsg, ClientMsg, Equip, Slot, Struct } from './types';
-import { COOK_STATIONS, HEAT_SOURCES, doorDir, doorOutside, roomHome, roomRect, stairsRect, structShape, type Player, type World, structTop } from './world';
-import { INSIDE_HOUSE, NEAR_TENT, placeProblem, stackOnto, type PlaceCtx } from './placement';
+import { COOK_STATIONS, HEAT_SOURCES, doorDir, doorOutside, roomHome, roomRect, structShape, type Player, type World, structTop } from './world';
+import { INSIDE_HOUSE, NEAR_TENT, footprint, placeProblem, stackOnto, type PlaceCtx } from './placement';
 
 const NEAR = INTERACT_RANGE + 30;
 
@@ -104,7 +104,6 @@ const ACTIONS: Record<string, Handler> = {
   open: (w, p, m) => openTarget(w, p, str(m.kind), m),
   enter: (w, p, m) => enterRoom(w, p, num(m.id)),
   exit: (w, p) => exitRoom(w, p),
-  stairs: (w, p, m) => takeStairs(w, p, !!m.up),
   take: (w, p, m) => moveBetween(w, p, str(m.src), num(m.i, -1), 'inv', m),
   put: (w, p, m) => moveBetween(w, p, 'inv', num(m.slot, -1), str(m.dst), m),
   takeAll: (w, p, m) => {
@@ -1147,10 +1146,13 @@ function houseOp(w: World, p: Player, id: number, op: string, m: ActionMsg) {
       }
       if (flags[what]) return w.notice(p, '이미 완료된 업그레이드입니다.', 'bad');
       // materials go in bit by bit (whatever the bag has, up to what is still
-      // needed); the upgrade is built the moment the last of them is in
+      // needed; one kind when it is named); the upgrade is built the moment the last of them is in
+      const only = m.item === undefined ? '' : str(m.item);
+      if (only && !u.cost.some((c) => c.id === only)) return;
       const paid = ((hd.paid ??= {})[what] ??= {});
       let put = 0;
       for (const c of u.cost) {
+        if (only && c.id !== only) continue;
         const n = Math.min(c.n - (paid[c.id] ?? 0), count(p.inv, c.id));
         if (n <= 0) continue;
         removeItem(p.inv, c.id, n);
@@ -1231,6 +1233,13 @@ function toggleGate(w: World, p: Player, id: number) {
     if (house?.house?.pin) return w.emitTo(p, { k: 'ui', ui: 'pin', data: { id: house.id, owner: s.ownerName, door: s.id } });
     return w.notice(p, '잠긴 문입니다.', 'bad');
   }
+  if (s.open) {
+    // never shut on someone standing in the doorway (they would end up on top of it)
+    const shut = { ...s, open: false };
+    const room = s.room ?? 0;
+    for (const o of w.players.values()) if (!o.dead && (o.inside ?? 0) === room && w.structBlocks(shut, o.x, o.y, o.radius, null)) return w.notice(p, '문 사이에 누가 서 있어서 닫을 수 없습니다.', 'bad');
+    if (!room) for (const c of w.creatures.values()) if (w.structBlocks(shut, c.x, c.y, 8, null)) return w.notice(p, '문 사이에 동물이 있어서 닫을 수 없습니다.', 'bad');
+  }
   s.open = !s.open;
   w.updateStruct(s);
   w.emitNear(s.x, s.y, { k: 'fx', fx: 'door', x: s.x, y: s.y, id: s.id });
@@ -1269,28 +1278,17 @@ export function exitRoom(w: World, p: Player) {
   p.face = Math.atan2(dy, dx);
 }
 
-/** Up or down the stairs of a two-floor house (from the foot of the stairs, or from the top of them upstairs). */
-function takeStairs(w: World, p: Player, up: boolean) {
-  if (!p.inside || p.dead) return;
-  const h = w.structs.get(roomHome(p.inside));
-  const st = h && stairsRect(h);
-  if (!h || !st) return;
-  if (up) {
-    if (p.inside !== h.id || !near(p, st.footX, st.footY, 64)) return;
-    p.inside = -h.id;
-    p.x = st.topX;
-    p.y = st.topY;
-    p.face = 0;
-  } else {
-    if (p.inside !== -h.id || !near(p, st.topX, st.topY, 64)) return;
-    p.inside = h.id;
-    p.x = st.footX;
-    p.y = st.footY;
-    p.face = Math.PI / 2;
+/** The nearest free spot just beside a piece being put down in a room, for the one putting it there to step to. */
+function stepAside(w: World, p: Player, s: Struct): { x: number; y: number } | null {
+  const f = footprint(s);
+  const r = p.radius + 1;
+  const spots = [{ x: f.x0 - r, y: p.y }, { x: f.x1 + r, y: p.y }, { x: p.x, y: f.y0 - r }, { x: p.x, y: f.y1 + r }]
+    .sort((a, b) => Math.hypot(a.x - p.x, a.y - p.y) - Math.hypot(b.x - p.x, b.y - p.y));
+  for (const c of spots) {
+    if (Math.hypot(c.x - p.x, c.y - p.y) > 60) continue;
+    if (!w.blocked(c.x, c.y, p.radius, p) && !w.structBlocks(s, c.x, c.y, p.radius, null)) return c;
   }
-  p.fishing = null;
-  p.dirty = true;
-  w.emitTo(p, { k: 'fx', fx: 'stairs', x: p.x, y: p.y, id: p.id });
+  return null;
 }
 
 /** Furniture placed inside the room the player is in. */
@@ -1302,7 +1300,17 @@ function placeInRoom(w: World, p: Player, i: number, x: number, y: number, rot: 
   if (!w.canAccess(p, h)) return w.notice(p, '다른 사람의 집에는 설치할 수 없습니다.', 'bad');
   const room = p.inside; // this floor's room
   const probe: Struct = { id: 0, kind, x, y, rot, owner: p.pid, ownerName: p.name, team: p.team, hp: 1, maxHp: 1, room };
-  for (const o of w.players.values()) if (!o.dead && o.inside === room && w.structBlocks(probe, o.x, o.y, o.radius, null)) return w.notice(p, '사람이 서 있는 곳에는 설치할 수 없습니다.', 'bad');
+  let aside: { x: number; y: number } | null = null;
+  for (const o of w.players.values()) {
+    if (o.dead || o.inside !== room || !w.structBlocks(probe, o.x, o.y, o.radius, null)) continue;
+    // putting it right in front of me (against a wall): I step back out of its way
+    if (o === p && !under && (aside = stepAside(w, p, probe))) continue;
+    return w.notice(p, '사람이 서 있는 곳에는 설치할 수 없습니다.', 'bad');
+  }
+  if (aside) {
+    p.x = aside.x;
+    p.y = aside.y;
+  }
   removeItem(p.inv, s.id, 1);
   const hp = STRUCT_HP[kind] ?? 100;
   const st: Struct = { id: w.newId(), kind, x, y, rot, owner: p.pid, ownerName: p.name, team: p.team, hp, maxHp: hp, room };
