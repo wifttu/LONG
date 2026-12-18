@@ -392,5 +392,15 @@
   "sauna": {
     "file": "sauna.glb",
     "yaw": -1.5707963267948966
+  },
+  "house1": {
+    "file": "house1.glb",
+    "height": 3.6,
+    "yaw": -1.5707963267948966
+  },
+  "house2": {
+    "file": "house2.glb",
+    "height": 4.6,
+    "yaw": -1.5707963267948966
   }
 }

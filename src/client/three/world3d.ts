@@ -41,6 +41,7 @@ import { EMOTE_BY_ID } from '../../shared/data/emotes';
 import { DEFAULT_LOOK_CODE, isLookCode } from '../../shared/data/looks';
 import { disposeFace, drawFace, makeFace, type Face } from './face';
 import { makeChibiRig, type Detail } from './chibi';
+import { makeModelHouse } from './house';
 import ATLAS from '../icon-atlas.json';
 import { makeFishShow } from './fishshow';
 import { TankFish } from './tankfish';
@@ -2248,21 +2249,31 @@ export class World3D implements SceneApi {
     const yaw = rot % 2 ? Math.PI / 2 : 0;
     const k = s.kind;
     const FENCES = ['fence', 'fence_mint', 'fence_blush', 'gate', 'lock_door', 'stone_wall', 'shooting_plate'];
+    let houseTop = 3.2;
     if (s.house) {
       if (s.house.stage === 'house') {
-        const h = makeHouse(s.house.color, s.house.darkFloor, s.house.floors === 2);
-        g.add(h.body);
-        view.roof = h.roof;
-        h.roof.position.copy(g.position);
-        h.roof.rotation.y = -rot * (Math.PI / 2);
-        this.scene.add(h.roof);
+        // the house model with its roof in the house's colour, and its upgrades on show
+        const hd = s.house;
+        const mh = makeModelHouse({ floors: hd.floors, color: hd.color, transmitter: hd.transmitter, solar: hd.solar, windmill: hd.windmill, generator: hd.generator, running: hd.generator && hd.fuelUntil > state.serverTime }, !ghost);
+        if (mh) {
+          g.add(mh.group);
+          if (mh.anim) view.anim = mh.anim;
+          houseTop = mh.height;
+        } else {
+          const h = makeHouse(hd.color, hd.darkFloor, hd.floors === 2);
+          g.add(h.body);
+          view.roof = h.roof;
+          h.roof.position.copy(g.position);
+          h.roof.rotation.y = -rot * (Math.PI / 2);
+          this.scene.add(h.roof);
+        }
         view.light = { x, y: gy + 1.2, z, r: 6, when: 'night' };
       } else {
         add('tent', 0, undefined, 0, 0.6);
       }
       if (!ghost) {
         view.label = this.labels.add('name owner', `${escapeHtml(s.ownerName)}의 ${s.house.stage === 'house' ? '집' : '텐트'}`);
-        view.label.pos.set(x, gy + (s.house.stage === 'house' ? 3.6 : 2), z);
+        view.label.pos.set(x, gy + (s.house.stage === 'house' ? houseTop + 0.4 : 2), z);
       }
     } else if (FENCES.includes(k)) {
       g.add(makeBarrier(k, yaw, s.color, !!s.open));
@@ -6586,7 +6597,7 @@ function structKey(s: Struct): string {
   const h = s.house;
   const goods = s.vend ? [...new Set(s.vend.sells.map((l) => l.stack.id))].join(',') : '';
   const show = s.show ? `${s.show.fish}:${s.show.cm ?? ''}:${s.show.g ?? ''}` : '';
-  return [s.kind, s.rot, s.lift ?? 0, s.color, s.text, s.powered, s.open, s.turret && s.turret.disabledUntil > state.serverTime, h?.stage, h?.color, h?.darkFloor, h?.floors, h?.windmill, h?.solar, plots, s.ownerName, goods, show].join('|');
+  return [s.kind, s.rot, s.lift ?? 0, s.color, s.text, s.powered, s.open, s.turret && s.turret.disabledUntil > state.serverTime, h?.stage, h?.color, h?.darkFloor, h?.floors, h?.windmill, h?.solar, h?.transmitter, h?.generator, !!h?.generator && (h?.fuelUntil ?? 0) > state.serverTime, plots, s.ownerName, goods, show].join('|');
 }
 
 function angleDiff(a: number, b: number): number {
