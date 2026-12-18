@@ -38,7 +38,8 @@ export interface FoodDef {
 
 export type BuffId =
   | 'cold_resist_50' | 'cold_resist_60' | 'cold_resist_80' | 'cold_resist_90'
-  | 'gun_resist_30' | 'speed_15' | 'speed_25' | 'speed_35' | 'speed_5' | 'fish_luck' | 'bait' | 'regen';
+  | 'gun_resist_30' | 'speed_15' | 'speed_25' | 'speed_35' | 'speed_5' | 'fish_luck' | 'bait' | 'regen'
+  | 'bait_worm' | 'bait_shrimp' | 'bait_squid';
 
 export interface ItemDef {
   id: string;
@@ -162,7 +163,9 @@ add({ id: 'crab_meat', name: '게살', icon: '🦀', cat: 'meat', value: 14, raw
 add({ id: 'oyster', name: '굴', icon: '🦪', cat: 'meat', value: 18, raw: true, cookTags: ['oyster'], cooksTo: 'grilled_oyster', desc: '낚시섬 바닷가의 진주조개를 캐면 나온다. 가끔 진주도 함께 나온다.' });
 
 // ---------------------------------------------------------------- fish
-interface FishRow { id: string; name: string; rarity: Rarity; energy: number; value: number; heavy?: boolean; cookedName?: string }
+/** Fish that bite only at some times: at night, in the rain, or in the snow (rain over the cold sea). */
+export type FishWhen = 'night' | 'rain' | 'snow';
+interface FishRow { id: string; name: string; rarity: Rarity; energy: number; value: number; heavy?: boolean; cookedName?: string; when?: FishWhen; desc?: string }
 export const FISH: FishRow[] = [
   { id: 'perch', name: '농어', rarity: 'common', energy: 10, value: 50 },
   { id: 'pike', name: '강꼬치고기', rarity: 'common', energy: 14, value: 90 },
@@ -184,12 +187,22 @@ export const FISH: FishRow[] = [
   { id: 'swordfish', name: '황새치', rarity: 'legendary', energy: 42, value: 2000, heavy: true },
   { id: 'axolotl', name: '아홀로틀', rarity: 'legendary', energy: 20, value: 4000 },
   { id: 'salmon_shark', name: '악상어', rarity: 'legendary', energy: 37, value: 3000, heavy: true },
+  // only at some times
+  { id: 'loach', name: '미꾸라지', rarity: 'common', energy: 8, value: 40, when: 'rain', desc: '비가 오면 호수와 늪에서 올라온다.' },
+  { id: 'smelt', name: '빙어', rarity: 'common', energy: 8, value: 45, when: 'snow', desc: '눈이 오면 찬 바다(눈섬)에서 잡힌다.' },
+  { id: 'burbot', name: '모캐', rarity: 'rare', energy: 22, value: 170, when: 'night', desc: '밤에만 호수와 늪에서 먹이를 찾는다.' },
+  { id: 'mullet', name: '숭어', rarity: 'rare', energy: 18, value: 150, when: 'rain', desc: '비가 오면 연안과 따뜻한 바다에서 뛰어오른다.' },
+  { id: 'lanternfish', name: '샛비늘치', rarity: 'rare', energy: 12, value: 160, when: 'night', desc: '밤에만 연안과 먼 바다의 물 위로 올라온다. 몸에서 빛이 난다.' },
+  { id: 'oarfish', name: '산갈치', rarity: 'legendary', energy: 40, value: 3500, heavy: true, when: 'night', desc: '밤에만 먼 바다와 따뜻한 바다에 나타나는 아주 긴 물고기.' },
+  { id: 'greenland_shark', name: '그린란드상어', rarity: 'legendary', energy: 42, value: 3500, heavy: true, when: 'snow', desc: '눈이 오는 날에만 찬 바다(눈섬)에 나타난다.' },
 ];
+/** When a fish bites, as a hint ('밤에만', '비 올 때', '눈 올 때'). */
+export const FISH_WHEN_HINT: Record<FishWhen, string> = { night: '밤에만', rain: '비 올 때', snow: '눈 올 때' };
 const RARITY_TINT: Record<Rarity, string> = { common: '#6c8a9e', rare: '#3f7fd1', epic: '#9b51e0', legendary: '#e2a400' };
 for (const f of FISH) {
   const icon = f.id === 'cave_crab' ? '🦀' : f.id === 'axolotl' ? '🦎' : f.id === 'stingray' ? '🐟' : f.id.includes('shark') ? '🦈' : f.id === 'swordfish' ? '🐟' : '🐟';
   add({
-    id: f.id, name: f.name, icon, cat: 'fish', value: f.value, stack: 10, raw: true, rarity: f.rarity,
+    id: f.id, name: f.name, icon, cat: 'fish', value: f.value, stack: 10, raw: true, rarity: f.rarity, desc: f.desc,
     comp: 'fish', tint: RARITY_TINT[f.rarity], cooksTo: 'cooked_' + f.id,
     cookTags: f.id === 'cave_crab' ? ['fish', 'crab'] : ['fish'],
   });
@@ -371,6 +384,25 @@ add({ id: 'deer_pack', name: '사슴 가죽 배낭', icon: '🎒', cat: 'back', 
 add({ id: 'satcom', name: '위성 통신기', icon: '📡', cat: 'gadget', value: 1200, stack: 1, equip: 'gadget', desc: '좌표 표시, 전체·팀 채팅 사용 가능.' });
 add({ id: 'ammo_pouch', name: '탄약 파우치', icon: '👝', cat: 'belt', value: 1500, stack: 1, equip: 'belt', desc: '탄약 최대치 2배.' });
 add({ id: 'blueberry_pack', name: '블루베리 팩', icon: '🫐', cat: 'misc', value: 400, stack: 10, tool: 'bait', desc: '낚시 미끼. 쓰면 10분 동안 좋은 물고기가 걸릴 확률이 10%p 올라간다.' });
+/**
+ * Baits: one on the hook at a time (a new one replaces the last), for 10 minutes.
+ * The blueberry pack helps every better fish a little; the others make their
+ * own fish bite twice as often.
+ */
+export const BAITS: Record<string, { buff: BuffId; name: string; fish?: string[] }> = {
+  blueberry_pack: { buff: 'bait', name: '블루베리 미끼' },
+  bait_worm: { buff: 'bait_worm', name: '지렁이 미끼', fish: ['catfish', 'eel', 'burbot', 'loach', 'cod', 'haddock'] },
+  bait_shrimp: { buff: 'bait_shrimp', name: '새우 미끼', fish: ['salmon', 'trout', 'rainbow_trout', 'arctic_char', 'redfish', 'black_grouper', 'mullet', 'smelt'] },
+  bait_squid: { buff: 'bait_squid', name: '오징어 미끼', fish: ['pike', 'tuna', 'stingray', 'swordfish', 'salmon_shark', 'greenland_shark', 'misty_grouper'] },
+};
+/** How much more often a bait's own fish bite. */
+export const BAIT_PULL = 2;
+export const BAIT_MINUTES = 10;
+for (const [id, icon, value, look] of [['bait_worm', '🪱', 40, '#8a5a3c'], ['bait_shrimp', '🦐', 120, '#f08452'], ['bait_squid', '🦑', 300, '#f2d6de']] as const) {
+  const b = BAITS[id];
+  const names = b.fish!.map((f) => FISH.find((x) => x.id === f)!.name).join(', ');
+  add({ id, name: b.name, icon, cat: 'misc', value, stack: 20, tool: 'bait', tint: look, desc: `낚시 미끼. 쓰면 ${BAIT_MINUTES}분 동안 ${names}가 두 배 잘 걸린다. 미끼는 하나만 달 수 있다.` });
+}
 add({ id: 'hot_pack', name: '핫팩', icon: '🔥', cat: 'misc', value: 120, stack: 10, tool: 'hot_pack', desc: '5분 동안 추위 피해 90% 감소.' });
 add({ id: 'sulfur_pack', name: '유황 핫팩', icon: '🔥', cat: 'misc', value: 150, stack: 10, tool: 'hot_pack', tint: '#e8d44d', desc: '10분 동안 추위 피해 90% 감소. 화산섬 유황으로 만든다.' });
 add({ id: 'saddle', name: '안장', icon: '🐎', cat: 'tool', value: 3000, stack: 1, desc: '예전에 야생 순록을 길들이던 안장. 이제 탈것 순록은 본섬 탈것·펫 상인에게서 산다. 잡화점에 팔 수 있다.' });
@@ -476,6 +508,9 @@ furn('frost_lamp', '서리 수정 등', '💠', 1200, '밤이 되면 서리 수�
 furn('mushroom_lamp', '버섯 등불', '🍄', 700, '병에 담긴 독버섯이 밤에 보랏빛으로 빛난다. 전기가 필요 없다.');
 furn('old_table', '고목 탁자', '🪵', 900, '고목을 통째로 깎아 만든 탁자. 올라설 수 있다.');
 furn('obsidian_brazier', '흑요석 화로', '🔥', 2500, '바깥 전용. 꺼지지 않는 불로 요리하고 몸을 녹인다.', 2);
+// fish displays: one caught fish shown with its catcher's record
+furn('fish_tank', '물고기 수조', '🐠', 1500, '잡은 물고기 한 마리를 넣어 두고 보는 유리 수조. 넣은 사람의 그 물고기 최고 기록(길이·무게)이 함께 붙고, 기록을 깨면 저절로 바뀐다. 꺼내면 물고기가 가방으로 돌아온다.');
+furn('fish_mount', '물고기 박제', '🐟', 900, '잡은 물고기 한 마리를 나무판에 박제해 세워 둔다. 넣은 사람의 그 물고기 최고 기록(길이·무게)이 함께 붙고, 기록을 깨면 저절로 바뀐다. 꺼내면 물고기가 가방으로 돌아온다.');
 
 export function item(id: string): ItemDef {
   const d = ITEMS[id];

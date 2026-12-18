@@ -1,0 +1,49 @@
+<!doctype html>
+<html><head><meta charset="utf-8"></head><body style="margin:0;background:transparent">
+<script type="module">
+// Renders the fish tank and the fish mount from their code-built models (with
+// a fish in each) for their inventory icons (window.__icons).
+import * as THREE from 'three';
+import { makeFishShow } from '/src/client/three/fishshow.ts';
+import ATLAS from '/src/client/icon-atlas.json';
+const img = new Image();
+img.src = '/assets/icons.webp';
+await img.decode();
+const fishTex = (id) => {
+  const k = ATLAS.ids[id];
+  const c = document.createElement('canvas');
+  c.width = c.height = 128;
+  c.getContext('2d').drawImage(img, (k % ATLAS.cols) * ATLAS.cell, Math.floor(k / ATLAS.cols) * ATLAS.cell, ATLAS.cell, ATLAS.cell, 10, 10, 108, 108);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+};
+const S = 512;
+const r = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true });
+r.setSize(S, S);
+r.setClearColor(0x000000, 0);
+r.outputColorSpace = THREE.SRGBColorSpace;
+document.body.appendChild(r.domElement);
+const out = {};
+const shot = (id, obj, dir) => {
+  const scene = new THREE.Scene();
+  scene.add(new THREE.HemisphereLight(0xffffff, 0x99aabb, 2.0));
+  const sun = new THREE.DirectionalLight(0xfff4e0, 2.2);
+  sun.position.set(3, 5, 4);
+  scene.add(sun);
+  scene.add(obj);
+  const box = new THREE.Box3().setFromObject(obj);
+  const c = box.getCenter(new THREE.Vector3());
+  const sz = box.getSize(new THREE.Vector3()).length();
+  const cam = new THREE.PerspectiveCamera(26, 1, 0.01, 100);
+  cam.position.copy(c).addScaledVector(dir.normalize(), sz * 2.0);
+  cam.lookAt(c);
+  r.render(scene, cam);
+  out[id] = r.domElement.toDataURL('image/png');
+};
+const q = new URLSearchParams(location.search);
+shot('fish_tank', makeFishShow('fish_tank', fishTex(q.get('tank') || 'rainbow_trout')), new THREE.Vector3(0.45, 0.42, 1));
+shot('fish_mount', makeFishShow('fish_mount', fishTex(q.get('mount') || 'pike')), new THREE.Vector3(0.3, 0.2, 1));
+window.__icons = out;
+document.title = 'done';
+</script></body></html>

@@ -4,14 +4,14 @@
 import { CAMPFIRE_LIFETIME, CLAIM_RADIUS, FISH_SPOT_MAX, FISH_SPOT_REGEN, INTERACT_RANGE, START_MK, TILE, BASE_SLOTS, MAX_ENERGY } from '../constants';
 import { CREATURES } from '../data/creatures';
 import { EMOTES, EMOTE_BY_ID, EMOTE_LOOP_MAX } from '../data/emotes';
-import { FISH, ITEMS, compendiumItems, type CompendiumCat, type EquipSlot, type Rarity } from '../data/items';
+import { BAITS, BAIT_MINUTES, BAIT_PULL, FISH, ITEMS, compendiumItems, type CompendiumCat, type EquipSlot, type Rarity } from '../data/items';
 import { ACHIEVEMENTS, FAME_COST, FAME_MAX, QUESTS, type Objective } from '../data/progress';
 import { RECIPES, matchCooking, recipe as getRecipe, storeWorth, type Recipe } from '../data/recipes';
 import { LRI_HOUSE_SLOT_PRICES, LRI_VAULT_PRICE, SHOPS, type ShopDef } from '../data/shops';
 import { Biome, FISH_TABLES, NODE_KINDS, T, TABLE_LUCK, fruitPicks, isWaterTile } from '../world/mapgen';
 import { STRUCT_HP, throwAimed } from './combat';
 import { addItem, count, emptySlots, hasAll, moveSlot, removeItem, room, splitSlot } from './inventory';
-import { FIGHT, FISH_FIGHT } from './fishing';
+import { FIGHT, FISH_FIGHT, fishBites, fishSky } from './fishing';
 import { beats, fmtSize, rollFishSize, type FishSize } from './fishsize';
 import { friendOp, teamChat, teamOp, tradeOp } from './social';
 import { CONTEST_POINTS, contestClaimable, contestNote, contestSubmit, contestView } from './contest';
@@ -185,6 +185,7 @@ const ACTIONS: Record<string, Handler> = {
     w.updateStruct(s);
   },
   gh: (w, p, m) => greenhouseOp(w, p, num(m.id), str(m.op), m),
+  show: (w, p, m) => showOp(w, p, num(m.id), str(m.op), m),
   disassemble: (w, p, m) => disassemble(w, p, num(m.slot, -1)),
   mount: (w, p) => {
     if (!p.hasMount) return w.notice(p, '탈것이 없습니다. 순록을 100마리 사냥하면 본섬 탈것·펫 상인에게서 살 수 있어요.', 'bad');
@@ -275,13 +276,18 @@ function useItem(w: World, p: Player, i: number) {
       p.dirty = true;
       return;
     }
-    case 'bait':
+    case 'bait': {
+      // one bait on the hook: a new one takes the last one's place
+      const bait = BAITS[s.id];
+      if (!bait) return;
       removeItem(p.inv, s.id, 1);
-      p.buffs = p.buffs.filter((b) => b.id !== 'bait');
-      p.buffs.push({ id: 'bait', until: now + 600 });
-      w.notice(p, '블루베리 미끼를 달았습니다. 10분 동안 좋은 물고기가 더 잘 걸립니다.', 'good');
+      const hooks = new Set<string>(Object.values(BAITS).map((b) => b.buff));
+      p.buffs = p.buffs.filter((b) => !hooks.has(b.id));
+      p.buffs.push({ id: bait.buff, until: now + BAIT_MINUTES * 60 });
+      w.notice(p, bait.fish ? `${bait.name}를 달았습니다. ${BAIT_MINUTES}분 동안 미끼를 좋아하는 물고기가 두 배 잘 걸립니다.` : `${bait.name}를 달았습니다. ${BAIT_MINUTES}분 동안 좋은 물고기가 더 잘 걸립니다.`, 'good');
       p.dirty = true;
       return;
+    }
     case 'hot_pack': {
       // the volcano's sulfur pack keeps warm twice as long
       const mins = s.id === 'sulfur_pack' ? 10 : 5;
@@ -1041,6 +1047,7 @@ function pickupStruct(w: World, p: Player, id: number) {
     for (const o of w.players.values()) if (o.inside === s.id) exitRoom(w, o);
   }
   if (s.inv) for (const it of s.inv) if (it) w.give(p, it.id, it.n);
+  if (s.show) w.give(p, s.show.fish, 1);
   if (s.vend) {
     for (const v of s.vend.sells) w.dropItem(s.x, s.y, v.stack);
     // the order money held, and the takings not yet collected
@@ -1283,6 +1290,7 @@ function placeInRoom(w: World, p: Player, i: number, x: number, y: number, rot: 
 /** Give a placed thing back (with what it holds) without the usual checks. */
 function pickupInto(w: World, p: Player, s: Struct) {
   if (s.inv) for (const it of s.inv) if (it) w.give(p, it.id, it.n);
+  if (s.show) w.give(p, s.show.fish, 1);
   if (s.plots) for (const pl of s.plots) if (pl) w.give(p, 'seed_' + pl.seed, 1);
   if (s.kind !== 'crop') w.give(p, s.kind, 1);
   w.removeStruct(s.id);
@@ -1449,6 +1457,34 @@ function greenhouseOp(w: World, p: Player, id: number, op: string, m: ActionMsg)
   w.emitTo(p, { k: 'ui', ui: 'struct', data: structView(w, p, s) });
 }
 
+/** Fish tanks and mounts hold one caught fish each. */
+export const FISH_SHOWS = new Set(['fish_tank', 'fish_mount']);
+const FISH_IDS = new Set(FISH.map((f) => f.id));
+
+/**
+ * A fish display: put a fish from the bag in (it carries the putter's record
+ * for that kind, if they have one), or take it back out.
+ */
+function showOp(w: World, p: Player, id: number, op: string, m: ActionMsg) {
+  const s = w.structs.get(id);
+  if (!s || !FISH_SHOWS.has(s.kind) || !near(p, s.x, s.y, 120) || !w.canAccess(p, s)) return;
+  if (op === 'put') {
+    const it = p.inv[num(m.slot, -1)];
+    if (!it || !FISH_IDS.has(it.id)) return w.notice(p, '물고기만 넣을 수 있습니다.', 'bad');
+    if (s.show) return w.notice(p, '이미 물고기가 들어 있습니다. 먼저 꺼내세요.', 'bad');
+    removeItem(p.inv, it.id, 1);
+    const best = p.fishBest[it.id];
+    s.show = { fish: it.id, pid: p.pid, ...(best ? { cm: best.cm, g: best.g } : {}) };
+  } else if (op === 'take') {
+    if (!s.show) return;
+    w.give(p, s.show.fish, 1);
+    delete s.show;
+  } else return;
+  p.dirty = true;
+  w.updateStruct(s);
+  w.emitTo(p, { k: 'ui', ui: 'struct', data: structView(w, p, s) });
+}
+
 // ---------------------------------------------------------------- fishing
 /**
  * Keep a catch in my records and the island's. A first catch of a kind just
@@ -1458,6 +1494,15 @@ export function fishRecords(w: World, p: Player, fish: string, size: FishSize): 
   const mine = p.fishBest[fish];
   if (!beats(size, mine)) return undefined;
   p.fishBest[fish] = { cm: size.cm, g: size.g };
+  // the fish this player has on show follow their new record
+  if (!p.bot) {
+    for (const s of w.structs.values()) {
+      if (s.show?.fish !== fish || s.show.pid !== p.pid) continue;
+      s.show.cm = size.cm;
+      s.show.g = size.g;
+      w.updateStruct(s);
+    }
+  }
   const rec = w.fishRec[fish];
   if (p.bot || !beats(size, rec)) return mine ? 'me' : undefined;
   w.fishRec[fish] = { cm: size.cm, g: size.g, pid: p.pid, name: p.name };
@@ -1480,14 +1525,18 @@ function fishCast(w: World, p: Player, spotId: number) {
   if (p.swimming) return w.notice(p, '헤엄치면서는 낚시할 수 없어요. 물가나 보트에서 던지세요.', 'bad');
   const left = w.fishLeft.get(spot.id) ?? FISH_SPOT_MAX;
   if (left <= 0 && !rod.rod.noDeplete) return w.notice(p, '이 낚시터에는 물고기가 없습니다. 잠시 후 다시 오세요.', 'bad');
-  const table = FISH_TABLES[spot.table];
+  // some fish bite only at night, in the rain or in the snow
+  const sky = fishSky(spot.table, w.isNight(), w.weather);
+  const table = FISH_TABLES[spot.table].filter((id) => fishBites(id, sky));
   // blueberry jam: x1.6 on the better fish; blueberry bait: x1.5 (about +10 percentage points);
   // the middle of the lake (only by boat) is a little better too
   const luck = (p.hasBuff('fish_luck', w.time) ? 1.6 : 1) * (p.hasBuff('bait', w.time) ? 1.5 : 1) * (TABLE_LUCK[spot.table] ?? 1);
+  // a worm, shrimp or squid bait: its own fish bite twice as often
+  const liked = Object.values(BAITS).find((b) => b.fish && p.hasBuff(b.buff, w.time))?.fish;
   const fish = w.rng.weighted(
     table.map((id) => {
       const r = FISH.find((f) => f.id === id)!.rarity;
-      return { w: RARITY_W[r] * (r === 'common' ? 1 : luck), v: id };
+      return { w: RARITY_W[r] * (r === 'common' ? 1 : luck) * (liked?.includes(id) ? BAIT_PULL : 1), v: id };
     }),
   );
   const rarity = FISH.find((f) => f.id === fish)!.rarity;

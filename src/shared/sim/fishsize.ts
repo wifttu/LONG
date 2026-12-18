@@ -24,6 +24,13 @@ export const FISH_SIZE: Record<string, readonly [number, number, number]> = {
   swordfish: [100, 300, 300],
   axolotl: [15, 35, 0.3],
   salmon_shark: [100, 300, 250],
+  loach: [8, 22, 0.06],
+  smelt: [8, 16, 0.03],
+  burbot: [30, 100, 12],
+  mullet: [30, 80, 6],
+  lanternfish: [4, 15, 0.05],
+  oarfish: [250, 800, 270],
+  greenland_shark: [200, 550, 700],
 };
 
 export interface FishSize {

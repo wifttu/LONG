@@ -322,6 +322,7 @@ function meleeHit(w: World, p: Player, wpn: WeaponDef) {
         if (s.room) d.room = s.room;
       };
       if (s.inv) for (const it of s.inv) if (it) drop(it);
+      if (s.show) drop({ id: s.show.fish, n: 1 });
       if (s.kind !== 'matches') drop({ id: s.kind, n: 1 });
       w.removeStruct(s.id);
     }
@@ -467,6 +468,7 @@ export function damageStruct(w: World, s: Struct, dmg: number, attacker: Player 
   if (s.hp <= 0) {
     // spill contents
     if (s.inv) for (const it of s.inv) if (it) w.dropItem(s.x, s.y, it);
+    if (s.show) w.dropItem(s.x, s.y, { id: s.show.fish, n: 1 });
     if (s.vend) {
       for (const v of s.vend.sells) w.dropItem(s.x, s.y, v.stack);
       if (s.vend.escrow) w.dropMk(s.x, s.y, s.vend.escrow);

@@ -25,7 +25,7 @@ import type {
 } from './types';
 import { EntFlags, type DailyState, type Weather } from './types';
 import { updateDaily } from './daily';
-import { FIGHT } from './fishing';
+import { FIGHT, isNightTime } from './fishing';
 import { checkTrades, endTrade, type PTrade } from './social';
 import { syncStructHp } from './structhp';
 import { newContest, type ContestCreel, type ContestState } from './contest';
@@ -403,8 +403,7 @@ export class World {
     return ((this.time / (this.cfg.DayLengthMinutes * 60)) + 0.3) % 1;
   }
   isNight(): boolean {
-    const t = this.dayTime();
-    return t < 0.22 || t > 0.84;
+    return isNightTime(this.dayTime());
   }
   nodeAlive(id: number): boolean {
     const until = this.nodeDownUntil.get(id);
@@ -1966,7 +1965,7 @@ export const STRUCT_TOP: Record<string, number> = {
   scarecrow: 1.7, greenhouse: 2.4, sauna: 2.4, planter: 0.5, slab_planter: 0.5, fountain: 1.3, elec_well: 1.1, disassembler: 1.2,
   portable_gen: 0.7, solar_panel: 0.9, sofa: 0.85, bench: 0.6, table: 0.8, fireplace: 1.6, grill: 1, trimmed_bush: 0.9, stool: 0.55,
   vase: 0.6, sign: 1.3, bonfire: 0.5, matches: 0.3, garden_firepit: 0.5, boat: 0.6,
-  frost_lamp: 1.4, mushroom_lamp: 0.75, old_table: 0.8, obsidian_brazier: 0.9,
+  frost_lamp: 1.4, mushroom_lamp: 0.75, old_table: 0.8, obsidian_brazier: 0.9, fish_tank: 1.1, fish_mount: 1.25,
 };
 /** Furniture with a top to stand on. */
 export const STANDABLE = new Set(['bench', 'stool', 'table', 'old_table', 'container', 'planter', 'slab_planter']);
@@ -2069,6 +2068,10 @@ export function structShape(s: Struct): Shape | null {
       return { type: 'rect', w: 52, h: 52 };
     case 'slab_planter':
       return (s.rot ?? 0) % 2 ? { type: 'rect', w: 80, h: 28 } : { type: 'rect', w: 28, h: 80 };
+    case 'fish_tank':
+      return (s.rot ?? 0) % 2 ? { type: 'rect', w: 17, h: 30 } : { type: 'rect', w: 30, h: 17 };
+    case 'fish_mount':
+      return (s.rot ?? 0) % 2 ? { type: 'rect', w: 10, h: 26 } : { type: 'rect', w: 26, h: 10 };
     default:
       return null;
   }

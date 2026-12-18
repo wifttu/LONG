@@ -3,7 +3,7 @@
 // the line slackens. Keep the tension in the zone: past 100 the line snaps,
 // slack lets the fish slip away.
 
-import type { Rarity } from '../data/items';
+import { FISH, type Rarity } from '../data/items';
 
 /** How hard each kind of fish fights back (common fish just come in). */
 export const FISH_FIGHT: Record<Rarity, number> = { common: 0, rare: 1, epic: 1.3, legendary: 1.6 };
@@ -42,4 +42,33 @@ export function spotToward<S extends { x: number; y: number }>(spots: Iterable<S
     }
   }
   return best;
+}
+
+/** Night on the island clock (0..1, 0.5 is midday): the same for the game and the screen. */
+export function isNightTime(t: number): boolean {
+  return t < 0.22 || t > 0.84;
+}
+
+/** What the sky is doing at a fishing spot. */
+export interface FishSky {
+  night: boolean;
+  /** raining at a spot outside the cold sea */
+  rain: boolean;
+  /** raining at the cold sea: it falls as snow there */
+  snow: boolean;
+}
+/** The sky at a spot of this table: the cave has none (no night, no rain); rain is snow over the cold sea. */
+export function fishSky(table: string, night: boolean, weather: string): FishSky {
+  if (table === 'cave') return { night: false, rain: false, snow: false };
+  const wet = weather === 'rain';
+  const cold = SNOW_TABLES.has(table);
+  return { night, rain: wet && !cold, snow: wet && cold };
+}
+/** The cold sea, where rain falls as snow: snow fish bite there. */
+export const SNOW_TABLES = new Set(['cold']);
+
+/** Whether a fish can bite now: most always can, a few only at night, in the rain or in the snow. */
+export function fishBites(id: string, sky: FishSky): boolean {
+  const when = FISH.find((f) => f.id === id)?.when;
+  return !when || sky[when];
 }

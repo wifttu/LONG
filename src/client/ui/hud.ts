@@ -5,14 +5,14 @@ import { FISH_SPOT_MAX, SURFACE_H, TILE } from '../../shared/constants';
 import { ownedItems } from '../store';
 import { EMOTES } from '../../shared/data/emotes';
 import { CREATURES } from '../../shared/data/creatures';
-import { ITEMS } from '../../shared/data/items';
+import { FISH, ITEMS } from '../../shared/data/items';
 import { ACHIEVEMENTS } from '../../shared/data/progress';
 import { SHOPS } from '../../shared/data/shops';
 import { EntFlags, type GameEvent, type Struct } from '../../shared/sim/types';
-import { spotToward } from '../../shared/sim/fishing';
+import { fishBites, fishSky, isNightTime, spotToward } from '../../shared/sim/fishing';
 import { fmtSize } from '../../shared/sim/fishsize';
 import { doorOutside, roomRect, structShape, COOK_STATIONS } from '../../shared/sim/world';
-import { Biome, NODE_KINDS, isSolidTile, isWaterTile } from '../../shared/world/mapgen';
+import { Biome, FISH_TABLES, NODE_KINDS, isSolidTile, isWaterTile } from '../../shared/world/mapgen';
 import { controls } from '../controls';
 import { ctx } from '../ctx';
 import { markTipSeen, tipSeen } from '../prefs';
@@ -692,7 +692,7 @@ function updateStats() {
 /** Each buff shows the picture of the thing that gives it. */
 const BUFF_ICON: Record<string, string> = {
   cold_resist_50: 'cloudberry_jam', cold_resist_60: 'tea', cold_resist_80: 'coffee', cold_resist_90: 'hot_pack', gun_resist_30: 'raspberry_jam',
-  speed_5: 'blackberry_jam', speed_15: 'energy_mild', speed_25: 'energy_normal', speed_35: 'energy_strong', fish_luck: 'blueberry_jam', bait: 'blueberry_pack', regen: 'lingonberry_jam',
+  speed_5: 'blackberry_jam', speed_15: 'energy_mild', speed_25: 'energy_normal', speed_35: 'energy_strong', fish_luck: 'blueberry_jam', bait: 'blueberry_pack', bait_worm: 'bait_worm', bait_shrimp: 'bait_shrimp', bait_squid: 'bait_squid', regen: 'lingonberry_jam',
 };
 
 /** The text part of a chip made of a picture and a value. */
@@ -915,7 +915,18 @@ function fishTarget(): FishTarget | null {
     toast('노란 고리가 있는 낚시터에 던져요. 다른 물결을 톡 누르거나 화면을 돌려서 바꿀 수 있어요.', 'info');
   }
   const hat = me.equip.hat?.id === 'hat_fishing';
-  return { spot: spot.id, label: '낚시하기' + (hat ? ' · ' + tableHint(spot.table) : '') };
+  return { spot: spot.id, label: '낚시하기' + (hat ? ' · ' + tableHint(spot.table) + timedHint(spot.table) : '') };
+}
+
+/** With the fishing hat: the night, rain or snow fish that can bite here right now. */
+function timedHint(table: string): string {
+  const sky = fishSky(table, isNightTime(state.dayTime()), state.weather);
+  const now = new Set<string>();
+  for (const id of FISH_TABLES[table] ?? []) {
+    const when = FISH.find((f) => f.id === id)?.when;
+    if (when && fishBites(id, sky)) now.add({ night: '밤', rain: '비', snow: '눈' }[when]);
+  }
+  return now.size ? ` · ${[...now].join('·')} 물고기` : '';
 }
 
 /** The attack button with a rod in hand: bright with "낚시하기" when a cast would work, greyed with the reason when not. */
@@ -935,7 +946,13 @@ function updateFishButton() {
   }
   if (!tag) btn.append((tag = h('span', { class: 'atk-tag' })));
   const text = 'spot' in f ? f.label : f.short;
-  if (tag.textContent !== text) tag.textContent = text;
+  if (tag.textContent !== text) {
+    tag.textContent = text;
+    // a long one (the fishing hat's notes) slides left to stay on the screen
+    tag.style.transform = '';
+    const over = tag.getBoundingClientRect().right - (window.innerWidth - 6);
+    if (over > 0) tag.style.transform = `translateX(calc(-50% - ${Math.ceil(over)}px))`;
+  }
 }
 
 /** Land to step out onto from a boat here (the same places the game tries). */

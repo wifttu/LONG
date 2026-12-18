@@ -4,7 +4,7 @@
 import { ARROW_MAX, BASE_SLOTS, CLAIM_RADIUS, SURFACE_H } from '../../shared/constants';
 import { CREATURES } from '../../shared/data/creatures';
 import { PET_BY_ID, josa, petName } from '../../shared/data/pets';
-import { ITEMS, compendiumItems, type CompendiumCat, type EquipSlot } from '../../shared/data/items';
+import { FISH, FISH_WHEN_HINT, ITEMS, compendiumItems, type CompendiumCat, type EquipSlot } from '../../shared/data/items';
 import { ACHIEVEMENTS, FAME_COST, QUESTS } from '../../shared/data/progress';
 import { RECIPES, matchCooking, storeWorth, type Recipe } from '../../shared/data/recipes';
 import { SHOPS } from '../../shared/data/shops';
@@ -274,7 +274,7 @@ const EQUIP_LABEL: Record<EquipSlot, string> = { hand: '손', hat: '모자', bac
 const EQUIP_ICON: Record<EquipSlot, string> = { hand: 'ui_hand', hat: 'hat_fishing', back: 'backpack_hike', gadget: 'satcom', belt: 'ammo_pouch' };
 const BUFF_NAMES: Record<string, string> = {
   cold_resist_50: '추위 저항 50%', cold_resist_60: '추위 저항 60%', cold_resist_80: '추위 저항 80%', cold_resist_90: '추위 저항 90%', gun_resist_30: '총기 피해 -30%',
-  speed_5: '이동 +5%', speed_15: '이동 +15%', speed_25: '이동 +25%', speed_35: '이동 +35%', fish_luck: '낚시 행운', bait: '블루베리 미끼', regen: '회복',
+  speed_5: '이동 +5%', speed_15: '이동 +15%', speed_25: '이동 +25%', speed_35: '이동 +35%', fish_luck: '낚시 행운', bait: '블루베리 미끼', bait_worm: '지렁이 미끼', bait_shrimp: '새우 미끼', bait_squid: '오징어 미끼', regen: '회복',
 };
 
 /** Item tile with its name right underneath. */
@@ -423,7 +423,9 @@ function compTabView(me: MeState): HTMLElement {
   for (const id of all) {
     const known = me.comp[compTab].includes(id);
     const best = compTab === 'fish' && known ? me.fishBest?.[id] : undefined;
-    grid.append(namedTile(id, { unknown: !known, sub: best ? fmtWeight(best.g) : undefined, onTap: () => known && popup(itemCard(id, 1, [])) }));
+    // a fish not caught yet that bites only at some times says when
+    const when = compTab === 'fish' && !known ? FISH.find((f) => f.id === id)?.when : undefined;
+    grid.append(namedTile(id, { unknown: !known, sub: best ? fmtWeight(best.g) : when ? FISH_WHEN_HINT[when] : undefined, onTap: () => known && popup(itemCard(id, 1, [])) }));
   }
   return h(
     'div',
@@ -1348,6 +1350,8 @@ function renderStruct() {
       h('div', { class: 'row wrap' }, gh.seed ? h('button', { class: 'btn', onclick: () => act('gh', { id: s.id, op: 'take' }) }, '수확물 꺼내기') : null, gh.seed ? h('button', { class: 'btn ghost', onclick: () => act('gh', { id: s.id, op: 'auto' }) }, gh.auto ? '자동 재배 끄기' : '자동 재배 켜기') : null, gh.seed && !gh.auto ? h('button', { class: 'btn ghost', onclick: () => act('gh', { id: s.id, op: 'remove' }) }, '씨앗 꺼내기') : null),
       !gh.seed ? seedPicker((slot) => act('gh', { id: s.id, op: 'seed', slot })) : '',
     );
+  } else if (s.kind === 'fish_tank' || s.kind === 'fish_mount') {
+    body.append(showView(s));
   } else if (s.kind === 'portable_gen') {
     const left = (s.fuelUntil ?? 0) - state.serverTime;
     body.append(h('div', { class: 'card' }, left > 0 ? `가동 중 · 남은 시간 ${fmtTime(left)} · 전력 +40` : '연료가 없습니다.'), h('button', { class: 'btn', onclick: () => act('fuelGen', { id: s.id }) }, '연료 1통 넣기 (1시간)'));
@@ -1384,6 +1388,31 @@ function seedPicker(onPick: (slot: number) => void): HTMLElement {
   const seeds = me.inv.map((s, i) => ({ s, i })).filter((x) => x.s && ITEMS[x.s.id]?.seed);
   if (!seeds.length) return h('div', { class: 'muted' }, '가방에 씨앗이 없습니다. 작업대에서 수확물 4개로 씨앗을 만들 수 있습니다.');
   return h('div', { class: 'row wrap' }, ...seeds.map(({ s, i }) => h('button', { class: 'pick', onclick: () => onPick(i) }, icon(s!.id, s!.n, { small: true }), itemName(s!.id))));
+}
+
+const FISH_IDS = new Set(FISH.map((f) => f.id));
+
+/** A fish tank or mount: the fish on show and its record, or the bag's fish to put in. */
+function showView(s: Struct): HTMLElement {
+  const sh = s.show;
+  if (sh) {
+    const rec = sh.cm && sh.g ? `${fmtSize({ cm: sh.cm, g: sh.g })} · 넣은 사람의 최고 기록` : '넣은 사람이 직접 잡은 기록이 없습니다.';
+    return h(
+      'div',
+      null,
+      h('div', { class: 'card row' }, icon(sh.fish, 1, { small: true }), h('div', null, h('div', { class: 'card-title' }, itemName(sh.fish)), h('div', { class: 'muted' }, rec))),
+      h('button', { class: 'btn', onclick: () => act('show', { id: s.id, op: 'take' }) }, '물고기 꺼내기'),
+    );
+  }
+  const fish = state.me!.inv.map((x, i) => ({ x, i })).filter((o) => o.x && FISH_IDS.has(o.x.id));
+  return h(
+    'div',
+    null,
+    h('div', { class: 'muted' }, '가방의 물고기 한 마리를 넣으면 내 최고 기록과 함께 보여 줍니다.'),
+    fish.length
+      ? h('div', { class: 'row wrap' }, ...fish.map(({ x, i }) => h('button', { class: 'pick', onclick: () => act('show', { id: s.id, op: 'put', slot: i }) }, icon(x!.id, x!.n, { small: true }), itemName(x!.id))))
+      : h('div', { class: 'muted' }, '가방에 물고기가 없습니다.'),
+  );
 }
 
 function plotsView(s: Struct): HTMLElement {

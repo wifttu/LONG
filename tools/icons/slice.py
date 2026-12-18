@@ -106,6 +106,13 @@ mask = Image.new('L', m.size, 0)
 ImageDraw.Draw(mask).polygon([(110, 199), (138, 177), (182, 140), (239, 159), (236, 203), (191, 222), (188, 234), (109, 217)], fill=255)
 m.putalpha(Image.composite(m.split()[3], Image.new('L', m.size, 0), mask))
 put('matches', m)
+# any other icon named in --add/--only: its own picture, tools/raw/icons/render_<id>.png
+for flag in ('--add', '--only'):
+    if flag in sys.argv:
+        for iid in sys.argv[sys.argv.index(flag) + 1].split(','):
+            f = os.path.join(RAW, f'render_{iid}.png')
+            if iid not in icons and os.path.exists(f):
+                put(iid, Image.open(f).convert('RGBA'))
 if '--add' in sys.argv:
     # new icons go after the last cell of the committed atlas (a row more when it is full)
     index_path = os.path.join(ROOT, '..', '..', 'src', 'client', 'icon-atlas.json')

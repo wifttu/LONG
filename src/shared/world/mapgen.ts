@@ -367,19 +367,20 @@ export function boxTiles(n: NodeSpawn, pad = 0): [number, number][] {
 /** The furthest (px) any prop's footprint reaches from its middle: how far round a point to look for props touching it. */
 export const NODE_REACH = Math.max(20, ...Object.values(NODE_KINDS).map((k) => (k.box ? Math.ceil(Math.hypot(k.box[0], k.box[1])) : k.radius)));
 
-// Fish tables: which fish can bite at a spot, by rarity weight.
+// Fish tables: which fish can bite at a spot, by rarity weight. Some of them
+// bite only at night, in the rain or in the snow (see FISH `when`).
 export const FISH_TABLES: Record<string, string[]> = {
-  lake: ['perch', 'pike', 'catfish', 'trout', 'rainbow_trout', 'whitefish'],
-  coast: ['salmon', 'perch', 'haddock', 'tuna', 'cod'],
-  cold: ['cod', 'haddock', 'salmon', 'arctic_char', 'salmon_shark'],
-  warm: ['tuna', 'redfish', 'black_grouper', 'stingray', 'misty_grouper', 'swordfish'],
-  swamp: ['catfish', 'eel', 'pike', 'perch'],
+  lake: ['perch', 'pike', 'catfish', 'trout', 'rainbow_trout', 'whitefish', 'burbot', 'loach'],
+  coast: ['salmon', 'perch', 'haddock', 'tuna', 'cod', 'lanternfish', 'mullet'],
+  cold: ['cod', 'haddock', 'salmon', 'arctic_char', 'salmon_shark', 'smelt', 'greenland_shark'],
+  warm: ['tuna', 'redfish', 'black_grouper', 'stingray', 'misty_grouper', 'swordfish', 'mullet', 'oarfish'],
+  swamp: ['catfish', 'eel', 'pike', 'perch', 'burbot', 'loach'],
   cave: ['cave_crab', 'axolotl'],
-  deep: ['tuna', 'cod', 'swordfish', 'salmon_shark', 'misty_grouper'],
+  deep: ['tuna', 'cod', 'swordfish', 'salmon_shark', 'misty_grouper', 'lanternfish', 'oarfish'],
   // the contest lake: a bit of everything, so any catch can change the standings
   contest: ['perch', 'salmon', 'trout', 'haddock', 'rainbow_trout', 'whitefish', 'redfish', 'misty_grouper'],
   // out in the middle of the main lake, only by boat: the lake's fish, the better ones a little likelier
-  lake_heart: ['perch', 'pike', 'catfish', 'trout', 'rainbow_trout', 'whitefish'],
+  lake_heart: ['perch', 'pike', 'catfish', 'trout', 'rainbow_trout', 'whitefish', 'burbot', 'loach'],
 };
 /** Spots whose better fish (all but the common ones) bite more often, by this much. */
 export const TABLE_LUCK: Record<string, number> = { lake_heart: 1.35 };

@@ -41,11 +41,12 @@ const s = (d: ShopDef) => {
 
 s({
   id: 'kitchen', name: '베르그 키친', kind: 'vending', color: '#e67e22', greet: '갓 잡은 생선 삽니다!',
-  sells: [{ id: 'rod', price: 60 }, { id: 'crossbow', price: 900 }, { id: 'arrow_box', price: 300, qty: 5 }],
+  sells: [{ id: 'rod', price: 60 }, { id: 'bait_worm', price: 40 }, { id: 'crossbow', price: 900 }, { id: 'arrow_box', price: 300, qty: 5 }],
   buys: [
     { id: 'perch', price: 30 }, { id: 'pike', price: 60 }, { id: 'trout', price: 120 }, { id: 'rainbow_trout', price: 250 },
     { id: 'catfish', price: 140 }, { id: 'whitefish', price: 150 }, { id: 'haddock', price: 60 }, { id: 'cod', price: 150 },
     { id: 'salmon', price: 100 }, { id: 'tuna', price: 230 }, { id: 'eel', price: 160 },
+    { id: 'loach', price: 25 }, { id: 'smelt', price: 30 }, { id: 'burbot', price: 140 }, { id: 'mullet', price: 120 }, { id: 'lanternfish', price: 130 },
   ],
 });
 s({
@@ -165,7 +166,8 @@ s({
   buys: [
     { id: 'catfish', price: 210 }, { id: 'rainbow_trout', price: 270 }, { id: 'arctic_char', price: 2100 }, { id: 'redfish', price: 400 },
     { id: 'black_grouper', price: 400 }, { id: 'stingray', price: 1000 }, { id: 'misty_grouper', price: 4000 }, { id: 'swordfish', price: 2000 },
-    { id: 'salmon_shark', price: 3000 },
+    { id: 'salmon_shark', price: 3000 }, { id: 'burbot', price: 170 }, { id: 'mullet', price: 150 }, { id: 'lanternfish', price: 160 },
+    { id: 'oarfish', price: 3500 }, { id: 'greenland_shark', price: 3500 },
   ],
   sells: [{ id: 'hat_fishing', price: 600 }, { id: 'blueberry_pack', price: 400 }, { id: 'rod_fortune', price: 4000 }, { id: 'bp_reel_fortune', price: 3000 }],
   quests: ['master_fish', 'start'],
@@ -221,7 +223,7 @@ s({
   ],
   buys: [{ id: 'cake', price: 220 }, { id: 'meat_pie', price: 200 }, { id: 'chanterelle_soup', price: 190 }, { id: 'fish_soup', price: 150 }],
 });
-s({ id: 'captain', name: '선장 에스펜', kind: 'npc', color: '#2c3e50', sprite: 'npc_captain', greet: '어디로 모실까요?', special: 'dock', sells: [{ id: 'boat', price: 2500 }] });
+s({ id: 'captain', name: '선장 에스펜', kind: 'npc', color: '#2c3e50', sprite: 'npc_captain', greet: '어디로 모실까요?', special: 'dock', sells: [{ id: 'boat', price: 2500 }, { id: 'bait_shrimp', price: 120 }, { id: 'bait_squid', price: 300 }] });
 s({ id: 'pilot', name: '비행사 레아', kind: 'npc', color: '#e67e22', sprite: 'npc_pilot', greet: '늪까지 비행기로 모셔다 드리죠.', special: 'plane' });
 s({ id: 'traveler', name: '떠돌이 상인', kind: 'npc', color: '#a0522d', sprite: 'traveler', greet: '물건이 팔릴 때마다 진열이 바뀌지.', special: 'traveler' });
 s({ id: 'director', name: '연구소장 하랄', kind: 'npc', color: '#ecf0f1', sprite: 'npc_scientist', greet: '노르빅 제도의 비밀을 연구하러 왔군요.', special: 'quest_only', quests: ['start', 'papers_1', 'papers_2', 'papers_3'] });

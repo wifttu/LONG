@@ -113,6 +113,9 @@ craft('old_table', [['old_wood', 8]]);
 craft('obsidian_pickaxe', [['pickaxe', 1], ['obsidian', 4]]);
 craft('obsidian_brazier', [['obsidian', 6], ['sulfur', 3], ['stone', 10]]);
 craft('sulfur_pack', [['sulfur', 2], ['tarp', 1]], { n: 3 });
+// fish displays
+craft('fish_tank', [['plank', 4], ['metal_sheet', 2], ['empty_bottle', 4], ['water_bottle', 2]]);
+craft('fish_mount', [['plank', 3], ['metal_scrap', 1]]);
 // Seeds from 4 harvested plants (berries make bush seeds).
 for (const id of ['cloudberry', 'mezereon', 'raspberry', 'blackberry', 'blueberry', 'lingonberry', 'kingcup', 'windflower', 'hepatica', 'poppy', 'black_lotus', 'wheat', 'sugar_beet', 'pumpkin', 'potato', 'chili', 'carrot', 'onion', 'cucumber', 'cabbage']) {
   craft('seed_' + id, [[id, 4]]);

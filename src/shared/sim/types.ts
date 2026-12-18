@@ -107,6 +107,8 @@ export interface Struct {
   vend?: { sells: { stack: Stack; price: number }[]; buys: { id: string; n: number; price: number }[]; escrow: number };
   text?: string;
   gh?: { seed: string; stored: number; next: number; auto: boolean };
+  /** fish displays (tank, mount): the fish put in, and the record (cm, g) for it of whoever put it there */
+  show?: { fish: string; pid: string; cm?: number; g?: number };
   fuelUntil?: number;
   open?: boolean;     // gates
   powered?: boolean;  // electric devices

@@ -2459,6 +2459,121 @@ describe('fighting fish', () => {
   });
 });
 
+describe('fish by time and weather', () => {
+  it('night, rain and snow fish bite only then, and only where they live', async () => {
+    const { w, p } = setup();
+    const { handleAction } = await import('../src/shared/sim/actions');
+    const day = w.cfg.DayLengthMinutes * 60;
+    const sky = (night: boolean, weather: 'clear' | 'rain') => {
+      // dayTime() is time/day + 0.3: 0.5 is midday, 0.9 the middle of the night
+      w.time = day * ((night ? 0.9 : 0.5) - 0.3) + day * 10;
+      w.updateWeather(weather);
+      expect(w.isNight()).toBe(night);
+    };
+    const bites = (table: string, casts: number) => {
+      const spot = w.map.fishSpots.find((f) => f.table === table)!;
+      const seen = new Set<string>();
+      for (let i = 0; i < casts; i++) {
+        p.x = spot.x - 40;
+        p.y = spot.y;
+        p.fishing = null;
+        p.equip.hand = { id: 'rod', n: 1 };
+        handleAction(w, p, { t: 'act', a: 'fishCast', spot: spot.id } as never);
+        const f = p.fishing as { fish: string } | null;
+        expect(f, table).toBeTruthy();
+        seen.add(f!.fish);
+      }
+      return seen;
+    };
+    const timed = FISH.filter((f) => f.when);
+    expect(timed.length).toBe(7);
+    for (const f of timed) {
+      const tables = Object.keys(FISH_TABLES).filter((t) => FISH_TABLES[t].includes(f.id));
+      expect(tables.length, f.id).toBeGreaterThan(0);
+      // never in the cave or the contest lake
+      expect(tables.some((t) => t === 'cave' || t === 'contest'), f.id).toBe(false);
+      // snow fish only in the cold sea, rain fish never there (rain is snow there)
+      if (f.when === 'snow') expect(tables, f.id).toEqual(['cold']);
+      if (f.when === 'rain') expect(tables.includes('cold'), f.id).toBe(false);
+      for (const t of tables) {
+        if (f.when === 'night') sky(true, 'clear');
+        else sky(false, 'rain');
+        expect(bites(t, 2000).has(f.id), `${f.id} at ${t} when ${f.when}`).toBe(true);
+        sky(false, 'clear');
+        expect(bites(t, 600).has(f.id), `${f.id} at ${t} on a clear day`).toBe(false);
+        if (f.when === 'night') {
+          sky(false, 'rain');
+          expect(bites(t, 600).has(f.id), `${f.id} at ${t} by day in the rain`).toBe(false);
+        } else {
+          sky(true, 'clear');
+          expect(bites(t, 600).has(f.id), `${f.id} at ${t} on a clear night`).toBe(false);
+        }
+      }
+    }
+    // every new fish has a size, a cooked dish, a compendium place and a buyer
+    const { FISH_SIZE } = await import('../src/shared/sim/fishsize');
+    const { SHOPS } = await import('../src/shared/data/shops');
+    for (const f of timed) {
+      expect(FISH_SIZE[f.id], f.id).toBeTruthy();
+      expect(ITEMS['cooked_' + f.id], f.id).toBeTruthy();
+      expect(ITEMS[f.id].comp).toBe('fish');
+      expect(ITEMS[f.id].desc, f.id).toBeTruthy();
+      expect(Object.values(SHOPS).some((s) => s.buys?.some((b) => b.id === f.id)), f.id).toBe(true);
+    }
+  });
+});
+
+describe('baits', () => {
+  it('one bait at a time; worm, shrimp and squid baits make their own fish bite twice as often', async () => {
+    const { w, p } = setup();
+    const { handleAction } = await import('../src/shared/sim/actions');
+    const { BAITS, BAIT_PULL } = await import('../src/shared/data/items');
+    const { SHOPS } = await import('../src/shared/data/shops');
+    // each bait is sold somewhere, and its fish all exist
+    for (const id of ['bait_worm', 'bait_shrimp', 'bait_squid']) {
+      expect(Object.values(SHOPS).some((s) => s.sells?.some((l) => l.id === id)), id).toBe(true);
+      for (const f of BAITS[id].fish!) expect(FISH.some((x) => x.id === f), f).toBe(true);
+    }
+    // putting one on replaces the last
+    const use = (id: string) => {
+      w.give(p, id, 1);
+      handleAction(w, p, { t: 'act', a: 'use', slot: p.inv.findIndex((s) => s?.id === id) } as never);
+    };
+    use('blueberry_pack');
+    expect(p.hasBuff('bait', w.time)).toBe(true);
+    use('bait_worm');
+    expect(p.hasBuff('bait', w.time)).toBe(false);
+    expect(p.hasBuff('bait_worm', w.time)).toBe(true);
+    expect(count(p.inv, 'bait_worm')).toBe(0);
+    // the swamp by day: catfish and eels (worm fish) bite about twice as often with a worm on
+    const day = w.cfg.DayLengthMinutes * 60;
+    w.time = day * 0.2 + day * 10;
+    w.updateWeather('clear');
+    const spot = w.map.fishSpots.find((f) => f.table === 'swamp')!;
+    const share = (casts: number) => {
+      let liked = 0;
+      for (let i = 0; i < casts; i++) {
+        p.x = spot.x - 40;
+        p.y = spot.y;
+        p.fishing = null;
+        p.equip.hand = { id: 'rod', n: 1 };
+        handleAction(w, p, { t: 'act', a: 'fishCast', spot: spot.id } as never);
+        const f = (p.fishing as { fish: string } | null)!.fish;
+        if (BAITS.bait_worm.fish!.includes(f)) liked++;
+      }
+      return liked / casts;
+    };
+    p.buffs = p.buffs.map((b) => ({ ...b, until: w.time + 600 }));
+    const withWorm = share(3000);
+    p.buffs = [];
+    const plain = share(3000);
+    // swamp by day: perch 60, pike 60, catfish 26, eel 26 -> 30% plain, 46% with the worm
+    const odds = (k: number) => (52 * k) / (120 + 52 * k);
+    expect(plain).toBeCloseTo(odds(1), 1);
+    expect(withWorm).toBeCloseTo(odds(BAIT_PULL), 1);
+  });
+});
+
 describe('weather', () => {
   it('changes over time, and rain waters outdoor crops and brings bites sooner', async () => {
     const { w, p } = setup();
@@ -3316,5 +3431,78 @@ describe('auction board', () => {
     expect(w2.auction.list[0]).toMatchObject({ item: 'wood', n: 30, bid: 300, bidder: q.pid });
     expect(w2.auction.box[r.pid].mk).toBe(200);
     expect(w2.auction.next).toBe(w.auction.next);
+  });
+});
+
+describe('fish displays', () => {
+  it('a tank or mount holds one caught fish with its catcher\'s record, follows new records, and gives the fish back', async () => {
+    const { w, p } = setup();
+    const { handleAction, fishRecords } = await import('../src/shared/sim/actions');
+    const act = (who: typeof p, m: Record<string, unknown>) => handleAction(w, who, { t: 'act', ...m } as never);
+    // a tent on open ground; the tank and the mount go inside it
+    let spot = { x: 0, y: 0 };
+    for (const n of w.map.nodes) {
+      if (n.kind !== 'oak') continue;
+      const x = n.x + 140, y = n.y;
+      if (!w.townAt(x, y) && w.map.towns.every((t) => Math.hypot(t.x - x, t.y - y) > t.r + 260) && w.map.crates.every((c) => Math.hypot(c.x - x, c.y - y) > 15 * 32) && !w.blocked(x, y, 44, p) && w.tileAt(x, y) === 3 && Math.abs(standHeight(w.map, x, y) - standHeight(w.map, x, y + 60)) < 0.3) { spot = { x, y }; break; }
+    }
+    p.x = spot.x; p.y = spot.y + 60;
+    w.give(p, 'tent', 1); w.give(p, 'fish_tank', 1); w.give(p, 'fish_mount', 1);
+    const slot = (id: string) => p.inv.findIndex((s) => s?.id === id);
+    act(p, { a: 'place', slot: slot('tent'), x: spot.x, y: spot.y, rot: 0 });
+    const tent = [...w.structs.values()].find((s) => s.kind === 'tent')!;
+    act(p, { a: 'enter', id: tent.id });
+    const R = roomRect(tent);
+    p.x = R.x + R.w / 2; p.y = R.y + R.h / 2;
+    act(p, { a: 'place', slot: slot('fish_tank'), x: R.x + 50, y: R.y + 40, rot: 0 });
+    act(p, { a: 'place', slot: slot('fish_mount'), x: R.x + R.w - 50, y: R.y + 40, rot: 0 });
+    const tank = [...w.structs.values()].find((s) => s.kind === 'fish_tank')!;
+    const mount = [...w.structs.values()].find((s) => s.kind === 'fish_mount')!;
+    expect(tank?.room).toBe(tent.id);
+    expect(mount?.room).toBe(tent.id);
+    // only fish go in
+    w.give(p, 'wood', 1);
+    act(p, { a: 'show', id: tank.id, op: 'put', slot: slot('wood') });
+    expect(tank.show).toBeUndefined();
+    expect(count(p.inv, 'wood')).toBe(1);
+    // a perch, with my record for perch on it
+    w.give(p, 'perch', 2);
+    p.fishBest.perch = { cm: 31, g: 420 };
+    act(p, { a: 'show', id: tank.id, op: 'put', slot: slot('perch') });
+    expect(tank.show).toEqual({ fish: 'perch', pid: p.pid, cm: 31, g: 420 });
+    expect(count(p.inv, 'perch')).toBe(1);
+    // one fish at a time
+    act(p, { a: 'show', id: tank.id, op: 'put', slot: slot('perch') });
+    expect(count(p.inv, 'perch')).toBe(1);
+    // a bigger perch later: the tank shows the new record
+    fishRecords(w, p, 'perch', { cm: 40, g: 900 });
+    expect(tank.show).toMatchObject({ fish: 'perch', cm: 40, g: 900 });
+    // someone else can't take it out
+    const q = w.addPlayer({ name: '손님', skin: 'player_orange', pid: 'test-2' });
+    q.x = p.x; q.y = p.y; q.inside = p.inside;
+    act(q, { a: 'show', id: tank.id, op: 'take' });
+    expect(tank.show?.fish).toBe('perch');
+    expect(count(q.inv, 'perch')).toBe(0);
+    // taking it out gives the fish back
+    act(p, { a: 'show', id: tank.id, op: 'take' });
+    expect(tank.show).toBeUndefined();
+    expect(count(p.inv, 'perch')).toBe(2);
+    // a fish I have no record for shows just its name; picking the tank up brings the fish along
+    w.give(p, 'oarfish', 1);
+    act(p, { a: 'show', id: tank.id, op: 'put', slot: slot('oarfish') });
+    expect(tank.show).toEqual({ fish: 'oarfish', pid: p.pid });
+    act(p, { a: 'pickup', id: tank.id });
+    expect(w.structs.has(tank.id)).toBe(false);
+    expect(count(p.inv, 'oarfish')).toBe(1);
+    expect(count(p.inv, 'fish_tank')).toBe(1);
+    // a mount broken to pieces drops its fish
+    act(p, { a: 'show', id: mount.id, op: 'put', slot: slot('perch') });
+    expect(mount.show?.fish).toBe('perch');
+    combat.damageStruct(w, mount, 99999, null);
+    expect(w.structs.has(mount.id)).toBe(false);
+    expect([...w.drops.values()].some((d) => d.stack?.id === 'perch')).toBe(true);
+    // both are made at the workbench
+    const { RECIPES } = await import('../src/shared/data/recipes');
+    for (const id of ['fish_tank', 'fish_mount']) expect(RECIPES.some((r) => r.out === id && r.station === 'workbench'), id).toBe(true);
   });
 });

@@ -10,12 +10,25 @@ export interface Label {
   kind: string;
   /** part of the outside world: hidden while the viewer is in a room */
   outdoor?: boolean;
-  /** fixed world text kept from overlapping: where two meet, the higher number moves up */
+  /** names and world text kept from overlapping: where two meet, the higher number
+   * (then the one further up the screen) moves up */
   avoid?: number;
   /** measured size (px), for `avoid` labels */
   w?: number;
   h?: number;
 }
+
+/** Labels that must not cover each other, by kind: lower numbers keep their place. */
+const AVOID: Record<string, number> = {
+  name: 0,
+  'name npc': 0,
+  'name owner': 0,
+  'sign-text': 0,
+  'gate-text': 0,
+  'crate-label': 0,
+  town: 1,
+  qmark: 2,
+};
 
 export class LabelLayer {
   root: HTMLDivElement;
@@ -37,9 +50,15 @@ export class LabelLayer {
     el.className = 'l3d ' + kind;
     if (html) el.innerHTML = html;
     this.root.appendChild(el);
-    const l: Label = { el, pos: new THREE.Vector3(), visible: true, kind };
+    const l: Label = { el, pos: new THREE.Vector3(), visible: true, kind, avoid: AVOID[kind] };
     this.labels.add(l);
     return l;
+  }
+  /** Change a label's text; its size is measured again for the overlap check. */
+  setHtml(l: Label, html: string) {
+    if (l.el.innerHTML === html) return;
+    l.el.innerHTML = html;
+    l.w = 0;
   }
 
   remove(l: Label | null | undefined) {
@@ -81,7 +100,7 @@ export class LabelLayer {
     this.spread(fixed);
   }
 
-  /** Town names, signs and gate notes: one that would cover another moves up above it. */
+  /** Names, town names, signs and gate notes: one that would cover another moves up above it. */
   private spread(list: { l: Label; x: number; y: number }[]) {
     list.sort((a, b) => a.l.avoid! - b.l.avoid! || b.y - a.y);
     const placed: { x0: number; x1: number; y0: number; y1: number }[] = [];
@@ -93,8 +112,8 @@ export class LabelLayer {
       }
       const hw = l.w / 2 + 4;
       let y = it.y;
-      // a few passes: moving up past one label can meet the next
-      for (let k = 0; k < 4; k++) {
+      // several passes: moving up past one label can meet the next (a row of machines)
+      for (let k = 0; k < 8; k++) {
         const hit = placed.find((r) => it.x - hw < r.x1 && it.x + hw > r.x0 && y - l.h! < r.y1 && y > r.y0);
         if (!hit) break;
         y = hit.y0 - 3;

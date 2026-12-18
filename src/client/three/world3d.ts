@@ -10,6 +10,7 @@ import { QUESTS } from '../../shared/data/progress';
 import { SHOPS } from '../../shared/data/shops';
 import { EntFlags, type EntSnap, type GameEvent, type Struct } from '../../shared/sim/types';
 import type { WreckState } from '../../shared/sim/wreck';
+import { fmtSize } from '../../shared/sim/fishsize';
 import { doorDir, roomRect, structShape, furnitureTopAt, structTop } from '../../shared/sim/world';
 import { ANYWHERE, footprint, placeProblem, stackOnto } from '../../shared/sim/placement';
 import { throwDistance, throwMinDistance } from '../../shared/sim/combat';
@@ -41,6 +42,7 @@ import { DEFAULT_LOOK_CODE, isLookCode } from '../../shared/data/looks';
 import { disposeFace, drawFace, makeFace, type Face } from './face';
 import { makeChibiRig, type Detail } from './chibi';
 import ATLAS from '../icon-atlas.json';
+import { makeFishShow } from './fishshow';
 import { artHtml } from '../ui/core';
 import { EMOJI_FONT, emojiCanvas } from '../emoji';
 import { MOUNT_SPEED, RUN_SPEED, WALK_SPEED } from '../../shared/constants';
@@ -1120,7 +1122,6 @@ export class World3D implements SceneApi {
       this.placeModel('sign', x, y(x, z), z, 0);
       const l = this.labels.add('sign-text', escapeHtml(String(state.cfg.ServerMOTD ?? '')));
       l.outdoor = true;
-      l.avoid = 0;
       l.pos.set(x, y(x, z) + 1.55, z);
     }
     for (const t of m.towns) {
@@ -1131,7 +1132,6 @@ export class World3D implements SceneApi {
       }
       const l = this.labels.add('town', t.name);
       l.outdoor = true;
-      l.avoid = 1;
       l.pos.set(px2w(t.x), y(px2w(t.x), px2w(t.y)) + 0.5, px2w(t.y) - (t.r / TILE) * 0.6);
     }
     for (const g of m.gates) {
@@ -1141,7 +1141,6 @@ export class World3D implements SceneApi {
       if (obj) obj.scale.setScalar(Math.max(g.w, g.h) / TILE / 2);
       const l = this.labels.add('gate-text', '🔒 ' + g.label);
       l.outdoor = true;
-      l.avoid = 0;
       l.pos.set(x, y(x, z) + 1.6, z);
     }
     for (const r of m.researchTables) {
@@ -1267,7 +1266,7 @@ export class World3D implements SceneApi {
         if (!QUESTS[qid] || me.questsDone.includes(qid)) continue;
         txt = me.quests.find((q) => q.id === qid) ? '?' : txt || '!';
       }
-      l.marker.el.textContent = txt;
+      this.labels.setHtml(l.marker, txt);
       l.marker.visible = !!txt;
     }
   }
@@ -2344,6 +2343,14 @@ export class World3D implements SceneApi {
         }
       }
       view.light = { x, y: gy + 0.5, z, r: 4, when: 'night', color: 0xc58cff };
+    } else if (k === 'fish_tank' || k === 'fish_mount') {
+      // a caught fish on show, with its catcher's record on a little plate above
+      g.add(makeFishShow(k, s.show ? itemTexture(s.show.fish) : null));
+      if (s.show && !ghost) {
+        const sz = s.show.cm && s.show.g ? ' · ' + fmtSize({ cm: s.show.cm, g: s.show.g }) : '';
+        view.label = this.labels.add('sign-text', escapeHtml((ITEMS[s.show.fish]?.name ?? s.show.fish) + sz));
+        view.label.pos.set(x, gy + (k === 'fish_tank' ? 1.35 : 1.45), z);
+      }
     } else if (k === 'old_table') {
       add('old_table');
     } else if (k === 'obsidian_brazier') {
@@ -3329,7 +3336,7 @@ export class World3D implements SceneApi {
     if (v.label) {
       const fame = e.n ?? 0;
       const name = (fame ? '★'.repeat(Math.min(5, fame)) + ' ' : '') + escapeHtml(e.nm ?? '') + (e.tm ? ` <small>[${escapeHtml(e.tm)}]</small>` : '');
-      if (v.label.el.innerHTML !== name) v.label.el.innerHTML = name;
+      this.labels.setHtml(v.label, name);
       v.label.el.classList.toggle('me', e.id === state.myId);
       v.label.el.classList.toggle('aggro', !!(st & EntFlags.AGGRO));
       v.label.pos.set(x, y + v.size + 0.22 + (mount ? 0.55 : 0), z);
@@ -4419,7 +4426,14 @@ export class World3D implements SceneApi {
       // from behind, lean toward the nearer side of the back
       if (Math.abs(d) > Math.PI / 2) d = d > 0 ? d - Math.PI : d + Math.PI;
       const lim = 1.05;
-      for (const b of v.boards) b.rotation.y = Math.max(-lim, Math.min(lim, d));
+      for (const b of v.boards) {
+        b.rotation.y = Math.max(-lim, Math.min(lim, d));
+        // a fish in a tank drifts and bobs a little
+        if (b.userData.swim !== undefined) {
+          b.position.x = Math.sin(now / 2600 + b.id) * 0.12;
+          b.position.y = b.userData.swim + Math.sin(now / 700 + b.id) * 0.02;
+        }
+      }
     }
     // things inside a room exist only for those in it; outside things vanish inside
     const inRoom = state.me?.inside ?? 0;
@@ -6404,7 +6418,8 @@ function structKey(s: Struct): string {
   const plots = s.plots?.map((p) => (p ? p.seed + (ripe(p) ? 'R' : 'G') : '-')).join(',') ?? '';
   const h = s.house;
   const goods = s.vend ? [...new Set(s.vend.sells.map((l) => l.stack.id))].join(',') : '';
-  return [s.kind, s.rot, s.lift ?? 0, s.color, s.text, s.powered, s.open, s.turret && s.turret.disabledUntil > state.serverTime, h?.stage, h?.color, h?.darkFloor, h?.floors, h?.windmill, h?.solar, plots, s.ownerName, goods].join('|');
+  const show = s.show ? `${s.show.fish}:${s.show.cm ?? ''}:${s.show.g ?? ''}` : '';
+  return [s.kind, s.rot, s.lift ?? 0, s.color, s.text, s.powered, s.open, s.turret && s.turret.disabledUntil > state.serverTime, h?.stage, h?.color, h?.darkFloor, h?.floors, h?.windmill, h?.solar, plots, s.ownerName, goods, show].join('|');
 }
 
 function angleDiff(a: number, b: number): number {
