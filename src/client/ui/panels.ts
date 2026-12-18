@@ -1374,7 +1374,8 @@ function renderStruct() {
   }
   // common actions
   const foot = h('div', { class: 'row wrap foot' });
-  if (d.isOwner && !(s.house?.stage === 'house') && s.kind !== 'crop') foot.append(h('button', { class: 'btn ghost', onclick: () => confirmBox(`${name}을(를) 회수할까요? (맨손이어야 합니다)`, () => { act('pickup', { id: s.id }); closeSheet(); }, '회수') }, '회수'));
+  // furniture has 회수 in the header (ownerTools); a tent has no header tools, so it gets it here
+  if (d.isOwner && s.house && s.house.stage !== 'house') foot.append(h('button', { class: 'btn ghost', onclick: () => confirmBox(`${name}을(를) 회수할까요? 안에 든 물건도 가방으로 옵니다.`, () => { act('pickup', { id: s.id }); closeSheet(); }, '회수') }, '회수'));
   const paintSlot = me.inv.findIndex((x) => x && ITEMS[x.id]?.paint);
   if (paintSlot >= 0 && !s.house && s.kind !== 'crop') foot.append(h('button', { class: 'btn ghost', onclick: () => act('paint', { id: s.id, slot: paintSlot }) }, `${itemName(me.inv[paintSlot]!.id)} 칠하기`));
   if (foot.childNodes.length) body.append(foot);
@@ -1731,14 +1732,129 @@ export function houseSetupDialog(id: number) {
 }
 
 // ================================================================ full map
+/** The island map's view: zoom (1 = the whole island world) and its centre in world pixels. The zoom is kept between openings. */
+const mapView = { z: 1, cx: 0, cy: 0 };
+const MAP_ZOOM_MAX = 8;
+
+function clampMapView() {
+  const W = state.map.w * 32;
+  const H = SURFACE_H * 32;
+  const v = mapView;
+  v.z = Math.min(MAP_ZOOM_MAX, Math.max(1, v.z));
+  const hw = W / v.z / 2;
+  const hh = H / v.z / 2;
+  v.cx = Math.min(W - hw, Math.max(hw, v.cx));
+  v.cy = Math.min(H - hh, Math.max(hh, v.cy));
+}
+
+/** Zoom by k and move so the place under canvas point a (CSS px) ends up under point b. */
+function moveMapView(ax: number, ay: number, bx: number, by: number, k: number, cssW: number) {
+  const W = state.map.w * 32;
+  const H = SURFACE_H * 32;
+  const v = mapView;
+  const s0 = cssW / (W / v.z);
+  const wx = v.cx - W / v.z / 2 + ax / s0;
+  const wy = v.cy - H / v.z / 2 + ay / s0;
+  v.z = Math.min(MAP_ZOOM_MAX, Math.max(1, v.z * k));
+  const s1 = cssW / (W / v.z);
+  v.cx = wx - bx / s1 + W / v.z / 2;
+  v.cy = wy - by / s1 + H / v.z / 2;
+  clampMapView();
+}
+
+/** One finger drags the map, two fingers pinch to zoom (the mouse wheel zooms too). */
+function mapGestures(cv: HTMLCanvasElement, redraw: () => void) {
+  const pts = new Map<number, { x: number; y: number }>();
+  let last: { x: number; y: number; d: number } | null = null;
+  const sample = () => {
+    const r = cv.getBoundingClientRect();
+    const p = [...pts.values()].slice(0, 2);
+    return {
+      x: p.reduce((a, q) => a + q.x, 0) / p.length - r.left,
+      y: p.reduce((a, q) => a + q.y, 0) / p.length - r.top,
+      d: p.length > 1 ? Math.hypot(p[0].x - p[1].x, p[0].y - p[1].y) : 0,
+    };
+  };
+  cv.addEventListener('pointerdown', (e) => {
+    try {
+      cv.setPointerCapture(e.pointerId);
+    } catch {
+      /* not a live pointer */
+    }
+    pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    last = sample();
+  });
+  cv.addEventListener('pointermove', (e) => {
+    if (!pts.has(e.pointerId)) return;
+    pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    const now = sample();
+    if (last) {
+      moveMapView(last.x, last.y, now.x, now.y, last.d > 0 && now.d > 0 ? now.d / last.d : 1, cv.getBoundingClientRect().width);
+      redraw();
+    }
+    last = now;
+  });
+  const up = (e: PointerEvent) => {
+    pts.delete(e.pointerId);
+    last = pts.size ? sample() : null;
+  };
+  cv.addEventListener('pointerup', up);
+  cv.addEventListener('pointercancel', up);
+  cv.addEventListener('wheel', (e) => {
+    e.preventDefault();
+    const r = cv.getBoundingClientRect();
+    const x = e.clientX - r.left;
+    const y = e.clientY - r.top;
+    moveMapView(x, y, x, y, e.deltaY < 0 ? 1.2 : 1 / 1.2, r.width);
+    redraw();
+  }, { passive: false });
+}
+
 export function openMap() {
   const me = state.me;
   const hasMap = !!me && (me.inv.some((s) => s?.id === 'map_item') || me.questsDone.includes('start'));
-  const body = h('div', { class: 'map-wrap' });
   const cv = h('canvas', { class: 'map-canvas' }) as HTMLCanvasElement;
-  body.append(cv);
+  const box = h('div', { class: 'map-box' }, cv);
+  const body = h('div', { class: 'map-wrap' }, box);
+  let raf = 0;
+  const draw = () => {
+    raf = 0;
+    if (cv.isConnected) drawFullMap(cv, hasMap);
+  };
+  const redraw = () => {
+    if (!raf) raf = requestAnimationFrame(draw);
+  };
+  // the island map zooms and moves; the cave's own map stays whole
+  if (me?.climate !== Biome.CAVE) {
+    const ent = state.myEnt();
+    if (ent) {
+      mapView.cx = ent.rx;
+      mapView.cy = ent.ry;
+    }
+    clampMapView();
+    const zoomBy = (k: number) => {
+      const w = cv.getBoundingClientRect().width;
+      const hh = (w * SURFACE_H) / state.map.w;
+      moveMapView(w / 2, hh / 2, w / 2, hh / 2, k, w);
+      redraw();
+    };
+    box.append(h('div', { class: 'map-ctl' },
+      h('button', { class: 'big', onclick: () => zoomBy(1.6), 'aria-label': '확대' }, '＋'),
+      h('button', { class: 'big', onclick: () => zoomBy(1 / 1.6), 'aria-label': '축소' }, '−'),
+      h('button', { onclick: () => {
+        const e = state.myEnt();
+        if (!e) return;
+        mapView.z = Math.max(mapView.z, 3);
+        mapView.cx = e.rx;
+        mapView.cy = e.ry;
+        clampMapView();
+        redraw();
+      } }, h('i', { class: 'me-dot' }), '내 위치'),
+    ));
+    mapGestures(cv, redraw);
+  }
   openSheet('map', '지도', body, { wide: true, tabs: hasMap ? undefined : h('div', { class: 'head-note' }, '지명은 지도 아이템이 있어야 보입니다') });
-  requestAnimationFrame(() => drawFullMap(cv, hasMap));
+  requestAnimationFrame(draw);
 }
 
 let baseMap: HTMLCanvasElement | null = null;
@@ -1843,9 +1959,17 @@ function drawFullMap(cv: HTMLCanvasElement, names: boolean) {
   cv.style.height = H + 'px';
   const g = cv.getContext('2d')!;
   g.imageSmoothingEnabled = false;
-  // the island world only (the caves below it are not on the map)
-  g.drawImage(mapImage(), 0, 0, state.map.w, SURFACE_H, 0, 0, cv.width, cv.height);
-  const sc = cv.width / (state.map.w * 32);
+  // the island world only (the caves below it are not on the map), the part the view shows
+  clampMapView();
+  const vw = (state.map.w * 32) / mapView.z;
+  const vh = (SURFACE_H * 32) / mapView.z;
+  const vx0 = mapView.cx - vw / 2;
+  const vy0 = mapView.cy - vh / 2;
+  g.drawImage(mapImage(), vx0 / 32, vy0 / 32, vw / 32, vh / 32, 0, 0, cv.width, cv.height);
+  // pins and names keep their size at any zoom
+  const sc = cv.width / vw;
+  const X = (x: number) => (x - vx0) * sc;
+  const Y = (y: number) => (y - vy0) * sc;
   g.font = `${Math.round(11 * dpr)}px Jua, sans-serif`;
   g.textAlign = 'center';
   if (names) {
@@ -1854,41 +1978,41 @@ function drawFullMap(cv: HTMLCanvasElement, names: boolean) {
     g.lineWidth = 3 * dpr;
     for (const isl of [...new Set(state.map.regions.map((r) => r.id))]) void isl;
     for (const t of state.map.towns) {
-      g.strokeText(t.name, t.x * sc, t.y * sc - 6 * dpr);
-      g.fillText(t.name, t.x * sc, t.y * sc - 6 * dpr);
+      g.strokeText(t.name, X(t.x), Y(t.y) - 6 * dpr);
+      g.fillText(t.name, X(t.x), Y(t.y) - 6 * dpr);
     }
     for (const r of state.map.regions.filter((r) => ['swamp', 'arena', 'bunker', 'boss_base', 'mine_island', 'hermit', 'casino_hall', 'military_base', 'military_bunker', 'main_lake', 'farm_garden', 'fish_lagoon', 'hunt_valley'].includes(r.id))) {
-      g.strokeText(r.name, r.x * sc, r.y * sc);
-      g.fillText(r.name, r.x * sc, r.y * sc);
+      g.strokeText(r.name, X(r.x), Y(r.y));
+      g.fillText(r.name, X(r.x), Y(r.y));
     }
   }
   for (const d of state.map.docks) {
     g.fillStyle = '#ffd54f';
-    g.fillRect(d.x * sc - 2 * dpr, d.y * sc - 2 * dpr, 4 * dpr, 4 * dpr);
+    g.fillRect(X(d.x) - 2 * dpr, Y(d.y) - 2 * dpr, 4 * dpr, 4 * dpr);
   }
   // people you can talk or trade with
-  for (const n of state.map.npcs) if (n.kind === 'npc' && n.y < SURFACE_H * 32) drawNpcPin(g, n.x * sc, n.y * sc, 5.5 * dpr);
+  for (const n of state.map.npcs) if (n.kind === 'npc' && n.y < SURFACE_H * 32) drawNpcPin(g, X(n.x), Y(n.y), 5.5 * dpr);
   // cave mouths
   for (const c of state.map.caves) {
     const r = 9 * dpr;
     g.fillStyle = 'rgba(255, 230, 150, 0.9)';
     g.beginPath();
-    g.arc(c.out.x * sc, c.out.y * sc, r, 0, Math.PI * 2);
+    g.arc(X(c.out.x), Y(c.out.y), r, 0, Math.PI * 2);
     g.fill();
-    drawArt(g, 'ui_cave', c.out.x * sc - r * 0.85, c.out.y * sc - r * 0.85, r * 1.7);
+    drawArt(g, 'ui_cave', X(c.out.x) - r * 0.85, Y(c.out.y) - r * 0.85, r * 1.7);
     if (names) {
       g.fillStyle = '#fff';
       g.strokeStyle = '#000';
       g.lineWidth = 3 * dpr;
-      g.strokeText('동굴 입구', c.out.x * sc, c.out.y * sc - r - 3 * dpr);
-      g.fillText('동굴 입구', c.out.x * sc, c.out.y * sc - r - 3 * dpr);
+      g.strokeText('동굴 입구', X(c.out.x), Y(c.out.y) - r - 3 * dpr);
+      g.fillText('동굴 입구', X(c.out.x), Y(c.out.y) - r - 3 * dpr);
     }
   }
   for (const mkr of state.markers.values()) {
     if (mkr.until < state.serverTime) continue;
     const r = 9 * dpr;
-    const x = mkr.x * sc;
-    const y = mkr.y * sc;
+    const x = X(mkr.x);
+    const y = Y(mkr.y);
     if (mkr.id.startsWith('treasure')) {
       // a red cross where the treasure is
       g.strokeStyle = '#d93025';
@@ -1918,14 +2042,14 @@ function drawFullMap(cv: HTMLCanvasElement, names: boolean) {
   }
   for (const s of state.structs.values()) {
     if (s.house && s.owner === state.me?.pid) {
-      drawArt(g, 'ui_house', s.x * sc - 8 * dpr, s.y * sc - 8 * dpr, 16 * dpr);
+      drawArt(g, 'ui_house', X(s.x) - 8 * dpr, Y(s.y) - 8 * dpr, 16 * dpr);
     }
   }
   // house shops: anyone may go and buy there
   for (const s of state.structs.values()) {
     if (s.kind !== 'shop_counter' || s.room) continue;
-    const x = s.x * sc;
-    const y = s.y * sc;
+    const x = X(s.x);
+    const y = Y(s.y);
     const r = 8 * dpr;
     g.fillStyle = '#e8892b';
     g.strokeStyle = '#fff';
@@ -1949,8 +2073,8 @@ function drawFullMap(cv: HTMLCanvasElement, names: boolean) {
   }
   // where my quests send me
   for (const q of questTargets(state.me)) {
-    const x = q.x * sc;
-    const y = q.y * sc;
+    const x = X(q.x);
+    const y = Y(q.y);
     drawQuestPin(g, x, y, 8 * dpr, q.turnIn);
     g.font = `${Math.round(11 * dpr)}px Jua, sans-serif`;
     g.textAlign = 'center';
@@ -1964,7 +2088,7 @@ function drawFullMap(cv: HTMLCanvasElement, names: boolean) {
   if (me) {
     g.fillStyle = '#ff1744';
     g.beginPath();
-    g.arc(me.rx * sc, me.ry * sc, 5 * dpr, 0, Math.PI * 2);
+    g.arc(X(me.rx), Y(me.ry), 5 * dpr, 0, Math.PI * 2);
     g.fill();
     g.strokeStyle = '#fff';
     g.lineWidth = 2 * dpr;

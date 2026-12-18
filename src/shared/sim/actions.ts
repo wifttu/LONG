@@ -1605,7 +1605,8 @@ function reel(w: World, p: Player) {
       w.notice(p, `대회 물고기! 대회 진행자에게 제출하면 +${row ? CONTEST_POINTS[row.rarity] : 0}점`, 'good');
     }
     w.emitNear(p.x, p.y, { k: 'fx', fx: 'splash', x: spot?.x ?? p.x, y: spot?.y ?? p.y });
-    if (spot && !rod?.rod?.noDeplete) {
+    // bots only make the island look lived in: what they catch doesn't empty a spot for players
+    if (spot && !rod?.rod?.noDeplete && !p.bot) {
       const left = Math.max(0, (w.fishLeft.get(spot.id) ?? FISH_SPOT_MAX) - 1);
       w.fishLeft.set(spot.id, left);
       if (!w.fishRegenAt.has(spot.id)) w.fishRegenAt.set(spot.id, w.time + FISH_SPOT_REGEN);
@@ -1782,7 +1783,7 @@ export function onEnterRegion(w: World, p: Player, region: string) {
     });
   }
   const r = w.map.regions.find((x) => x.id === region);
-  if (r && !p.bot) w.emitTo(p, { k: 'notice', text: `📍 ${r.name}`, kind: 'info' });
+  if (r && !p.bot) w.emitTo(p, { k: 'notice', text: `📍 ${r.name}`, kind: 'info', tag: 'region' });
 }
 
 export function checkAchievements(w: World, p: Player) {

@@ -113,7 +113,7 @@ export function initToasts(root: HTMLElement) {
   toastBox = h('div', { class: 'toasts' });
   root.append(toastBox);
 }
-export function toast(text: string, kind: 'info' | 'good' | 'bad' | 'event' = 'info') {
+export function toast(text: string, kind: 'info' | 'good' | 'bad' | 'event' = 'info', cls = '') {
   if (!toastBox) return;
   // merge repeats
   const last = toastBox.lastElementChild as HTMLElement | null;
@@ -123,7 +123,7 @@ export function toast(text: string, kind: 'info' | 'good' | 'bad' | 'event' = 'i
     last.textContent = `${text} ×${n}`;
     return;
   }
-  const el = h('div', { class: 'toast ' + kind }, text);
+  const el = h('div', { class: 'toast ' + kind + (cls ? ' ' + cls : '') }, text);
   el.dataset.text = text;
   toastBox.append(el);
   while (toastBox.children.length > 3) toastBox.firstElementChild?.remove();
@@ -158,6 +158,11 @@ export function openSheet(id: string, title: string, body: HTMLElement, opts: { 
   );
   sheetHost.append(el);
   sheetHost.classList.add('open');
+  document.body.classList.add('sheet-on');
+  // list names break between words; one that still needs a third line may break inside a word instead
+  el.querySelectorAll<HTMLElement>('.prow-name').forEach((n) => {
+    if (n.scrollHeight > n.clientHeight + 1) n.classList.add('wrap-any');
+  });
   current = { el, id, onClose: opts.onClose, refresh: opts.refresh };
   if (wasOpen) {
     (el.querySelector('.sheet-body') as HTMLElement).scrollTop = scroll;
@@ -171,6 +176,7 @@ export function closeSheet() {
   current = null;
   c.onClose?.();
   sheetHost.classList.remove('open');
+  document.body.classList.remove('sheet-on');
   clear(sheetHost);
 }
 

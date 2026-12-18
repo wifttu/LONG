@@ -331,7 +331,9 @@ export function initHud(root: HTMLElement) {
   state.on('chat', (ev) => addChat(ev as Extract<GameEvent, { k: 'chat' }>));
   state.on('notice', (ev) => {
     const e = ev as Extract<GameEvent, { k: 'notice' }>;
-    toast(e.text, e.kind ?? 'info');
+    // the place name would sit on top of an open panel; the top-left chip already shows it
+    if (e.tag === 'region' && sheetOpen()) return;
+    toast(e.text, e.kind ?? 'info', e.tag === 'region' ? 'region' : '');
   });
   state.on('ui', (ev) => routeUi(ev as Extract<GameEvent, { k: 'ui' }>));
   state.on('ach', (ev) => {
@@ -1085,7 +1087,8 @@ function updateOverlays() {
     els.cookBar.textContent = `🍳 ${itemName(me.cooking.out.id)} ${Math.max(0, left).toFixed(1)}초${me.cooking.left ? ` · 남은 ${me.cooking.left}` : ''}`;
     els.cookBar.classList.add('open');
   } else els.cookBar.classList.remove('open');
-  // death screen
+  // death screen (world name labels are hidden behind it)
+  document.body.classList.toggle('dead', !!me.dead);
   if (me.dead) {
     if (!els.death.classList.contains('open')) {
       els.death.innerHTML = '';

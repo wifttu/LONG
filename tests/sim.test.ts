@@ -3506,3 +3506,29 @@ describe('fish displays', () => {
     for (const id of ['fish_tank', 'fish_mount']) expect(RECIPES.some((r) => r.out === id && r.station === 'workbench'), id).toBe(true);
   });
 });
+
+describe('fishing spots', () => {
+  it('a bot\'s catch leaves the spot as it was; a player\'s takes one fish from it', async () => {
+    const { handleAction } = await import('../src/shared/sim/actions');
+    const { FISH_FIGHT } = await import('../src/shared/sim/fishing');
+    const { FISH_SPOT_MAX } = await import('../src/shared/constants');
+    const { w, p } = setup();
+    w.creatures.clear();
+    const bot = w.addPlayer({ name: '봇', skin: 'player_orange', pid: 'bot-1' }, { bot: { goal: 'fish', t: 0 } as never });
+    const spot = w.map.fishSpots.find((f) => f.table === 'lake')!;
+    const land = (who: typeof p) => {
+      who.equip.hand = { id: 'rod', n: 1 };
+      who.x = spot.x + 40;
+      who.y = spot.y;
+      who.fishing = { spot: spot.id, phase: 'bite', t: w.time + 5, progress: 0, fish: 'perch', decay: 10, fight: FISH_FIGHT.common };
+      for (let k = 0; k < 20 && who.fishing; k++) handleAction(w, who, { t: 'act', a: 'reel' } as never);
+      expect(who.fishing).toBeNull();
+    };
+    land(bot);
+    land(bot);
+    expect(w.fishLeft.get(spot.id) ?? FISH_SPOT_MAX).toBe(FISH_SPOT_MAX);
+    expect(count(bot.inv, 'perch')).toBe(2);
+    land(p);
+    expect(w.fishLeft.get(spot.id)).toBe(FISH_SPOT_MAX - 1);
+  });
+});

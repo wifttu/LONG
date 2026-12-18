@@ -155,6 +155,7 @@ h4 { margin: 12px 0 6px; font-weight: normal; color: var(--gold); }
 .toast.bad { border-color: rgba(235,87,87,.7); }
 .toast.event { border-color: var(--gold); background: rgba(60,45,10,.9); font-size: 15px; }
 .toast.out { opacity: 0; transform: translateY(-8px); }
+body.sheet-on .toast.region { display: none; }
 @keyframes pop { from { transform: scale(.85); opacity: 0; } }
 
 .fishing { position: absolute; left: 50%; bottom: calc(62px + var(--sab)); transform: translateX(-50%); width: min(80vw, 330px); background: var(--panel); border-radius: 16px; padding: 8px 10px; display: none; flex-direction: column; gap: 6px; align-items: stretch; z-index: 5; border: 1px solid var(--line); }
@@ -169,8 +170,9 @@ h4 { margin: 12px 0 6px; font-weight: normal; color: var(--gold); }
 .place-bar.open { display: flex; }
 .cookbar { position: absolute; left: 50%; transform: translateX(-50%); top: calc(34px + var(--sat)); display: none; background: var(--panel); padding: 6px 14px; border-radius: 12px; font-size: 14px; z-index: 4; }
 .cookbar.open { display: block; }
-.death { position: absolute; inset: 0; display: none; flex-direction: column; align-items: center; justify-content: center; gap: 12px; background: rgba(20,0,0,.6); z-index: 35; padding: 20px; text-align: center; }
+.death { position: absolute; inset: 0; display: none; flex-direction: column; align-items: center; justify-content: center; gap: 12px; background: rgba(14,4,4,.84); z-index: 35; padding: 20px; text-align: center; }
 .death.open { display: flex; }
+body.dead .labels3d { display: none; }
 .death-title { font-size: 34px; color: #ff8a80; }
 .death-list { display: flex; flex-direction: column; gap: 8px; width: min(90vw, 360px); max-height: 50vh; overflow-y: auto; touch-action: pan-y; }
 
@@ -686,7 +688,7 @@ summary { cursor: pointer; padding: 6px 0; }
 
 .ew-slot.rare { border-color: #c79bff; background: radial-gradient(circle, rgba(170, 110, 255, .32), rgba(90, 50, 160, .22)); box-shadow: 0 0 12px rgba(180, 120, 255, .45); }
 .ew-slot.locked img { filter: grayscale(.85) brightness(.55); }
-.ew-rare { position: absolute; top: -5px; left: 50%; transform: translateX(-50%); font-size: 9.5px; font-weight: 700; padding: 0 5px; border-radius: 7px; background: linear-gradient(90deg, #9b5cff, #d58bff); color: #fff; letter-spacing: .5px; pointer-events: none; }
+.ew-rare { position: absolute; top: -9px; left: 50%; transform: translateX(-50%); font-size: 12px; line-height: 1.2; font-weight: 700; padding: 1px 7px; border-radius: 8px; background: linear-gradient(90deg, #9b5cff, #d58bff); color: #fff; letter-spacing: .5px; pointer-events: none; }
 .ew-lock { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; pointer-events: none; }
 .ew-lock .ui-art { width: 42%; height: 42%; }
 
@@ -876,17 +878,18 @@ li.done .chk::after { content: '✓'; position: absolute; inset: -3px 0 0 1px; c
 .greet::before { content: ''; position: absolute; left: -7px; top: 12px; border: 7px solid transparent; border-left: 0; border-right-color: var(--c-edge); }
 .chip.money, .sheet .chip.money { background: #fdeeb9; color: var(--c-ink); box-shadow: inset 0 0 0 2px #edd27e; padding: 5px 11px; font-size: 14px; }
 .plist { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 8px; }
-.prow { display: flex; align-items: center; gap: 10px; background: var(--c-paper); border-radius: 14px; padding: 6px 8px; box-shadow: inset 0 0 0 2px var(--c-edge); min-width: 0; }
+.prow { display: flex; align-items: center; gap: 8px; background: var(--c-paper); border-radius: 14px; padding: 6px 8px; box-shadow: inset 0 0 0 2px var(--c-edge); min-width: 0; }
 .prow > .slot { width: 52px; flex: none; }
 .slot.pic .ui-art { width: 78%; height: 78%; }
 .prow-main { flex: 1; min-width: 0; }
-.prow-name { color: var(--c-ink); font-size: 14.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.prow-name { color: var(--c-ink); font-size: 14.5px; line-height: 1.2; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; word-break: keep-all; overflow-wrap: anywhere; }
+.prow-name.wrap-any { word-break: normal; }
 .prow-sub { color: var(--c-ink2); font-size: 12.5px; }
-.price { display: flex; align-items: baseline; gap: 1px; flex: none; background: #fdeeb9; color: var(--c-ink); padding: 3px 9px; border-radius: 10px; box-shadow: inset 0 0 0 1.5px #edd27e; }
+.price { display: flex; align-items: baseline; gap: 1px; flex: none; background: #fdeeb9; color: var(--c-ink); padding: 3px 7px; border-radius: 10px; box-shadow: inset 0 0 0 1.5px #edd27e; }
 .price b { font-weight: normal; font-size: 17px; }
 .price small { font-size: 12px; color: #93650c; }
 .prow-btns { display: flex; gap: 4px; flex: none; }
-.prow-btns .btn.small { min-height: 34px; padding: 5px 10px; }
+.prow-btns .btn.small { min-height: 34px; padding: 5px 8px; }
 
 /* recipes: ingredients = result */
 .rlist { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 8px; margin-top: 8px; }
@@ -923,7 +926,13 @@ li.done .chk::after { content: '✓'; position: absolute; inset: -3px 0 0 1px; c
 .pin-disp { color: var(--c-teal-d); }
 
 /* map */
-.map-canvas { box-shadow: 0 0 0 3px var(--c-edge-d); }
+.map-canvas { box-shadow: 0 0 0 3px var(--c-edge-d); touch-action: none; cursor: grab; }
+.map-box { position: relative; }
+.map-ctl { position: absolute; left: calc(100% + 10px); bottom: 0; display: flex; flex-direction: column; gap: 6px; }
+.map-ctl button { width: 50px; height: 40px; border: 0; border-radius: 12px; padding: 2px; background: #fffaf0; color: var(--c-ink); box-shadow: inset 0 0 0 2px var(--c-edge-d), 0 3px 0 var(--c-edge-d); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; font-size: 11.5px; line-height: 1; }
+.map-ctl button.big { font-size: 24px; font-weight: 700; }
+.map-ctl button:active { transform: translateY(2px); box-shadow: inset 0 0 0 2px var(--c-edge-d), 0 1px 0 var(--c-edge-d); }
+.map-ctl .me-dot { width: 11px; height: 11px; border-radius: 50%; background: #ff1744; box-shadow: 0 0 0 2px #fff, 0 0 0 3px rgba(0,0,0,.25); }
 
 /* cheat browser (test tool) on the cream paper */
 .sheet .cheat-cats .chip, .sheet .cheat-qty .chip { background: #fff8e6; border-color: var(--c-edge-d); color: var(--c-ink); }

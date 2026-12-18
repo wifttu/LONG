@@ -1,0 +1,173 @@
+<!doctype html>
+<html><head><meta charset="utf-8"></head><body style="margin:0;background:transparent">
+<script type="module">
+// Stand-in inventory icons for the regional items that have no painted picture yet,
+// rendered from the game's own models (window.__icons; the others are recoloured
+// painted icons, tools/icons/standins.py):
+//   node tools/preview/rendericons.cjs regionicons tools/raw/icons   (dev server on :5173)
+// then  python3 tools/icons/slice.py --add <ids>  (or --only to redo them).
+import * as THREE from 'three';
+import { getModel, loadModelManifest, MUSHROOM_CAPS } from '/src/client/three/models.ts';
+import { makeShopCounter } from '/src/client/three/world3d.ts';
+import { makeHeld } from '/src/client/three/guns.ts';
+import { makeChibiRig, DEFAULT_LOOK } from '/src/client/three/chibi.ts';
+import { wear } from '/src/client/three/wear.ts';
+await loadModelManifest('/assets/models/');
+const S = 256;
+const r = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true });
+r.setSize(S, S);
+r.setClearColor(0x000000, 0);
+r.outputColorSpace = THREE.SRGBColorSpace;
+document.body.appendChild(r.domElement);
+const out = {};
+const FURNITURE = new THREE.Vector3(0.75, 0.62, 1);
+const shot = (id, obj, dir = FURNITURE, opts = {}) => {
+  const scene = new THREE.Scene();
+  scene.add(new THREE.HemisphereLight(0xffffff, 0x99aabb, 2.0 * (opts.light ?? 1)));
+  const sun = new THREE.DirectionalLight(0xfff4e0, 2.2 * (opts.light ?? 1));
+  sun.position.set(3, 5, 4);
+  scene.add(sun);
+  scene.add(obj);
+  obj.updateMatrixWorld(true);
+  const box = new THREE.Box3().setFromObject(obj);
+  const c = box.getCenter(new THREE.Vector3());
+  const sz = box.getSize(new THREE.Vector3()).length();
+  const cam = new THREE.PerspectiveCamera(26, 1, 0.01, 100);
+  cam.position.copy(c).addScaledVector(dir.clone().normalize(), sz * (opts.dist ?? 2.05));
+  cam.lookAt(c);
+  r.render(scene, cam);
+  out[id] = r.domElement.toDataURL('image/png');
+};
+const model = (key) => {
+  const m = getModel(key);
+  return new THREE.Mesh(m.geometry, m.material);
+};
+const basic = (color) => new THREE.MeshBasicMaterial({ color });
+
+// ---- furniture, as placed (with the glowing parts the world adds to them)
+{
+  const g = new THREE.Group();
+  g.add(model('frost_lamp'));
+  const gem = new THREE.Mesh(new THREE.OctahedronGeometry(0.13, 0), basic('#c9f0ff'));
+  gem.position.y = 1.24;
+  gem.scale.y = 1.5;
+  g.add(gem);
+  shot('frost_lamp', g);
+}
+{
+  const g = new THREE.Group();
+  g.add(model('mushroom_lamp'));
+  const capMat = basic('#b071e0');
+  const spotMat = basic('#f6eaff');
+  for (const [cx, cz, ch, cr] of MUSHROOM_CAPS) {
+    const cap = new THREE.Mesh(new THREE.SphereGeometry(cr, 14, 8, 0, Math.PI * 2, 0, Math.PI / 2), capMat);
+    cap.position.set(cx, ch - 0.02, cz);
+    cap.scale.y = 0.7;
+    g.add(cap);
+    for (let q = 0; q < 3; q++) {
+      const a = q * 2.1 + cx * 9;
+      const dot = new THREE.Mesh(new THREE.SphereGeometry(cr * 0.16, 6, 4), spotMat);
+      dot.position.set(cx + Math.cos(a) * cr * 0.5, ch - 0.02 + cr * 0.55, cz + Math.sin(a) * cr * 0.5);
+      g.add(dot);
+    }
+  }
+  shot('mushroom_lamp', g);
+}
+shot('old_table', model('old_table'));
+{
+  const g = new THREE.Group();
+  g.add(model('obsidian_brazier'));
+  // a fire in the bowl: round-bottomed flames, yellow ones in front of the orange
+  const pts = [];
+  for (let i = 0; i <= 16; i++) {
+    const t = i / 16;
+    pts.push(new THREE.Vector2(Math.sin(Math.PI * Math.min(1, t * 1.6)) * (1 - t) ** 0.8 * 0.5, t));
+  }
+  const flameGeo = new THREE.LatheGeometry(pts, 16);
+  for (const [x, z, h, w, col] of [[0, -0.04, 0.95, 0.44, '#ff6a14'], [0.17, 0.04, 0.7, 0.3, '#ff8c24'], [-0.16, 0.05, 0.74, 0.3, '#ff8c24'], [0.02, 0.12, 0.52, 0.24, '#ffcf3a'], [0.0, 0.18, 0.3, 0.14, '#fff2a0']]) {
+    const f = new THREE.Mesh(flameGeo, basic(col));
+    f.scale.set(w, h, w);
+    f.position.set(x, 0.74, z);
+    g.add(f);
+  }
+  shot('obsidian_brazier', g);
+}
+shot('shop_counter', makeShopCounter('#c0392b'));
+
+// ---- the obsidian pickaxe, laid at a diagonal like the other tools
+{
+  const g = makeHeld('obsidian_pickaxe');
+  const holder = new THREE.Group();
+  holder.add(g);
+  g.rotation.set(0, Math.PI / 2, 0);
+  holder.rotation.z = -0.7;
+  shot('obsidian_pickaxe', holder, new THREE.Vector3(0.12, 0.22, 1));
+}
+
+// ---- the polar bear fur hat, as it sits on a head (the head itself left out)
+{
+  const rig = makeChibiRig(DEFAULT_LOOK, 1, 'high');
+  const worn = wear(rig, 'hat_polar|');
+  const hat = worn.parts[0];
+  hat.removeFromParent();
+  hat.position.set(0, 0, 0);
+  hat.rotation.set(0, 0, 0);
+  const holder = new THREE.Group();
+  holder.add(hat);
+  holder.rotation.y = -0.5;
+  shot('hat_polar', holder, new THREE.Vector3(0.15, 0.32, 1), { dist: 1.7, light: 0.62 });
+}
+
+// ---- an oyster: a rough grey shell, opened, with its soft inside (grilled: golden)
+function oyster(grilled) {
+  const g = new THREE.Group();
+  const shellGeo = new THREE.SphereGeometry(0.5, 28, 14);
+  const p = shellGeo.attributes.position;
+  for (let i = 0; i < p.count; i++) {
+    const x = p.getX(i), y = p.getY(i), z = p.getZ(i);
+    const a = Math.atan2(z, x);
+    // wavy, layered edge
+    const k = 1 + 0.07 * Math.sin(a * 7) + 0.04 * Math.sin(a * 13 + 1);
+    p.setXYZ(i, x * k, y < 0 ? y : y * 0.25, z * k * 0.82);
+  }
+  shellGeo.computeVertexNormals();
+  // growth rings: bands of grey, blue-grey and brown
+  const cols = [];
+  const ring = [new THREE.Color(grilled ? '#5e5853' : '#7f8b95'), new THREE.Color(grilled ? '#7a7066' : '#a3acb3'), new THREE.Color(grilled ? '#4d453f' : '#6c6a62')];
+  for (let i = 0; i < p.count; i++) {
+    const y = p.getY(i);
+    const band = Math.floor((y + 0.5) * 9 + Math.sin(Math.atan2(p.getZ(i), p.getX(i)) * 5) * 0.6);
+    const c = ring[((band % 3) + 3) % 3];
+    cols.push(c.r, c.g, c.b);
+  }
+  shellGeo.setAttribute('color', new THREE.Float32BufferAttribute(cols, 3));
+  const shell = new THREE.Mesh(shellGeo, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85, flatShading: true }));
+  shell.scale.y = 0.55;
+  g.add(shell);
+  const lip = new THREE.Mesh(new THREE.TorusGeometry(0.43, 0.035, 8, 40), new THREE.MeshStandardMaterial({ color: '#d9dfe4', roughness: 0.4 }));
+  lip.rotation.x = Math.PI / 2;
+  lip.scale.y = 0.82;
+  lip.position.y = 0.02;
+  g.add(lip);
+  const meat = new THREE.Mesh(new THREE.SphereGeometry(0.34, 24, 12), new THREE.MeshStandardMaterial({ color: grilled ? '#d9a04f' : '#e8e1d3', roughness: grilled ? 0.7 : 0.35 }));
+  meat.scale.set(1, 0.22, 0.72);
+  meat.position.y = 0.04;
+  g.add(meat);
+  if (grilled) {
+    // toasted crumbs and a bit of herb on top
+    for (let k = 0; k < 14; k++) {
+      const a = k * 2.4, d = 0.06 + (k % 4) * 0.055;
+      const c = new THREE.Mesh(new THREE.SphereGeometry(0.03 + (k % 3) * 0.008, 6, 4), new THREE.MeshStandardMaterial({ color: k % 5 === 0 ? '#5f8f3a' : k % 2 ? '#8a5022' : '#b8742f', roughness: 0.9 }));
+      c.position.set(Math.cos(a) * d, 0.1, Math.sin(a) * d * 0.7);
+      g.add(c);
+    }
+  }
+  g.rotation.y = 0.5;
+  return g;
+}
+shot('oyster', oyster(false), new THREE.Vector3(0.3, 0.75, 1), { dist: 1.8 });
+shot('grilled_oyster', oyster(true), new THREE.Vector3(0.3, 0.75, 1), { dist: 1.8 });
+
+window.__icons = out;
+document.title = 'done';
+</script></body></html>

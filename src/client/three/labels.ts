@@ -30,10 +30,18 @@ const AVOID: Record<string, number> = {
   qmark: 2,
 };
 
+type Box = { x0: number; x1: number; y0: number; y1: number };
+
+/** The HUD drawn over the top of the screen: names and marks under it are moved down clear of it. */
+const HUD_TOP = '.side-btns .round, .hud-left .chip, #minimap, #hud-clock';
+
 export class LabelLayer {
   root: HTMLDivElement;
   private labels = new Set<Label>();
   private v = new THREE.Vector3();
+  /** the top HUD's boxes in this layer's pixels, read again every half second */
+  private hud: Box[] = [];
+  private hudAt = -1e9;
   /** labels further than this from the camera are hidden (squared units) */
   maxDist2 = 22 * 22;
   /** the viewer is inside a tent or house: outdoor labels stay hidden */
@@ -75,7 +83,22 @@ export class LabelLayer {
     setTimeout(() => this.remove(l), 900);
   }
 
+  private readHud() {
+    const now = performance.now();
+    if (now - this.hudAt < 500) return;
+    this.hudAt = now;
+    const base = this.root.getBoundingClientRect();
+    this.hud = [];
+    document.querySelectorAll(HUD_TOP).forEach((e) => {
+      const r = e.getBoundingClientRect();
+      // hidden ones, and anything below the top band
+      if (!r.width || !r.height || r.top - base.top > base.height * 0.4) return;
+      this.hud.push({ x0: r.left - base.left - 2, x1: r.right - base.left + 2, y0: r.top - base.top - 2, y1: r.bottom - base.top + 2 });
+    });
+  }
+
   update(camera: THREE.Camera, w: number, h: number) {
+    this.readHud();
     const fixed: { l: Label; x: number; y: number }[] = [];
     for (const l of this.labels) {
       if (!l.visible || (this.indoor && l.outdoor)) {
@@ -100,10 +123,11 @@ export class LabelLayer {
     this.spread(fixed);
   }
 
-  /** Names, town names, signs and gate notes: one that would cover another moves up above it. */
+  /** Names, town names, signs and gate notes: one that would cover another moves up above it,
+   * and one behind the top HUD (its buttons, the money and the minimap) moves down below it. */
   private spread(list: { l: Label; x: number; y: number }[]) {
     list.sort((a, b) => a.l.avoid! - b.l.avoid! || b.y - a.y);
-    const placed: { x0: number; x1: number; y0: number; y1: number }[] = [];
+    const placed: Box[] = [];
     for (const it of list) {
       const l = it.l;
       if (!l.w) {
@@ -111,12 +135,20 @@ export class LabelLayer {
         l.h = l.el.offsetHeight;
       }
       const hw = l.w / 2 + 4;
+      const over = (boxes: Box[], y: number) => boxes.find((r) => it.x - hw < r.x1 && it.x + hw > r.x0 && y - l.h! < r.y1 && y > r.y0);
       let y = it.y;
       // several passes: moving up past one label can meet the next (a row of machines)
       for (let k = 0; k < 8; k++) {
-        const hit = placed.find((r) => it.x - hw < r.x1 && it.x + hw > r.x0 && y - l.h! < r.y1 && y > r.y0);
+        const hit = over(placed, y);
         if (!hit) break;
         y = hit.y0 - 3;
+      }
+      if (over(this.hud, y)) {
+        for (let k = 0; k < 8; k++) {
+          const hit = over(this.hud, y) ?? over(placed, y);
+          if (!hit) break;
+          y = hit.y1 + l.h! + 3;
+        }
       }
       placed.push({ x0: it.x - hw, x1: it.x + hw, y0: y - l.h!, y1: y });
       l.el.style.transform = `translate3d(${it.x.toFixed(1)}px, ${y.toFixed(1)}px, 0) translate(-50%, -100%)`;
