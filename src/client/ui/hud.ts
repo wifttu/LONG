@@ -18,7 +18,7 @@ import { ctx } from '../ctx';
 import { markTipSeen, tipSeen } from '../prefs';
 import { sfx } from '../sound';
 import { state } from '../state';
-import { art, closePopup, closeSheet, currentSheet, drawArt, h, icon, iconArt, initPopups, initSheets, initToasts, itemName, mk, openSheet, popup, rarityLabel, sheetOpen, toast } from './core';
+import { amount, art, closePopup, closeSheet, currentSheet, drawArt, h, icon, iconArt, initPopups, initSheets, initToasts, coin, itemName, mk, openSheet, popup, rarityLabel, sheetOpen, toast } from './core';
 import { soundBoard } from './soundboard';
 import { houseSetupDialog, mapImage, openCook, openInventory, openMap, pinDialog, recipeBook, refreshOpenPanels, openPeople, showContainer, showPeople, showShop, showStruct, showTrade, showVend } from './panels';
 import { drawQuestPin, questTargets } from './questnav';
@@ -108,7 +108,7 @@ export function initHud(root: HTMLElement) {
   const top = h(
     'div',
     { class: 'hud-top' },
-    h('div', { class: 'hud-left' }, h('div', { class: 'hud-row' }, h('span', { class: 'chip gold', id: 'hud-mk' }, art('ui_coin'), h('span', { class: 'v' }, '0mk')), h('span', { class: 'chip', id: 'hud-ammo' }, ''), h('span', { class: 'chip', id: 'hud-buffs' }, '')), h('div', { class: 'hud-row' }, h('span', { class: 'chip', id: 'hud-region' }, h('span', { class: 'i' }), h('span', { class: 'v' })), h('span', { class: 'chip', id: 'hud-coords' }, art('satcom'), h('span', { class: 'v' })))),
+    h('div', { class: 'hud-left' }, h('div', { class: 'hud-row' }, h('span', { class: 'chip gold', id: 'hud-mk' }, coin(), h('span', { class: 'v cash' }, '0')), h('span', { class: 'chip', id: 'hud-ammo' }, ''), h('span', { class: 'chip', id: 'hud-buffs' }, '')), h('div', { class: 'hud-row' }, h('span', { class: 'chip', id: 'hud-region' }, h('span', { class: 'i' }), h('span', { class: 'v' })), h('span', { class: 'chip', id: 'hud-coords' }, art('satcom'), h('span', { class: 'v' })))),
     h('div', { class: 'hud-right' }, h('canvas', { id: 'minimap', width: 128, height: 128 }), h('div', { class: 'chip clock', id: 'hud-clock' }, h('span', { class: 'i' }), h('span', { class: 'v' }))),
   );
   const chatLog = h('div', { class: 'chat-log', id: 'chat-log' });
@@ -638,7 +638,8 @@ function updateStats() {
   }
   els.bolts.classList.toggle('low', e < 25);
   els.bolts.title = `에너지 ${Math.floor(e)}`;
-  setText(els.mk, mk(me.mk));
+  setText(els.mk, amount(me.mk));
+  els.mk.setAttribute('aria-label', mk(me.mk));
   const hand = me.equip.hand ? ITEMS[me.equip.hand.id] : undefined;
   const w = hand?.weapon;
   const ammoTxt = w?.ammo === 'arrow' ? `${me.arrows}` : w?.ammo === 'ammo' ? `${me.ammo}/${me.ammoMax}` : w?.ammo === 'fuel' ? `${me.fuel}s` : '';

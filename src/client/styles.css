@@ -1515,3 +1515,19 @@ body.editing #ui > *:not(.toasts):not(.pop-host):not(.sheet-host):not(.ed) { dis
 .upg-swatches { display: flex; gap: 8px; margin-top: 4px; }
 .upg-swatches .swatch { width: 32px; height: 32px; }
 .upg-swatches .swatch.off { opacity: .3; }
+/* ================================================================ money: the island's coin, and numbers in the title's lettering */
+.coin { display: inline-block; flex: none; width: 19px; height: 19px; vertical-align: middle; background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='17.4' r='13.6' fill='%23a8700f'/%3E%3Ccircle cx='16' cy='15.4' r='13.6' fill='%23f6cf55' stroke='%23c99a1c' stroke-width='1.6'/%3E%3Ccircle cx='16' cy='15.4' r='9.9' fill='%23fbe08a' stroke='%23e2b437' stroke-width='1.1'/%3E%3Cpath d='M16 7.4 11.7 13.4h2.5l-3.5 5.1h10.6l-3.5-5.1h2.5z' fill='%23fff3c4' transform='translate%28.7 .8%29'/%3E%3Cpath d='M16 7.4 11.7 13.4h2.5l-3.5 5.1h10.6l-3.5-5.1h2.5z' fill='%23c48d16'/%3E%3Crect x='15' y='18.4' width='2' height='3.3' rx='.6' fill='%23c48d16'/%3E%3Cpath d='M7.6 11.2a9.6 9.6 0 0 1 5.6-5' stroke='%23fff8d8' stroke-width='1.7' fill='none' stroke-linecap='round'/%3E%3C/svg%3E") center / contain no-repeat; }
+.cash, .price b, .chip.money b { font-family: 'Titan One', var(--font); font-weight: normal; line-height: 1; letter-spacing: .02em; color: #fff8e6;
+  -webkit-text-stroke: .21em #8a4720; paint-order: stroke fill; text-shadow: 0 .085em 0 #b5652d, 0 .15em 0 #8a4720; }
+/* price tags: no pill any more, just the coin and the number */
+.price { align-items: center; gap: 3px; background: none; box-shadow: none; border-radius: 0; padding: 0 2px 2px 0; }
+.price b { font-size: 19px; }
+.price small { color: var(--c-ink2); }
+.chip.money, .sheet .chip.money { gap: 4px; padding: 4px 11px 5px 8px; }
+.chip.money b { font-size: 18px; }
+.purse-row.gold b.cash { font-size: 19px; color: #fff8e6; }
+.purse-row .coin { width: 20px; height: 20px; }
+#hud-mk { gap: 4px; padding-left: 6px; }
+#hud-mk .coin { width: 18px; height: 18px; }
+#hud-mk .cash { font-size: 15px; padding-bottom: 1px; }
+.amount-val .coin { align-self: center; width: 24px; height: 24px; margin-right: 4px; }

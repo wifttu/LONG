@@ -42,6 +42,16 @@ export function mk(n: number): string {
   return Math.floor(n).toLocaleString('ko-KR') + 'mk';
 }
 
+/** An amount without the unit (the coin beside it says what it is). */
+export function amount(n: number): string {
+  return Math.floor(n).toLocaleString('ko-KR');
+}
+
+/** The island's coin: gold, with the pine tree of the title emblem pressed into it. */
+export function coin(): HTMLElement {
+  return h('i', { class: 'coin', 'aria-hidden': 'true' });
+}
+
 export function itemName(id: string): string {
   return ITEMS[id]?.name ?? id;
 }
@@ -221,7 +231,8 @@ export function confirmBox(text: string, ok: () => void, okLabel = '확인') {
 export function amountBox(title: string, max: number, ok: (n: number) => void, start = 1, unit = '') {
   let n = Math.min(max, Math.max(1, start));
   const input = h('input', { class: 'amount-input', type: 'text', inputmode: 'numeric', enterkeyhint: 'done', autocomplete: 'off', 'aria-label': title }) as HTMLInputElement;
-  const val = h('label', { class: 'amount-val' }, input, unit ? h('span', { class: 'amount-unit' }, unit) : null);
+  // money gets the coin in front, anything else its unit after
+  const val = h('label', { class: 'amount-val' }, unit === 'mk' ? coin() : null, input, unit && unit !== 'mk' ? h('span', { class: 'amount-unit' }, unit) : null);
   const fit = () => (input.style.width = `${Math.max(2, input.value.length) + 0.6}ch`);
   const set = (v: number) => {
     n = Math.max(1, Math.min(max, Math.floor(v) || 1));

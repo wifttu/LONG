@@ -1,6 +1,8 @@
 import '@fontsource/jua/korean-400.css';
 import { ITEMS } from '../shared/data/items';
 import '@fontsource/jua/latin-400.css';
+// money in the title's lettering (digits only)
+import '@fontsource/titan-one/latin-400.css';
 import './styles.css';
 import { DEFAULT_CONFIG, type ServerConfig } from '../shared/config';
 import type { GameEvent } from '../shared/sim/types';

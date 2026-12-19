@@ -27,7 +27,7 @@ import { applyBackup, backupFileName, exportCode, readCode } from '../backup';
 import { screenRows, setRow, slider, soundRows } from './devset';
 import { state } from '../state';
 import { Biome, T } from '../../shared/world/mapgen';
-import { amountBox, art, clear, closePopup, closeSheet, compPct, confirmBox, currentSheet, drawArt, emojiIcon, fmtTime, h, icon, iconArt, itemName, mk, openSheet, popup, rarityLabel, refreshSheet, sheetOpen, toast } from './core';
+import { amount, amountBox, art, clear, coin, closePopup, closeSheet, compPct, confirmBox, currentSheet, drawArt, emojiIcon, fmtTime, h, icon, iconArt, itemName, mk, openSheet, popup, rarityLabel, refreshSheet, sheetOpen, toast } from './core';
 import { drawNpcPin, drawQuestPin, questTargets } from './questnav';
 
 const act = (a: string, extra: Record<string, unknown> = {}) => ctx.act(a, extra);
@@ -94,7 +94,7 @@ function bagTab(me: MeState): HTMLElement {
     h(
       'div',
       { class: 'purse' },
-      h('div', { class: 'purse-row gold' }, h('span', null, art('ui_coin'), '소지금'), h('b', null, mk(me.mk))),
+      h('div', { class: 'purse-row gold' }, h('span', null, coin(), '소지금'), h('b', { class: 'cash', 'aria-label': mk(me.mk) }, amount(me.mk))),
       h('div', { class: 'purse-row' }, h('span', null, art('ammo_box'), '탄약'), h('b', null, `${me.ammo} / ${me.ammoMax}`)),
       h('div', { class: 'purse-row' }, h('span', null, art('arrow_box'), '화살'), h('b', null, `${me.arrows} / 25`)),
       me.fuel ? h('div', { class: 'purse-row' }, h('span', null, art('fuel'), '연료'), h('b', null, `${me.fuel}초`)) : null,
@@ -1215,14 +1215,14 @@ function contestCards(v: ContestView, where: Record<string, unknown>): HTMLEleme
   return out;
 }
 
-/** My money as a little coin chip. */
+/** My money as a little coin chip: the island's coin and the number in the title's lettering. */
 function money(n: number): HTMLElement {
-  return h('span', { class: 'chip gold money' }, art('ui_coin'), mk(n));
+  return h('span', { class: 'chip gold money', 'aria-label': mk(n) }, coin(), h('b', null, amount(n)));
 }
 
-/** Price tag: the number big, 'mk' small. */
+/** Price tag: the island's coin and the number in the title's lettering. */
 function priceTag(n: number): HTMLElement {
-  return h('div', { class: 'price' }, h('b', null, Math.floor(n).toLocaleString('ko-KR')), h('small', null, 'mk'));
+  return h('div', { class: 'price', 'aria-label': mk(n) }, coin(), h('b', null, amount(n)));
 }
 
 /** An item on its cream tile; tap shows what it is. */
