@@ -21,7 +21,7 @@ import { petOp, petView } from './pets';
 import { PET_SHOP } from '../data/pets';
 import type { ActionMsg, ClientMsg, Equip, Slot, Struct } from './types';
 import { COOK_STATIONS, HEAT_SOURCES, doorDir, doorOutside, roomHome, roomRect, structShape, type Player, type World, structTop } from './world';
-import { INSIDE_HOUSE, NEAR_TENT, footprint, placeProblem, stackOnto, type PlaceCtx } from './placement';
+import { INSIDE_HOUSE, NEAR_TENT, footprint, growProblem, placeProblem, stackOnto, type PlaceCtx } from './placement';
 
 const NEAR = INTERACT_RANGE + 30;
 
@@ -1149,6 +1149,18 @@ function houseOp(w: World, p: Player, id: number, op: string, m: ActionMsg) {
       // needed; one kind when it is named); the upgrade is built the moment the last of them is in
       const only = m.item === undefined ? '' : str(m.item);
       if (only && !u.cost.some((c) => c.id === only)) return;
+      if (what === 'floor2') {
+        // the second floor widens the house: the strips beside it must be clear
+        const why = growProblem(w.map, w.structs.values(), (nid) => w.nodeAlive(nid), h);
+        if (why) return w.notice(p, why, 'bad');
+        const had = hd.paid?.[what] ?? {};
+        const ends = u.cost.every((c) => (had[c.id] ?? 0) + (only && c.id !== only ? 0 : count(p.inv, c.id)) >= c.n);
+        if (ends) {
+          const big: Struct = { ...h, house: { ...hd, floors: 2 } };
+          for (const o of w.players.values()) if (!o.dead && !o.inside && w.structBlocks(big, o.x, o.y, o.radius, null)) return w.notice(p, '집 옆에 사람이 서 있어서 2층을 올릴 수 없습니다.', 'bad');
+          for (const c of w.creatures.values()) if (c.state !== 'dead' && w.structBlocks(big, c.x, c.y, 8, null)) return w.notice(p, '집 옆에 동물이 있어서 2층을 올릴 수 없습니다.', 'bad');
+        }
+      }
       const paid = ((hd.paid ??= {})[what] ??= {});
       let put = 0;
       for (const c of u.cost) {

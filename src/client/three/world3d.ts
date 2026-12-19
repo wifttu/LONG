@@ -41,7 +41,7 @@ import { EMOTE_BY_ID } from '../../shared/data/emotes';
 import { DEFAULT_LOOK_CODE, isLookCode } from '../../shared/data/looks';
 import { disposeFace, drawFace, makeFace, type Face } from './face';
 import { makeChibiRig, type Detail } from './chibi';
-import { makeModelHouse, type HouseLook } from './house';
+import { makeModelHouse, type HouseFade, type HouseLook } from './house';
 import ATLAS from '../icon-atlas.json';
 import { makeFishShow } from './fishshow';
 import { TankFish } from './tankfish';
@@ -536,6 +536,10 @@ interface StructView {
   boards?: THREE.Object3D[];
   /** something on it that moves while it is near: the fish in a tank, a running sprinkler */
   anim?: { update(dt: number): void; dispose(): void };
+  /** a house: fades as a whole while it stands between the camera and the player (its box in the world) */
+  fade?: HouseFade;
+  fadeBox?: THREE.Box3;
+  fadeA?: number;
 }
 
 interface LightSrc {
@@ -631,6 +635,11 @@ export class World3D implements SceneApi {
   private structs = new Map<number, StructView>();
   /** struct views with a fish swimming in them */
   private anims = new Set<StructView>();
+  /** houses in the world, which fade while they hide the player */
+  private fadeViews = new Set<StructView>();
+  private fadeRay = new THREE.Ray();
+  private fadeTo = new THREE.Vector3();
+  private fadeHit = new THREE.Vector3();
   private crates = new Map<number, { obj: THREE.Object3D; key: string; label?: Label }>();
   /** shipwrecks on the beach; one that has sunk keeps going down for a few seconds */
   private wrecks: { id: number; g: THREE.Group; sinkAt: number }[] = [];
@@ -1489,6 +1498,7 @@ export class World3D implements SceneApi {
     this.projView.multiplyMatrices(this.camera.projectionMatrix, this.camera.matrixWorldInverse);
     fadeUniforms.uFadeOn.value = 1;
     fadeUniforms.uFadeTarget.value.set(this.myX, this.camTarget.y - 0.2, this.myZ).applyMatrix4(this.camera.matrixWorldInverse);
+    this.fadeHouses(dt);
     this.frustum.setFromProjectionMatrix(this.projView);
     this.sky.position.copy(this.camera.position);
     this.clouds.position.set(this.camTarget.x * 0.9, 0, this.camTarget.z * 0.9);
@@ -1788,6 +1798,7 @@ export class World3D implements SceneApi {
     inkUniforms.uInkPx.value = ink.px;
     rt.dispose();
     mh.anim?.dispose();
+    mh.fade.dispose();
     spot.geometry.dispose();
     const cv = document.createElement('canvas');
     cv.width = W;
@@ -2278,6 +2289,34 @@ export class World3D implements SceneApi {
     }
   }
 
+  /**
+   * A house between the camera and the player (its chest, head or feet) fades
+   * as a whole to see-through, and back when it no longer hides them. (Houses
+   * never cut a dithered hole: through their hollow shell it looked broken.)
+   */
+  private fadeHouses(dt: number) {
+    const cam = this.camera.position;
+    const k = 1 - Math.exp(-10 * dt);
+    const feet = this.camTarget.y - 0.95;
+    for (const v of this.fadeViews) {
+      let want = 1;
+      if (!this.interior && v.obj.visible) {
+        for (const h of [0.75, 1.35, 0.25]) {
+          this.fadeTo.set(this.myX, feet + h, this.myZ);
+          const len = this.fadeTo.distanceTo(cam);
+          this.fadeRay.set(cam, this.fadeTo.sub(cam).normalize());
+          if (this.fadeRay.intersectBox(v.fadeBox!, this.fadeHit) && this.fadeHit.distanceTo(cam) < len) {
+            want = 0.35;
+            break;
+          }
+        }
+      }
+      const a = (v.fadeA ?? 1) + (want - (v.fadeA ?? 1)) * k;
+      v.fadeA = Math.abs(a - want) < 0.01 ? want : a;
+      v.fade!.set(v.fadeA);
+    }
+  }
+
   // ---------------------------------------------------------------- structures
   private removeStruct(id: number) {
     const v = this.structs.get(id);
@@ -2288,6 +2327,10 @@ export class World3D implements SceneApi {
     if (v.anim) {
       v.anim.dispose();
       this.anims.delete(v);
+    }
+    if (v.fade) {
+      v.fade.dispose();
+      this.fadeViews.delete(v);
     }
     this.structs.delete(id);
   }
@@ -2301,6 +2344,7 @@ export class World3D implements SceneApi {
     v.key = key;
     this.structs.set(s.id, v);
     if (v.anim) this.anims.add(v);
+    if (v.fade) this.fadeViews.add(v);
   }
 
   private buildStruct(s: Struct, ghost: boolean): StructView {
@@ -2341,6 +2385,15 @@ export class World3D implements SceneApi {
           g.add(mh.group);
           if (mh.anim) view.anim = mh.anim;
           houseTop = mh.height;
+          if (ghost) mh.fade.dispose();
+          else {
+            // its box in the world (a little over the eaves), for fading while it hides the player
+            const sh = structShape(s) as { w: number; h: number };
+            const hw = sh.w / TILE / 2 + 0.3;
+            const hd2 = sh.h / TILE / 2 + 0.3;
+            view.fade = mh.fade;
+            view.fadeBox = new THREE.Box3(new THREE.Vector3(x - hw, gy - 0.2, z - hd2), new THREE.Vector3(x + hw, gy + houseTop, z + hd2));
+          }
         } else {
           const h = makeHouse(hd.color, hd.darkFloor, hd.floors === 2);
           g.add(h.body);
@@ -6607,11 +6660,11 @@ export function makeBarrier(kind: string, yaw: number, color?: string, open = fa
 const CHAIN_KINDS = new Set(['fence', 'fence_mint', 'fence_blush', 'stone_wall']);
 
 function makeHouse(color: string, dark: boolean, twoFloors: boolean): { body: THREE.Group; roof: THREE.Group } {
-  // footprint 5 x 4 tiles, door gap at the south wall (matches the simulation)
+  // footprint 4 x 4 tiles (5 x 4 with two floors), door gap at the south wall (matches the simulation)
   const body = new THREE.Group();
   const wallMat = new THREE.MeshLambertMaterial({ color: '#efe4d2' });
   const trim = new THREE.MeshLambertMaterial({ color: '#8a6446' });
-  const W = 5;
+  const W = twoFloors ? 5 : 4;
   const D = 4;
   const H = twoFloors ? 2.6 : 1.8;
   const th = 0.3;
@@ -6636,7 +6689,7 @@ function makeHouse(color: string, dark: boolean, twoFloors: boolean): { body: TH
   door.position.set(0, H * 0.4, D / 2 - 0.05);
   door.castShadow = true;
   body.add(door);
-  for (const dx of [-1.6, 1.6]) {
+  for (const dx of [-0.32 * W, 0.32 * W]) {
     const win = new THREE.Mesh(new THREE.BoxGeometry(0.8, 0.6, 0.05), new THREE.MeshLambertMaterial({ color: '#a9dcf5', emissive: '#203040', emissiveIntensity: 0.4 }));
     win.position.set(dx, H * 0.55, D / 2 + 0.01);
     body.add(win);
@@ -6665,7 +6718,7 @@ function makeHouse(color: string, dark: boolean, twoFloors: boolean): { body: TH
   gm.castShadow = true;
   roof.add(gm);
   const chimney = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.9, 0.45), trim);
-  chimney.position.set(1.4, H + 1.1, -0.6);
+  chimney.position.set(0.28 * W, H + 1.1, -0.6);
   roof.add(chimney);
   return { body, roof };
 }

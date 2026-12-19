@@ -12,8 +12,8 @@ import * as combat from '../src/shared/sim/combat';
 import { STRUCT_HP } from '../src/shared/sim/combat';
 import type { Struct } from '../src/shared/sim/types';
 import { HOUSE_COLORS, placeCtx } from '../src/shared/sim/actions';
-import { footprint, placeProblem } from '../src/shared/sim/placement';
-import { ROOM_WALL, roomRect, stairsHeight, stairsRect } from '../src/shared/sim/world';
+import { footprint, growProblem, placeProblem } from '../src/shared/sim/placement';
+import { ROOM_WALL, roomRect, stairsHeight, stairsRect, structShape } from '../src/shared/sim/world';
 import { Biome, DECK_EDGE, FISH_TABLES, NODE_KINDS, TABLE_LUCK, T as TT, boxTiles, fruitPicks, generateWorld, isSolidTile, isWaterTile, nodeGap, nodeTurn, officialEdits, trappedAreas, type NodeSpawn, type WorldMap } from '../src/shared/world/mapgen';
 import { boatOnlyTiles } from '../src/shared/world/mapedit';
 import { benchFacing } from '../src/shared/world/facing';
@@ -1338,7 +1338,7 @@ describe('placing things', () => {
 
   it('a house can have only one greenhouse and one sauna', () => {
     const { w, p } = setup();
-    // round a house (160 x 128): north, south, west and east of it
+    // round a house (128 x 128): north, south, west and east of it
     const offs = [[0, 0], [0, 125], [0, -125], [-135, 0], [135, 0]];
     let spot = { x: 0, y: 0 };
     for (const n of w.map.nodes) {
@@ -3705,6 +3705,57 @@ describe('house: real second floor, materials bit by bit, rooms kept apart', () 
     w.handle(p.id, { t: 'act', a: 'house', id: h.id, op: 'upgrade', what: 'dark', item: 'metal_sheet' });
     expect(h.house!.paid?.dark).toEqual({ metal_sheet: 5 });
     expect(count(p.inv, 'wood')).toBe(90);
+  });
+
+  it('one floor is 4 x 4 tiles outside, two are 5 x 4; the second floor needs the sides of the house clear', () => {
+    const { w, p } = setup();
+    const h = { id: w.newId(), kind: 'tent', x: 0, y: 0, rot: 0, owner: p.pid, ownerName: p.name, team: '', hp: 1500, maxHp: 1500,
+      house: { stage: 'house', floors: 1, color: '#2f6fb5', power: 'none', wood: 60, transmitter: false, solar: false, windmill: false, generator: false, darkFloor: false } as Struct['house'] } as Struct;
+    // a spot with clear, level ground beside it
+    const clear = (x: number, y: number) => {
+      h.x = x; h.y = y;
+      return !w.inWater(x, y) && !isSolidTile(w.tileAt(x, y)) && !w.townAt(x, y) && !w.blocked(x, y + 100, 12, p) && growProblem(w.map, w.structs.values(), (id) => w.nodeAlive(id), h) === null;
+    };
+    let ok = false;
+    for (let k = 0; k < 900 && !ok; k++) ok = clear(p.x + 300 + (k % 30) * 96, p.y + 300 + Math.floor(k / 30) * 96);
+    expect(ok).toBe(true);
+    w.addStruct(h);
+    expect(structShape(h)).toMatchObject({ w: 128, h: 128 });
+    h.house!.floors = 2;
+    expect(structShape(h)).toMatchObject({ w: 160, h: 128 });
+    expect(structShape({ ...h, rot: 1 })).toMatchObject({ w: 128, h: 160 });
+    expect(w.blocked(h.x + 72, h.y, 4, null)).toBe(true);
+    h.house!.floors = 1;
+    expect(w.blocked(h.x + 72, h.y, 4, null)).toBe(false);
+    p.x = h.x; p.y = h.y + 100;
+    const said: string[] = [];
+    const n0 = w.notice.bind(w);
+    w.notice = (pp, t, k) => { said.push(t); n0(pp, t, k); };
+    const up = () => w.handle(p.id, { t: 'act', a: 'house', id: h.id, op: 'upgrade', what: 'floor2' });
+    w.give(p, 'plank', 70);
+    w.give(p, 'bulb', 10);
+    // a fence in the strip the house grows into: refused, nothing taken
+    const fence = { id: w.newId(), kind: 'fence', x: h.x + 72, y: h.y, rot: 1, owner: p.pid, ownerName: p.name, team: '', hp: 100, maxHp: 100 } as Struct;
+    w.addStruct(fence);
+    up();
+    expect(h.house!.floors).toBe(1);
+    expect(said.at(-1)).toContain('치워야');
+    expect(count(p.inv, 'plank')).toBe(70);
+    expect(h.house!.paid).toBeUndefined();
+    w.removeStruct(fence.id);
+    // someone standing there: refused too, nothing taken
+    const other = w.addPlayer({ name: '친구', skin: 'player_blue', pid: 'test-grow' });
+    other.x = h.x - 72; other.y = h.y;
+    up();
+    expect(h.house!.floors).toBe(1);
+    expect(said.at(-1)).toContain('사람이 서 있어서');
+    expect(count(p.inv, 'bulb')).toBe(10);
+    // clear: it goes up
+    other.x = h.x - 200;
+    up();
+    expect(h.house!.floors).toBe(2);
+    expect(count(p.inv, 'plank')).toBe(0);
+    expect(w.blocked(h.x + 72, h.y, 4, null)).toBe(true);
   });
 
   it('a door or gate is not shut on someone standing in it', () => {

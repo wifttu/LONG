@@ -187,3 +187,46 @@ export function placeProblem(c: PlaceCtx, kind: string, x: number, y: number, ro
   }
   return null;
 }
+
+/**
+ * Why a one-floor house can't take its second floor, or null when it can: the
+ * second floor widens the house's front by half a tile on each side, and those
+ * two strips must be clear (no water or cliff, no big step in the ground, no
+ * tree or rock, nothing placed). Players and animals standing there are the
+ * simulation's to check, when the floor goes up.
+ */
+export function growProblem(map: WorldMap, structs: Iterable<Struct>, nodeAlive: (id: number) => boolean, h: Struct): string | null {
+  if (h.house?.stage !== 'house' || h.house.floors === 2) return null;
+  const list = [...structs]; // walked once per strip: a list, not a one-shot iterator
+  const now = footprint(h);
+  const big = footprint({ ...h, house: { ...h.house, floors: 2 } });
+  const strips = big.x1 - big.x0 > now.x1 - now.x0
+    ? [{ x0: big.x0, y0: big.y0, x1: now.x0, y1: big.y1 }, { x0: now.x1, y0: big.y0, x1: big.x1, y1: big.y1 }]
+    : [{ x0: big.x0, y0: big.y0, x1: big.x1, y1: now.y0 }, { x0: big.x0, y0: now.y1, x1: big.x1, y1: big.y1 }];
+  const base = groundAt(map, h.x, h.y);
+  for (const r of strips) {
+    for (let ty = Math.floor(r.y0 / TILE); ty <= Math.floor((r.y1 - 0.01) / TILE); ty++) {
+      for (let tx = Math.floor(r.x0 / TILE); tx <= Math.floor((r.x1 - 0.01) / TILE); tx++) {
+        const t = map.tiles[ty * map.w + tx];
+        if (isWaterTile(t) || isSolidTile(t)) return '집 옆이 물이나 절벽이라 2층을 올릴 수 없습니다.';
+      }
+    }
+    for (const [x, y] of [[r.x0, r.y0], [r.x1, r.y0], [r.x0, r.y1], [r.x1, r.y1], [(r.x0 + r.x1) / 2, (r.y0 + r.y1) / 2]]) {
+      if (Math.abs(groundAt(map, x, y) - base) > 0.8) return '집 옆 땅 높이가 달라 2층을 올릴 수 없습니다.';
+    }
+    for (const n of map.nodes) {
+      const k = NODE_KINDS[n.kind];
+      const lim = 60 + (k?.box ? Math.max(k.box[0], k.box[1]) : 0);
+      if (n.x < r.x0 - lim || n.x > r.x1 + lim || n.y < r.y0 - lim || n.y > r.y1 + lim) continue;
+      if (!k.radius || (k.height ?? 3) <= MAX_STEP || !nodeAlive(n.id)) continue;
+      if (nodeGap(n, Math.max(r.x0, Math.min(n.x, r.x1)), Math.max(r.y0, Math.min(n.y, r.y1))) < 0) return '집 옆의 나무나 바위를 치워야 2층을 올릴 수 있습니다.';
+    }
+    const fp = { ...r, floor: false };
+    for (const o of list) {
+      if (o.id === h.id || o.room || o.kind === 'crop' || Math.abs(o.x - h.x) > 200 || Math.abs(o.y - h.y) > 200) continue;
+      const ofp = footprint(o);
+      if (!ofp.floor && overlaps(fp, ofp)) return '집 옆에 놓인 물건을 치워야 2층을 올릴 수 있습니다.';
+    }
+  }
+  return null;
+}

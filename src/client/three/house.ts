@@ -1,5 +1,5 @@
 // The house seen from outside: the one- or two-floor house model fitted to the
-// house's 5 x 4 tile footprint, its roof in the house's colour, and what its
+// house's footprint (4 x 4 tiles, 5 x 4 with two floors), its roof in the house's colour, and what its
 // upgrades add on and around it (an antenna, solar panels, a small windmill, a
 // generator that smokes while it has fuel). Front (door) faces +z.
 
@@ -7,7 +7,8 @@ import * as THREE from 'three';
 import { getModel, hasAsset } from './models';
 import { toon } from './toon';
 
-const FOOT_W = 5;
+/** the footprint's front (tiles): 4 with one floor, 5 with two (as in the simulation) */
+const footW = (key: string) => (key === 'house2' ? 5 : 4);
 const FOOT_D = 4;
 
 interface Fit {
@@ -15,6 +16,8 @@ interface Fit {
   /** the house's top (roof or chimney) over a point, in its own space */
   top: (x: number, z: number) => number;
   height: number;
+  /** the footprint's front (tiles) */
+  w: number;
   wallD: number;
   /** which side (+1 / -1 along x) the chimney is on */
   chimney: number;
@@ -40,7 +43,8 @@ function fit(key: string): Fit | null {
     z0 = Math.min(z0, pos.getZ(i));
     z1 = Math.max(z1, pos.getZ(i));
   }
-  const s = (FOOT_W + 0.05) / (x1 - x0);
+  const W = footW(key);
+  const s = (W + 0.05) / (x1 - x0);
   // a little deeper than drawn, so the walls stand near the footprint's edge
   const sz = s * Math.min(1.3, (FOOT_D - 0.25) / ((z1 - z0) * s));
   g.translate(-(x0 + x1) / 2, 0, -(z0 + z1) / 2);
@@ -62,33 +66,32 @@ function fit(key: string): Fit | null {
   for (let i = 0; i < p.count; i++) {
     if (p.getY(i) > best) { best = p.getY(i); chimneyX = p.getX(i); }
   }
-  const f: Fit = { geometry: g, top, height: g.boundingBox!.max.y, wallD: (z1 - z0) * sz, chimney: chimneyX < 0 ? -1 : 1 };
+  const f: Fit = { geometry: g, top, height: g.boundingBox!.max.y, w: W, wallD: (z1 - z0) * sz, chimney: chimneyX < 0 ? -1 : 1 };
   fits.set(key, f);
   return f;
 }
 
 // ------------------------------------------------------------ roof colour
 
-const mats = new Map<string, THREE.Material>();
+const texs = new Map<string, THREE.Texture | null>();
 
-/** The model's own material, with its red roof tiles repainted in the house's colour. */
-function roofMaterial(key: string, hex: string): THREE.Material | null {
+/** The model's own picture with its red roof tiles repainted in the house's colour (null: it has none). */
+function roofTexture(key: string, hex: string): THREE.Texture | null {
   const base = getModel(key);
   if (!base) return null;
   const k = key + hex;
-  const hit = mats.get(k);
-  if (hit) return hit;
+  if (texs.has(k)) return texs.get(k)!;
   const src = (base.material as THREE.MeshToonMaterial).map;
   const img = src?.image as (CanvasImageSource & { width: number; height: number }) | undefined;
   if (!src || !img?.width || hex.toLowerCase() === '#c0392b') {
-    mats.set(k, base.material);
-    return base.material;
+    texs.set(k, src ?? null);
+    return src ?? null;
   }
   const cv = document.createElement('canvas');
   cv.width = img.width;
   cv.height = img.height;
   const g = cv.getContext('2d', { willReadFrequently: true });
-  if (!g) return base.material;
+  if (!g) return src;
   g.drawImage(img, 0, 0);
   const data = g.getImageData(0, 0, cv.width, cv.height);
   const d = data.data;
@@ -114,9 +117,8 @@ function roofMaterial(key: string, hex: string): THREE.Material | null {
   const tex = src.clone();
   tex.source = new THREE.Source(cv);
   tex.needsUpdate = true;
-  const m = toon({ map: tex, color: 0xffffff }, 0.25, 0, true);
-  mats.set(k, m);
-  return m;
+  texs.set(k, tex);
+  return tex;
 }
 
 // ------------------------------------------------------------ upgrades
@@ -131,9 +133,6 @@ export interface HouseLook {
   /** the generator has fuel and runs */
   running?: boolean;
 }
-
-const metal = () => toon({ color: '#9aa3a8' }, 0.25, 0, true);
-const dark = () => toon({ color: '#3d4347' }, 0.2, 0, true);
 
 let panelTex: THREE.Texture | null = null;
 function solarTexture(): THREE.Texture {
@@ -161,16 +160,36 @@ function onRoof(f: Fit, x: number, z: number): { y: number; tilt: number } {
   return { y: f.top(x, z), tilt: Math.atan2(a - b, 0.6) };
 }
 
+/** A house in the world: how see-through it is (1 solid), and freeing its materials. */
+export interface HouseFade {
+  set(opacity: number): void;
+  dispose(): void;
+}
+
 /**
  * The house as a group (front +z), with an update for the windmill's blades and
- * the generator's smoke; null when the house model isn't loaded.
+ * the generator's smoke; null when the house model isn't loaded. Its materials
+ * are its own and never cut a see-through hole: a house in the world (`live`)
+ * fades as a whole instead, through `fade`, when it hides the player.
  */
-export function makeModelHouse(look: HouseLook, live: boolean): { group: THREE.Group; height: number; anim?: { update(dt: number): void; dispose(): void } } | null {
+export function makeModelHouse(look: HouseLook, live: boolean): { group: THREE.Group; height: number; anim?: { update(dt: number): void; dispose(): void }; fade: HouseFade } | null {
   const key = look.floors === 2 ? 'house2' : 'house1';
   if (!hasAsset(key)) return null;
   const f = fit(key);
-  const mat = roofMaterial(key, look.color);
-  if (!f || !mat) return null;
+  const base = getModel(key);
+  if (!f || !base) return null;
+  const owned: THREE.Material[] = [];
+  const own = <M extends THREE.Material>(m: M): M => {
+    if (live) m.transparent = true;
+    owned.push(m);
+    return m;
+  };
+  const mk = (opts: THREE.MeshToonMaterialParameters, rim = 0.25) => own(toon(opts, rim, 0, false));
+  const metal = () => mk({ color: '#9aa3a8' });
+  const dark = () => mk({ color: '#3d4347' }, 0.2);
+  const tex = roofTexture(key, look.color);
+  const bm = base.material as THREE.MeshToonMaterial;
+  const mat = tex ? mk({ map: tex, color: 0xffffff }) : mk({ color: bm.color ?? 0xffffff, vertexColors: !!bm.vertexColors });
   const group = new THREE.Group();
   const body = new THREE.Mesh(f.geometry, mat);
   body.castShadow = live;
@@ -194,7 +213,7 @@ export function makeModelHouse(look: HouseLook, live: boolean): { group: THREE.G
       bar.position.y = h;
       m.add(bar);
     }
-    const tip = new THREE.Mesh(new THREE.SphereGeometry(0.07, 8, 6), new THREE.MeshBasicMaterial({ color: '#ff4a3a' }));
+    const tip = new THREE.Mesh(new THREE.SphereGeometry(0.07, 8, 6), own(new THREE.MeshBasicMaterial({ color: '#ff4a3a' })));
     tip.position.y = 1.52;
     m.add(tip);
     m.position.set(x, y - 0.05, 0);
@@ -202,9 +221,9 @@ export function makeModelHouse(look: HouseLook, live: boolean): { group: THREE.G
   }
   if (look.solar) {
     // two panels on the front slope
-    const pm = toon({ map: solarTexture(), color: 0xffffff }, 0.3);
+    const pm = mk({ map: solarTexture(), color: 0xffffff }, 0.3);
     const frame = metal();
-    for (const x of [side * 0.55, side * 1.65]) {
+    for (const x of [side * 0.11 * f.w, side * 0.33 * f.w]) {
       const r = onRoof(f, x, front);
       const p = new THREE.Group();
       const fr = new THREE.Mesh(new THREE.BoxGeometry(1.0, 0.05, 0.8), frame);
@@ -220,16 +239,16 @@ export function makeModelHouse(look: HouseLook, live: boolean): { group: THREE.G
   }
   if (look.windmill) {
     // a small wind turbine on a pole at the gable end, its blades turning
-    const x = side * (FOOT_W / 2 - 0.35);
+    const x = side * (f.w / 2 - 0.35);
     const y = f.top(x, 0);
     const w = new THREE.Group();
     const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.08, 1.7, 7), metal());
     pole.position.y = 0.85;
-    const hub = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.18, 0.36), toon({ color: '#e9e4da' }, 0.25, 0, true));
+    const hub = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.18, 0.36), mk({ color: '#e9e4da' }));
     hub.position.set(0, 1.72, 0);
     const rot = new THREE.Group();
     rot.position.set(0, 1.72, 0.22);
-    const bladeMat = toon({ color: '#f4f1ea' }, 0.25, 0, true);
+    const bladeMat = mk({ color: '#f4f1ea' });
     for (let i = 0; i < 3; i++) {
       const b = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.8, 0.03), bladeMat);
       b.position.y = 0.42;
@@ -245,10 +264,10 @@ export function makeModelHouse(look: HouseLook, live: boolean): { group: THREE.G
   }
   if (look.generator) {
     // a generator against the back wall, smoking while it has fuel
-    const gx = f.chimney * 1.2;
+    const gx = f.chimney * 0.24 * f.w;
     const gz = -f.wallD / 2 - 0.34;
     const gen = new THREE.Group();
-    const box = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.62, 0.6), toon({ color: '#d9a53a' }, 0.25, 0, true));
+    const box = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.62, 0.6), mk({ color: '#d9a53a' }));
     box.position.y = 0.31;
     const grill = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.36, 0.02), dark());
     grill.position.set(0.1, 0.33, -0.31);
@@ -299,5 +318,17 @@ export function makeModelHouse(look: HouseLook, live: boolean): { group: THREE.G
       },
     };
   }
-  return { group, height: f.height, anim };
+  let shown = 1;
+  const fade: HouseFade = {
+    set(a) {
+      if (Math.abs(a - shown) < 0.004) return;
+      shown = a;
+      for (const m of owned) m.opacity = a;
+    },
+    dispose() {
+      for (const m of owned) m.dispose();
+      owned.length = 0;
+    },
+  };
+  return { group, height: f.height, anim, fade };
 }

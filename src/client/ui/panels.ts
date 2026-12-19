@@ -17,6 +17,7 @@ import { fmtSize, fmtWeight } from '../../shared/sim/fishsize';
 import { requestFee, requestTotal, type BoardRow, type BoardView, type RequestKind } from '../../shared/sim/board';
 import { auctionFee, auctionable, type AuctionRow, type AuctionView } from '../../shared/sim/auction';
 import { HOUSE_COLORS, HOUSE_UPGRADES, canDisassemble, objectiveValue, recipeAvailable } from '../../shared/sim/actions';
+import { growProblem } from '../../shared/sim/placement';
 import { count } from '../../shared/sim/inventory';
 import type { MeState, Slot, Stack, Struct } from '../../shared/sim/types';
 import type { HouseLook } from '../three/house';
@@ -1561,7 +1562,10 @@ function houseView(house: Record<string, unknown> | null): HTMLElement {
   }
   const shop = item('shop', null);
   if (shopLine) shop.querySelector('.upg-body')?.append(shopLine);
-  const common = group('공통 업그레이드', item('transmitter', { transmitter: true }), paint, item('floor2', { floors: 2 }), item('dark', null), shop);
+  // the second floor widens the house: the sides of it must be clear first
+  const hs = state.structs.get(id);
+  const growWhy = hs && house.floors !== 2 ? growProblem(state.map, state.structs.values(), (nid) => !state.nodesDown.has(nid), hs) ?? undefined : undefined;
+  const common = group('공통 업그레이드', item('transmitter', { transmitter: true }), paint, item('floor2', { floors: 2 }, undefined, growWhy), item('dark', null), shop);
 
   // power: eco or fuel, picked once after the transmitter
   const power = house.power as string;
