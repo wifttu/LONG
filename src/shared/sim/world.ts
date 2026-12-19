@@ -2082,9 +2082,9 @@ function box(s: Struct, w: number, h: number): Shape {
 export function structShape(s: Struct): Shape | null {
   if (s.house) {
     if (s.house.stage !== 'house') return { type: 'circle', r: 22 };
-    // 4 x 4 tiles with one floor; the second floor widens its front to 5
+    // 4 tiles wide and 3 deep with one floor (as deep as the house model is); the second floor widens its front to 5
     const front = s.house.floors === 2 ? 160 : 128;
-    return (s.rot ?? 0) % 2 ? { type: 'house', w: 128, h: front } : { type: 'house', w: front, h: 128 };
+    return (s.rot ?? 0) % 2 ? { type: 'house', w: 96, h: front } : { type: 'house', w: front, h: 96 };
   }
   switch (s.kind) {
     case 'fence':

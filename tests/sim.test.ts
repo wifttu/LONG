@@ -1338,7 +1338,7 @@ describe('placing things', () => {
 
   it('a house can have only one greenhouse and one sauna', () => {
     const { w, p } = setup();
-    // round a house (128 x 128): north, south, west and east of it
+    // round a house (128 x 96): north, south, west and east of it
     const offs = [[0, 0], [0, 125], [0, -125], [-135, 0], [135, 0]];
     let spot = { x: 0, y: 0 };
     for (const n of w.map.nodes) {
@@ -3707,7 +3707,7 @@ describe('house: real second floor, materials bit by bit, rooms kept apart', () 
     expect(count(p.inv, 'wood')).toBe(90);
   });
 
-  it('one floor is 4 x 4 tiles outside, two are 5 x 4; the second floor needs the sides of the house clear', () => {
+  it('one floor is 4 x 3 tiles outside, two are 5 x 3 (as deep as the model); the second floor needs the sides of the house clear', () => {
     const { w, p } = setup();
     const h = { id: w.newId(), kind: 'tent', x: 0, y: 0, rot: 0, owner: p.pid, ownerName: p.name, team: '', hp: 1500, maxHp: 1500,
       house: { stage: 'house', floors: 1, color: '#2f6fb5', power: 'none', wood: 60, transmitter: false, solar: false, windmill: false, generator: false, darkFloor: false } as Struct['house'] } as Struct;
@@ -3720,10 +3720,10 @@ describe('house: real second floor, materials bit by bit, rooms kept apart', () 
     for (let k = 0; k < 900 && !ok; k++) ok = clear(p.x + 300 + (k % 30) * 96, p.y + 300 + Math.floor(k / 30) * 96);
     expect(ok).toBe(true);
     w.addStruct(h);
-    expect(structShape(h)).toMatchObject({ w: 128, h: 128 });
+    expect(structShape(h)).toMatchObject({ w: 128, h: 96 });
     h.house!.floors = 2;
-    expect(structShape(h)).toMatchObject({ w: 160, h: 128 });
-    expect(structShape({ ...h, rot: 1 })).toMatchObject({ w: 128, h: 160 });
+    expect(structShape(h)).toMatchObject({ w: 160, h: 96 });
+    expect(structShape({ ...h, rot: 1 })).toMatchObject({ w: 96, h: 160 });
     expect(w.blocked(h.x + 72, h.y, 4, null)).toBe(true);
     h.house!.floors = 1;
     expect(w.blocked(h.x + 72, h.y, 4, null)).toBe(false);

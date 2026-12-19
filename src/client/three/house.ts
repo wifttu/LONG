@@ -1,5 +1,5 @@
 // The house seen from outside: the one- or two-floor house model fitted to the
-// house's footprint (4 x 4 tiles, 5 x 4 with two floors), its siding in the house's paint, and what its
+// house's footprint (4 x 3 tiles, 5 x 3 with two floors), its siding in the house's paint, and what its
 // upgrades add on and around it (an antenna, solar panels, a small windmill, a
 // generator that smokes while it has fuel). Front (door) faces +z.
 
@@ -9,7 +9,6 @@ import { toon } from './toon';
 
 /** the footprint's front (tiles): 4 with one floor, 5 with two (as in the simulation) */
 const footW = (key: string) => (key === 'house2' ? 5 : 4);
-const FOOT_D = 4;
 
 interface Fit {
   geometry: THREE.BufferGeometry;
@@ -44,11 +43,10 @@ function fit(key: string): Fit | null {
     z1 = Math.max(z1, pos.getZ(i));
   }
   const W = footW(key);
+  // one scale for every axis: the house keeps the model's own shape (never stretched to fit)
   const s = (W + 0.05) / (x1 - x0);
-  // a little deeper than drawn, so the walls stand near the footprint's edge
-  const sz = s * Math.min(1.3, (FOOT_D - 0.25) / ((z1 - z0) * s));
   g.translate(-(x0 + x1) / 2, 0, -(z0 + z1) / 2);
-  g.scale(s, s, sz);
+  g.scale(s, s, s);
   g.computeBoundingBox();
   g.computeBoundingSphere();
   // the roof's height anywhere: a ray straight down onto the model
@@ -66,14 +64,13 @@ function fit(key: string): Fit | null {
   for (let i = 0; i < p.count; i++) {
     if (p.getY(i) > best) { best = p.getY(i); chimneyX = p.getX(i); }
   }
-  const f: Fit = { geometry: g, top, height: g.boundingBox!.max.y, w: W, wallD: (z1 - z0) * sz, chimney: chimneyX < 0 ? -1 : 1 };
+  const f: Fit = { geometry: g, top, height: g.boundingBox!.max.y, w: W, wallD: (z1 - z0) * s, chimney: chimneyX < 0 ? -1 : 1 };
   fits.set(key, f);
   return f;
 }
 
 // ------------------------------------------------------------ wall paint
 
-const texs = new Map<string, THREE.Texture | null>();
 /** the paint that leaves the house as it was made (its pastel blue siding) */
 const NATURAL = '#2f6fb5';
 const smooth = (a: number, b: number, x: number) => {
@@ -81,61 +78,163 @@ const smooth = (a: number, b: number, x: number) => {
   return t * t * (3 - 2 * t);
 };
 
+/** where the model's picture is siding (1) and its own board colour */
+interface Siding {
+  mask: THREE.Texture;
+  natural: THREE.Color;
+}
+const sidings = new Map<string, Siding | null>();
+
 /**
- * The model's own picture with its blue siding repainted in the house's paint
- * (the orange roof, white trim and glass stay as they are). '' or the blue
- * swatch keep the model's own colours. null: the model has no picture.
+ * The siding in the model's picture: its soft greyish blue boards (not the
+ * orange roof, white trim, dark glass, door or stones). The generated
+ * picture draws their joints as wavy lines, so the house draws the boards
+ * itself there: one clean colour with straight joints evenly spaced.
  */
-function paintTexture(key: string, hex: string): THREE.Texture | null {
+function siding(key: string): Siding | null {
+  if (sidings.has(key)) return sidings.get(key)!;
   const base = getModel(key);
-  if (!base) return null;
-  const k = key + hex;
-  if (texs.has(k)) return texs.get(k)!;
-  const src = (base.material as THREE.MeshToonMaterial).map;
+  const src = (base?.material as THREE.MeshToonMaterial | undefined)?.map;
   const img = src?.image as (CanvasImageSource & { width: number; height: number }) | undefined;
-  if (!src || !img?.width || !hex || hex.toLowerCase() === NATURAL) {
-    texs.set(k, src ?? null);
-    return src ?? null;
+  if (!src || !img?.width) {
+    sidings.set(key, null);
+    return null;
   }
   const cv = document.createElement('canvas');
   cv.width = img.width;
   cv.height = img.height;
   const g = cv.getContext('2d', { willReadFrequently: true });
-  if (!g) return src;
+  if (!g) return null;
   g.drawImage(img, 0, 0);
   const data = g.getImageData(0, 0, cv.width, cv.height);
   const d = data.data;
-  const target = new THREE.Color(hex);
-  const th = { h: 0, s: 0, l: 0 };
-  target.getHSL(th, THREE.SRGBColorSpace);
-  // the siding's own middle tone; the boards keep their light and dark around the new colour
-  const Lm = 0.55;
-  const Sm = 0.22;
-  const lt = th.l * 0.6 + Lm * 0.4;
-  const st = Math.min(0.62, th.s * 0.85);
   const c = new THREE.Color();
   const hs = { h: 0, s: 0, l: 0 };
-  const o = { r: 0, g: 0, b: 0 };
-  for (let i = 0; i < d.length; i += 4) {
+  const W = cv.width, H = cv.height;
+  const wt = new Float32Array(W * H);
+  const gate = new Float32Array(W * H);
+  // the boards' own colour comes from their lighter half (the joints left out)
+  const boards: [number, number, number, number][] = [];
+  for (let p = 0, i = 0; p < W * H; p++, i += 4) {
     c.setRGB(d[i] / 255, d[i + 1] / 255, d[i + 2] / 255, THREE.SRGBColorSpace);
     c.getHSL(hs, THREE.SRGBColorSpace);
-    // the siding: a soft greyish blue, lighter than the dark window glass
     const hue = hs.h * 360;
-    const wHue = Math.min(smooth(170, 185, hue), 1 - smooth(228, 242, hue));
-    const wt = wHue * smooth(0.07, 0.15, hs.s) * smooth(0.36, 0.4, hs.l);
-    if (wt <= 0) continue;
-    c.setHSL(th.h, Math.min(0.9, (st * hs.s) / Sm), Math.min(0.9, Math.max(0.08, lt + (hs.l - Lm))), THREE.SRGBColorSpace);
-    c.getRGB(o, THREE.SRGBColorSpace);
-    d[i] += (o.r * 255 - d[i]) * wt;
-    d[i + 1] += (o.g * 255 - d[i + 1]) * wt;
-    d[i + 2] += (o.b * 255 - d[i + 2]) * wt;
+    const blue = Math.min(smooth(170, 185, hue), 1 - smooth(228, 242, hue));
+    // the boards and their dark joints are a fuller blue than the grey glass (s 0.10-0.13)
+    wt[p] = blue * smooth(0.12, 0.17, hs.s) * smooth(0.22, 0.27, hs.l);
+    // what a joint between two boards can be: bluish, neither white trim nor black
+    gate[p] = blue * smooth(0.15, 0.2, hs.l) * (1 - smooth(0.66, 0.74, hs.l));
+    if (wt[p] > 0.9) boards.push([hs.l, d[i], d[i + 1], d[i + 2]]);
+  }
+  // close the thin joints: a pixel with boards close on both sides is board too
+  const R = 2;
+  const pass = (src: Float32Array, max: boolean, dx: number, dy: number) => {
+    const out = new Float32Array(W * H);
+    for (let y = 0; y < H; y++) {
+      for (let x = 0; x < W; x++) {
+        let v = src[y * W + x];
+        for (let k = 1; k <= R; k++) {
+          const xa = x - k * dx, ya = y - k * dy, xb = x + k * dx, yb = y + k * dy;
+          const va = xa >= 0 && ya >= 0 ? src[ya * W + xa] : 0;
+          const vb = xb < W && yb < H ? src[yb * W + xb] : 0;
+          v = max ? Math.max(v, va, vb) : Math.min(v, va, vb);
+        }
+        out[y * W + x] = v;
+      }
+    }
+    return out;
+  };
+  const closed = pass(pass(pass(pass(wt, true, 1, 0), true, 0, 1), false, 1, 0), false, 0, 1);
+  for (let p = 0, i = 0; p < W * H; p++, i += 4) {
+    const v = Math.round(Math.max(wt[p], closed[p] * gate[p]) * 255);
+    d[i] = d[i + 1] = d[i + 2] = v;
+    d[i + 3] = 255;
+  }
+  boards.sort((p, q) => p[0] - q[0]);
+  let r = 0, gg = 0, b = 0, n = 0;
+  for (let k = boards.length >> 1; k < boards.length; k++) {
+    r += boards[k][1];
+    gg += boards[k][2];
+    b += boards[k][3];
+    n++;
   }
   g.putImageData(data, 0, 0);
-  const tex = src.clone();
-  tex.source = new THREE.Source(cv);
-  tex.needsUpdate = true;
-  texs.set(k, tex);
-  return tex;
+  const mask = new THREE.CanvasTexture(cv);
+  mask.colorSpace = THREE.NoColorSpace;
+  mask.flipY = src.flipY;
+  mask.wrapS = src.wrapS;
+  mask.wrapT = src.wrapT;
+  const natural = n ? new THREE.Color().setRGB(r / n / 255, gg / n / 255, b / n / 255, THREE.SRGBColorSpace) : new THREE.Color('#86a1af');
+  const out = { mask, natural };
+  sidings.set(key, out);
+  return out;
+}
+
+/** the boards' colour for a paint ('' or the blue swatch: the model's own) */
+function boardColor(hex: string, natural: THREE.Color): THREE.Color {
+  if (!hex || hex.toLowerCase() === NATURAL) return natural.clone();
+  const th = { h: 0, s: 0, l: 0 };
+  new THREE.Color(hex).getHSL(th, THREE.SRGBColorSpace);
+  // soft like the siding it replaces: a little less strong, a little lighter
+  return new THREE.Color().setHSL(th.h, Math.min(0.62, th.s * 0.85), Math.min(0.85, Math.max(0.2, th.l * 0.6 + 0.6 * 0.4)), THREE.SRGBColorSpace);
+}
+
+/** joints a board apart (world units) */
+const BOARD = 0.28;
+
+/**
+ * The house body's material: the model's picture, with its siding drawn as
+ * boards in `color` whose joints run straight up the walls, evenly spaced.
+ */
+function bodyMaterial(mk: (opts: THREE.MeshToonMaterialParameters, rim?: number) => THREE.MeshToonMaterial, map: THREE.Texture, sd: Siding, color: THREE.Color): THREE.MeshToonMaterial {
+  const m = mk({ map, color: 0xffffff });
+  const prev = m.onBeforeCompile;
+  m.onBeforeCompile = (sh, renderer) => {
+    prev.call(m, sh, renderer);
+    sh.uniforms.uSideMask = { value: sd.mask };
+    sh.uniforms.uSideColor = { value: color };
+    sh.vertexShader = sh.vertexShader
+      .replace('void main() {', 'varying vec3 vHousePos;\nvarying vec3 vHouseN;\nvarying vec3 vHouseFlat;\nvoid main() {')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvHousePos = position;\nvHouseN = normal;')
+      .replace(
+        '#include <defaultnormal_vertex>',
+        `#include <defaultnormal_vertex>
+        {
+          // the wall this point is on, square to its axis
+          vec3 sn = objectNormal;
+          if (abs(sn.y) < 0.6) sn = abs(sn.x) > abs(sn.z) ? vec3(sign(sn.x), 0.0, 0.0) : vec3(0.0, 0.0, sign(sn.z));
+          vHouseFlat = normalize(normalMatrix * sn);
+        }`,
+      );
+    sh.fragmentShader = sh.fragmentShader
+      .replace('void main() {', 'uniform sampler2D uSideMask;\nuniform vec3 uSideColor;\nvarying vec3 vHousePos;\nvarying vec3 vHouseN;\nvarying vec3 vHouseFlat;\nvoid main() {\nfloat houseSide = 0.0;')
+      .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\nnormal = normalize(mix(normal, normalize(vHouseFlat), houseSide));')
+      .replace(
+        '#include <map_fragment>',
+        `#include <map_fragment>
+        {
+          float side = texture2D(uSideMask, vMapUv).r;
+          houseSide = side;
+          if (side > 0.002) {
+            vec3 n = normalize(vHouseN);
+            // across the wall: x on the front and back, z on the ends
+            float u = (abs(n.x) > abs(n.z) ? vHousePos.z : vHousePos.x) / ${BOARD.toFixed(3)};
+            float f = fract(u);
+            float d = min(f, 1.0 - f);
+            float aa = fwidth(u) * 0.9 + 0.0001;
+            float joint = (1.0 - smoothstep(0.045 - aa, 0.045 + aa, d)) * (1.0 - smoothstep(0.6, 0.8, abs(n.y)));
+            float edge = (1.0 - smoothstep(0.035 - aa, 0.035 + aa, abs(f - 0.085))) * (1.0 - joint);
+            float id = floor(u + 0.5);
+            float tone = 1.0 + (fract(sin(id * 12.9898 + 4.1) * 43758.5453) - 0.5) * 0.06;
+            vec3 board = uSideColor * tone * (1.0 - 0.32 * joint) * (1.0 + 0.07 * edge);
+            diffuseColor.rgb = mix(diffuseColor.rgb, board, side);
+          }
+        }`,
+      );
+  };
+  const key0 = m.customProgramCacheKey.bind(m);
+  m.customProgramCacheKey = () => key0() + '-siding';
+  return m;
 }
 
 // ------------------------------------------------------------ upgrades
@@ -204,9 +303,9 @@ export function makeModelHouse(look: HouseLook, live: boolean): { group: THREE.G
   const mk = (opts: THREE.MeshToonMaterialParameters, rim = 0.25) => own(toon(opts, rim, 0, false));
   const metal = () => mk({ color: '#9aa3a8' });
   const dark = () => mk({ color: '#3d4347' }, 0.2);
-  const tex = paintTexture(key, look.color);
   const bm = base.material as THREE.MeshToonMaterial;
-  const mat = tex ? mk({ map: tex, color: 0xffffff }) : mk({ color: bm.color ?? 0xffffff, vertexColors: !!bm.vertexColors });
+  const sd = bm.map ? siding(key) : null;
+  const mat = bm.map && sd ? bodyMaterial(mk, bm.map, sd, boardColor(look.color, sd.natural)) : bm.map ? mk({ map: bm.map, color: 0xffffff }) : mk({ color: bm.color ?? 0xffffff, vertexColors: !!bm.vertexColors });
   const group = new THREE.Group();
   const body = new THREE.Mesh(f.geometry, mat);
   body.castShadow = live;

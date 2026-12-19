@@ -6660,12 +6660,12 @@ export function makeBarrier(kind: string, yaw: number, color?: string, open = fa
 const CHAIN_KINDS = new Set(['fence', 'fence_mint', 'fence_blush', 'stone_wall']);
 
 function makeHouse(color: string, dark: boolean, twoFloors: boolean): { body: THREE.Group; roof: THREE.Group } {
-  // footprint 4 x 4 tiles (5 x 4 with two floors), door gap at the south wall (matches the simulation)
+  // footprint 4 x 3 tiles (5 x 3 with two floors), door gap at the south wall (matches the simulation)
   const body = new THREE.Group();
   const wallMat = new THREE.MeshLambertMaterial({ color: '#efe4d2' });
   const trim = new THREE.MeshLambertMaterial({ color: '#8a6446' });
   const W = twoFloors ? 5 : 4;
-  const D = 4;
+  const D = 3;
   const H = twoFloors ? 2.6 : 1.8;
   const th = 0.3;
   const floor = new THREE.Mesh(new THREE.BoxGeometry(W, 0.06, D), new THREE.MeshLambertMaterial({ color: dark ? '#3a3a44' : '#b98b5e' }));
