@@ -73,101 +73,17 @@ function fit(key: string): Fit | null {
 
 /** the paint that leaves the house as it was made (its pastel blue siding) */
 const NATURAL = '#2f6fb5';
-const smooth = (a: number, b: number, x: number) => {
-  const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
-  return t * t * (3 - 2 * t);
-};
-
-/** where the model's picture is siding (1) and its own board colour */
-interface Siding {
-  mask: THREE.Texture;
-  natural: THREE.Color;
-}
-const sidings = new Map<string, Siding | null>();
 
 /**
- * The siding in the model's picture: its soft greyish blue boards (not the
- * orange roof, white trim, dark glass, door or stones). The generated
- * picture draws their joints as wavy lines, so the house draws the boards
- * itself there: one clean colour with straight joints evenly spaced.
+ * The boards' own colour in the model's picture, or null if it has none. The
+ * picture's alpha marks its siding (the greyish blue boards: not the roof,
+ * trim, glass, door or stones), cleaned of the generated scratches and flecks
+ * once by tools/clean_house_texture.mjs, which also notes the boards' colour.
  */
-function siding(key: string): Siding | null {
-  if (sidings.has(key)) return sidings.get(key)!;
-  const base = getModel(key);
-  const src = (base?.material as THREE.MeshToonMaterial | undefined)?.map;
-  const img = src?.image as (CanvasImageSource & { width: number; height: number }) | undefined;
-  if (!src || !img?.width) {
-    sidings.set(key, null);
-    return null;
-  }
-  const cv = document.createElement('canvas');
-  cv.width = img.width;
-  cv.height = img.height;
-  const g = cv.getContext('2d', { willReadFrequently: true });
-  if (!g) return null;
-  g.drawImage(img, 0, 0);
-  const data = g.getImageData(0, 0, cv.width, cv.height);
-  const d = data.data;
-  const c = new THREE.Color();
-  const hs = { h: 0, s: 0, l: 0 };
-  const W = cv.width, H = cv.height;
-  const wt = new Float32Array(W * H);
-  const gate = new Float32Array(W * H);
-  // the boards' own colour comes from their lighter half (the joints left out)
-  const boards: [number, number, number, number][] = [];
-  for (let p = 0, i = 0; p < W * H; p++, i += 4) {
-    c.setRGB(d[i] / 255, d[i + 1] / 255, d[i + 2] / 255, THREE.SRGBColorSpace);
-    c.getHSL(hs, THREE.SRGBColorSpace);
-    const hue = hs.h * 360;
-    const blue = Math.min(smooth(170, 185, hue), 1 - smooth(228, 242, hue));
-    // the boards and their dark joints are a fuller blue than the grey glass (s 0.10-0.13)
-    wt[p] = blue * smooth(0.12, 0.17, hs.s) * smooth(0.22, 0.27, hs.l);
-    // what a joint between two boards can be: bluish, neither white trim nor black
-    gate[p] = blue * smooth(0.15, 0.2, hs.l) * (1 - smooth(0.66, 0.74, hs.l));
-    if (wt[p] > 0.9) boards.push([hs.l, d[i], d[i + 1], d[i + 2]]);
-  }
-  // close the thin joints: a pixel with boards close on both sides is board too
-  const R = 2;
-  const pass = (src: Float32Array, max: boolean, dx: number, dy: number) => {
-    const out = new Float32Array(W * H);
-    for (let y = 0; y < H; y++) {
-      for (let x = 0; x < W; x++) {
-        let v = src[y * W + x];
-        for (let k = 1; k <= R; k++) {
-          const xa = x - k * dx, ya = y - k * dy, xb = x + k * dx, yb = y + k * dy;
-          const va = xa >= 0 && ya >= 0 ? src[ya * W + xa] : 0;
-          const vb = xb < W && yb < H ? src[yb * W + xb] : 0;
-          v = max ? Math.max(v, va, vb) : Math.min(v, va, vb);
-        }
-        out[y * W + x] = v;
-      }
-    }
-    return out;
-  };
-  const closed = pass(pass(pass(pass(wt, true, 1, 0), true, 0, 1), false, 1, 0), false, 0, 1);
-  for (let p = 0, i = 0; p < W * H; p++, i += 4) {
-    const v = Math.round(Math.max(wt[p], closed[p] * gate[p]) * 255);
-    d[i] = d[i + 1] = d[i + 2] = v;
-    d[i + 3] = 255;
-  }
-  boards.sort((p, q) => p[0] - q[0]);
-  let r = 0, gg = 0, b = 0, n = 0;
-  for (let k = boards.length >> 1; k < boards.length; k++) {
-    r += boards[k][1];
-    gg += boards[k][2];
-    b += boards[k][3];
-    n++;
-  }
-  g.putImageData(data, 0, 0);
-  const mask = new THREE.CanvasTexture(cv);
-  mask.colorSpace = THREE.NoColorSpace;
-  mask.flipY = src.flipY;
-  mask.wrapS = src.wrapS;
-  mask.wrapT = src.wrapT;
-  const natural = n ? new THREE.Color().setRGB(r / n / 255, gg / n / 255, b / n / 255, THREE.SRGBColorSpace) : new THREE.Color('#86a1af');
-  const out = { mask, natural };
-  sidings.set(key, out);
-  return out;
+function boardsOf(key: string): THREE.Color | null {
+  const m = getModel(key)?.material as THREE.MeshToonMaterial | undefined;
+  const hex = m?.userData?.siding;
+  return m?.map && typeof hex === 'string' ? new THREE.Color(hex) : null;
 }
 
 /** the boards' colour for a paint ('' or the blue swatch: the model's own) */
@@ -183,15 +99,24 @@ function boardColor(hex: string, natural: THREE.Color): THREE.Color {
 const BOARD = 0.28;
 
 /**
+ * Where the sun's shadow is looked up for the house: off its walls' flat faces,
+ * and further out than for anything else. The generated walls are a little
+ * bumpy and stand at a slant to the sun, and the usual offset left fine dark
+ * stripes and smudges on them.
+ */
+const SHADOW_VERTEX = THREE.ShaderChunk.shadowmap_vertex
+  .replace('transformNormalByInverseViewMatrix( transformedNormal, viewMatrix )', 'transformNormalByInverseViewMatrix( houseFlatN, viewMatrix )')
+  .replace('directionalLightShadows[ i ].shadowNormalBias', 'directionalLightShadows[ i ].shadowNormalBias * 2.5');
+
+/**
  * The house body's material: the model's picture, with its siding drawn as
  * boards in `color` whose joints run straight up the walls, evenly spaced.
  */
-function bodyMaterial(mk: (opts: THREE.MeshToonMaterialParameters, rim?: number) => THREE.MeshToonMaterial, map: THREE.Texture, sd: Siding, color: THREE.Color): THREE.MeshToonMaterial {
+function bodyMaterial(mk: (opts: THREE.MeshToonMaterialParameters, rim?: number) => THREE.MeshToonMaterial, map: THREE.Texture, color: THREE.Color): THREE.MeshToonMaterial {
   const m = mk({ map, color: 0xffffff });
   const prev = m.onBeforeCompile;
   m.onBeforeCompile = (sh, renderer) => {
     prev.call(m, sh, renderer);
-    sh.uniforms.uSideMask = { value: sd.mask };
     sh.uniforms.uSideColor = { value: color };
     sh.vertexShader = sh.vertexShader
       .replace('void main() {', 'varying vec3 vHousePos;\nvarying vec3 vHouseN;\nvarying vec3 vHouseFlat;\nvoid main() {')
@@ -199,21 +124,25 @@ function bodyMaterial(mk: (opts: THREE.MeshToonMaterialParameters, rim?: number)
       .replace(
         '#include <defaultnormal_vertex>',
         `#include <defaultnormal_vertex>
-        {
-          // the wall this point is on, square to its axis
-          vec3 sn = objectNormal;
-          if (abs(sn.y) < 0.6) sn = abs(sn.x) > abs(sn.z) ? vec3(sign(sn.x), 0.0, 0.0) : vec3(0.0, 0.0, sign(sn.z));
-          vHouseFlat = normalize(normalMatrix * sn);
-        }`,
-      );
+        // the wall this point is on, square to its axis (a slanted strip at a
+        // corner keeps its own slant: squared, it would light as the other wall)
+        vec3 houseSn = objectNormal;
+        vec2 houseXz = abs(houseSn.xz);
+        if (abs(houseSn.y) < 0.6 && max(houseXz.x, houseXz.y) > 0.92 * length(houseXz)) houseSn = houseXz.x > houseXz.y ? vec3(sign(houseSn.x), 0.0, 0.0) : vec3(0.0, 0.0, sign(houseSn.z));
+        vec3 houseFlatN = normalize(normalMatrix * houseSn);
+        vHouseFlat = houseFlatN;`,
+      )
+      .replace('#include <shadowmap_vertex>', SHADOW_VERTEX);
     sh.fragmentShader = sh.fragmentShader
-      .replace('void main() {', 'uniform sampler2D uSideMask;\nuniform vec3 uSideColor;\nvarying vec3 vHousePos;\nvarying vec3 vHouseN;\nvarying vec3 vHouseFlat;\nvoid main() {\nfloat houseSide = 0.0;')
+      .replace('void main() {', 'uniform vec3 uSideColor;\nvarying vec3 vHousePos;\nvarying vec3 vHouseN;\nvarying vec3 vHouseFlat;\nvoid main() {\nfloat houseSide = 0.0;')
       .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\nnormal = normalize(mix(normal, normalize(vHouseFlat), houseSide));')
       .replace(
         '#include <map_fragment>',
         `#include <map_fragment>
         {
-          float side = texture2D(uSideMask, vMapUv).r;
+          // the picture's alpha is the siding: 1 siding, 0.5 anything else (its colour is not see-through)
+          float side = smoothstep(0.62, 0.88, sampledDiffuseColor.a);
+          diffuseColor.a = opacity;
           houseSide = side;
           if (side > 0.002) {
             vec3 n = normalize(vHouseN);
@@ -276,19 +205,13 @@ function onRoof(f: Fit, x: number, z: number): { y: number; tilt: number } {
   return { y: f.top(x, z), tilt: Math.atan2(a - b, 0.6) };
 }
 
-/** A house in the world: how see-through it is (1 solid), and freeing its materials. */
-export interface HouseFade {
-  set(opacity: number): void;
-  dispose(): void;
-}
-
 /**
  * The house as a group (front +z), with an update for the windmill's blades and
- * the generator's smoke; null when the house model isn't loaded. Its materials
- * are its own and never cut a see-through hole: a house in the world (`live`)
- * fades as a whole instead, through `fade`, when it hides the player.
+ * the generator's smoke; null when the house model isn't loaded. It stays solid
+ * (never see-through, even while it hides the player); its materials are its
+ * own, freed by `dispose`. A house in the world (`live`) casts a shadow.
  */
-export function makeModelHouse(look: HouseLook, live: boolean): { group: THREE.Group; height: number; anim?: { update(dt: number): void; dispose(): void }; fade: HouseFade } | null {
+export function makeModelHouse(look: HouseLook, live: boolean): { group: THREE.Group; height: number; anim?: { update(dt: number): void; dispose(): void }; dispose: () => void } | null {
   const key = look.floors === 2 ? 'house2' : 'house1';
   if (!hasAsset(key)) return null;
   const f = fit(key);
@@ -296,7 +219,6 @@ export function makeModelHouse(look: HouseLook, live: boolean): { group: THREE.G
   if (!f || !base) return null;
   const owned: THREE.Material[] = [];
   const own = <M extends THREE.Material>(m: M): M => {
-    if (live) m.transparent = true;
     owned.push(m);
     return m;
   };
@@ -304,8 +226,8 @@ export function makeModelHouse(look: HouseLook, live: boolean): { group: THREE.G
   const metal = () => mk({ color: '#9aa3a8' });
   const dark = () => mk({ color: '#3d4347' }, 0.2);
   const bm = base.material as THREE.MeshToonMaterial;
-  const sd = bm.map ? siding(key) : null;
-  const mat = bm.map && sd ? bodyMaterial(mk, bm.map, sd, boardColor(look.color, sd.natural)) : bm.map ? mk({ map: bm.map, color: 0xffffff }) : mk({ color: bm.color ?? 0xffffff, vertexColors: !!bm.vertexColors });
+  const boards = boardsOf(key);
+  const mat = bm.map && boards ? bodyMaterial(mk, bm.map, boardColor(look.color, boards)) : bm.map ? mk({ map: bm.map, color: 0xffffff }) : mk({ color: bm.color ?? 0xffffff, vertexColors: !!bm.vertexColors });
   const group = new THREE.Group();
   const body = new THREE.Mesh(f.geometry, mat);
   body.castShadow = live;
@@ -434,17 +356,9 @@ export function makeModelHouse(look: HouseLook, live: boolean): { group: THREE.G
       },
     };
   }
-  let shown = 1;
-  const fade: HouseFade = {
-    set(a) {
-      if (Math.abs(a - shown) < 0.004) return;
-      shown = a;
-      for (const m of owned) m.opacity = a;
-    },
-    dispose() {
-      for (const m of owned) m.dispose();
-      owned.length = 0;
-    },
+  const dispose = () => {
+    for (const m of owned) m.dispose();
+    owned.length = 0;
   };
-  return { group, height: f.height, anim, fade };
+  return { group, height: f.height, anim, dispose };
 }

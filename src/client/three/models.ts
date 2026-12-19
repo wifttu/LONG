@@ -1079,6 +1079,8 @@ async function loadGlb(key: string, src: string | ArrayBuffer, height?: number, 
     if (!mat) {
       const src = m.material as THREE.MeshStandardMaterial;
       mat = toon({ map: src.map ?? null, color: src.map ? 0xffffff : src.color }, 0.25, 0, true);
+      // the model's own notes (a house's siding colour)
+      mat.userData = { ...src.userData };
       if (src.map) src.map.colorSpace = THREE.SRGBColorSpace;
     }
   });
