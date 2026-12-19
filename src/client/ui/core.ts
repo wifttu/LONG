@@ -52,6 +52,12 @@ export function coin(): HTMLElement {
   return h('i', { class: 'coin', 'aria-hidden': 'true' });
 }
 
+/** Money digits in gold. The number is also kept in data-v: styles.css draws the gold face from it. */
+export function cashNum(n: number, attrs: Attrs = {}): HTMLElement {
+  const s = amount(n);
+  return h('b', { ...attrs, 'data-v': s }, s);
+}
+
 export function itemName(id: string): string {
   return ITEMS[id]?.name ?? id;
 }

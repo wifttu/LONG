@@ -108,7 +108,7 @@ export function initHud(root: HTMLElement) {
   const top = h(
     'div',
     { class: 'hud-top' },
-    h('div', { class: 'hud-left' }, h('div', { class: 'hud-row' }, h('span', { class: 'chip gold', id: 'hud-mk' }, coin(), h('span', { class: 'v cash' }, '0')), h('span', { class: 'chip', id: 'hud-ammo' }, ''), h('span', { class: 'chip', id: 'hud-buffs' }, '')), h('div', { class: 'hud-row' }, h('span', { class: 'chip', id: 'hud-region' }, h('span', { class: 'i' }), h('span', { class: 'v' })), h('span', { class: 'chip', id: 'hud-coords' }, art('satcom'), h('span', { class: 'v' })))),
+    h('div', { class: 'hud-left' }, h('div', { class: 'hud-row' }, h('span', { class: 'chip gold', id: 'hud-mk' }, coin(), h('span', { class: 'v cash', 'data-v': '0' }, '0')), h('span', { class: 'chip', id: 'hud-ammo' }, ''), h('span', { class: 'chip', id: 'hud-buffs' }, '')), h('div', { class: 'hud-row' }, h('span', { class: 'chip', id: 'hud-region' }, h('span', { class: 'i' }), h('span', { class: 'v' })), h('span', { class: 'chip', id: 'hud-coords' }, art('satcom'), h('span', { class: 'v' })))),
     h('div', { class: 'hud-right' }, h('canvas', { id: 'minimap', width: 128, height: 128 }), h('div', { class: 'chip clock', id: 'hud-clock' }, h('span', { class: 'i' }), h('span', { class: 'v' }))),
   );
   const chatLog = h('div', { class: 'chat-log', id: 'chat-log' });
@@ -638,8 +638,15 @@ function updateStats() {
   }
   els.bolts.classList.toggle('low', e < 25);
   els.bolts.title = `에너지 ${Math.floor(e)}`;
-  setText(els.mk, amount(me.mk));
-  els.mk.setAttribute('aria-label', mk(me.mk));
+  const cash = amount(me.mk);
+  if (els.mk.dataset.v !== cash) {
+    // the gold face of the digits is drawn from data-v (styles.css)
+    els.mk.dataset.v = cash;
+    const v = els.mk.querySelector('.v') as HTMLElement;
+    v.textContent = cash;
+    v.dataset.v = cash;
+    els.mk.setAttribute('aria-label', mk(me.mk));
+  }
   const hand = me.equip.hand ? ITEMS[me.equip.hand.id] : undefined;
   const w = hand?.weapon;
   const ammoTxt = w?.ammo === 'arrow' ? `${me.arrows}` : w?.ammo === 'ammo' ? `${me.ammo}/${me.ammoMax}` : w?.ammo === 'fuel' ? `${me.fuel}s` : '';
