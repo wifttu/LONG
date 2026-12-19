@@ -5,7 +5,7 @@ import { ARROW_MAX, BASE_SLOTS, CLAIM_RADIUS, SURFACE_H } from '../../shared/con
 import { CREATURES } from '../../shared/data/creatures';
 import { PET_BY_ID, josa, petName } from '../../shared/data/pets';
 import { FISH, FISH_WHEN_HINT, ITEMS, compendiumItems, type CompendiumCat, type EquipSlot } from '../../shared/data/items';
-import { ACHIEVEMENTS, FAME_COST, QUESTS } from '../../shared/data/progress';
+import { ACHIEVEMENTS, FAME_COST, QUESTS, type Objective } from '../../shared/data/progress';
 import { RECIPES, matchCooking, storeWorth, type Recipe } from '../../shared/data/recipes';
 import { SHOPS } from '../../shared/data/shops';
 import { STORE_SKINS } from '../../shared/data/skins';
@@ -437,26 +437,69 @@ function compTabView(me: MeState): HTMLElement {
   );
 }
 
-/** Today's three tasks and their progress. */
+// ---------------------------------------------------------------- pictures on the upgrade window's sky tile
+/** A small picture on the upgrade window's sky tile (wide: the size of the upgrade pictures). */
+function skyPic(content: Node, cls = ''): HTMLElement {
+  return h('div', { class: 'sky-pic' + (cls ? ' ' + cls : '') }, content);
+}
+
+/** A character's painted picture (an NPC or an animal), or an atlas picture when it has none. */
+function charPic(sprite: string, fallback: string): HTMLElement {
+  const img = h('img', { src: `assets/chars/${sprite}.webp`, alt: '' }) as HTMLImageElement;
+  img.onerror = () => img.replaceWith(art(fallback, fallback, 'ico'));
+  return img;
+}
+
+/** The house as it would look, drawn by the 3D view (the pictures of the upgrade window). */
+function housePic(l: HouseLook, big = false): HTMLImageElement {
+  const img = h('img', { class: 'upg-pic' + (big ? ' big' : ''), alt: '' }) as HTMLImageElement;
+  ctx.scene?.housePicture(l, (url) => (img.src = url));
+  return img;
+}
+
+/** Name line of an upgrade-window item: a gold badge, and a green pill once done. */
+function upgHead(name: string, sub: string, badge?: string, done?: boolean | string): HTMLElement {
+  return h('div', { class: 'upg-title' },
+    h('div', { class: 'upg-name' }, name, badge ? h('span', { class: 'upg-badge' }, badge) : null, done ? h('span', { class: 'upg-done' }, done === true ? '완료' : done) : null),
+    h('div', { class: 'upg-sub' }, sub));
+}
+
+const COMP_PIC: Record<CompendiumCat, string> = { fish: 'cod', trophy: 'feather', plant: 'poppy', cooking: 'ui_cook', blueprint: 'crafting_book', mineral: 'stone' };
+const DAILY_PIC: Record<string, string> = { fish: 'cod', trees: 'wood', mined: 'stone', cooked: 'ui_cook', crafted: 'ui_tools', planted: 'seed_carrot', soldMk: 'ui_coin' };
+
+/** What a quest goal is about: the item, the place, the animal or the person. */
+function goalPic(o: Objective): HTMLElement {
+  switch (o.type) {
+    case 'have': case 'craft': return skyPic(icon(o.id, undefined, { small: true }));
+    case 'place': return skyPic(ITEMS[o.kind] ? icon(o.kind, undefined, { small: true }) : art('stool', 'ui_house', 'ico'));
+    case 'visit': return skyPic(art('ui_map', 'ui_map', 'ico'));
+    case 'house': return skyPic(art('ui_house', 'ui_house', 'ico'));
+    case 'comp': return skyPic(art(COMP_PIC[o.cat], 'crafting_book', 'ico'));
+    case 'kill': return skyPic(charPic(o.creature, 'ui_warning'), 'char');
+    case 'catch': return skyPic(art('cod', 'cod', 'ico'));
+    case 'plant': return skyPic(art('seed_carrot', 'seed_carrot', 'ico'));
+    case 'talk': return skyPic(charPic(SHOPS[o.npc]?.sprite ?? o.npc, 'ui_chat'), 'char');
+  }
+}
+
+/** Today's three tasks: a picture, the task and its bar, the count, and the coins it pays. */
 function dailyCard(me: MeState): HTMLElement | null {
   const d = me.daily;
   if (!d) return null;
   const rows = d.tasks.map((t) => {
     const cur = Math.max(0, Math.min(t.need, (me.stats[t.kind] ?? 0) - t.base));
+    const num = (n: number) => (t.kind === 'soldMk' ? n.toLocaleString('ko-KR') : String(n));
     return h(
       'div',
-      { class: 'daily-row' + (t.done ? ' done' : '') },
-      h('span', { class: 'chk' }),
-      h('div', { class: 'daily-main' }, h('div', null, taskLabel(t), h('span', { class: 'cap' }, ` ${t.kind === 'soldMk' ? cur.toLocaleString('ko-KR') : cur}/${t.kind === 'soldMk' ? t.need.toLocaleString('ko-KR') : t.need}`)), prog((cur / t.need) * 100, t.done ? 'gold' : '')),
-      h('span', { class: 'tag gold' }, `+${t.reward}mk`),
+      { class: 'q-goal' + (t.done ? ' done' : '') },
+      skyPic(art(DAILY_PIC[t.kind] ?? 'ui_hand', 'ui_hand', 'ico')),
+      h('div', { class: 'q-goal-t' }, taskLabel(t), prog((cur / t.need) * 100, t.done ? 'gold' : '')),
+      h('span', { class: 'q-goal-n' }, `${num(cur)}/${num(t.need)}`),
+      priceTag(t.reward),
+      h('span', { class: 'q-chk' }),
     );
   });
-  return h(
-    'div',
-    { class: 'daily' },
-    h('div', { class: 'daily-head' }, h('b', null, '오늘의 과제'), h('span', { class: 'cap' }, '자정에 새 과제')),
-    ...rows,
-  );
+  return h('div', { class: 'upg-group q-daily' }, h('div', { class: 'upg-tag' }, '오늘의 과제'), h('div', { class: 'q-note' }, '자정에 새 과제'), ...rows);
 }
 
 export function questTab(me: MeState): HTMLElement {
@@ -465,37 +508,53 @@ export function questTab(me: MeState): HTMLElement {
     'div',
     null,
     dailyCard(me),
-    h('div', { class: 'quest-head' }, h('span', null, `진행 중 ${me.quests.length}개`), h('span', { class: 'cap' }, `완료 ${me.questsDone.length}개`)),
-    list.length ? h('div', { class: 'quest-grid' }, ...list) : h('div', { class: 'empty-card' }, h('div', { class: 'empty-ic' }, art('treasure_map')), h('div', null, '진행 중인 퀘스트가 없습니다.'), h('div', { class: 'hint' }, 'NPC 머리 위의 ! 표시를 찾아 말을 걸어보세요.')),
+    h('div', { class: 'q-head' }, h('div', { class: 'upg-banner' }, `진행 중인 퀘스트 ${me.quests.length}개`), h('span', { class: 'cap' }, `완료한 퀘스트 ${me.questsDone.length}개`)),
+    list.length ? h('div', { class: 'q-grid' }, ...list) : h('div', { class: 'empty-card' }, h('div', { class: 'empty-ic' }, art('treasure_map')), h('div', null, '진행 중인 퀘스트가 없습니다.'), h('div', { class: 'hint' }, 'NPC 머리 위의 ! 표시를 찾아 말을 걸어보세요.')),
   );
 }
 
+/** A quest in the upgrade window's look: its name on the brown tab, each goal with its picture and a tick,
+ * then the reward and what to do next (take it, hand it in, or how far along it is). */
 function questCard(me: MeState, id: string, withButtons: boolean, shop?: { shop: string; x: number; y: number }): HTMLElement {
   const def = QUESTS[id];
   const active = me.quests.some((q) => q.id === id);
-  const objs = def.objectives.map((o, i) => {
-    const v = active ? objectiveValue(null, me, id, i, o, (c) => compPct(me, c)) : { cur: 0, need: 1 };
-    const done = active && v.cur >= v.need;
-    return h('li', { class: done ? 'done' : '' }, h('span', { class: 'chk' }), objectiveText(o) + (active && v.need > 1 ? ` (${v.cur}/${v.need})` : ''));
+  const vals = def.objectives.map((o, i) => (active ? objectiveValue(null, me, id, i, o, (c) => compPct(me, c)) : null));
+  const doneN = vals.filter((v) => v && v.cur >= v.need).length;
+  const allDone = active && doneN === def.objectives.length;
+  const goals = def.objectives.map((o, i) => {
+    const v = vals[i];
+    const done = !!v && v.cur >= v.need;
+    return h(
+      'div',
+      { class: 'q-goal' + (done ? ' done' : '') },
+      goalPic(o),
+      h('span', { class: 'q-goal-t' }, objectiveText(o)),
+      v && v.need > 1 && !done ? h('span', { class: 'q-goal-n' }, `${v.cur}/${v.need}`) : null,
+      h('span', { class: 'q-chk' }),
+    );
   });
-  const allDone = active && def.objectives.every((o, i) => {
-    const v = objectiveValue(null, me, id, i, o, (c) => compPct(me, c));
-    return v.cur >= v.need;
-  });
-  const reward = [...(def.reward.items ?? []).map((r) => `${itemName(r.id)} ×${r.n}`), def.reward.mk ? mk(def.reward.mk) : ''].filter(Boolean).join(', ');
-  let doneN = 0;
-  if (active) def.objectives.forEach((o, i) => { const v = objectiveValue(null, me, id, i, o, (c) => compPct(me, c)); if (v.cur >= v.need) doneN++; });
+  const rewards: HTMLElement[] = (def.reward.items ?? []).map((r) =>
+    h('button', { class: 'q-rw', onclick: () => popup(itemCard(r.id, 1, [])) }, icon(r.id, undefined, { small: true }), h('span', null, itemName(r.id), h('small', null, ` ×${r.n}`))));
+  if (def.reward.mk) rewards.push(priceTag(def.reward.mk));
+  if (!rewards.length) rewards.push(h('span', { class: 'q-rw plain' }, '특별한 거래'));
+  const giver = SHOPS[def.giver];
+  const status = (cls: string, text: string) => h('span', { class: 'q-state ' + cls }, text);
+  const progress = `진행 중 ${doneN}/${def.objectives.length}`;
+  const next = withButtons && shop
+    ? !active
+      ? h('button', { class: 'btn small', onclick: () => act('quest', { op: 'accept', id, ...shop }) }, '수락')
+      : allDone
+        ? h('button', { class: 'btn small go', onclick: () => act('quest', { op: 'turnin', id, ...shop }) }, '완료하기')
+        : status('doing', progress)
+    : allDone ? status('ready', `${giver?.name ?? ''}에게 보고`) : status('doing', progress);
   return h(
     'div',
-    { class: 'qcard' + (allDone ? ' ready' : '') },
-    h('div', { class: 'qcard-head' }, h('div', { class: 'qcard-title' }, def.name), h('div', { class: 'qcard-giver' }, SHOPS[def.giver]?.name ?? '')),
-    h('div', { class: 'qcard-desc' }, def.desc),
-    active ? prog((doneN / Math.max(1, def.objectives.length)) * 100, allDone ? 'gold' : '') : null,
-    h('ul', { class: 'objs' }, ...objs),
-    h('div', { class: 'qcard-reward' }, h('span', { class: 'tag gold' }, '보상'), h('b', null, reward || '특별한 거래')),
-    withButtons && shop
-      ? h('div', { class: 'row end' }, !active ? h('button', { class: 'btn', onclick: () => act('quest', { op: 'accept', id, ...shop }) }, '수락') : h('button', { class: 'btn' + (allDone ? '' : ' disabled'), onclick: () => act('quest', { op: 'turnin', id, ...shop }) }, allDone ? '완료하기' : '진행 중'))
-      : null,
+    { class: 'upg-group q-card' + (allDone ? ' ready' : active ? '' : ' new') },
+    h('div', { class: 'upg-tag' }, def.name),
+    !withButtons && giver ? h('div', { class: 'q-note who' }, giver.sprite ? charPic(giver.sprite, 'ui_chat') : null, giver.name) : null,
+    h('div', { class: 'q-desc' }, def.desc),
+    h('div', { class: 'q-goals' }, ...goals),
+    h('div', { class: 'q-foot' }, h('span', { class: 'upg-badge' }, '보상'), h('div', { class: 'q-rws' }, ...rewards), next),
   );
 }
 
@@ -750,6 +809,7 @@ function renderShop() {
   } else if (shopTab === 'quest') {
     const offers = d.quests as { id: string }[];
     if (!offers.length) body.append(h('div', { class: 'hint' }, '받을 수 있는 퀘스트가 없습니다.'));
+    list.className = 'q-grid';
     for (const q of offers) list.append(questCard(me, q.id, true, where as { shop: string; x: number; y: number }));
   } else if (shopTab === 'dock') {
     body.append(h('div', { class: 'hint' }, '배를 타고 다른 부두로 이동합니다.' + (me.equip.hat?.id === 'hat_navigator' ? ' (항해사 모자 할인 적용)' : '')));
@@ -765,11 +825,28 @@ function renderShop() {
     body.append(h('div', { class: 'hint' }, '늪섬은 비행기로만 갈 수 있습니다. 유령을 조심하세요!'));
   } else if (shopTab === 'lri') {
     const l = d.lri as { slots: number; nextPrice: number | null; vault: boolean; vaultPrice: number; fame: number; fameNext: number | null };
-    body.append(
-      h('div', { class: 'card' }, h('div', { class: 'card-title' }, art('ui_house'), ` 집 슬롯: ${l.slots}개 (서버 최대 ${state.cfg.MaxTents})`), l.nextPrice ? h('button', { class: 'btn' + (me.mk >= l.nextPrice ? '' : ' disabled'), onclick: () => act('lri', { op: 'slot' }) }, `${l.slots + 1}번째 슬롯 구매 · ${mk(l.nextPrice)}`) : h('div', { class: 'muted' }, '모든 슬롯을 구매했습니다.')),
-      h('div', { class: 'card' }, h('div', { class: 'card-title' }, art('ui_lock'), ' 공용 금고 (모든 복지센터에서 열 수 있는 24칸 보관함)'), l.vault ? h('button', { class: 'btn', onclick: () => act('open', { kind: 'vault' }) }, '금고 열기') : h('button', { class: 'btn' + (me.mk >= l.vaultPrice ? '' : ' disabled'), onclick: () => act('lri', { op: 'vault' }) }, `해금 · ${mk(l.vaultPrice)}`)),
-      h('div', { class: 'card' }, h('div', { class: 'card-title' }, h('span', { class: 'star' }, '★'), ` 명성 ${l.fame}단계`), h('div', { class: 'muted' }, '명성을 올리면 이름 옆에 별이 붙고 집 슬롯이 늘어나지만, 돈·가방·집·도감·퀘스트가 모두 초기화됩니다.'), l.fameNext ? h('button', { class: 'btn danger' + (me.mk >= l.fameNext ? '' : ' disabled'), onclick: () => confirmBox(`${mk(l.fameNext!)}을 내고 명성을 올릴까요? 진행도가 초기화됩니다.`, () => act('fame'), '명성 올리기') }, `명성 올리기 · ${mk(l.fameNext)}`) : h('div', { class: 'muted' }, '최고 명성입니다.')),
-    );
+    const max = state.cfg.MaxTents;
+    const row = (...els: (HTMLElement | null)[]) => h('div', { class: 'upg-act' }, ...els);
+    const btn = (label: string, ok: boolean, fn: () => void, cls = '') => h('button', { class: 'btn small' + cls + (ok ? '' : ' disabled'), onclick: () => ok && fn() }, label);
+    const slot = h('div', { class: 'upg-item' },
+      housePic({ floors: 1, color: '' }),
+      h('div', { class: 'upg-body' },
+        upgHead('집 슬롯', l.nextPrice ? `${l.slots + 1}번째 집을 지을 수 있게 돼요 (서버 최대 ${max}개)` : `집을 ${l.slots}개까지 가질 수 있어요`, `${l.slots}/${max}`, l.nextPrice ? undefined : '모두 구매'),
+        l.nextPrice ? row(priceTag(l.nextPrice), btn('구매', me.mk >= l.nextPrice, () => act('lri', { op: 'slot' }))) : null));
+    const vault = h('div', { class: 'upg-item' },
+      skyPic(art('container', 'ui_lock', 'ico'), 'wide'),
+      h('div', { class: 'upg-body' },
+        upgHead('공용 금고', '모든 복지센터에서 열 수 있는 24칸 보관함', undefined, l.vault ? '해금됨' : undefined),
+        l.vault ? row(btn('금고 열기', true, () => act('open', { kind: 'vault' }))) : row(priceTag(l.vaultPrice), btn('해금', me.mk >= l.vaultPrice, () => act('lri', { op: 'vault' })))));
+    const fame = h('div', { class: 'upg-item' },
+      skyPic(starArt(), 'wide'),
+      h('div', { class: 'upg-body' },
+        upgHead(`명성 ${l.fame}단계`, '명성을 올리면 이름 옆에 별이 붙고 집 슬롯이 늘어나요.', l.fame ? '★'.repeat(l.fame) : undefined, l.fameNext ? undefined : '최고 명성'),
+        h('div', { class: 'upg-lock' }, '돈·가방·집·도감·퀘스트가 모두 초기화됩니다.'),
+        l.fameNext ? row(priceTag(l.fameNext), btn('명성 올리기', me.mk >= l.fameNext, () => confirmBox(`${mk(l.fameNext!)}을 내고 명성을 올릴까요? 진행도가 초기화됩니다.`, () => act('fame'), '명성 올리기'), ' danger')) : null));
+    body.append(h('div', { class: 'upg-cols' },
+      h('div', { class: 'upg-col' }, h('div', { class: 'upg-group' }, h('div', { class: 'upg-tag' }, '집과 금고'), slot, vault)),
+      h('div', { class: 'upg-col' }, h('div', { class: 'upg-group' }, h('div', { class: 'upg-tag' }, '명성'), fame))));
   } else if (shopTab === 'pets') {
     body.append(...petCards(d.pets as PetShopView, where));
   } else if (shopTab === 'contest') {
@@ -1472,11 +1549,7 @@ function houseView(house: Record<string, unknown> | null): HTMLElement {
   const look = (extra: Partial<HouseLook>): HouseLook => ({
     floors: house.floors === 2 ? 2 : 1, color, transmitter: !!house.transmitter, solar: !!house.solar, windmill: !!house.windmill, generator: !!house.generator, ...extra,
   });
-  const pic = (l: HouseLook, big = false) => {
-    const img = h('img', { class: 'upg-pic' + (big ? ' big' : ''), alt: '' }) as HTMLImageElement;
-    ctx.scene?.housePicture(l, (url) => (img.src = url));
-    return img;
-  };
+  const pic = housePic;
   /** one material: in / needed, what the bag has, and its own button */
   const mat = (itemId: string, have: number, need: number, put: (() => void) | null, why = '') => {
     const bag = count(me.inv, itemId);
@@ -1493,8 +1566,7 @@ function houseView(house: Record<string, unknown> | null): HTMLElement {
   const putWood = () => act('house', { id, op: 'deposit', n: count(me.inv, 'wood') });
   const woodWhy = bench ? '' : '작업대에서 넣기';
   const group = (tag: string, ...items: (HTMLElement | null)[]) => h('div', { class: 'upg-group' }, h('div', { class: 'upg-tag' }, tag), ...items);
-  const head = (name: string, sub: string, badge?: string, done?: boolean) =>
-    h('div', { class: 'upg-title' }, h('div', { class: 'upg-name' }, name, badge ? h('span', { class: 'upg-badge' }, badge) : null, done ? h('span', { class: 'upg-done' }, '완료') : null), h('div', { class: 'upg-sub' }, sub));
+  const head = upgHead;
 
   if (stage === 'tent') {
     const woodIn = Number(house.woodIn);

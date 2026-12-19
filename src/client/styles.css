@@ -218,9 +218,6 @@ body.dead .labels3d { display: none; }
 .swatch.on { border-color: #fff; }
 .cook-slots { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; margin: 8px 0; }
 .cook-result { display: flex; align-items: center; gap: 10px; padding: 8px; background: var(--panel2); border-radius: 12px; min-height: 56px; }
-.objs { margin: 6px 0; padding-left: 4px; list-style: none; }
-.objs li { margin: 3px 0; }
-.objs li.done { color: var(--green); }
 .ach-list .ach { display: flex; gap: 10px; align-items: center; padding: 6px 0; border-bottom: 1px solid rgba(255,255,255,.06); opacity: .55; }
 .ach-list .ach.on { opacity: 1; }
 .ach-icon { font-size: 22px; }
@@ -525,21 +522,6 @@ summary { cursor: pointer; padding: 6px 0; }
 
 /* quests */
 .quest-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; color: #ece5d8; margin: 2px 2px 10px; }
-.quest-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 10px; }
-.qcard { background: #ece5d8; color: #3b4255; border-radius: 14px; padding: 12px 14px; box-shadow: 0 4px 14px rgba(0,0,0,.25); position: relative; overflow: hidden; }
-.qcard::before { content: ''; position: absolute; left: 0; top: 0; bottom: 0; width: 5px; background: #d3bc8e; }
-.qcard.ready::before { background: #6fcf97; }
-.qcard-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
-.qcard-title { font-size: 16px; }
-.qcard-giver { font-size: 12px; color: #8a7a5c; white-space: nowrap; }
-.qcard-desc { font-size: 13px; color: #5a6272; margin: 4px 0; line-height: 1.45; }
-.qcard .prog { background: rgba(59,66,85,.15); }
-.qcard .objs li { font-size: 13px; }
-.qcard .objs li.done { color: #2f8f57; }
-.qcard-reward { display: flex; gap: 8px; font-size: 13px; padding-top: 6px; border-top: 1px dashed rgba(59,66,85,.25); }
-.qcard-reward span { color: #8a7a5c; }
-.qcard-reward b { font-weight: normal; }
-.qcard .btn.disabled { opacity: .5; }
 .empty-card { text-align: center; padding: 30px 10px; color: #ece5d8; }
 .empty-ic { font-size: 40px; margin-bottom: 6px; opacity: .8; }
 
@@ -838,17 +820,6 @@ summary { cursor: pointer; padding: 6px 0; }
 
 /* quests & achievements */
 .quest-head { color: var(--c-ink); }
-.qcard { background: var(--c-paper); color: var(--c-ink); box-shadow: inset 0 0 0 2px var(--c-edge), 0 3px 0 rgba(0,0,0,.08); }
-.qcard::before { background: var(--c-orange); }
-.qcard.ready::before { background: var(--c-green); }
-.qcard-desc { color: var(--c-ink2); }
-.qcard-giver { color: var(--c-teal-d); }
-.qcard-reward { align-items: center; border-top: 2px dashed var(--c-edge); }
-.objs li { display: flex; align-items: center; gap: 6px; }
-.objs li.done, .qcard .objs li.done { color: var(--c-green); }
-.chk { width: 15px; height: 15px; flex: none; border-radius: 4px; border: 2px solid #c9b07c; background: #fff; position: relative; }
-li.done .chk { background: var(--c-green); border-color: var(--c-green); }
-li.done .chk::after { content: '✓'; position: absolute; inset: -3px 0 0 1px; color: #fff; font-size: 12px; }
 .empty-card { color: var(--c-ink); }
 .empty-ic .ui-art { width: 56px; height: 56px; }
 .ach-card { background: var(--c-paper); border: 0; box-shadow: inset 0 0 0 2px var(--c-edge); opacity: .75; }
@@ -1055,16 +1026,6 @@ button.greet { font: inherit; text-align: left; cursor: pointer; border: 0; }
 .greet.more::after { content: '▸'; margin-left: 6px; color: var(--c-teal); }
 
 /* daily tasks */
-.daily { background: var(--c-paper); border-radius: 14px; box-shadow: inset 0 0 0 2px #edd27e; padding: 8px 12px 10px; margin-bottom: 12px; }
-.daily-head { display: flex; align-items: center; gap: 8px; margin-bottom: 4px; }
-.daily-head b { font-weight: normal; font-size: 15.5px; color: var(--c-ink); }
-.daily-row { display: flex; align-items: center; gap: 8px; padding: 5px 0; border-top: 2px dashed var(--c-edge); }
-.daily-row:first-of-type { border-top: 0; }
-.daily-main { flex: 1; min-width: 0; color: var(--c-ink); font-size: 14px; }
-.daily-main .prog { margin: 4px 0 0; }
-.daily-row.done .chk { background: var(--c-green); border-color: var(--c-green); }
-.daily-row.done .chk::after { content: '✓'; position: absolute; inset: -3px 0 0 1px; color: #fff; font-size: 11px; }
-.daily-row.done .daily-main > div:first-child { color: var(--c-green); }
 
 /* reeling: progress, and for a fighting fish the line's tension (green zone, red where it snaps) */
 .l3d.reel-gauge { width: 112px; height: auto; background: none; border: 0; overflow: visible; display: flex; flex-direction: column; gap: 4px; }
@@ -1405,13 +1366,12 @@ body.editing #ui > *:not(.toasts):not(.pop-host):not(.sheet-host):not(.ed) { dis
 .t-big.gold, .t-big.plain, .btn.ghost, .btn.gold { text-shadow: none; }
 .btn.danger { background: #c9443f; }
 /* green and orange words on cream */
-.objs li.done, .qcard .objs li.done, .daily-row.done .daily-main > div:first-child, .store-buy.owned { color: var(--c-green-t); }
+.store-buy.owned { color: var(--c-green-t); }
 .amount-val, .cz-item.on .cz-cap { color: var(--c-orange-t); }
 /* nothing under 12px */
 .t-ver, .t-credit { font-size: 12.5px; opacity: 1; text-shadow: 0 1px 2px rgba(0, 0, 0, .75), 0 0 6px rgba(0, 0, 0, .45); }
 .store-note { font-size: 12.5px; }
 .gs-slot .tile-name, .gs-chips .stat-k, .gs-line span { font-size: 12px; }
-.daily-row.done .chk::after { font-size: 12px; }
 /* equipment status: the star is painted like the other icons; the two effect lists sit side by side */
 .stat-ic .ui-art-wrap { display: inline-flex; width: 18px; height: 18px; }
 .stat-ic .ui-art-wrap .ui-art { width: 100%; height: 100%; }
@@ -1424,7 +1384,6 @@ body.editing #ui > *:not(.toasts):not(.pop-host):not(.sheet-host):not(.ed) { dis
   .side-btns .round.grp { margin-left: 9px; }
 }
 /* quests: a single card takes the whole row */
-.quest-grid { grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); }
 /* purple gem buttons and rare badges: a deeper purple so the white words stand out */
 .t-btn.gemshop, .t-big.gemshop, .cz-btn.shop, .store-open, .btn.store-open { background: linear-gradient(90deg, #6f3bd6, #9256ec); }
 .store-grade, .ew-rare { background: linear-gradient(90deg, #6c35d0, #8a4de8); }
@@ -1531,3 +1490,51 @@ body.editing #ui > *:not(.toasts):not(.pop-host):not(.sheet-host):not(.ed) { dis
 #hud-mk .coin { width: 18px; height: 18px; }
 #hud-mk .cash { font-size: 15px; padding-bottom: 1px; }
 .amount-val .coin { align-self: center; width: 24px; height: 24px; margin-right: 4px; }
+/* ================================================================ quests and the welfare center in the upgrade window's look */
+.sky-pic { width: 40px; height: 40px; flex: none; display: flex; align-items: center; justify-content: center; overflow: hidden; border-radius: 10px;
+  background: linear-gradient(180deg, #e3f1f4 0%, #eef5e1 70%, #dcebc4 100%); box-shadow: inset 0 0 0 2px var(--c-edge); }
+.sky-pic .icon.small { width: 34px; height: 34px; background: none; box-shadow: none; }
+.sky-pic > .ico { width: 30px; }
+.sky-pic.char img { width: 100%; height: 100%; object-fit: cover; object-position: 50% 18%; transform: scale(1.25); transform-origin: 50% 30%; }
+.sky-pic.wide { width: 92px; height: 69px; }
+.sky-pic.wide > .ico { width: 50px; }
+.sky-pic.wide .ui-art-wrap svg { width: 46px; height: 46px; display: block; }
+.q-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 2px 10px; align-items: start; }
+.q-card { padding: 17px 11px 9px; }
+.q-card.ready { background: #f2faec; box-shadow: inset 0 0 0 2px #a9d6b2; }
+.q-card.ready > .upg-tag { background: #3c8a57; box-shadow: 0 2px 0 #2a6640; }
+.q-note { position: absolute; top: -12px; right: 10px; display: flex; align-items: center; gap: 4px; background: var(--c-paper); color: var(--c-ink2);
+  font-size: 12px; padding: 3px 10px 2px; border-radius: 999px; box-shadow: inset 0 0 0 2px var(--c-edge); white-space: nowrap; }
+.q-note.who { color: var(--c-teal-d); padding: 2px 10px 1px 2px; }
+.q-note.who img { width: 22px; height: 22px; object-fit: cover; object-position: 50% 12%; border-radius: 50%; background: #e3f1f4; }
+.q-desc { font-size: 12.5px; color: var(--c-ink2); line-height: 1.4; margin-bottom: 2px; }
+.q-goal { display: flex; align-items: center; gap: 8px; padding: 5px 0; }
+.q-goal + .q-goal { border-top: 2px dashed var(--c-edge); }
+.q-goal-t { flex: 1; min-width: 0; color: var(--c-ink); font-size: 14px; line-height: 1.3; }
+.q-goal-t .prog { margin: 5px 0 0; height: 6px; background: rgba(74, 54, 38, .12); }
+.q-goal-n { flex: none; color: var(--c-ink2); font-size: 13px; }
+.q-chk { width: 20px; height: 20px; flex: none; border-radius: 50%; background: #fff; box-shadow: inset 0 0 0 2px #dcc595; position: relative; }
+.q-goal.done .q-chk { background: var(--c-green); box-shadow: 0 1px 0 #2a6640; }
+.q-goal.done .q-chk::after { content: '✓'; position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: #fff; font-size: 13px; }
+.q-goal.done .q-goal-t { color: var(--c-green-t); }
+.q-goal.done .price { opacity: .55; }
+.q-card.new .q-chk { display: none; }
+.q-foot { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; border-top: 2px dashed var(--c-edge); margin-top: 2px; padding-top: 8px; }
+/* the reward chips flow with the badge and the button, wrapping as one line */
+.q-rws { display: contents; }
+.q-rw { display: inline-flex; align-items: center; gap: 3px; background: #fff; border: 0; border-radius: 999px; padding: 2px 9px 2px 3px; min-height: 0;
+  box-shadow: inset 0 0 0 1.5px var(--c-edge); color: var(--c-ink); font: inherit; font-size: 12.5px; line-height: 1.2; }
+.q-rw .icon.small { width: 24px; height: 24px; background: none; box-shadow: none; }
+.q-rw small { color: var(--c-ink2); font-size: 12px; }
+.q-rw.plain { padding: 4px 10px; }
+.q-state { flex: none; margin-left: auto; font-size: 12.5px; padding: 5px 11px 4px; border-radius: 999px; background: #f1e3c1; color: var(--c-ink2); }
+.q-state.ready { background: var(--c-green); color: #fff; }
+.q-foot .btn { margin-left: auto; }
+.btn.go { background: var(--c-green); box-shadow: 0 3px 0 #2a6640; }
+.btn.go:active { box-shadow: 0 1px 0 #2a6640; }
+.q-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 6px 2px 0; }
+.q-head .upg-banner { margin: 0; }
+.q-head .cap { color: var(--c-ink2); }
+.q-daily { margin-top: 12px; margin-bottom: 8px; }
+.q-daily .q-goal .price b { font-size: 16px; }
+.upg-act { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
