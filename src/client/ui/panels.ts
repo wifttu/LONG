@@ -1467,7 +1467,8 @@ function houseView(house: Record<string, unknown> | null): HTMLElement {
   const stage = house.stage as string;
   const wrap = h('div', { class: 'upg' });
   const now = state.serverTime;
-  const color = String(house.color ?? HOUSE_COLORS[0]);
+  // no paint yet: the house keeps its own colours and no swatch is picked
+  const color = house.colorSet ? String(house.color) : '';
   const look = (extra: Partial<HouseLook>): HouseLook => ({
     floors: house.floors === 2 ? 2 : 1, color, transmitter: !!house.transmitter, solar: !!house.solar, windmill: !!house.windmill, generator: !!house.generator, ...extra,
   });
@@ -1502,7 +1503,7 @@ function houseView(house: Record<string, unknown> | null): HTMLElement {
       h('div', { class: 'upg-banner' }, '텐트 업그레이드'),
       group('통나무집',
         h('div', { class: 'upg-item' },
-          pic({ floors: 1, color: HOUSE_COLORS[0] }, true),
+          pic({ floors: 1, color: '' }, true),
           h('div', { class: 'upg-body' },
             head('통나무집', '텐트가 집이 돼요. 방이 넓어지고 업그레이드를 할 수 있어요.'),
             mat('wood', woodIn, 100, putWood, woodWhy),

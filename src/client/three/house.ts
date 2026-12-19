@@ -1,5 +1,5 @@
 // The house seen from outside: the one- or two-floor house model fitted to the
-// house's footprint (4 x 4 tiles, 5 x 4 with two floors), its roof in the house's colour, and what its
+// house's footprint (4 x 4 tiles, 5 x 4 with two floors), its siding in the house's paint, and what its
 // upgrades add on and around it (an antenna, solar panels, a small windmill, a
 // generator that smokes while it has fuel). Front (door) faces +z.
 
@@ -71,19 +71,29 @@ function fit(key: string): Fit | null {
   return f;
 }
 
-// ------------------------------------------------------------ roof colour
+// ------------------------------------------------------------ wall paint
 
 const texs = new Map<string, THREE.Texture | null>();
+/** the paint that leaves the house as it was made (its pastel blue siding) */
+const NATURAL = '#2f6fb5';
+const smooth = (a: number, b: number, x: number) => {
+  const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
+  return t * t * (3 - 2 * t);
+};
 
-/** The model's own picture with its red roof tiles repainted in the house's colour (null: it has none). */
-function roofTexture(key: string, hex: string): THREE.Texture | null {
+/**
+ * The model's own picture with its blue siding repainted in the house's paint
+ * (the orange roof, white trim and glass stay as they are). '' or the blue
+ * swatch keep the model's own colours. null: the model has no picture.
+ */
+function paintTexture(key: string, hex: string): THREE.Texture | null {
   const base = getModel(key);
   if (!base) return null;
   const k = key + hex;
   if (texs.has(k)) return texs.get(k)!;
   const src = (base.material as THREE.MeshToonMaterial).map;
   const img = src?.image as (CanvasImageSource & { width: number; height: number }) | undefined;
-  if (!src || !img?.width || hex.toLowerCase() === '#c0392b') {
+  if (!src || !img?.width || !hex || hex.toLowerCase() === NATURAL) {
     texs.set(k, src ?? null);
     return src ?? null;
   }
@@ -97,21 +107,28 @@ function roofTexture(key: string, hex: string): THREE.Texture | null {
   const d = data.data;
   const target = new THREE.Color(hex);
   const th = { h: 0, s: 0, l: 0 };
-  target.getHSL(th);
+  target.getHSL(th, THREE.SRGBColorSpace);
+  // the siding's own middle tone; the boards keep their light and dark around the new colour
+  const Lm = 0.55;
+  const Sm = 0.22;
+  const lt = th.l * 0.6 + Lm * 0.4;
+  const st = Math.min(0.62, th.s * 0.85);
   const c = new THREE.Color();
   const hs = { h: 0, s: 0, l: 0 };
+  const o = { r: 0, g: 0, b: 0 };
   for (let i = 0; i < d.length; i += 4) {
     c.setRGB(d[i] / 255, d[i + 1] / 255, d[i + 2] / 255, THREE.SRGBColorSpace);
     c.getHSL(hs, THREE.SRGBColorSpace);
-    // the roof's red-orange tiles: strongly coloured, not dark like the timber
+    // the siding: a soft greyish blue, lighter than the dark window glass
     const hue = hs.h * 360;
-    if (!(hs.s > 0.4 && hs.l > 0.28 && (hue < 20 || hue > 340))) continue;
-    c.setHSL(th.h, Math.min(1, hs.s * (0.35 + th.s * 0.75)), Math.min(0.92, hs.l * (0.55 + th.l * 0.9)), THREE.SRGBColorSpace);
-    const o = { r: 0, g: 0, b: 0 };
+    const wHue = Math.min(smooth(170, 185, hue), 1 - smooth(228, 242, hue));
+    const wt = wHue * smooth(0.07, 0.15, hs.s) * smooth(0.36, 0.4, hs.l);
+    if (wt <= 0) continue;
+    c.setHSL(th.h, Math.min(0.9, (st * hs.s) / Sm), Math.min(0.9, Math.max(0.08, lt + (hs.l - Lm))), THREE.SRGBColorSpace);
     c.getRGB(o, THREE.SRGBColorSpace);
-    d[i] = o.r * 255;
-    d[i + 1] = o.g * 255;
-    d[i + 2] = o.b * 255;
+    d[i] += (o.r * 255 - d[i]) * wt;
+    d[i + 1] += (o.g * 255 - d[i + 1]) * wt;
+    d[i + 2] += (o.b * 255 - d[i + 2]) * wt;
   }
   g.putImageData(data, 0, 0);
   const tex = src.clone();
@@ -187,7 +204,7 @@ export function makeModelHouse(look: HouseLook, live: boolean): { group: THREE.G
   const mk = (opts: THREE.MeshToonMaterialParameters, rim = 0.25) => own(toon(opts, rim, 0, false));
   const metal = () => mk({ color: '#9aa3a8' });
   const dark = () => mk({ color: '#3d4347' }, 0.2);
-  const tex = roofTexture(key, look.color);
+  const tex = paintTexture(key, look.color);
   const bm = base.material as THREE.MeshToonMaterial;
   const mat = tex ? mk({ map: tex, color: 0xffffff }) : mk({ color: bm.color ?? 0xffffff, vertexColors: !!bm.vertexColors });
   const group = new THREE.Group();

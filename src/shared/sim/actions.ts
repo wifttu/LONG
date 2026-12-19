@@ -1070,7 +1070,8 @@ const UPGRADES: Record<string, { name: string; cost: { id: string; n: number }[]
   shop: { name: '상점 (집 앞 카운터에서 16칸 판매)', cost: [{ id: 'plank', n: 40 }, { id: 'metal_parts', n: 10 }, { id: 'bulb', n: 2 }] },
 };
 export const HOUSE_UPGRADES = UPGRADES;
-export const HOUSE_COLORS = ['#c0392b', '#2f6fb5', '#8fd3c1', '#e8a0b4', '#f1c40f'];
+/** house paints; the first is the cabin's own blue siding */
+export const HOUSE_COLORS = ['#2f6fb5', '#c0392b', '#8fd3c1', '#e8a0b4', '#f1c40f'];
 
 function houseOp(w: World, p: Player, id: number, op: string, m: ActionMsg) {
   const h = w.structs.get(id);

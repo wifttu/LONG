@@ -2378,9 +2378,9 @@ export class World3D implements SceneApi {
     let houseTop = 3.2;
     if (s.house) {
       if (s.house.stage === 'house') {
-        // the house model with its roof in the house's colour, and its upgrades on show
+        // the house model with its siding in the house's paint (its own blue until one is chosen), and its upgrades on show
         const hd = s.house;
-        const mh = makeModelHouse({ floors: hd.floors, color: hd.color, transmitter: hd.transmitter, solar: hd.solar, windmill: hd.windmill, generator: hd.generator, running: hd.generator && hd.fuelUntil > state.serverTime }, !ghost);
+        const mh = makeModelHouse({ floors: hd.floors, color: hd.colorSet ? hd.color : '', transmitter: hd.transmitter, solar: hd.solar, windmill: hd.windmill, generator: hd.generator, running: hd.generator && hd.fuelUntil > state.serverTime }, !ghost);
         if (mh) {
           g.add(mh.group);
           if (mh.anim) view.anim = mh.anim;
