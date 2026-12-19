@@ -10,7 +10,8 @@ import { makeChibiRig } from '../../src/client/three/chibi.ts';
 const params = new URLSearchParams(location.search);
 const FLOORS = Number(params.get('floors') || 1);
 const CW = 844, CH = 390;
-const VARIANTS = [
+const SIZES = ['5x4','4.5x4','4x4','4x3.5'].map((k) => { const [W, D] = k.split('x').map(Number); return { label: `${W}×${D}칸` + (k === '5x4' ? ' (지금)' : ''), siding: 'v', roof: 'tile', roofColor: '#e2733f', W, D }; });
+const VARIANTS = params.get('mode') === 'size' ? SIZES : [
   { label: 'A 지금 그림 (세로 판자 · 주황 기와)', siding: 'v', roof: 'tile', roofColor: '#e2733f' },
   { label: 'B 초록 기와 지붕', siding: 'v', roof: 'tile', roofColor: '#4f9a5a' },
   { label: 'C 회색 판자 지붕', siding: 'v', roof: 'shingle', roofColor: '#8b8580' },
@@ -102,7 +103,7 @@ function windowAt(g, x, y, z, face) {
 
 function cabin(v, floors) {
   const g = new THREE.Group();
-  const W = 5, D = 4, base = 0.32;
+  const W = v.W || 5, D = v.D || 4, base = 0.32, wx = W * 0.31;
   const H = floors === 2 ? 4.1 : 2.3;
   // stone base: a low band of rounded stones
   box(g, W + 0.25, base, D + 0.25, STONE2, 0, base / 2, 0);
@@ -131,8 +132,8 @@ function cabin(v, floors) {
   // windows: two each side of the door per floor, one on each end per floor
   const rows = floors === 2 ? [base + 1.25, base + 1.25 + 1.9] : [base + 1.25];
   for (const y of rows) {
-    windowAt(g, -1.55, y, D / 2 + 0.05, 'front');
-    windowAt(g, 1.55, y, D / 2 + 0.05, 'front');
+    windowAt(g, -wx, y, D / 2 + 0.05, 'front');
+    windowAt(g, wx, y, D / 2 + 0.05, 'front');
     windowAt(g, W / 2 + 0.05, y, 0, 'right');
     windowAt(g, -W / 2 - 0.05, y, 0, 'left');
   }
@@ -162,8 +163,8 @@ function cabin(v, floors) {
     m.add(new THREE.Mesh(m.geometry, ink)); fg.add(m);
   }
   // chimney
-  box(g, 0.45, 1.1, 0.45, STONE, -1.6, top + rise - 0.1, -0.7);
-  box(g, 0.55, 0.12, 0.55, STONE2, -1.6, top + rise + 0.48, -0.7);
+  box(g, 0.45, 1.1, 0.45, STONE, -W * 0.32, top + rise - 0.1, -0.7);
+  box(g, 0.55, 0.12, 0.55, STONE2, -W * 0.32, top + rise + 0.48, -0.7);
   return g;
 }
 
