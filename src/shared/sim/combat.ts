@@ -249,7 +249,7 @@ function meleeHit(w: World, p: Player, wpn: WeaponDef) {
     const rr = !sh ? 12 : sh.type === 'circle' ? sh.r : Math.min(sh.w ?? 0, sh.h ?? 0) / 2;
     const cd = Math.hypot(s.x - p.x, s.y - p.y);
     const sd = Math.max(0, cd - rr);
-    if (!s.house && s.kind !== 'crop' && !INVINCIBLE.has(s.kind) && !s.turret && s.owner === p.pid) {
+    if (isOwnKnockable(s, p)) {
       // knocking down your own things (right next to you counts even a little to the side)
       if ((inCone(p, s.x, s.y, range + 18) || Math.max(12, cd) <= 30) && sd < ownSd) {
         own = s;
@@ -310,22 +310,31 @@ function meleeHit(w: World, p: Player, wpn: WeaponDef) {
     return;
   }
   if (pick === 'own' && own) {
-    const s = own;
     // knocking down your own things: the weapon's own damage
-    const hit = Math.max(1, Math.round(wpn.dmg));
-    s.hp = Math.max(0, s.hp - hit);
-    s.hitAt = w.time;
-    w.emitNear(s.x, s.y, { k: 'fx', fx: 'shit', x: s.x, y: s.y, id: s.id, v: hit, on: 'struct', h: s.hp, mx: s.maxHp, room: s.room ?? 0 });
-    if (s.hp <= 0) {
-      const drop = (st: { id: string; n: number }) => w.dropItem(s.x, s.y, st, s.room);
-      if (s.inv) for (const it of s.inv) if (it) drop(it);
-      if (s.show) drop({ id: s.show.fish, n: 1 });
-      if (s.kind !== 'matches') drop({ id: s.kind, n: 1 });
-      w.removeStruct(s.id);
-    }
+    knockOwn(w, own, wpn.dmg);
     return;
   }
   if (other) damageStruct(w, other, wpn.dmg * mult, p);
+}
+
+/** Can this player knock the thing down as their own (it comes back as an item)? */
+function isOwnKnockable(s: Struct, p: Player): boolean {
+  return !s.house && s.kind !== 'crop' && !INVINCIBLE.has(s.kind) && !s.turret && s.owner === p.pid;
+}
+
+/** Hit one of your own things; at 0 HP it drops back as an item with what was in it. */
+function knockOwn(w: World, s: Struct, dmg: number) {
+  const hit = Math.max(1, Math.round(dmg));
+  s.hp = Math.max(0, s.hp - hit);
+  s.hitAt = w.time;
+  w.emitNear(s.x, s.y, { k: 'fx', fx: 'shit', x: s.x, y: s.y, id: s.id, v: hit, on: 'struct', h: s.hp, mx: s.maxHp, room: s.room ?? 0 });
+  if (s.hp <= 0) {
+    const drop = (st: { id: string; n: number }) => w.dropItem(s.x, s.y, st, s.room);
+    if (s.inv) for (const it of s.inv) if (it) drop(it);
+    if (s.show) drop({ id: s.show.fish, n: 1 });
+    if (s.kind !== 'matches') drop({ id: s.kind, n: 1 });
+    w.removeStruct(s.id);
+  }
 }
 
 // ---------------------------------------------------------------- damage
@@ -694,6 +703,11 @@ function stepThrow(w: World, b: Proj, dt: number) {
   b.h = h;
 }
 
+/** How much of a bullet's damage is left after flying this far. */
+function falloffAt(b: Proj, dist: number): number {
+  return 1 - b.falloff * Math.min(1, dist / b.range);
+}
+
 function stepProj(w: World, b: Proj, dt: number) {
   const now = w.time;
   if (b.kind === 'throw') {
@@ -735,13 +749,19 @@ function stepProj(w: World, b: Proj, dt: number) {
       }
       if (segCircle(x1, y1, x2, y2, s.x, s.y, r)) {
         if (s.turret && !b.fromCreature) damageStruct(w, s, b.dmg, owner);
+        else if (owner && !b.fromCreature && b.structDmg > 0 && s.kind !== 'shooting_plate') {
+          // a player's bullets wear things down too (guns carry a reduced damage vs structures)
+          const dmg = b.dmg * falloffAt(b, Math.hypot(x2 - b.sx, y2 - b.sy)) * b.structDmg;
+          if (isOwnKnockable(s, owner)) knockOwn(w, s, dmg);
+          else damageStruct(w, s, dmg, owner);
+        }
         w.emitNear(x2, y2, { k: 'fx', fx: 'spark', x: x2, y: y2, v: Math.round((b.z + SHOT_Z) * 100), hole: 1 });
         w.projs.delete(b.id);
         return;
       }
     }
   }
-  const falloff = 1 - b.falloff * Math.min(1, dist / b.range);
+  const falloff = falloffAt(b, dist);
   // players
   for (const p of w.players.values()) {
     if (p.dead || p.id === b.owner) continue;

@@ -3784,3 +3784,58 @@ describe('house: real second floor, materials bit by bit, rooms kept apart', () 
     expect(d?.room).toBe(h.id);
   });
 });
+
+describe('shooting things', () => {
+  it("a player's bullets wear things down; their own come back as an item at 0", () => {
+    const { w, p } = setup();
+    const m = w.map;
+    // a flat, open strip of grass outside town
+    let spot: { x: number; y: number } | null = null;
+    for (let y = 10; y < m.h - 10 && !spot; y += 3) for (let x = 10; x < m.w - 10 && !spot; x += 3) {
+      const cx = x * 32 + 16, cy = y * 32 + 16;
+      if (w.townAt(cx, cy)) continue;
+      let ok = true;
+      for (let k = -1; k <= 6 && ok; k++) {
+        const i = y * m.w + x + k;
+        ok = m.tiles[i] === 3 && m.elev[i] === m.elev[y * m.w + x] && !m.ramp[i] && !w.blocked(cx + k * 32, cy, 12, null);
+      }
+      if (ok) spot = { x: cx, y: cy };
+    }
+    expect(spot).not.toBeNull();
+    p.x = spot!.x; p.y = spot!.y;
+    const wall = { id: w.newId(), kind: 'stone_wall', x: p.x + 90, y: p.y, rot: 1, owner: p.pid, ownerName: p.name, team: '', hp: 800, maxHp: 800 } as Struct;
+    w.addStruct(wall);
+    const shoot = (fromCreature = false) => {
+      const id = w.newId();
+      w.projs.set(id, {
+        id, kind: 'bullet', x: p.x + 14, y: p.y, sx: p.x, sy: p.y, vx: 900, vy: 0, owner: fromCreature ? -5 : p.id, ownerPid: fromCreature ? '' : p.pid,
+        dmg: 10, range: 400, falloff: 0, radius: 0, structDmg: fromCreature ? 0 : 0.3, pierce: false, fromCreature, item: fromCreature ? 'enemy' : 'smg',
+        z: standHeight(m, p.x, p.y),
+      });
+      for (let k = 0; k < 10; k++) w.step(TICK_DT);
+      expect(w.projs.has(id)).toBe(false);
+    };
+    // my own wall: 10 × 0.3 = 3 per bullet
+    shoot();
+    expect(wall.hp).toBe(797);
+    // an enemy soldier's bullets don't break walls
+    shoot(true);
+    expect(wall.hp).toBe(797);
+    // at 0 my wall comes back as an item
+    wall.hp = 2;
+    shoot();
+    expect(w.structs.has(wall.id)).toBe(false);
+    expect([...w.drops.values()].some((d) => d.stack?.id === 'stone_wall')).toBe(true);
+    // someone else's fence (PvP on) wears down too
+    const fence = { id: w.newId(), kind: 'fence', x: p.x + 90, y: p.y, rot: 1, owner: 'other-1', ownerName: '남', team: '', hp: 500, maxHp: 500 } as Struct;
+    w.addStruct(fence);
+    shoot();
+    expect(fence.hp).toBeCloseTo(497, 5);
+    // a shooting plate never breaks
+    w.removeStruct(fence.id);
+    const plate = { ...fence, id: w.newId(), kind: 'shooting_plate', owner: p.pid, hp: 99999, maxHp: 99999 } as Struct;
+    w.addStruct(plate);
+    shoot();
+    expect(plate.hp).toBe(99999);
+  });
+});
