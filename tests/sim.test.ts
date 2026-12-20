@@ -3831,8 +3831,19 @@ describe('shooting things', () => {
     w.addStruct(fence);
     shoot();
     expect(fence.hp).toBeCloseTo(497, 5);
+    // broken, someone else's fence is just gone: no fence item on the ground
+    fence.hp = 1;
+    shoot();
+    expect(w.structs.has(fence.id)).toBe(false);
+    expect([...w.drops.values()].some((d) => d.stack?.id === 'fence')).toBe(false);
+    // someone else's box drops as an item, with what was in it
+    const chest = { id: w.newId(), kind: 'container', x: p.x + 90, y: p.y, rot: 0, owner: 'other-1', ownerName: '남', team: '', hp: 1, maxHp: 100, inv: [{ id: 'wood', n: 5 }] } as Struct;
+    w.addStruct(chest);
+    shoot();
+    expect(w.structs.has(chest.id)).toBe(false);
+    expect([...w.drops.values()].some((d) => d.stack?.id === 'container')).toBe(true);
+    expect([...w.drops.values()].some((d) => d.stack?.id === 'wood')).toBe(true);
     // a shooting plate never breaks
-    w.removeStruct(fence.id);
     const plate = { ...fence, id: w.newId(), kind: 'shooting_plate', owner: p.pid, hp: 99999, maxHp: 99999 } as Struct;
     w.addStruct(plate);
     shoot();

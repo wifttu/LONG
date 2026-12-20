@@ -2418,7 +2418,8 @@ export class World3D implements SceneApi {
       this.addFire(0, 0, 0, k === 'bonfire' ? 1.3 : 1, g);
       view.light = { x, y: gy + 0.6, z, r: 7, when: 'always' };
     } else if (k === 'mini_turret' || k === 'auto_defender' || k === 'marksman') {
-      add('turret', 0, (s.turret?.disabledUntil ?? 0) > state.serverTime ? '#777777' : k === 'auto_defender' ? '#d06050' : k === 'marksman' ? '#9a6bc0' : undefined);
+      // the auto turret is the plain white one, the mini turret brown-red, the marksman purple
+      add('turret', 0, (s.turret?.disabledUntil ?? 0) > state.serverTime ? '#777777' : k === 'mini_turret' ? '#d06050' : k === 'marksman' ? '#9a6bc0' : undefined);
     } else if (k === 'vending') {
       // a player's machine shows what its owner put in it
       const goods = [...new Set((s.vend?.sells ?? []).map((l) => l.stack.id))].filter((id) => ITEMS[id] && !VEND_HIDE.has(ITEMS[id].cat));
@@ -2496,7 +2497,9 @@ export class World3D implements SceneApi {
     } else if (k === 'obsidian_brazier') {
       // a black stone bowl on three legs with a fire in it, warm like a bonfire
       add('obsidian_brazier');
-      this.addFire(0, 0.62, 0, 0.7, g);
+      // the fire sits on the embers: deeper bowl in the sculpted model than in the built-in stand-in
+      if (hasAsset('obsidian_brazier')) this.addFire(0, 0.76, 0, 0.6, g);
+      else this.addFire(0, 0.62, 0, 0.7, g);
       view.light = { x, y: gy + 1.1, z, r: 8, when: 'always' };
     } else if (k === 'lamp_post' || k === 'village_lamp') {
       add('lamp', 0, undefined, 0, 0, k === 'village_lamp' ? 1.2 : 1);

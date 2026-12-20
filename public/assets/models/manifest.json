@@ -402,5 +402,9 @@
     "file": "house2.glb",
     "height": 4.6,
     "yaw": -1.5707963267948966
+  },
+  "obsidian_brazier": {
+    "file": "obsidian_brazier.glb",
+    "height": 0.972
   }
 }

@@ -444,6 +444,9 @@ export function healStructs(w: World) {
   }
 }
 
+/** Fences of every kind are gone when broken; everything else a player placed drops back as an item. */
+const GONE_WHEN_BROKEN = new Set(['fence', 'fence_mint', 'fence_blush', 'gate']);
+
 export function damageStruct(w: World, s: Struct, dmg: number, attacker: Player | null) {
   if (s.kind === 'shooting_plate') return;
   if (attacker && s.owner && s.owner !== attacker.pid) {
@@ -483,6 +486,8 @@ export function damageStruct(w: World, s: Struct, dmg: number, attacker: Player 
       for (const v of s.vend.sells) spill(w.dropItem(s.x, s.y, v.stack));
       if (s.vend.escrow) spill(w.dropMk(s.x, s.y, s.vend.escrow));
     }
+    // a player's thing drops as an item too, whoever broke it; fences and gates just fall apart
+    if (s.owner && ITEMS[s.kind] && s.kind !== 'matches' && !GONE_WHEN_BROKEN.has(s.kind)) spill(w.dropItem(s.x, s.y, { id: s.kind, n: 1 }));
     w.removeStruct(s.id);
     w.emitNear(s.x, s.y, { k: 'fx', fx: 'break', x: s.x, y: s.y, room });
   } else if (w.tick % 4 === 0) {
