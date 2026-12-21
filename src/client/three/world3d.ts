@@ -4290,20 +4290,21 @@ export class World3D implements SceneApi {
           shooter.shotT0 = performance.now();
           shooter.aimUntil = performance.now() + 1400;
         }
+        // the shooter's feet: the sim sends the bullet's height (up on a bench, up the stairs)
+        const feet = ev.h !== undefined ? ev.h / 100 - 0.75 : y;
         if (ev.fx === 'bow') {
           // a crossbow: just a soft white puff of the string, no sparks
-          this.burst(x + Math.cos(ang) * 0.45, y + 0.8, z + Math.sin(ang) * 0.45, 0xf2efe8, 2);
+          this.burst(x + Math.cos(ang) * 0.45, feet + 0.8, z + Math.sin(ang) * 0.45, 0xf2efe8, 2);
           sfx('bow', vol);
           break;
         }
         // each gun has its own flash, tracer, sound, kick and shells
         const g = GUN_FX[ev.it ?? ''] ?? GUN_FX.assault;
         if (shooter) shooter.kickAmp = g.kick;
-        this.burst(x + Math.cos(ang) * 0.5, y + 0.8, z + Math.sin(ang) * 0.5, 0xfff0a0, Math.round(2 * g.flash + 1));
-        this.muzzleFlash(x + Math.cos(ang) * 0.75, y + 0.78, z + Math.sin(ang) * 0.75, g.flash);
-        const h = ev.h !== undefined ? ev.h / 100 : y + 0.75;
-        for (const a of ev.a ?? [ev.v ?? 0]) this.fireTracer(ev.x, ev.y, a / 100, h, ev.sp ?? 900, ev.rg ?? 420, g);
-        if (g.shell) this.ejectShell(x + Math.cos(ang) * 0.3, y + 0.8, z + Math.sin(ang) * 0.3, ang, g.shell);
+        this.burst(x + Math.cos(ang) * 0.5, feet + 0.8, z + Math.sin(ang) * 0.5, 0xfff0a0, Math.round(2 * g.flash + 1));
+        this.muzzleFlash(x + Math.cos(ang) * 0.75, feet + 0.78, z + Math.sin(ang) * 0.75, g.flash);
+        for (const a of ev.a ?? [ev.v ?? 0]) this.fireTracer(ev.x, ev.y, a / 100, feet + 0.75, ev.sp ?? 900, ev.rg ?? 420, g);
+        if (g.shell) this.ejectShell(x + Math.cos(ang) * 0.3, feet + 0.8, z + Math.sin(ang) * 0.3, ang, g.shell);
         if (ev.id === state.myId) this.shake = Math.max(this.shake, g.shake);
         sfx(g.sound, vol);
         break;
@@ -4602,9 +4603,17 @@ export class World3D implements SceneApi {
       const d = Math.hypot(s.x - tx, s.z - tz);
       if (d < 22) cands.push({ s, d });
     };
-    for (const s of this.staticLights) push(s);
-    for (const s of this.nodeLights.values()) push(s);
-    for (const v of this.structs.values()) if (v.light) push({ ...v.light, color: v.light.color ?? (v.light.when === 'night' ? 0xfff0c0 : 0xffa040) });
+    // a room stands where its house is but is far bigger than the house outside, so the
+    // fires and lamps out in the yard would shine on its walls: in a room only its own count
+    const inRoom = state.me?.inside ?? 0;
+    if (!inRoom) {
+      for (const s of this.staticLights) push(s);
+      for (const s of this.nodeLights.values()) push(s);
+    }
+    for (const [id, v] of this.structs) {
+      if (!v.light || (state.structs.get(id)?.room ?? 0) !== inRoom) continue;
+      push({ ...v.light, color: v.light.color ?? (v.light.when === 'night' ? 0xfff0c0 : 0xffa040) });
+    }
     cands.sort((a, b) => a.d - b.d);
     this.pointLights.forEach((l, i) => {
       const c = cands[i];

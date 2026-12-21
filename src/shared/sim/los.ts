@@ -5,7 +5,8 @@
 
 import { NODE_KINDS, NODE_REACH, isWallTile, nodeTurn, type NodeSpawn } from '../world/mapgen';
 import { groundAt, standHeight } from '../world/height';
-import { structShape, type World } from './world';
+import type { Struct } from './types';
+import { roomHome, stairsHeight, structShape, structTop, type World } from './world';
 
 /** Bullets travel this far (tiles) above the shooter's feet. */
 export const SHOT_Z = 0.75;
@@ -19,9 +20,43 @@ export function feetZ(w: World, x: number, y: number): number {
   return standHeight(w.map, x, y) + w.furnTop(x, y, 0);
 }
 
-/** True when a bullet fired from feet height fz can strike a body standing at (x,y). */
-export function bodyCovers(w: World, x: number, y: number, fz: number): boolean {
-  return Math.abs(feetZ(w, x, y) - fz) <= SAME_LEVEL;
+/** The floor of a room (tiles): flat, at the ground its tent or house stands on. */
+function roomFloor(w: World, room: number, x: number, y: number): number {
+  const home = w.structs.get(roomHome(room));
+  return standHeight(w.map, home?.x ?? x, home?.y ?? y);
+}
+
+/**
+ * Feet height (tiles) at (x,y) in a room (0 = out in the open). A room stands
+ * where its house is, over the yard, so the ground there means nothing inside:
+ * it is the room's floor, up the stairs of a two-floor house, up on the room's furniture.
+ */
+export function feetZIn(w: World, x: number, y: number, room: number): number {
+  if (!room) return feetZ(w, x, y);
+  const stairs = room > 0 ? stairsHeight(w.structs.get(roomHome(room)), x, y) : 0;
+  return roomFloor(w, room, x, y) + Math.max(stairs, w.furnTop(x, y, room));
+}
+
+/** True when a bullet fired from feet height fz can strike a body standing at (x,y) (in a room, its floor and stairs count). */
+export function bodyCovers(w: World, x: number, y: number, fz: number, room = 0): boolean {
+  return Math.abs(feetZIn(w, x, y, room) - fz) <= SAME_LEVEL;
+}
+
+/** A placed thing's bottom and top (tiles): from the ground, or its room's floor. */
+export function structSpan(w: World, s: Struct): [number, number] {
+  const room = s.room ?? 0;
+  const ground = room ? roomFloor(w, room, s.x, s.y) : standHeight(w.map, s.x, s.y);
+  return [ground + (s.lift ?? 0), ground + structTop(s)];
+}
+
+/** A level bullet still strikes a thing whose top is this far (tiles) below its flight: low furniture on the shooter's own level. */
+const LOW_REACH = 0.45;
+
+/** True when a bullet fired from feet height fz meets the placed thing on its way, rather than flying over or under it. */
+export function structCovers(w: World, s: Struct, fz: number): boolean {
+  const [lo, hi] = structSpan(w, s);
+  const h = fz + SHOT_Z;
+  return h >= lo - 0.25 && h <= hi + LOW_REACH;
 }
 
 function segCircle(x1: number, y1: number, x2: number, y2: number, cx: number, cy: number, r: number): number {

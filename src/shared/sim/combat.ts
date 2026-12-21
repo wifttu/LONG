@@ -8,7 +8,7 @@ import { MAX_STEP, groundAt } from '../world/height';
 import { hash2 } from '../rng';
 import { QUESTS } from '../data/progress';
 import { addItem, removeItem } from './inventory';
-import { SHOT_Z, bodyCovers, feetZ, rayBlock, shotClear } from './los';
+import { SHOT_Z, bodyCovers, feetZ, feetZIn, rayBlock, shotClear, structCovers, structSpan } from './los';
 import type { Struct } from './types';
 import { STRUCT_HP } from './structhp';
 import { STRUCT_TOP, roomHome, roomRect, structShape, structTop, type Creature, type Drop, type Player, type Proj, type World } from './world';
@@ -144,6 +144,8 @@ export function fireGun(w: World, p: Player, wpn: WeaponDef, itemId: string) {
   const pellets = rounds;
   const spreadMul = p.hatFx('spread', 1);
   const baseAng = Math.atan2(p.input.ay, p.input.ax);
+  // from the shooter's real height: in a room that is its floor or how far up its stairs
+  const fz = feetZIn(w, p.x, p.y, p.inside);
   const angs: number[] = [];
   for (let i = 0; i < pellets; i++) {
     let ang = baseAng + (w.rng.float() - 0.5) * 2 * (wpn.spread ?? 0) * spreadMul;
@@ -154,12 +156,12 @@ export function fireGun(w: World, p: Player, wpn: WeaponDef, itemId: string) {
       id: w.newId(), kind: wpn.kind === 'bow' ? 'arrow' : 'bullet', x: p.x + Math.cos(ang) * 14, y: p.y + Math.sin(ang) * 14,
       sx: p.x, sy: p.y, vx: Math.cos(ang) * spd, vy: Math.sin(ang) * spd, owner: p.id, ownerPid: p.pid,
       dmg: wpn.dmg * p.hatFx('dmgDealt', 1), range: wpn.range, falloff: wpn.falloff ?? 0, radius: 0, structDmg: 0.3, pierce: false,
-      fromCreature: false, item: itemId, z: feetZ(w, p.x, p.y), room: p.inside || undefined,
+      fromCreature: false, item: itemId, z: fz, room: p.inside || undefined,
     };
     w.projs.set(b.id, b);
   }
   // every pellet's direction and the gun, so each gun looks and sounds like itself
-  w.emitNear(p.x, p.y, { k: 'fx', fx: wpn.kind === 'bow' ? 'bow' : 'shot', x: p.x, y: p.y, id: p.id, v: Math.round(baseAng * 100), sp: wpn.speed ?? 900, rg: wpn.range, h: Math.round((feetZ(w, p.x, p.y) + SHOT_Z) * 100), it: itemId, a: pellets > 1 ? angs : undefined });
+  w.emitNear(p.x, p.y, { k: 'fx', fx: wpn.kind === 'bow' ? 'bow' : 'shot', x: p.x, y: p.y, id: p.id, v: Math.round(baseAng * 100), sp: wpn.speed ?? 900, rg: wpn.range, h: Math.round((fz + SHOT_Z) * 100), it: itemId, a: pellets > 1 ? angs : undefined });
   if (!p.equip.hand || ITEMS[p.equip.hand.id]?.weapon?.kind !== 'bow') {
     // gunshots scare wildlife nearby
     for (const c of w.creatures.values()) {
@@ -199,11 +201,13 @@ function inCone(p: Player, x: number, y: number, range: number): boolean {
 function meleeHit(w: World, p: Player, wpn: WeaponDef) {
   const range = wpn.range + 12;
   const dmg = wpn.dmg * p.hatFx('dmgDealt', 1);
-  // creatures and players first
+  // creatures and players first (animals are only ever outside; a room shares its ground with
+  // the yard, so only those in the same room, or out in the open, on about the same level)
+  const fz = feetZIn(w, p.x, p.y, p.inside);
   let hit = false;
   for (const c of w.creatures.values()) {
-    if (c.state === 'dead') continue;
-    if (inCone(p, c.x, c.y, range + CREATURES[c.type].radius) && bodyCovers(w, c.x, c.y, feetZ(w, p.x, p.y))) {
+    if (c.state === 'dead' || p.inside) continue;
+    if (inCone(p, c.x, c.y, range + CREATURES[c.type].radius) && bodyCovers(w, c.x, c.y, fz)) {
       damageCreature(w, c, dmg, p);
       hit = true;
       break;
@@ -211,8 +215,8 @@ function meleeHit(w: World, p: Player, wpn: WeaponDef) {
   }
   if (!hit) {
     for (const o of w.players.values()) {
-      if (o === p || o.dead) continue;
-      if (inCone(p, o.x, o.y, range + o.radius) && bodyCovers(w, o.x, o.y, feetZ(w, p.x, p.y))) {
+      if (o === p || o.dead || o.inside !== p.inside) continue;
+      if (inCone(p, o.x, o.y, range + o.radius) && bodyCovers(w, o.x, o.y, fz, o.inside)) {
         damagePlayer(w, o, dmg, p, { gun: false });
         hit = true;
         break;
@@ -245,6 +249,9 @@ function meleeHit(w: World, p: Player, wpn: WeaponDef) {
   for (const id of w.gridQuery(w.structGrid, p.x, p.y, range + 40)) {
     const s = w.structs.get(id);
     if (!s || (s.room ?? 0) !== p.inside) continue;
+    // out of reach: well below the feet (the floor under the stairs, a terrace below) or high overhead
+    const [lo, hi] = structSpan(w, s);
+    if (hi < fz - 0.3 || lo > fz + 1.8) continue;
     const sh = structShape(s);
     const rr = !sh ? 12 : sh.type === 'circle' ? sh.r : Math.min(sh.w ?? 0, sh.h ?? 0) / 2;
     const cd = Math.hypot(s.x - p.x, s.y - p.y);
@@ -752,6 +759,8 @@ function stepProj(w: World, b: Proj, dt: number) {
         }
         continue;
       }
+      // a level bullet flies over things below its height (the floor seen from up the stairs)
+      if (!structCovers(w, s, b.z)) continue;
       if (segCircle(x1, y1, x2, y2, s.x, s.y, r)) {
         if (s.turret && !b.fromCreature) damageStruct(w, s, b.dmg, owner);
         else if (owner && !b.fromCreature && b.structDmg > 0 && s.kind !== 'shooting_plate') {
@@ -772,7 +781,7 @@ function stepProj(w: World, b: Proj, dt: number) {
     if (p.dead || p.id === b.owner) continue;
     if (Math.abs(p.x - x2) > 60 || Math.abs(p.y - y2) > 60) continue;
     if ((b.room ?? 0) !== p.inside) continue;
-    if (!b.room && !b.pierce && !bodyCovers(w, p.x, p.y, b.z)) continue;
+    if (!b.pierce && !bodyCovers(w, p.x, p.y, b.z, p.inside)) continue;
     if (segCircle(x1, y1, x2, y2, p.x, p.y, p.radius + 3)) {
       if (b.fromCreature) damagePlayer(w, p, b.dmg * falloff, null, { gun: true, creature: true });
       else if (b.owner === 0) damagePlayer(w, p, b.dmg, null, { gun: true, turret: true });

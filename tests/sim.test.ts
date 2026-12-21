@@ -3850,3 +3850,70 @@ describe('shooting things', () => {
     expect(plate.hp).toBe(99999);
   });
 });
+
+describe('shooting and hitting at the right height in a room', () => {
+  it('from up the stairs, bullets and blows pass over the floor below; from the floor they hit', () => {
+    const { w, p } = setup();
+    const h = { id: w.newId(), kind: 'tent', x: p.x + 600, y: p.y + 600, rot: 0, owner: p.pid, ownerName: p.name, team: '', hp: 1500, maxHp: 1500,
+      house: { stage: 'house', floors: 2, color: '#2f6fb5', power: 'none', wood: 60, transmitter: false, solar: false, windmill: false, generator: false, darkFloor: false } as Struct['house'] } as Struct;
+    w.addStruct(h);
+    const st = stairsRect(h)!;
+    const midY = (st.land + st.y1) / 2;
+    // someone else's box on the floor beside the stairs, and someone standing behind it
+    const box = { id: w.newId(), kind: 'container', x: st.x1 + 70, y: midY, rot: 0, owner: 'other-1', ownerName: '남', team: '', hp: 100, maxHp: 100, room: h.id } as Struct;
+    w.addStruct(box);
+    const q = w.addPlayer({ name: '남', skin: 'player_pink', pid: 'other-1' });
+    q.inside = h.id;
+    q.x = st.x1 + 140; q.y = midY;
+    p.inside = h.id;
+    p.ammo = 50;
+    p.input.ax = 1; p.input.ay = 0;
+    const fire = () => {
+      combat.fireGun(w, p, ITEMS.smg.weapon!, 'smg');
+      for (let k = 0; k < 12; k++) w.step(TICK_DT);
+    };
+    // half way up the stairs: the bullet flies level, high over the box and the head behind it
+    p.x = st.footX; p.y = midY;
+    expect(stairsHeight(h, p.x, p.y)).toBeGreaterThan(1);
+    const hp0 = q.energy;
+    fire();
+    expect(box.hp).toBe(100);
+    // (energy drains a little all the time: no hit is far less than one bullet)
+    expect(hp0 - q.energy).toBeLessThan(1);
+    // a hatchet swung from there doesn't reach down to the box either
+    p.equip.hand = { id: 'hatchet', n: 1 };
+    p.x = st.x1 - 6;
+    box.x = st.x1 + 26;
+    p.lastAttack = -99;
+    combat.playerAttack(w, p);
+    expect(box.hp).toBe(100);
+    // down on the floor beside the stairs: the blow and the bullets hit
+    p.x = st.x1 + 8;
+    box.x = st.x1 + 40;
+    expect(stairsHeight(h, p.x, p.y)).toBe(0);
+    p.lastAttack = -99;
+    combat.playerAttack(w, p);
+    expect(box.hp).toBeLessThan(100);
+    const hp1 = box.hp;
+    p.equip.hand = null;
+    box.x = st.x1 + 70;
+    fire();
+    expect(box.hp).toBeLessThan(hp1);
+    w.removeStruct(box.id);
+    fire();
+    expect(hp0 - q.energy).toBeGreaterThan(3);
+  });
+
+  it('a blow from inside a room never reaches out into the yard', () => {
+    const { w, p } = setup();
+    const q = w.addPlayer({ name: '남', skin: 'player_pink', pid: 'other-1' });
+    q.x = p.x + 20; q.y = p.y;
+    q.inside = 0;
+    p.inside = 999;
+    p.input.ax = 1; p.input.ay = 0;
+    const hp0 = q.energy;
+    p.lastAttack = -99;
+    combat.playerAttack(w, p);
+    expect(hp0 - q.energy).toBeLessThan(0.5);
+  });
+});
