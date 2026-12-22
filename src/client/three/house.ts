@@ -1,5 +1,5 @@
 // The house seen from outside: the one- or two-floor house model fitted to the
-// house's footprint (4 x 3 tiles, 5 x 3 with two floors), its siding in the house's paint, and what its
+// house's footprint (4 x 3 tiles, 5 x 3 with two floors), its walls in the house's paint, and what its
 // upgrades add on and around it (an antenna, solar panels, a small windmill, a
 // generator that smokes while it has fuel). Front (door) faces +z.
 
@@ -20,6 +20,8 @@ interface Fit {
   wallD: number;
   /** which side (+1 / -1 along x) the chimney is on */
   chimney: number;
+  /** where the solar panels lie, once looked up */
+  panels?: { x: number; y: number; tilt: number }[];
 }
 const fits = new Map<string, Fit>();
 
@@ -32,15 +34,24 @@ function fit(key: string): Fit | null {
   g.computeBoundingBox();
   const H = g.boundingBox!.max.y;
   const pos = g.attributes.position as THREE.BufferAttribute;
-  // the walls (low down, under the eaves) set the size
+  // the walls (low down, under the eaves) set the size: every edge's stretch
+  // between those heights (a long straight board has no corner there itself)
   let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity;
-  for (let i = 0; i < pos.count; i++) {
-    const y = pos.getY(i);
-    if (y < H * 0.15 || y > H * 0.35) continue;
-    x0 = Math.min(x0, pos.getX(i));
-    x1 = Math.max(x1, pos.getX(i));
-    z0 = Math.min(z0, pos.getZ(i));
-    z1 = Math.max(z1, pos.getZ(i));
+  const lo = H * 0.15, hi = H * 0.35;
+  const corners = g.index ? g.index.count : pos.count;
+  const corner = (i: number) => (g.index ? g.index.getX(i) : i);
+  for (let i = 0; i < corners; i++) {
+    const a = corner(i), b = corner(i % 3 === 2 ? i - 2 : i + 1);
+    const ya = pos.getY(a), yb = pos.getY(b);
+    if (Math.max(ya, yb) < lo || Math.min(ya, yb) > hi) continue;
+    for (const y of [lo, hi]) {
+      const t = ya === yb ? 0 : Math.min(1, Math.max(0, (y - ya) / (yb - ya)));
+      const x = pos.getX(a) + (pos.getX(b) - pos.getX(a)) * t, z = pos.getZ(a) + (pos.getZ(b) - pos.getZ(a)) * t;
+      x0 = Math.min(x0, x);
+      x1 = Math.max(x1, x);
+      z0 = Math.min(z0, z);
+      z1 = Math.max(z1, z);
+    }
   }
   const W = footW(key);
   // one scale for every axis: the house keeps the model's own shape (never stretched to fit)
@@ -71,19 +82,19 @@ function fit(key: string): Fit | null {
 
 // ------------------------------------------------------------ wall paint
 
-/** the paint that leaves the house as it was made (its pastel blue siding) */
+/** the paint that leaves the house as it was made (its pastel blue boards) */
 const NATURAL = '#2f6fb5';
 
 /**
- * The boards' own colour in the model's picture, or null if it has none. The
- * picture's alpha marks its siding (the greyish blue boards: not the roof,
- * trim, glass, door or stones), cleaned of the generated scratches and flecks
- * once by tools/clean_house_texture.mjs, which also notes the boards' colour.
+ * What the model notes about its walls' painted boards: their own colour, and
+ * how light its picture is where a board shows just its paint (the picture has
+ * no colour there, only light and shade). Made by tools/remake_house.mjs.
  */
-function boardsOf(key: string): THREE.Color | null {
-  const m = getModel(key)?.material as THREE.MeshToonMaterial | undefined;
-  const hex = m?.userData?.siding;
-  return m?.map && typeof hex === 'string' ? new THREE.Color(hex) : null;
+function boardsOf(key: string): { color: THREE.Color; plain: number } | null {
+  const m = getModel(key);
+  const note = m?.material.userData as { siding?: string; plain?: number } | undefined;
+  if (!note?.siding || !note.plain || !m!.geometry.attributes._paint) return null;
+  return { color: new THREE.Color(note.siding), plain: note.plain };
 }
 
 /** the boards' colour for a paint ('' or the blue swatch: the model's own) */
@@ -91,78 +102,57 @@ function boardColor(hex: string, natural: THREE.Color): THREE.Color {
   if (!hex || hex.toLowerCase() === NATURAL) return natural.clone();
   const th = { h: 0, s: 0, l: 0 };
   new THREE.Color(hex).getHSL(th, THREE.SRGBColorSpace);
-  // soft like the siding it replaces: a little less strong, a little lighter
+  // soft like the boards it covers: a little less strong, a little lighter
   return new THREE.Color().setHSL(th.h, Math.min(0.62, th.s * 0.85), Math.min(0.85, Math.max(0.2, th.l * 0.6 + 0.6 * 0.4)), THREE.SRGBColorSpace);
 }
 
-/** joints a board apart (world units) */
-const BOARD = 0.28;
+/**
+ * Light on a house. A shadow on a sunny wall is as deep as a wall turned away
+ * from the sun, no deeper: two tones, so that a paint stays the same paint under
+ * the gables. No shadow is looked up on what faces away: the map holds that very
+ * wall there, so it came out now shaded, now not, in stripes and patches. Nor on
+ * the boards right under the gables' outer ones (`_paint` = 0.25): always in shade.
+ */
+const SHADE = 90 / 255; // the toon ramp's darkest step
+const LIGHTS = THREE.ShaderChunk.lights_fragment_begin.replace(
+  /( directLight\.visible && receiveShadow )\) \? (getShadow\( directionalShadowMap\[ i \].*?\)) : 1\.0;/,
+  `$1&& dot( geometryNormal, directLight.direction ) > 0.0 ) ? ( vPaint > 0.12 && vPaint < 0.4 ? ${SHADE.toFixed(4)} : mix( ${SHADE.toFixed(4)}, 1.0, $2 ) ) : 1.0;`,
+);
+
+/** The sun's shadow of a house: its walls, roof, chimney and steps. The small boards and stones (`_paint` = 0.5) cast none: at the shadow map's size theirs come out as ragged scratches. */
+const shadowCaster = new THREE.MeshDepthMaterial();
+shadowCaster.onBeforeCompile = (sh) => {
+  sh.vertexShader = sh.vertexShader
+    .replace('void main() {', 'attribute float _paint;\nvoid main() {')
+    .replace('#include <project_vertex>', '#include <project_vertex>\nif (_paint > 0.4 && _paint < 0.75) gl_Position = vec4(2.0, 2.0, 2.0, 1.0);');
+};
 
 /**
- * Where the sun's shadow is looked up for the house: off its walls' flat faces,
- * and further out than for anything else. The generated walls are a little
- * bumpy and stand at a slant to the sun, and the usual offset left fine dark
- * stripes and smudges on them.
+ * The house body's material: the model's picture, with its walls' boards in the
+ * paint. The boards are pieces of their own that run on behind the white trim
+ * (`_paint` = 1), so the paint ends exactly where a trim board covers it.
  */
-const SHADOW_VERTEX = THREE.ShaderChunk.shadowmap_vertex
-  .replace('transformNormalByInverseViewMatrix( transformedNormal, viewMatrix )', 'transformNormalByInverseViewMatrix( houseFlatN, viewMatrix )')
-  .replace('directionalLightShadows[ i ].shadowNormalBias', 'directionalLightShadows[ i ].shadowNormalBias * 2.5');
-
-/**
- * The house body's material: the model's picture, with its siding drawn as
- * boards in `color` whose joints run straight up the walls, evenly spaced.
- */
-function bodyMaterial(mk: (opts: THREE.MeshToonMaterialParameters, rim?: number) => THREE.MeshToonMaterial, map: THREE.Texture, color: THREE.Color): THREE.MeshToonMaterial {
-  const m = mk({ map, color: 0xffffff });
+function bodyMaterial(mk: (opts: THREE.MeshToonMaterialParameters, rim?: number) => THREE.MeshToonMaterial, map: THREE.Texture, paint: THREE.Color, plain: number): THREE.MeshToonMaterial {
+  // sharp along the walls when they are seen at a slant
+  if (map.anisotropy < 8) {
+    map.anisotropy = 8;
+    map.needsUpdate = true;
+  }
+  const m = mk({ map, color: 0xffffff }, 0); // no rim light: it whitens a flat wall seen at a slant from end to end
+  m.shadowSide = THREE.DoubleSide; // a wall holds the sun off whichever way it faces
   const prev = m.onBeforeCompile;
   m.onBeforeCompile = (sh, renderer) => {
     prev.call(m, sh, renderer);
-    sh.uniforms.uSideColor = { value: color };
+    sh.uniforms.uBoards = { value: paint.clone().multiplyScalar(1 / plain) };
     sh.vertexShader = sh.vertexShader
-      .replace('void main() {', 'varying vec3 vHousePos;\nvarying vec3 vHouseN;\nvarying vec3 vHouseFlat;\nvoid main() {')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvHousePos = position;\nvHouseN = normal;')
-      .replace(
-        '#include <defaultnormal_vertex>',
-        `#include <defaultnormal_vertex>
-        // the wall this point is on, square to its axis (a slanted strip at a
-        // corner keeps its own slant: squared, it would light as the other wall)
-        vec3 houseSn = objectNormal;
-        vec2 houseXz = abs(houseSn.xz);
-        if (abs(houseSn.y) < 0.6 && max(houseXz.x, houseXz.y) > 0.92 * length(houseXz)) houseSn = houseXz.x > houseXz.y ? vec3(sign(houseSn.x), 0.0, 0.0) : vec3(0.0, 0.0, sign(houseSn.z));
-        vec3 houseFlatN = normalize(normalMatrix * houseSn);
-        vHouseFlat = houseFlatN;`,
-      )
-      .replace('#include <shadowmap_vertex>', SHADOW_VERTEX);
+      .replace('void main() {', 'attribute float _paint;\nvarying float vPaint;\nvoid main() {\nvPaint = _paint;');
     sh.fragmentShader = sh.fragmentShader
-      .replace('void main() {', 'uniform vec3 uSideColor;\nvarying vec3 vHousePos;\nvarying vec3 vHouseN;\nvarying vec3 vHouseFlat;\nvoid main() {\nfloat houseSide = 0.0;')
-      .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\nnormal = normalize(mix(normal, normalize(vHouseFlat), houseSide));')
-      .replace(
-        '#include <map_fragment>',
-        `#include <map_fragment>
-        {
-          // the picture's alpha is the siding: 1 siding, 0.5 anything else (its colour is not see-through)
-          float side = smoothstep(0.62, 0.88, sampledDiffuseColor.a);
-          diffuseColor.a = opacity;
-          houseSide = side;
-          if (side > 0.002) {
-            vec3 n = normalize(vHouseN);
-            // across the wall: x on the front and back, z on the ends
-            float u = (abs(n.x) > abs(n.z) ? vHousePos.z : vHousePos.x) / ${BOARD.toFixed(3)};
-            float f = fract(u);
-            float d = min(f, 1.0 - f);
-            float aa = fwidth(u) * 0.9 + 0.0001;
-            float joint = (1.0 - smoothstep(0.045 - aa, 0.045 + aa, d)) * (1.0 - smoothstep(0.6, 0.8, abs(n.y)));
-            float edge = (1.0 - smoothstep(0.035 - aa, 0.035 + aa, abs(f - 0.085))) * (1.0 - joint);
-            float id = floor(u + 0.5);
-            float tone = 1.0 + (fract(sin(id * 12.9898 + 4.1) * 43758.5453) - 0.5) * 0.06;
-            vec3 board = uSideColor * tone * (1.0 - 0.32 * joint) * (1.0 + 0.07 * edge);
-            diffuseColor.rgb = mix(diffuseColor.rgb, board, side);
-          }
-        }`,
-      );
+      .replace('void main() {', 'uniform vec3 uBoards;\nvarying float vPaint;\nvoid main() {')
+      .replace('#include <map_fragment>', '#include <map_fragment>\nif (vPaint > 0.75) diffuseColor.rgb *= uBoards;')
+      .replace('#include <lights_fragment_begin>', LIGHTS);
   };
   const key0 = m.customProgramCacheKey.bind(m);
-  m.customProgramCacheKey = () => key0() + '-siding';
+  m.customProgramCacheKey = () => key0() + '-boards';
   return m;
 }
 
@@ -198,11 +188,19 @@ function solarTexture(): THREE.Texture {
   return panelTex;
 }
 
-/** A thing standing on the roof at (x, z): its base height and the slope there (front-back). */
-function onRoof(f: Fit, x: number, z: number): { y: number; tilt: number } {
-  const a = f.top(x, z - 0.3);
-  const b = f.top(x, z + 0.3);
-  return { y: f.top(x, z), tilt: Math.atan2(a - b, 0.6) };
+/**
+ * A panel lying on the roof round (x, z), `w` wide and `d` deep seen from above:
+ * the slope there (front-back) and the height at which it rests on the tiles' tops.
+ */
+function onRoof(f: Fit, x: number, z: number, w: number, d: number): { y: number; tilt: number } {
+  const row = (t: number) => {
+    let y = 0;
+    for (let i = 0; i <= 8; i++) y = Math.max(y, f.top(x + (i / 8 - 0.5) * w, z + t * d));
+    return y;
+  };
+  const ts = [-0.5, 0, 0.5], ys = ts.map(row);
+  const slope = (ys[0] - ys[2]) / d;
+  return { y: Math.max(...ts.map((t, i) => ys[i] + slope * t * d)), tilt: Math.atan(slope) };
 }
 
 /**
@@ -227,11 +225,12 @@ export function makeModelHouse(look: HouseLook, live: boolean): { group: THREE.G
   const dark = () => mk({ color: '#3d4347' }, 0.2);
   const bm = base.material as THREE.MeshToonMaterial;
   const boards = boardsOf(key);
-  const mat = bm.map && boards ? bodyMaterial(mk, bm.map, boardColor(look.color, boards)) : bm.map ? mk({ map: bm.map, color: 0xffffff }) : mk({ color: bm.color ?? 0xffffff, vertexColors: !!bm.vertexColors });
+  const mat = bm.map && boards ? bodyMaterial(mk, bm.map, boardColor(look.color, boards.color), boards.plain) : bm.map ? mk({ map: bm.map, color: 0xffffff }) : mk({ color: bm.color ?? 0xffffff, vertexColors: !!bm.vertexColors });
   const group = new THREE.Group();
   const body = new THREE.Mesh(f.geometry, mat);
   body.castShadow = live;
   body.receiveShadow = true;
+  if (boards) body.customDepthMaterial = shadowCaster;
   group.add(body);
   const side = -f.chimney; // the roof half away from the chimney
   const front = f.wallD / 4;
@@ -258,11 +257,11 @@ export function makeModelHouse(look: HouseLook, live: boolean): { group: THREE.G
     group.add(m);
   }
   if (look.solar) {
-    // two panels on the front slope
+    // two panels on the front slope, one on either side of the dormer
     const pm = mk({ map: solarTexture(), color: 0xffffff }, 0.3);
     const frame = metal();
-    for (const x of [side * 0.11 * f.w, side * 0.33 * f.w]) {
-      const r = onRoof(f, x, front);
+    f.panels ??= [-0.33 * f.w, 0.33 * f.w].map((x) => ({ x, ...onRoof(f, x, front, 1, 0.56) }));
+    for (const r of f.panels) {
       const p = new THREE.Group();
       const fr = new THREE.Mesh(new THREE.BoxGeometry(1.0, 0.05, 0.8), frame);
       const pan = new THREE.Mesh(new THREE.PlaneGeometry(0.94, 0.74), pm);
@@ -270,7 +269,7 @@ export function makeModelHouse(look: HouseLook, live: boolean): { group: THREE.G
       pan.position.y = 0.03;
       p.add(fr, pan);
       p.rotation.x = r.tilt;
-      p.position.set(x, r.y + 0.06, front);
+      p.position.set(r.x, r.y + 0.045, front);
       p.castShadow = live;
       group.add(p);
     }
