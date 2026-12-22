@@ -148,6 +148,17 @@ export function toast(text: string, kind: 'info' | 'good' | 'bad' | 'event' = 'i
   setTimeout(() => el.remove(), kind === 'event' ? 6600 : 3400);
 }
 
+/** An achievement, as a gold notice in the same lane as the others: never a card over the
+ *  middle of the screen (it covered the respawn buttons and the workbench list). */
+export function achToast(name: string, desc: string) {
+  if (!toastBox) return;
+  const el = h('div', { class: 'toast ach' }, h('span', { class: 'star' }, '★'), h('span', null, h('small', null, '도전 과제 달성 '), h('b', null, name), h('small', null, ' · ' + desc)));
+  toastBox.append(el);
+  while (toastBox.children.length > 3) toastBox.firstElementChild?.remove();
+  setTimeout(() => el.classList.add('out'), 3600);
+  setTimeout(() => el.remove(), 4200);
+}
+
 // ---------------------------------------------------------------- sheets (modal panels)
 let sheetHost: HTMLElement;
 let current: { el: HTMLElement; id: string; onClose?: () => void; refresh?: () => void } | null = null;

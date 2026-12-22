@@ -18,7 +18,7 @@ import { ctx } from '../ctx';
 import { markTipSeen, tipSeen } from '../prefs';
 import { sfx } from '../sound';
 import { state } from '../state';
-import { amount, art, closePopup, closeSheet, currentSheet, drawArt, h, icon, iconArt, initPopups, initSheets, initToasts, coin, itemName, mk, openSheet, popup, rarityLabel, sheetOpen, toast } from './core';
+import { achToast, amount, art, closePopup, closeSheet, currentSheet, drawArt, h, icon, iconArt, initPopups, initSheets, initToasts, coin, itemName, mk, openSheet, popup, rarityLabel, sheetOpen, toast } from './core';
 import { soundBoard } from './soundboard';
 import { houseSetupDialog, mapImage, openCook, openInventory, openMap, pinDialog, recipeBook, refreshOpenPanels, openPeople, showContainer, showPeople, showShop, showStruct, showTrade, showVend } from './panels';
 import { drawQuestPin, questTargets } from './questnav';
@@ -1182,6 +1182,8 @@ function noteGains() {
 }
 
 function flyGain(id: string, n: number) {
+  // nothing flies over an open window (it covered the quest cards); its own notice says what came
+  if (sheetOpen()) return;
   const bag = document.getElementById('bag-btn');
   const from = ctx.scene?.gatherScreenPos() ?? { x: innerWidth / 2, y: innerHeight / 2 };
   // "+2 나무" rising where it came from
@@ -1247,10 +1249,7 @@ function routeUi(ev: Extract<GameEvent, { k: 'ui' }>) {
 
 function achPopup(name: string, desc: string) {
   sfx('ach');
-  const el = h('div', { class: 'ach-pop' }, h('div', { class: 'ach-pop-icon' }, h('span', { class: 'star' }, '★')), h('div', null, h('div', { class: 'muted' }, '도전 과제 달성!'), h('b', null, name), h('div', { class: 'muted' }, desc)));
-  document.getElementById('ui')!.append(el);
-  setTimeout(() => el.classList.add('out'), 3500);
-  setTimeout(() => el.remove(), 4200);
+  achToast(name, desc);
 }
 
 function catchPopup(ev: { fish: string; cm?: number; g?: number; best?: 'me' | 'island'; again?: boolean }) {

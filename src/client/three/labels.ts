@@ -28,6 +28,8 @@ const AVOID: Record<string, number> = {
   'crate-label': 0,
   town: 1,
   qmark: 2,
+  // the HP bar of a thing being hit (a tall tree's sat over the top buttons)
+  'hpbar obj': 3,
 };
 
 type Box = { x0: number; x1: number; y0: number; y1: number };

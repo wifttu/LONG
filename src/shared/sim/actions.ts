@@ -756,6 +756,7 @@ function buy(w: World, p: Player, m: ActionMsg) {
     if (k >= 0) w.traveler.stock[k] = w.rollTravelerItem(); // stock changes after every sale
   }
   w.emitTo(p, { k: 'fx', fx: 'coin', x: p.x, y: p.y });
+  w.notice(p, `${ITEMS[id]?.name ?? id} ${qty}개 구매 (-${total.toLocaleString('ko-KR')}mk)`, 'good');
   p.dirty = true;
   openShop(w, p, def.id, num(m.x), num(m.y));
 }
@@ -791,6 +792,7 @@ function sell(w: World, p: Player, m: ActionMsg) {
     } else w.general.push({ id: s.id, n, at: w.time });
   }
   w.emitTo(p, { k: 'fx', fx: 'coin', x: p.x, y: p.y, v: total });
+  w.notice(p, `${ITEMS[s.id]?.name ?? s.id} ${n}개 판매 (+${total.toLocaleString('ko-KR')}mk)`, 'good');
   p.dirty = true;
   openShop(w, p, def.id, num(m.x), num(m.y));
 }
@@ -1810,7 +1812,9 @@ function questOp(w: World, p: Player, op: string, id: string, m: ActionMsg) {
     for (const r of def.reward.items ?? []) w.give(p, r.id, r.n);
     if (def.reward.mk) p.mk += def.reward.mk;
     if (def.reward.unlock && !p.unlocks.includes(def.reward.unlock)) p.unlocks.push(def.reward.unlock);
-    w.notice(p, `퀘스트 완료: ${def.name}!`, 'good');
+    // what it gave, said here: item pop-ups are not drawn over the open quest window
+    const got = [...(def.reward.items ?? []).map((r) => `${ITEMS[r.id]?.name ?? r.id} ${r.n}개`), ...(def.reward.mk ? [`${def.reward.mk.toLocaleString('ko-KR')}mk`] : [])];
+    w.notice(p, `퀘스트 완료: ${def.name}!` + (got.length ? ` 보상: ${got.join(', ')}` : ''), 'good');
     w.emitTo(p, { k: 'fx', fx: 'quest', x: p.x, y: p.y });
   }
   p.dirty = true;

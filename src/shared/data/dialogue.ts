@@ -160,9 +160,20 @@ export const TALK: Record<string, string[]> = {
   pix: ['수수께끼 가방? 좋은 걸로 바꿔줄게.'],
 };
 
+/** What they say once the player's tent has become a house (no more "how to build one"). */
+const TALK_HOUSE: Record<string, string[]> = {
+  builder: [
+    '집이 생겼네! 작업대의 집 관리 탭에서 업그레이드를 해 봐.',
+    '2층을 올리면 1층도 넓어지고 계단으로 오르내릴 수 있어.',
+    '집은 나무를 먹고 버텨. 나무가 떨어지면 집도 안의 물건도 사라지니 넉넉히 넣어 둬.',
+    '가구는 집 안에 두는 게 제일이야. 잡화점에 팔아 봤자 재료값밖에 안 쳐 줘.',
+    '전력 업그레이드를 하면 가로등이랑 스프링클러를 돌릴 수 있지.',
+  ],
+};
+
 /** The line to show: the greeting first, then the rest in turn. */
-export function talkLine(shop: string, greet: string, n: number): { text: string; more: boolean } {
-  const lines = TALK[shop] ?? [greet];
+export function talkLine(shop: string, greet: string, n: number, me: { house?: boolean } = {}): { text: string; more: boolean } {
+  const lines = (me.house ? TALK_HOUSE[shop] : undefined) ?? TALK[shop] ?? [greet];
   const i = ((n % lines.length) + lines.length) % lines.length;
   return { text: lines[i] ?? greet, more: lines.length > 1 };
 }

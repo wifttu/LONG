@@ -756,7 +756,8 @@ function renderShop() {
   const body = h('div');
   // what they say: the greeting first, then a new line each visit or tap
   const shopId = String(d.shop);
-  const line = talkLine(shopId, String(d.greet), talkSeen.get(shopId) ?? 0);
+  const hasHouse = [...state.structs.values()].some((st) => st.owner === me.pid && st.house?.stage === 'house');
+  const line = talkLine(shopId, String(d.greet), talkSeen.get(shopId) ?? 0, { house: hasHouse });
   const bubble = h('button', { class: 'greet' + (line.more ? ' more' : ''), onclick: () => { talkSeen.set(shopId, (talkSeen.get(shopId) ?? 0) + 1); renderShop(); } }, line.text);
   body.append(h('div', { class: 'shop-top' }, bubble, money(me.mk)));
   const list = h('div', { class: 'plist' });
@@ -1660,6 +1661,9 @@ function houseView(house: Record<string, unknown> | null): HTMLElement {
 
 // ---------------------------------------------------------------- crafting
 let craftFilter = '';
+/** the order the list was first shown in while this workbench stays open: crafting
+ *  must not reshuffle the rows under the finger (a quick second tap made the wrong thing) */
+let craftOrder: { key: string; ids: string[] } | null = null;
 function craftView(adv: boolean): HTMLElement {
   const me = state.me!;
   const hasBook = me.inv.some((s) => s?.id === 'crafting_book');
@@ -1677,7 +1681,14 @@ function craftView(adv: boolean): HTMLElement {
       .filter((r) => recipeAvailable(me, r) || hasBook)
       .filter((r) => !craftFilter || ITEMS[r.out].name.includes(craftFilter));
     const can = (r: Recipe) => r.inputs.every((i) => count(me.inv, i.id!) >= i.n);
-    recipes.sort((a, b) => Number(can(b)) - Number(can(a)));
+    // what can be made first, decided once when the workbench opens (or the search changes)
+    const sheet = 'struct:' + (lastStruct?.s.id ?? '');
+    const key = `${sheet}|${adv}|${craftFilter}`;
+    if (!craftOrder || craftOrder.key !== key || currentSheet() !== sheet) {
+      craftOrder = { key, ids: [...recipes].sort((a, b) => Number(can(b)) - Number(can(a))).map((r) => r.id) };
+    }
+    const rank = new Map(craftOrder.ids.map((id, k) => [id, k]));
+    recipes.sort((a, b) => (rank.get(a.id) ?? 1e9) - (rank.get(b.id) ?? 1e9));
     for (const r of recipes.slice(0, 80)) {
       const locked = !recipeAvailable(me, r);
       const ok = can(r) && !locked;

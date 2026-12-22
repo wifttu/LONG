@@ -1455,7 +1455,8 @@ export class World3D implements SceneApi {
     this.camTarget.y += (gy + 0.95 - this.camTarget.y) * (1 - Math.exp(-6 * dt));
     this.camDist += (this.camDistTarget - this.camDist) * (1 - Math.exp(-8 * dt));
     // pull in when a cliff or wall is between the player and the camera (not
-    // in the map editor, which looks down from high above, over the cave's walls too)
+    // in the map editor, which looks down from high above, over the cave's walls too);
+    // in a room, when the stairs are (the lens never ends up inside them)
     let dist = this.camDist;
     const cp = Math.cos(this.camPitch);
     const dx = Math.sin(this.camYaw) * cp;
@@ -1466,7 +1467,7 @@ export class World3D implements SceneApi {
       const d = (this.camDist * i) / N;
       const px = this.camTarget.x + dx * d;
       const pz = this.camTarget.z + dz * d;
-      const ground = this.interior ? -99 : groundAt(state.map, px * TILE, pz * TILE);
+      const ground = this.interior ? this.roomTop(px * TILE, pz * TILE) : groundAt(state.map, px * TILE, pz * TILE);
       if (ground + 0.3 > this.camTarget.y + dy * d) {
         dist = Math.max(0.45, d - (this.camDist / N) * 1.5);
         break;
@@ -2601,11 +2602,19 @@ export class World3D implements SceneApi {
   // ---------------------------------------------------------------- rooms inside tents and houses
   /** my character jumped far this frame (respawn, ferry, teleport) */
   private jumped = false;
-  private interior: { id: number; key: string; group: THREE.Group; hidden: THREE.Object3D[]; floor: number; bg: THREE.Color | null; fog: [number, number] } | null = null;
+  private interior: { id: number; key: string; group: THREE.Group; hidden: THREE.Object3D[]; floor: number; bg: THREE.Color | null; fog: [number, number]; stairs: ReturnType<typeof stairsRect> } | null = null;
 
   /** Ground height for things at sim position (px,py): the room floor while inside. */
   private floorAt(px: number, py: number): number {
     return this.interior ? this.interior.floor : groundAt(state.map, px, py);
+  }
+
+  /** In a room: the top of the stairs and their landing at (px, py) (downstairs in a two-floor house), else the floor. */
+  private roomTop(px: number, py: number): number {
+    const it = this.interior!;
+    const s = it.stairs;
+    if (!s || px < s.x0 || px > s.x1 || py < s.y0 || py > s.y1) return it.floor;
+    return it.floor + (py <= s.land ? STAIRS_RISE : (STAIRS_RISE * (s.y1 - py)) / (s.y1 - s.land));
   }
 
   private syncInterior() {
@@ -2648,7 +2657,7 @@ export class World3D implements SceneApi {
     }
     this.scene.add(group);
     const fog = this.scene.fog as THREE.Fog;
-    this.interior = { id: room, key, group, hidden, floor, bg: (this.scene.background as THREE.Color | null) ?? null, fog: [fog.near, fog.far] };
+    this.interior = { id: room, key, group, hidden, floor, bg: (this.scene.background as THREE.Color | null) ?? null, fog: [fog.near, fog.far], stairs: room > 0 ? stairsRect(h) : null };
     this.labels.indoor = true;
     this.scene.background = new THREE.Color('#1a140f');
     fog.near = 200;
@@ -2722,23 +2731,28 @@ export class World3D implements SceneApi {
       mat.position.set(px2w(R.doorX), floorY + 0.012, px2w(R.doorY) + 0.15);
       g.add(mat);
     }
-    // walls (fade when between the camera and the player)
+    // walls: solid. A wall between the camera and the player drops to a low rim below
+    // instead; dithering them near the lens only opened a big black hole onto the void
+    // round the room (beside a side wall or the stairs)
     const wallCol = house ? h.house?.color ?? '#c0392b' : '#e8892f';
-    const wallMat = toon({ color: house ? shade(wallCol, 0.35) : wallCol }, 0.25, 0, true);
-    const trimMat = toon({ color: house ? '#7a5234' : '#b4561d' }, 0.2, 0, true);
-    // walls on the camera's side drop to a low rim (cutaway) so the room stays in view
-    const walls: { g: THREE.Group; axis: 'x' | 'z'; at: number; out: number }[] = [];
+    const wallMat = toon({ color: house ? shade(wallCol, 0.35) : wallCol }, 0.25, 0);
+    const trimMat = toon({ color: house ? '#7a5234' : '#b4561d' }, 0.2, 0);
+    // walls on the camera's side drop to a low rim (cutaway) so the room stays in view.
+    // Downstairs in a two-floor house they go on up past the top of the stairs, so
+    // climbing them never shows the dark outside over the wall tops
+    const wallH = st && !upstairs ? H + STAIRS_RISE : H;
+    const walls: { g: THREE.Group; axis: 'x' | 'z'; at: number; out: number; rim: number; lintel?: boolean }[] = [];
     const wall = (w: number, d: number, x: number, z: number, axis: 'x' | 'z', out: number) => {
       const wg = new THREE.Group();
       wg.position.set(x, floorY, z);
-      const m = new THREE.Mesh(new THREE.BoxGeometry(w, H, d), wallMat);
-      m.position.y = H / 2;
+      const m = new THREE.Mesh(new THREE.BoxGeometry(w, wallH, d), wallMat);
+      m.position.y = wallH / 2;
       m.receiveShadow = true;
       const band = new THREE.Mesh(new THREE.BoxGeometry(w + 0.02, 0.22, d + 0.02), trimMat);
       band.position.y = house ? 0.11 : H * 0.62;
       wg.add(m, band);
       g.add(wg);
-      walls.push({ g: wg, axis, at: axis === 'x' ? x : z, out });
+      walls.push({ g: wg, axis, at: axis === 'x' ? x : z, out, rim: (0.14 * H) / wallH });
       return wg;
     };
     const doorW = 1.5;
@@ -2755,6 +2769,18 @@ export class World3D implements SceneApi {
       gap.rotation.x = -Math.PI / 2;
       gap.position.set(cx, floorY + 0.015, cz + D / 2 - T / 2);
       g.add(gap);
+      // the wall over the door (a house's walls are taller than the door)
+      const doorH = 2.1;
+      if (wallH > doorH + 0.05) {
+        const lg = new THREE.Group();
+        lg.position.set(cx, floorY, cz + D / 2 - T / 2);
+        const m = new THREE.Mesh(new THREE.BoxGeometry(doorW + 0.02, wallH - doorH, T), wallMat);
+        m.position.y = (doorH + wallH) / 2;
+        m.receiveShadow = true;
+        lg.add(m);
+        g.add(lg);
+        walls.push({ g: lg, axis: 'z', at: cz + D / 2 - T / 2, out: 1, rim: (0.14 * H) / wallH, lintel: true });
+      }
     }
     g.userData.walls = walls;
     if (st) this.buildStairs(g, st, R, floorY, H, upstairs, back, T);
@@ -4685,11 +4711,14 @@ export class World3D implements SceneApi {
     this.guard('world', () => {
     if (this.interior) {
       const cam = this.camera.position;
-      for (const wl of this.interior.group.userData.walls as { g: THREE.Group; axis: 'x' | 'z'; at: number; out: number }[]) {
+      for (const wl of this.interior.group.userData.walls as { g: THREE.Group; axis: 'x' | 'z'; at: number; out: number; rim: number; lintel?: boolean }[]) {
         const c = wl.axis === 'x' ? cam.x : cam.z;
-        const low = (c - wl.at) * wl.out > 0.1;
-        const k = low ? 0.14 : 1;
+        // down as soon as the lens reaches the wall's inner face (no peeking through it)
+        const low = (c - wl.at) * wl.out > -0.3;
+        const k = low ? wl.rim : 1;
         wl.g.scale.y += (k - wl.g.scale.y) * Math.min(1, dt * 10);
+        // the piece over the door goes as the wall starts down (no bar left floating in the doorway)
+        if (wl.lintel) wl.g.visible = wl.g.scale.y > 0.9;
       }
     }
     if (!this.interior) {
