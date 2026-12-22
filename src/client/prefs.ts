@@ -16,7 +16,6 @@ export interface Prefs {
   server: string;
   pvp: boolean;
   hardcore: boolean;
-  bots: number;
   day: number;
   fastEvents: boolean;
   tentDecay: boolean;
@@ -30,7 +29,7 @@ export function defaultServer(): string {
 }
 
 export function loadPrefs(): Prefs {
-  const def: Prefs = { name: '', skin: DEFAULT_LOOK_CODE, look: DEFAULT_LOOK_CODE, server: defaultServer(), pvp: true, hardcore: false, bots: 6, day: 24, fastEvents: true, tentDecay: true };
+  const def: Prefs = { name: '', skin: DEFAULT_LOOK_CODE, look: DEFAULT_LOOK_CODE, server: defaultServer(), pvp: true, hardcore: false, day: 24, fastEvents: true, tentDecay: true };
   try {
     const saved = JSON.parse(localStorage.getItem(PREF_KEY) ?? '{}') as Partial<Prefs>;
     const p: Prefs = { ...def, ...saved };

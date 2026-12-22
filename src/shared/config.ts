@@ -27,7 +27,6 @@ export interface ServerConfig {
   HeliCrashIntervalMinutes: number;
   WreckIntervalMinutes: number; // a shipwreck drifts ashore
   EventWarningMinutes: number; // airdrop announcement lead time (original: 10)
-  Bots: number;               // AI researchers (offline / empty servers)
   Seed: number;
 }
 
@@ -56,7 +55,6 @@ export const DEFAULT_CONFIG: ServerConfig = {
   HeliCrashIntervalMinutes: 45,
   WreckIntervalMinutes: 60,
   EventWarningMinutes: 10,
-  Bots: 6,
   Seed: 20260214,
 };
 

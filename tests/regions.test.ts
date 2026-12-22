@@ -14,7 +14,7 @@ import { standHeight } from '../src/shared/world/height';
 import { Biome, CRATER, ISLANDS, T, isWaterTile } from '../src/shared/world/mapgen';
 
 function setup() {
-  const w = createWorld({ ...DEFAULT_CONFIG, Bots: 0 }, undefined, { bots: 0 });
+  const w = createWorld({ ...DEFAULT_CONFIG });
   const p = w.addPlayer({ name: '테스터', skin: 'player_orange', pid: 'region-1' });
   p.daily = { day: dayKey(), tasks: [] };
   return { w, p, m: w.map };
@@ -177,7 +177,7 @@ describe('what only the regions make', () => {
     ps.inv[5] = { id: 'pearl_rod', n: 1 };
     const chestId = 990001;
     save.structs.push({ id: chestId, kind: 'container', x: p.x + 60, y: p.y, rot: 0, owner: p.pid, ownerName: p.name, team: '', hp: 100, maxHp: 100, inv: [{ id: 'pearl_rod', n: 1 }, { id: 'wood', n: 5 }] });
-    const w2 = createWorld({ ...DEFAULT_CONFIG, Bots: 0 }, save, { bots: 0 });
+    const w2 = createWorld({ ...DEFAULT_CONFIG }, save);
     const p2 = w2.addPlayer({ name: '테스터', skin: 'player_orange', pid: p.pid });
     expect(p2.equip.hand).toBeNull();
     expect(p2.inv.some((s) => s?.id === 'pearl_rod')).toBe(false);

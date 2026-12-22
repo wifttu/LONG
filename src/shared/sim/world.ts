@@ -1,8 +1,7 @@
-// The authoritative game simulation. Runs in the browser (offline mode with
-// bots) and on the Node server (multiplayer) unchanged.
+// The authoritative game simulation. Runs in the browser (offline mode) and
+// on the Node server (multiplayer) unchanged.
 
 import { STORE_SKINS, playerSkin } from '../data/skins';
-import { DEFAULT_LOOK_CODE } from '../data/looks';
 import {
   AMMO_MAX, ARROW_MAX, BASE_SLOTS, BOAT_SPEED, CLAIM_RADIUS, DROP_DESPAWN, ENERGY_DRAIN_COLD, ENERGY_DRAIN_IDLE,
   ENERGY_DRAIN_RUN, ENERGY_DRAIN_SWIM, ENERGY_DRAIN_SWIM_DEEP, ENERGY_FLOOR_NORMAL, ENERGY_HEAT_REGEN, FISH_SPOT_MAX, FISH_SPOT_REGEN,
@@ -35,7 +34,6 @@ import type { FishRecord, FishSize } from './fishsize';
 import { WRECK_LOCK, findWreckSpot, hitsWreck, makeWreck, type WreckState } from './wreck';
 import { petWatch } from './pets';
 import { PET_BY_ID } from '../data/pets';
-import type { BotBrain } from './ai';
 
 export interface Creature {
   id: number;
@@ -232,7 +230,6 @@ export class Player {
   fireWasDown = false;
   lowEnergyFlag = false;
   dirty = true;
-  bot: BotBrain | null = null;
   admin = false;
   /** test-version cheats */
   god = false;
@@ -344,7 +341,6 @@ export class World {
     playerAttack: (w: World, p: Player) => void;
     onEnterRegion: (w: World, p: Player, region: string) => void;
     checkAchievements: (w: World, p: Player) => void;
-    botThink: (w: World, p: Player, dt: number) => void;
     tendPublicBoats: (w: World) => void;
   };
 
@@ -421,26 +417,24 @@ export class World {
     return null;
   }
   onlineCount(): number {
-    let n = 0;
-    for (const p of this.players.values()) if (!p.bot) n++;
-    return n;
+    return this.players.size;
   }
 
   // ---------------------------------------------------------------- events
   emitTo(p: Player, ev: GameEvent) {
-    if (!p.bot) p.events.push(ev);
+    p.events.push(ev);
   }
   emitAll(ev: GameEvent) {
-    for (const p of this.players.values()) if (!p.bot) p.events.push(ev);
+    for (const p of this.players.values()) p.events.push(ev);
   }
   emitNear(x: number, y: number, ev: GameEvent, r = VIEW_RADIUS + 200) {
-    for (const p of this.players.values()) if (!p.bot && Math.abs(p.x - x) < r && Math.abs(p.y - y) < r) p.events.push(ev);
+    for (const p of this.players.values()) if (Math.abs(p.x - x) < r && Math.abs(p.y - y) < r) p.events.push(ev);
   }
   /** Tell the people concerned (those online) that a sale has ended. */
   auctionTold(a: Parameters<typeof auctionNews>[0], except = '') {
     for (const n of auctionNews(a)) {
       if (n.pid === except) continue;
-      const o = [...this.players.values()].find((x) => x.pid === n.pid && !x.bot);
+      const o = [...this.players.values()].find((x) => x.pid === n.pid);
       if (o) this.notice(o, n.text, 'good');
     }
   }
@@ -458,7 +452,7 @@ export class World {
   }
 
   // ---------------------------------------------------------------- players
-  addPlayer(join: { name: string; skin: string; pid: string; cos?: unknown }, opts: { bot?: BotBrain | null; admin?: boolean } = {}): Player {
+  addPlayer(join: { name: string; skin: string; pid: string; cos?: unknown }, opts: { admin?: boolean } = {}): Player {
     // store purchases (test purchases for now; a real store would be checked by the server)
     const cos = Array.isArray(join.cos) ? join.cos.filter((c): c is string => typeof c === 'string' && (!!EMOTE_BY_ID[c]?.rare || STORE_SKINS.includes(c))).slice(0, 64) : [];
     const existing = [...this.players.values()].find((p) => p.pid === join.pid);
@@ -466,11 +460,10 @@ export class World {
       existing.cosmetics = new Set(cos);
       return existing;
     }
-    // players wear their own character, or a store skin they own; bots wear anything
-    const skin = opts.bot ? join.skin || DEFAULT_LOOK_CODE : playerSkin(join.skin, cos);
+    // players wear their own character, or a store skin they own
+    const skin = playerSkin(join.skin, cos);
     const p = new Player(this.newId(), join.pid, sanitizeName(join.name), skin);
     p.cosmetics = new Set(cos);
-    p.bot = opts.bot ?? null;
     p.admin = !!opts.admin || this.cfg.AdminIDs.split(/\s+/).includes(join.pid);
     const save = this.saves.get(join.pid);
     if (save) {
@@ -485,9 +478,9 @@ export class World {
     if (this.cfg.CoopPlay) p.team = 'coop';
     this.players.set(p.id, p);
     if (!p.ach.includes('welcome')) this.unlockAch(p, 'welcome');
-    if (!p.bot) this.noticeAll(`${p.name} 님이 섬에 도착했습니다.`, 'info');
+    this.noticeAll(`${p.name} 님이 섬에 도착했습니다.`, 'info');
     this.emitTo(p, { k: 'notice', text: this.cfg.ServerMOTD, kind: 'info' });
-    if (!p.bot) this.remindDecay(p);
+    this.remindDecay(p);
     p.dirty = true;
     return p;
   }
@@ -507,7 +500,7 @@ export class World {
     if (t) endTrade(this, t, '상대가 떠나서 거래가 취소됐어요.');
     this.saves.set(p.pid, this.savePlayer(p));
     this.players.delete(id);
-    if (!p.bot) this.noticeAll(`${p.name} 님이 섬을 떠났습니다.`, 'info');
+    this.noticeAll(`${p.name} 님이 섬을 떠났습니다.`, 'info');
   }
 
   savePlayer(p: Player): PlayerSave {
@@ -608,10 +601,7 @@ export class World {
   step(dt = TICK_DT) {
     this.time += dt;
     this.tick++;
-    for (const p of this.players.values()) {
-      if (p.bot) this.hooks.botThink(this, p, dt);
-      this.updatePlayer(p, dt);
-    }
+    for (const p of this.players.values()) this.updatePlayer(p, dt);
     this.hooks.updateAI(this, dt);
     this.hooks.updateCombat(this, dt);
     if (this.tick % 10 === 0) {
@@ -1077,7 +1067,7 @@ export class World {
     }
 
     // a new day: daily tasks; finished tasks pay out
-    if (!p.bot && this.tick % 20 === p.id % 20 && updateDaily(this, p)) p.dirty = true;
+    if (this.tick % 20 === p.id % 20 && updateDaily(this, p)) p.dirty = true;
     // region tracking (visit objectives, achievements)
     if (this.tick % 10 === p.id % 10) {
       let reg = '';
@@ -1184,22 +1174,24 @@ export class World {
       if (k >= 10) this.unlockAch(killer, 'kill10');
       if (k >= 100) this.unlockAch(killer, 'kill100');
     }
-    // a bot falling to the island (not to a person) is background noise
-    const quiet = !!p.bot && (!killer || !!killer.bot);
-    this.emitNear(p.x, p.y, { k: 'chat', from: '', text: msg, ch: 'system', ...(quiet ? { bot: true } : {}) }, 2000);
+    this.emitNear(p.x, p.y, { k: 'chat', from: '', text: msg, ch: 'system' }, 2000);
     this.emitNear(p.x, p.y, { k: 'fx', fx: 'death', x: p.x, y: p.y, id: p.id });
     p.dirty = true;
   }
 
   respawnOptions(p: Player): { id: string; name: string }[] {
     const opts: { id: string; name: string }[] = [];
-    // own and PIN-known houses first, then docks
+    // own house or tent (and houses whose PIN they know) first, then the town everyone
+    // starts in. No other docks: dying is not a free trip across the islands.
     for (const s of this.structs.values()) {
       if (!s.house) continue;
       if (s.owner === p.pid) opts.push({ id: 'house:' + s.id, name: s.house.stage === 'house' ? '내 집' : '내 텐트' });
       else if (p.pins.includes(s.id)) opts.push({ id: 'house:' + s.id, name: `${s.ownerName}의 집` });
     }
-    for (const d of this.map.docks) opts.push({ id: 'dock:' + d.id, name: d.name });
+    for (const id of this.map.startOutposts) {
+      const t = this.map.towns.find((tt) => tt.id === id);
+      if (t) opts.push({ id: 'town:' + id, name: t.name });
+    }
     return opts;
   }
 
@@ -1235,11 +1227,12 @@ export class World {
     if (p.inside) {
       // placed exactly, no scatter
     } else if (!x) {
-      const id = choice.startsWith('dock:') ? choice.slice(5) : '';
-      const d = this.map.docks.find((dd) => dd.id === id) ?? this.map.docks.find((dd) => dd.id === 'hq')!;
-      const town = this.map.towns.find((t) => t.id === d.id);
-      x = town ? town.x : d.x;
-      y = town ? town.y + 40 : d.y;
+      // the starting town (any other choice, or a house no longer there, lands there too)
+      const outs = this.map.startOutposts;
+      const id = choice.startsWith('town:') && outs.includes(choice.slice(5)) ? choice.slice(5) : outs[0];
+      const town = this.map.towns.find((t) => t.id === id)!;
+      x = town.x;
+      y = town.y + 40;
     }
     if (!p.inside) {
       p.x = x + this.rng.range(-20, 20);
@@ -1316,7 +1309,7 @@ export class World {
     if (p.ach.includes(id)) return;
     p.ach.push(id);
     p.dirty = true;
-    if (!p.bot) this.emitTo(p, { k: 'ach', id });
+    this.emitTo(p, { k: 'ach', id });
   }
 
   // ---------------------------------------------------------------- fishing
@@ -1467,7 +1460,7 @@ export class World {
       }
     }
     // crates respawn; fewer players online = slower respawn
-    const online = Math.max(1, this.onlineCount() + [...this.players.values()].filter((p) => p.bot).length * 0.5);
+    const online = Math.max(1, this.onlineCount());
     for (const c of this.crates.values()) {
       if (c.dynamic) {
         if ((c.expires && c.expires < now) || (!c.ready && c.inv.every((s) => !s) && c.mk === 0)) {
@@ -1572,7 +1565,7 @@ export class World {
     }
     if (step <= was) return;
     this.misc.set(key, step);
-    const owner = [...this.players.values()].find((p) => p.pid === s.owner && !p.bot);
+    const owner = [...this.players.values()].find((p) => p.pid === s.owner);
     if (owner) this.notice(owner, homeWarning(s, left), 'event');
   }
 
@@ -1856,7 +1849,7 @@ export class World {
 
   // ---------------------------------------------------------------- persistence
   serialize(): WorldSave {
-    for (const p of this.players.values()) if (!p.bot) this.saves.set(p.pid, this.savePlayer(p));
+    for (const p of this.players.values()) this.saves.set(p.pid, this.savePlayer(p));
     return {
       version: SAVE_VERSION,
       time: this.time,

@@ -35,7 +35,7 @@ if (existsSync(SAVE_PATH)) {
   }
 }
 const world = createWorld(cfg, save);
-console.log(`[world] "${cfg.ServerName}" PVP=${cfg.PVP} MaxPlayers=${cfg.MaxPlayers} bots=${cfg.Bots}`);
+console.log(`[world] "${cfg.ServerName}" PVP=${cfg.PVP} MaxPlayers=${cfg.MaxPlayers}`);
 
 function persist() {
   const tmp = SAVE_PATH + '.tmp';

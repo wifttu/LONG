@@ -86,7 +86,7 @@ export const DEFAULT_LOOK: LookParts = {
 };
 export const DEFAULT_LOOK_CODE = encodeLook(DEFAULT_LOOK);
 
-/** A believable random look (bots): mostly natural hair colours, darker trousers and shoes. */
+/** A believable random look (the customize screen's 무작위 button): mostly natural hair colours, darker trousers and shoes. */
 export function randomLook(rnd: () => number): string {
   const pick = <T>(a: readonly T[]) => a[Math.floor(rnd() * a.length) % a.length];
   const top = Math.floor(rnd() * 12);

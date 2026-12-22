@@ -77,7 +77,14 @@ export class ClientState {
     return () => this.listeners.get(ev)!.delete(f);
   }
   emit(ev: string, data?: unknown) {
-    this.listeners.get(ev)?.forEach((f) => f(data));
+    // one broken screen must not stop the others (or the events after it) from updating
+    this.listeners.get(ev)?.forEach((f) => {
+      try {
+        f(data);
+      } catch (err) {
+        console.error('screen update failed:', ev, err);
+      }
+    });
   }
 
   /** the weather over the islands and until when (world time) */
@@ -185,8 +192,7 @@ export class ClientState {
         this.emit('markers');
         break;
       case 'chat':
-        // bots' chatter shows only as speech bubbles
-        if (!ev.bot) this.chat.push({ from: ev.from, text: ev.text, ch: ev.ch, at: performance.now() });
+        this.chat.push({ from: ev.from, text: ev.text, ch: ev.ch, at: performance.now() });
         if (this.chat.length > 80) this.chat.shift();
         this.emit('chat', ev);
         break;

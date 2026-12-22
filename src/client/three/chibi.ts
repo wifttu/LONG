@@ -377,7 +377,7 @@ function paintFace(g: CanvasRenderingContext2D, look: Look, expr: Expression | n
 }
 
 /** A cache that keeps the most recently used few and lets the rest go (freeing their GPU copies;
- * one still on screen is simply uploaded again). Players, bots and the customize screen's
+ * one still on screen is simply uploaded again). Players and the customize screen's
  * pictures can ask for many different looks. */
 function lru<V>(max: number, drop: (v: V) => void) {
   const m = new Map<string, V>();
@@ -1067,7 +1067,7 @@ const drop = (b: Built) => {
   b.geo.dispose();
   b.ink.dispose();
 };
-/** made shapes: many light ones (players, bots, the pictures of choices), a few fine ones (close-ups) */
+/** made shapes: many light ones (players, the pictures of choices), a few fine ones (close-ups) */
 const builtCache = { low: lru<Built>(48, drop), high: lru<Built>(14, drop) };
 
 // the eyes and mouth are only painted on the face, so looks that differ only there share a shape

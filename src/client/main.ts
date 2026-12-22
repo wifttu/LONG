@@ -39,7 +39,6 @@ function showMenu() {
       ...DEFAULT_CONFIG,
       PVP: prefs.pvp,
       Hardcore: prefs.hardcore,
-      Bots: prefs.bots,
       DayLengthMinutes: prefs.day,
       TentDecay: prefs.tentDecay,
       ServerName: '나의 노르빅 섬',
@@ -100,7 +99,7 @@ async function startEditor() {
   const map = (await loadBakedMap(seed, null)) ?? generateWorld(seed, null);
   const missed = applyPatch(map, base);
   editing = { base, missed, from: pick.from, hadCopy: !!local, draftBase: pick.draftBase };
-  const cfg: ServerConfig = { ...DEFAULT_CONFIG, Bots: 0, PVP: false, ServerName: '맵 편집기', ServerMOTD: '' };
+  const cfg: ServerConfig = { ...DEFAULT_CONFIG, PVP: false, ServerName: '맵 편집기', ServerMOTD: '' };
   const conn = new LocalConnection(cfg, undefined, { noSave: true });
   startGame(conn);
   conn.join(prefs.name.trim() || '편집자', prefs.skin, playerId(), ownedItems());
@@ -129,7 +128,15 @@ function startGame(conn: Connection) {
         if (state.ready) state.snapshot(m as never);
         break;
       case 'ev':
-        for (const ev of m.list as GameEvent[]) state.applyEvent(ev);
+        // each event on its own: one that fails must not lose the rest of the batch
+        // (a lost 'struct' event left a placed thing invisible)
+        for (const ev of m.list as GameEvent[]) {
+          try {
+            state.applyEvent(ev);
+          } catch (err) {
+            console.error('event failed:', ev.k, err);
+          }
+        }
         break;
       case 'error':
         toast(String(m.text), 'bad');

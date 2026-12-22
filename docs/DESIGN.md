@@ -127,6 +127,6 @@
 ## 기술 구조
 
 - 클라이언트: Phaser 3 + TypeScript + Vite, 세로·가로 모바일 화면, 가상 조이스틱.
-- 시뮬레이션: `src/shared/` 순수 TypeScript. 브라우저(오프라인 + 봇)와 서버(Node) 양쪽에서 같은 코드로 돌아감.
+- 시뮬레이션: `src/shared/` 순수 TypeScript. 브라우저(오프라인)와 서버(Node) 양쪽에서 같은 코드로 돌아감.
 - 멀티플레이: `server/` Node + WebSocket 권위 서버, 20틱, 시야 범위 스냅샷 전송, 월드 저장.
 - 앱 패키징: Capacitor로 Android/iOS 빌드(설정 포함).

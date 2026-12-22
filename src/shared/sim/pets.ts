@@ -22,7 +22,7 @@ export function compass(x: number, y: number, tx: number, ty: number): string {
 export function petWatch(w: World) {
   const now = w.time;
   for (const p of w.players.values()) {
-    if (!p.pet || p.dead || p.bot || p.inside || now < p.petWarnAt) continue;
+    if (!p.pet || p.dead || p.inside || now < p.petWarnAt) continue;
     let foe = null;
     let best = PET_SENSE;
     for (const c of w.creatures.values()) {

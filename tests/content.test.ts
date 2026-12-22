@@ -23,8 +23,8 @@ import { damageStruct } from '../src/shared/sim/combat';
 import type { Struct } from '../src/shared/sim/types';
 import { standHeight } from '../src/shared/world/height';
 
-function setup(bots = 0) {
-  const w = createWorld({ ...DEFAULT_CONFIG, Bots: bots }, undefined, { bots });
+function setup() {
+  const w = createWorld({ ...DEFAULT_CONFIG });
   const p = w.addPlayer({ name: '테스터', skin: 'player_orange', pid: 'test-1' });
   p.daily = { day: dayKey(), tasks: [] };
   return { w, p };
@@ -88,7 +88,7 @@ describe('fish sizes and records', () => {
     expect(p.fishBest.trout.g).toBe(1800);
     // kept in the saves
     const save = JSON.parse(JSON.stringify(w.serialize()));
-    const w2 = createWorld({ ...DEFAULT_CONFIG, Bots: 0 }, undefined, { bots: 0 });
+    const w2 = createWorld({ ...DEFAULT_CONFIG });
     w2.load(save);
     expect(w2.fishRec.trout).toMatchObject({ g: 2400, name: '친구' });
     const p2 = w2.addPlayer({ name: '테스터', skin: 'player_orange', pid: 'test-1' });
@@ -390,7 +390,7 @@ describe('pets and the mount merchant', () => {
     expect(save.pets).toEqual(['fox', 'wolf']);
     expect(save.pet).toBe('fox');
     // loaded elsewhere: unknown pets are dropped
-    const w2 = createWorld({ ...DEFAULT_CONFIG, Bots: 0 }, undefined, { bots: 0 });
+    const w2 = createWorld({ ...DEFAULT_CONFIG });
     w2.saves.set('test-1', { ...save, pets: [...save.pets!, 'dragon'] });
     const p2 = w2.addPlayer({ name: '테스터', skin: 'player_orange', pid: 'test-1' });
     expect(p2.pets).toEqual(['fox', 'wolf']);

@@ -409,8 +409,6 @@ function toggleChat(open: boolean) {
 }
 
 function addChat(ev: Extract<GameEvent, { k: 'chat' }>) {
-  // bots' chatter stays in their speech bubbles
-  if (ev.bot) return;
   if (chatShown) liveLine(ev.from, ev.text, ev.ch);
   else if (!chatOpen) els.chatDock.classList.add('unread');
   if (chatOpen) {
@@ -728,6 +726,7 @@ function updateQuickbar() {
   me.inv.forEach((s, i) => {
     if (!s || picks.length >= 5) return;
     const d = ITEMS[s.id];
+    if (!d) return;
     if ((d.equip === 'hand' && !d.place) || (d.food && !d.raw)) picks.push(i);
   });
   picks.forEach((i, k) => {

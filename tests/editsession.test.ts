@@ -31,7 +31,7 @@ const live = (m: WorldMap) => m.nodes.filter((n) => n.kind !== GONE).map((n) => 
 const spots = (m: WorldMap) => m.fishSpots.map((f) => `${f.table}@${f.x},${f.y}`).sort();
 
 describe('the map editor session', () => {
-  const w = createWorld({ ...DEFAULT_CONFIG, Bots: 0 }, undefined, { bots: 0 });
+  const w = createWorld({ ...DEFAULT_CONFIG });
   const m = w.map;
   // the map opens with the official hand edits already on it, as in the game; every
   // patch the session makes holds those too, so 'nothing new' means just them

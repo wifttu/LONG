@@ -127,7 +127,7 @@ export function throwAimed(w: World, p: Player, ax: number, ay: number, frac = 1
 }
 
 function noAmmo(w: World, p: Player, msg: string) {
-  if (!p.bot) w.notice(p, msg, 'bad');
+  w.notice(p, msg, 'bad');
 }
 
 export function fireGun(w: World, p: Player, wpn: WeaponDef, itemId: string) {
@@ -279,11 +279,11 @@ function meleeHit(w: World, p: Player, wpn: WeaponDef) {
     const kind = NODE_KINDS[n.kind];
     // trees only with an axe (hatchet, chainsaw); rocks and ores only with a pickaxe
     if (kind.tool === 'axe' && hand?.tool !== 'axe') {
-      if (!p.bot) w.notice(p, '나무를 베려면 손도끼나 전기톱이 필요합니다.', 'bad');
+      w.notice(p, '나무를 베려면 손도끼나 전기톱이 필요합니다.', 'bad');
       return;
     }
     if (kind.tool === 'pickaxe' && hand?.tool !== 'pickaxe') {
-      if (!p.bot) w.notice(p, '돌과 광석은 곡괭이로만 캘 수 있습니다.', 'bad');
+      w.notice(p, '돌과 광석은 곡괭이로만 캘 수 있습니다.', 'bad');
       return;
     }
     w.changeEnergy(p, -ENERGY_CHOP, 'drain');
@@ -350,7 +350,7 @@ export function setAggro(w: World, p: Player) {
   const was = p.aggroUntil > w.time;
   p.aggroUntil = w.time + AGGRO_TIME;
   p.dirty = true;
-  if (!was && !p.bot) w.notice(p, '⚠️ 마을에서 공격하여 마을 포탑의 표적이 되었습니다!', 'bad');
+  if (!was) w.notice(p, '⚠️ 마을에서 공격하여 마을 포탑의 표적이 되었습니다!', 'bad');
 }
 
 export function damagePlayer(w: World, t: Player, dmg: number, attacker: Player | null, opts: { gun?: boolean; creature?: boolean; turret?: boolean }) {
@@ -769,7 +769,7 @@ function stepProj(w: World, b: Proj, dt: number) {
           if (isOwnKnockable(s, owner)) knockOwn(w, s, dmg);
           else damageStruct(w, s, dmg, owner);
         }
-        w.emitNear(x2, y2, { k: 'fx', fx: 'spark', x: x2, y: y2, v: Math.round((b.z + SHOT_Z) * 100), hole: 1 });
+        w.emitNear(x2, y2, { k: 'fx', fx: 'spark', x: x2, y: y2, v: Math.round((b.z + SHOT_Z) * 100), hole: 1, sid: s.id });
         w.projs.delete(b.id);
         return;
       }

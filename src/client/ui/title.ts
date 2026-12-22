@@ -152,7 +152,7 @@ export function showTitle(host: HTMLElement, hooks: TitleHooks) {
         h(
           'div',
           { class: 't-col t-go' },
-          h('div', { class: 't-sub' }, '혼자 하기 · 봇 연구원과 함께'),
+          h('div', { class: 't-sub' }, '혼자 하기'),
           hooks.hasSave ? h('button', { class: 't-big gold', onclick: () => hooks.startSolo(false) }, icon('play'), '이어하기') : null,
           h('button', { class: 't-big' + (hooks.hasSave ? ' plain' : ''), onclick: fresh }, hooks.hasSave ? null : icon('play'), '새 섬에서 시작'),
           h('div', { class: 't-note' }, '진행은 이 기기에 저장돼요. 친구와 함께하려면 메인화면의 서버 접속을 누르세요.'),
@@ -165,7 +165,6 @@ export function showTitle(host: HTMLElement, hooks: TitleHooks) {
           setRow('하드코어', toggle(prefs.hardcore, set('hardcore')), '쓰러지면 돈 30%를 떨어뜨려요'),
           setRow('텐트 소멸', toggle(prefs.tentDecay, set('tentDecay')), '24시간 안에 집으로 바꿔야 해요'),
           setRow('이벤트 자주', toggle(prefs.fastEvents, set('fastEvents')), '보급 상자와 헬기 추락이 자주 와요'),
-          setRow('봇 연구원 수', stepper(prefs.bots, 0, 16, 1, set('bots'), '명')),
           setRow('하루 길이', stepper(prefs.day, 6, 120, 6, set('day'), '분')),
         ),
       ),

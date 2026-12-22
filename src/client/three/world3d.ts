@@ -2294,6 +2294,19 @@ export class World3D implements SceneApi {
     }
     v.dispose?.();
     this.structs.delete(id);
+    // its HP bar and the bullet holes on it go with it (they hung in the air after a
+    // shot fence was picked up, like an invisible thing left behind)
+    const bar = this.hpBars.get('struct' + id);
+    if (bar) {
+      this.labels.remove(bar.label);
+      this.hpBars.delete('struct' + id);
+    }
+    this.holes = this.holes.filter((hl) => {
+      if (hl.sid !== id) return true;
+      this.scene.remove(hl.obj);
+      hl.obj.material.dispose();
+      return false;
+    });
   }
 
   private upsertStruct(s: Struct) {
@@ -4035,7 +4048,7 @@ export class World3D implements SceneApi {
   // ---------------------------------------------------------------- bullets in flight and the holes they leave
   private vbullets: { obj: THREE.Object3D; trail: THREE.Mesh; x: number; y: number; dx: number; dy: number; h: number; sp: number; d: number; max: number; fade: number; w: number; len: number }[] = [];
   private trailGeo = new THREE.BoxGeometry(1, 0.035, 0.035);
-  private holes: { obj: THREE.Sprite; t: number }[] = [];
+  private holes: { obj: THREE.Sprite; t: number; sid?: number }[] = [];
   private holeTex: THREE.Texture | null = null;
 
   /** A visible bullet from the muzzle along the shot, until it reaches its impact or range. */
@@ -4104,7 +4117,7 @@ export class World3D implements SceneApi {
     }
   }
   /** A small dark bullet hole where a shot struck a wall, the ground, a tree or a rock (fades after 20 s). */
-  private bulletHole(x: number, y: number, z: number) {
+  private bulletHole(x: number, y: number, z: number, sid?: number) {
     if (!this.holeTex) {
       const c = document.createElement('canvas');
       c.width = c.height = 64;
@@ -4133,7 +4146,7 @@ export class World3D implements SceneApi {
     sp.position.set(x, y, z);
     sp.scale.setScalar(0.22);
     this.scene.add(sp);
-    this.holes.push({ obj: sp, t: 20 });
+    this.holes.push({ obj: sp, t: 20, sid });
     while (this.holes.length > 80) this.scene.remove(this.holes.shift()!.obj);
   }
 
@@ -4417,7 +4430,7 @@ export class World3D implements SceneApi {
         if (ev.hole) {
           const hy = (ev.v ?? 75) / 100;
           this.stopTracers(ev.x, ev.y);
-          this.bulletHole(x, hy, z);
+          this.bulletHole(x, hy, z, ev.sid);
           this.burst(x, hy, z, 0xd7ccc8, 4);
           playClip('ricochet', vol * 0.8);
         } else this.burst(x, y + 0.6, z, 0xfff176, 3);

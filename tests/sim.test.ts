@@ -20,8 +20,8 @@ import { benchFacing } from '../src/shared/world/facing';
 import { spotToward } from '../src/shared/sim/fishing';
 import { count } from '../src/shared/sim/inventory';
 
-function setup(bots = 0) {
-  const w = createWorld({ ...DEFAULT_CONFIG, Bots: bots }, undefined, { bots });
+function setup() {
+  const w = createWorld({ ...DEFAULT_CONFIG });
   const p = w.addPlayer({ name: '테스터', skin: 'player_orange', pid: 'test-1' });
   // today's login reward already taken, so money checks stay exact
   p.daily = { day: dayKey(), tasks: [] };
@@ -29,13 +29,14 @@ function setup(bots = 0) {
 }
 
 describe('world', () => {
-  it('runs with bots for a simulated minute without errors', () => {
-    const { w } = setup(6);
+  it('runs for a simulated minute without errors, with no bot researchers', () => {
+    const { w } = setup();
     const t0 = Date.now();
     for (let i = 0; i < 20 * 60; i++) w.step(TICK_DT);
     const ms = Date.now() - t0;
     expect(ms).toBeLessThan(15000);
-    expect(w.players.size).toBe(7);
+    // only the real player: no made-up researchers walk the island
+    expect(w.players.size).toBe(1);
   });
 
   it('spawns new players at a starting outpost with 100mk and the start quest', () => {
@@ -155,7 +156,7 @@ describe('world', () => {
     expect(q.mk).toBe(100);
     expect([...w.drops.values()].some((d) => d.bag?.some((s) => s?.id === 'perch'))).toBe(true);
     expect(p.ach).toContain('kill1');
-    w.handle(q.id, { t: 'act', a: 'respawn', choice: 'dock:hq' });
+    w.handle(q.id, { t: 'act', a: 'respawn', choice: 'town:hq' });
     expect(q.dead).toBe(false);
   });
 
@@ -225,7 +226,7 @@ describe('world', () => {
   });
 
   it('rare emotes only for players who bought them in the store', () => {
-    const w = createWorld({ ...DEFAULT_CONFIG, Bots: 0 }, undefined, { bots: 0 });
+    const w = createWorld({ ...DEFAULT_CONFIG });
     const plain = w.addPlayer({ name: '그냥', skin: 'player_orange', pid: 'plain' });
     const buyer = w.addPlayer({ name: '구매자', skin: 'player_blue', pid: 'buyer', cos: ['r_heart', 'not-a-thing', 42] });
     expect([...buyer.cosmetics]).toEqual(['r_heart']);
@@ -285,7 +286,7 @@ describe('world', () => {
     const { w, p } = setup();
     p.mk = 777;
     const save = JSON.parse(JSON.stringify(w.serialize()));
-    const w2 = createWorld({ ...DEFAULT_CONFIG, Bots: 0 }, save, { bots: 0 });
+    const w2 = createWorld({ ...DEFAULT_CONFIG }, save);
     const p2 = w2.addPlayer({ name: '테스터', skin: 'player_orange', pid: 'test-1' });
     expect(p2.mk).toBe(777);
   });
@@ -322,7 +323,7 @@ describe('trees and rocks', () => {
 });
 
 describe('terraces, ramps and falling', () => {
-  const w = createWorld({ ...DEFAULT_CONFIG, Bots: 0 }, undefined, { bots: 0 });
+  const w = createWorld({ ...DEFAULT_CONFIG });
   const m = w.map;
   const T = 32;
 
@@ -415,7 +416,7 @@ describe('terraces, ramps and falling', () => {
 });
 
 describe('piers', () => {
-  const w = createWorld({ ...DEFAULT_CONFIG, Bots: 0 }, undefined, { bots: 0 });
+  const w = createWorld({ ...DEFAULT_CONFIG });
   const m = w.map;
   it('you can step off a pier into the water but not climb back up', () => {
     let pair: { plank: { x: number; y: number }; water: { x: number; y: number } } | null = null;
@@ -773,7 +774,7 @@ describe('climbing rocks', () => {
 });
 
 describe('the main lake', () => {
-  const w = createWorld({ ...DEFAULT_CONFIG, Bots: 0 }, undefined, { bots: 0 });
+  const w = createWorld({ ...DEFAULT_CONFIG });
   const m = w.map;
   const W = m.w;
   // the lake's water: everything joined to its middle
@@ -1059,7 +1060,7 @@ describe('the main lake', () => {
 });
 
 describe('cliffs, line of sight and chasing', () => {
-  const w = createWorld({ ...DEFAULT_CONFIG, Bots: 0 }, undefined, { bots: 0 });
+  const w = createWorld({ ...DEFAULT_CONFIG });
   const m = w.map;
   const T = 32;
   // an upper grass tile with a lower grass tile to the south, open ground around both
@@ -1243,7 +1244,7 @@ describe('cliffs, line of sight and chasing', () => {
 });
 
 describe('hostiles give up', () => {
-  const w = createWorld({ ...DEFAULT_CONFIG, Bots: 0 }, undefined, { bots: 0 });
+  const w = createWorld({ ...DEFAULT_CONFIG });
   it('stop chasing a player who reaches a ferry dock', () => {
     const dock = w.map.docks[0];
     const p = w.addPlayer({ name: 'safe', skin: 'player_orange', pid: 'safe' });
@@ -1276,7 +1277,7 @@ describe('hostiles give up', () => {
 
 describe('dropping', () => {
   it('a dropped item stays on the ground until you walk away and come back', () => {
-    const w = createWorld({ ...DEFAULT_CONFIG, Bots: 0 }, undefined, { bots: 0 });
+    const w = createWorld({ ...DEFAULT_CONFIG });
     const p = w.addPlayer({ name: 'd', skin: 'player_orange', pid: 'd' });
     w.give(p, 'metal_scrap', 3);
     const i = p.inv.findIndex((s) => s?.id === 'metal_scrap');
@@ -1591,7 +1592,7 @@ describe('placing things', () => {
     const save = w.serialize();
     save.structs.push({ id: 999999, kind: 'tent', x: 3000, y: 3000, rot: 0, owner: 'test-1', ownerName: '테스터', team: '', hp: 1500, maxHp: 1500,
       house: { stage: 'house', broken: true } as Struct['house'], inv: [{ id: 'wood', n: 30 }, null, { id: 'apple', n: 2 }] } as Struct);
-    const w2 = createWorld({ ...DEFAULT_CONFIG, Bots: 0 }, undefined, { bots: 0 });
+    const w2 = createWorld({ ...DEFAULT_CONFIG });
     w2.load(save);
     const h = w2.structs.get(999999)!;
     expect(h.inv).toBeUndefined();
@@ -1637,7 +1638,7 @@ describe('placing things', () => {
     const save = w.serialize();
     save.structs.push({ id: 999998, kind: 'fence', x: 3000, y: 3000, rot: 0, owner: 'test-1', ownerName: '테스터', team: '', hp: 40, maxHp: 60 } as Struct);
     save.structs.push({ id: 999997, kind: 'crop', x: 3100, y: 3000, rot: 0, owner: 'test-1', ownerName: '테스터', team: '', hp: 10, maxHp: 10 } as Struct);
-    const w2 = createWorld({ ...DEFAULT_CONFIG, Bots: 0 }, undefined, { bots: 0 });
+    const w2 = createWorld({ ...DEFAULT_CONFIG });
     w2.load(save);
     const f = w2.structs.get(999998)!;
     expect(f.maxHp).toBe(STRUCT_HP.fence);
@@ -1677,10 +1678,28 @@ describe('placing things', () => {
     const R = roomRect(h);
     expect(p.x > R.x && p.x < R.x + R.w && p.y > R.y && p.y < R.y + R.h).toBe(true);
     expect(w.blocked(p.x, p.y, p.radius, p)).toBe(false);
-    // and a dock respawn is outside
+    // and a town respawn is outside
     p.dead = true;
-    w.handle(p.id, { t: 'act', a: 'respawn', choice: 'dock:hq' });
+    w.handle(p.id, { t: 'act', a: 'respawn', choice: 'town:hq' });
     expect(p.inside).toBe(0);
+  });
+
+  it('after a fall you choose only your own home or the starting town, never another dock', () => {
+    const { w, p } = setup();
+    const hq = w.map.towns.find((t) => t.id === 'hq')!;
+    p.dead = true;
+    // no home yet: the starting town only
+    expect(w.respawnOptions(p)).toEqual([{ id: 'town:hq', name: hq.name }]);
+    const tent = { id: w.newId(), kind: 'tent', x: p.x + 700, y: p.y + 700, rot: 0, owner: p.pid, ownerName: p.name, team: '', hp: 1500, maxHp: 1500,
+      house: { stage: 'tent', floors: 1, color: '#2f6fb5' } as Struct['house'] } as Struct;
+    w.addStruct(tent);
+    expect(w.respawnOptions(p).map((o) => o.name)).toEqual(['내 텐트', hq.name]);
+    // asking for a far dock anyway still wakes you in the starting town
+    const boss = w.map.docks.find((d) => d.id === 'boss')!;
+    w.handle(p.id, { t: 'act', a: 'respawn', choice: 'dock:boss' });
+    expect(p.dead).toBe(false);
+    expect(Math.hypot(p.x - hq.x, p.y - hq.y)).toBeLessThan(100);
+    expect(Math.hypot(p.x - boss.x, p.y - boss.y)).toBeGreaterThan(1000);
   });
 
   it('a swing hits the nearest thing in front, not a tree behind it', () => {
@@ -2876,13 +2895,13 @@ describe('weekly fishing contest', () => {
     w.contest.entries.push({ pid: p.pid, name: p.name, score: 12, catches: 5, best: 'trout' });
     p.contestClaimed = weekKey(Date.now() - 7 * 86400e3);
     const save = JSON.parse(JSON.stringify(w.serialize()));
-    const w2 = createWorld({ ...DEFAULT_CONFIG }, save, { bots: 0 });
+    const w2 = createWorld({ ...DEFAULT_CONFIG }, save);
     expect(w2.contest.entries[0]).toMatchObject({ pid: p.pid, score: 12, best: 'trout' });
     const p2 = w2.addPlayer({ name: '테스터', skin: 'player_orange', pid: 'test-1' });
     expect(p2.contestClaimed).toBe(p.contestClaimed);
     // an older save without a contest starts this week empty
     delete save.contest;
-    expect(createWorld({ ...DEFAULT_CONFIG }, save, { bots: 0 }).contest).toEqual({ week: weekKey(), entries: [] });
+    expect(createWorld({ ...DEFAULT_CONFIG }, save).contest).toEqual({ week: weekKey(), entries: [] });
   });
 });
 
@@ -2934,10 +2953,9 @@ describe('swimming at sea', () => {
 });
 
 describe('player characters', () => {
-  it('players wear the character they made; store skins only once bought; bots wear both', async () => {
-    const { STORE_SKINS } = await import('../src/shared/data/skins');
+  it('players wear the character they made; store skins only once bought', async () => {
     const { DEFAULT_LOOK_CODE, decodeLook, encodeLook, isLookCode } = await import('../src/shared/data/looks');
-    const { w } = setup(8);
+    const { w } = setup();
     const mine = encodeLook({ ...decodeLook(DEFAULT_LOOK_CODE)!, hair: 4, hairColor: 9, outfit: 3 });
     expect(mine).not.toBe(DEFAULT_LOOK_CODE);
     expect(w.addPlayer({ name: 'a', skin: mine, pid: 'sk-a' }).skin).toBe(mine);
@@ -2948,11 +2966,6 @@ describe('player characters', () => {
     // a broken or out-of-range code is not trusted
     expect(w.addPlayer({ name: 'e', skin: 'czzzzzzzzzz', pid: 'sk-e' }).skin).toBe(DEFAULT_LOOK_CODE);
     expect(isLookCode('c' + '0'.repeat(9))).toBe(false);
-    const bots = [...w.players.values()].filter((p) => p.bot);
-    expect(bots.length).toBeGreaterThan(4);
-    expect(bots.every((p) => isLookCode(p.skin) || STORE_SKINS.includes(p.skin))).toBe(true);
-    expect(bots.some((p) => isLookCode(p.skin))).toBe(true);
-    expect(new Set(bots.map((p) => p.skin)).size).toBeGreaterThan(2);
   });
 
   it('a saved player in a store character keeps it only while they own it', async () => {
@@ -2960,9 +2973,9 @@ describe('player characters', () => {
     const { w, p } = setup();
     p.skin = 'player_red';
     const save = JSON.parse(JSON.stringify(w.serialize()));
-    const w2 = createWorld({ ...DEFAULT_CONFIG, Bots: 0 }, save, { bots: 0 });
+    const w2 = createWorld({ ...DEFAULT_CONFIG }, save);
     expect(w2.addPlayer({ name: '테스터', skin: 'player_red', pid: 'test-1' }).skin).toBe(DEFAULT_LOOK_CODE);
-    const w3 = createWorld({ ...DEFAULT_CONFIG, Bots: 0 }, save, { bots: 0 });
+    const w3 = createWorld({ ...DEFAULT_CONFIG }, save);
     expect(w3.addPlayer({ name: '테스터', skin: 'player_red', pid: 'test-1', cos: ['player_red'] }).skin).toBe('player_red');
   });
 
@@ -2989,22 +3002,22 @@ describe('player characters', () => {
   });
 });
 
-describe('chat from bots', () => {
-  it("bots' chatter and their falls are marked so screens keep them to speech bubbles", () => {
-    const { w, p } = setup(2);
-    const bot = [...w.players.values()].find((x) => x.bot)!;
-    bot.x = p.x + 30;
-    bot.y = p.y;
+describe('chat between people', () => {
+  it('a nearby player hears local chat, and a fall is told in the chat', () => {
+    const { w, p } = setup();
+    const o = w.addPlayer({ name: '이웃', skin: 'player_orange', pid: 'test-2' });
+    o.x = p.x + 30;
+    o.y = p.y;
     p.events = [];
-    bot.lastChat = -9;
-    w.hooks.handleAction(w, bot, { t: 'chat', text: '안녕', ch: 'local' });
+    o.lastChat = -9;
+    w.hooks.handleAction(w, o, { t: 'chat', text: '안녕', ch: 'local' });
     p.lastChat = -9;
     w.hooks.handleAction(w, p, { t: 'chat', text: '반가워요', ch: 'local' });
-    w.killPlayer(bot, 'turret', null);
-    const chats = p.events.filter((e) => e.k === 'chat') as { text: string; bot?: boolean }[];
-    expect(chats.find((c) => c.text === '안녕')?.bot).toBe(true);
-    expect(chats.find((c) => c.text === '반가워요')?.bot).toBeUndefined();
-    expect(chats.find((c) => c.text.includes('쓰러졌습니다'))?.bot).toBe(true);
+    w.killPlayer(o, 'turret', null);
+    const chats = p.events.filter((e) => e.k === 'chat') as { text: string; from: string }[];
+    expect(chats.find((c) => c.text === '안녕')?.from).toBe('이웃');
+    expect(chats.find((c) => c.text === '반가워요')?.from).toBe('테스터');
+    expect(chats.some((c) => c.text.includes('쓰러졌습니다'))).toBe(true);
   });
 });
 
@@ -3227,7 +3240,7 @@ describe("players' request board", () => {
     act(q, { op: 'fill', id: w.board.list[0].id, n: 20 });
     expect(q.mk).toBe(300);
     // saved and loaded: the wood still waits for its owner
-    const w2 = createWorld({ ...DEFAULT_CONFIG, Bots: 0 }, undefined, { bots: 0 });
+    const w2 = createWorld({ ...DEFAULT_CONFIG });
     w2.load(JSON.parse(JSON.stringify(w.serialize())));
     expect(w2.board.list[0]).toMatchObject({ item: 'wood', box: 20, closed: 'done', pid: p.pid });
   });
@@ -3426,7 +3439,7 @@ describe('auction board', () => {
     act(q, { op: 'bid', id, mk: 300 });
     expect(w.auction.box[r.pid]).toEqual({ mk: 200, items: [] });
     // saved and loaded: the sale and the box are still there
-    const w2 = createWorld({ ...DEFAULT_CONFIG, Bots: 0 }, undefined, { bots: 0 });
+    const w2 = createWorld({ ...DEFAULT_CONFIG });
     w2.load(JSON.parse(JSON.stringify(w.serialize())));
     expect(w2.auction.list[0]).toMatchObject({ item: 'wood', n: 30, bid: 300, bidder: q.pid });
     expect(w2.auction.box[r.pid].mk).toBe(200);
@@ -3508,13 +3521,12 @@ describe('fish displays', () => {
 });
 
 describe('fishing spots', () => {
-  it('a bot\'s catch leaves the spot as it was; a player\'s takes one fish from it', async () => {
+  it('every catch takes one fish from the spot', async () => {
     const { handleAction } = await import('../src/shared/sim/actions');
     const { FISH_FIGHT } = await import('../src/shared/sim/fishing');
     const { FISH_SPOT_MAX } = await import('../src/shared/constants');
     const { w, p } = setup();
     w.creatures.clear();
-    const bot = w.addPlayer({ name: '봇', skin: 'player_orange', pid: 'bot-1' }, { bot: { goal: 'fish', t: 0 } as never });
     const spot = w.map.fishSpots.find((f) => f.table === 'lake')!;
     const land = (who: typeof p) => {
       who.equip.hand = { id: 'rod', n: 1 };
@@ -3524,12 +3536,11 @@ describe('fishing spots', () => {
       for (let k = 0; k < 20 && who.fishing; k++) handleAction(w, who, { t: 'act', a: 'reel' } as never);
       expect(who.fishing).toBeNull();
     };
-    land(bot);
-    land(bot);
-    expect(w.fishLeft.get(spot.id) ?? FISH_SPOT_MAX).toBe(FISH_SPOT_MAX);
-    expect(count(bot.inv, 'perch')).toBe(2);
     land(p);
     expect(w.fishLeft.get(spot.id)).toBe(FISH_SPOT_MAX - 1);
+    land(p);
+    expect(w.fishLeft.get(spot.id)).toBe(FISH_SPOT_MAX - 2);
+    expect(count(p.inv, 'perch')).toBe(2);
   });
 });
 
@@ -3816,8 +3827,11 @@ describe('shooting things', () => {
       expect(w.projs.has(id)).toBe(false);
     };
     // my own wall: 10 × 0.3 = 3 per bullet
+    w.drainEvents(p);
     shoot();
     expect(wall.hp).toBe(797);
+    // the bullet hole is marked as on the wall, so the screen takes it away with the wall
+    expect(w.drainEvents(p).some((e) => e.k === 'fx' && e.fx === 'spark' && e.hole && e.sid === wall.id)).toBe(true);
     // an enemy soldier's bullets don't break walls
     shoot(true);
     expect(wall.hp).toBe(797);

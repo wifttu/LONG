@@ -1,5 +1,5 @@
 // Connections: the local one runs the whole world in the browser (single
-// player with bots); the WebSocket one talks to the Node server.
+// player); the WebSocket one talks to the Node server.
 
 import { DEFAULT_CONFIG, type ServerConfig } from '../shared/config';
 import { TICK_DT, TICK_RATE } from '../shared/constants';
@@ -102,14 +102,24 @@ export class LocalConnection implements Connection {
       if (p) {
         const snap = this.world.snapshotFor(p);
         const events = this.world.drainEvents(p);
-        this.onMessage(snap as unknown as ServerMsg);
-        if (events.length) this.onMessage({ t: 'ev', list: events });
+        // the events are already taken from the world: a screen that throws on the
+        // snapshot must not cost them (a lost 'struct' left a placed thing invisible)
+        this.deliver(snap as unknown as ServerMsg);
+        if (events.length) this.deliver({ t: 'ev', list: events });
       }
     }
     this.saveTimer += 1 / TICK_RATE;
     if (this.saveTimer > 30) {
       this.saveTimer = 0;
       this.persist();
+    }
+  }
+
+  private deliver(m: ServerMsg) {
+    try {
+      this.onMessage(m);
+    } catch (err) {
+      console.error('message handling failed:', m.t, err);
     }
   }
 

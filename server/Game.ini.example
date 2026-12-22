@@ -27,5 +27,4 @@ HouseDecayMinutesPerWood=6
 AirdropIntervalMinutes=30
 HeliCrashIntervalMinutes=45
 EventWarningMinutes=10
-Bots=4
 Seed=20260214

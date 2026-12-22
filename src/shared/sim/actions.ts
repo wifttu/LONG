@@ -792,7 +792,7 @@ function sell(w: World, p: Player, m: ActionMsg) {
   }
   w.emitTo(p, { k: 'fx', fx: 'coin', x: p.x, y: p.y, v: total });
   p.dirty = true;
-  if (!p.bot) openShop(w, p, def.id, num(m.x), num(m.y));
+  openShop(w, p, def.id, num(m.x), num(m.y));
 }
 
 function trade(w: World, p: Player, m: ActionMsg) {
@@ -1557,16 +1557,14 @@ export function fishRecords(w: World, p: Player, fish: string, size: FishSize): 
   if (!beats(size, mine)) return undefined;
   p.fishBest[fish] = { cm: size.cm, g: size.g };
   // the fish this player has on show follow their new record
-  if (!p.bot) {
-    for (const s of w.structs.values()) {
-      if (s.show?.fish !== fish || s.show.pid !== p.pid) continue;
-      s.show.cm = size.cm;
-      s.show.g = size.g;
-      w.updateStruct(s);
-    }
+  for (const s of w.structs.values()) {
+    if (s.show?.fish !== fish || s.show.pid !== p.pid) continue;
+    s.show.cm = size.cm;
+    s.show.g = size.g;
+    w.updateStruct(s);
   }
   const rec = w.fishRec[fish];
-  if (p.bot || !beats(size, rec)) return mine ? 'me' : undefined;
+  if (!beats(size, rec)) return mine ? 'me' : undefined;
   w.fishRec[fish] = { cm: size.cm, g: size.g, pid: p.pid, name: p.name };
   w.emitAll({ k: 'fishrec', fish, rec: w.fishRec[fish] });
   if (!rec) return mine ? 'me' : undefined;
@@ -1667,8 +1665,7 @@ function reel(w: World, p: Player) {
       w.notice(p, `대회 물고기! 대회 진행자에게 제출하면 +${row ? CONTEST_POINTS[row.rarity] : 0}점`, 'good');
     }
     w.emitNear(p.x, p.y, { k: 'fx', fx: 'splash', x: spot?.x ?? p.x, y: spot?.y ?? p.y });
-    // bots only make the island look lived in: what they catch doesn't empty a spot for players
-    if (spot && !rod?.rod?.noDeplete && !p.bot) {
+    if (spot && !rod?.rod?.noDeplete) {
       const left = Math.max(0, (w.fishLeft.get(spot.id) ?? FISH_SPOT_MAX) - 1);
       w.fishLeft.set(spot.id, left);
       if (!w.fishRegenAt.has(spot.id)) w.fishRegenAt.set(spot.id, w.time + FISH_SPOT_REGEN);
@@ -1743,7 +1740,7 @@ function auctionOp(w: World, p: Player, op: string, m: ActionMsg) {
     // the bid that was beaten goes straight back to its owner, or waits in the board while they are away
     if (r.refund) {
       const back = r.refund;
-      const o = [...w.players.values()].find((x) => x.pid === back.pid && !x.bot);
+      const o = [...w.players.values()].find((x) => x.pid === back.pid);
       const what = r.auc ? itemLabel(r.auc.item, r.auc.n) : '';
       if (o) {
         o.mk += back.mk;
@@ -1845,7 +1842,7 @@ export function onEnterRegion(w: World, p: Player, region: string) {
     });
   }
   const r = w.map.regions.find((x) => x.id === region);
-  if (r && !p.bot) w.emitTo(p, { k: 'notice', text: `📍 ${r.name}`, kind: 'info', tag: 'region' });
+  if (r) w.emitTo(p, { k: 'notice', text: `📍 ${r.name}`, kind: 'info', tag: 'region' });
 }
 
 export function checkAchievements(w: World, p: Player) {
@@ -2061,7 +2058,7 @@ function chat(w: World, p: Player, raw: string, ch: string) {
     w.notice(p, '전체·팀 채팅은 위성 통신기를 장착해야 합니다. 근처 채팅으로 보냅니다.', 'bad');
     ch = 'local';
   }
-  const ev = { k: 'chat' as const, from: p.name, text: clean, ch, id: p.id, ...(p.bot ? { bot: true } : {}) };
+  const ev = { k: 'chat' as const, from: p.name, text: clean, ch, id: p.id };
   if (ch === 'global') w.emitAll(ev);
   else if (ch === 'team') {
     if (!p.team) return w.notice(p, '팀이 없습니다. /team create 이름', 'bad');

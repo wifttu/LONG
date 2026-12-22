@@ -64,7 +64,7 @@ function teamFull(w: World, team: string): boolean {
 
 /** The player on the island with this pid, if they're here. */
 function online(w: World, pid: string): Player | undefined {
-  for (const o of w.players.values()) if (o.pid === pid && !o.bot) return o;
+  for (const o of w.players.values()) if (o.pid === pid) return o;
   return undefined;
 }
 
@@ -77,7 +77,7 @@ export function peopleView(w: World, p: Player) {
     teamMax: w.cfg.CoopPlay ? 0 : TEAM_MAX,
     members: teamRoster(w, p.team).map((o) => ({ id: o.id, name: o.name, me: o.pid === p.pid, away: !o.id })),
     players: [...w.players.values()]
-      .filter((o) => o.id !== p.id && !o.bot)
+      .filter((o) => o.id !== p.id)
       .map((o) => ({
         id: o.id, name: o.name, team: o.team, near: Math.hypot(o.x - p.x, o.y - p.y) <= TRADE_RANGE,
         friend: p.friends.some((f) => f.pid === o.pid), asked: asked(o),
@@ -93,7 +93,7 @@ export function peopleView(w: World, p: Player) {
 }
 
 function refresh(w: World, ...ps: (Player | undefined)[]) {
-  for (const p of ps) if (p && !p.bot) w.emitTo(p, { k: 'ui', ui: 'people', data: peopleView(w, p) });
+  for (const p of ps) if (p) w.emitTo(p, { k: 'ui', ui: 'people', data: peopleView(w, p) });
 }
 
 export function teamOp(w: World, p: Player, op: string, arg: string) {
@@ -112,7 +112,7 @@ export function teamOp(w: World, p: Player, op: string, arg: string) {
     }
     case 'invite': {
       const o = w.players.get(Number(arg)) ?? [...w.players.values()].find((x) => x.name === arg);
-      if (!o || o.id === p.id || o.bot) return say('초대할 사람이 없어요.', 'bad');
+      if (!o || o.id === p.id) return say('초대할 사람이 없어요.', 'bad');
       if (!p.team) return say('먼저 팀을 만들어 주세요.', 'bad');
       if (o.team === p.team) return say(`${o.name} 님은 이미 팀원이에요.`, 'bad');
       if (teamFull(w, p.team)) return say(`팀은 최대 ${TEAM_MAX}명까지예요.`, 'bad');
@@ -171,7 +171,7 @@ export function friendOp(w: World, p: Player, op: string, arg: string) {
   switch (op) {
     case 'ask': {
       const o = w.players.get(Number(arg));
-      if (!o || o.id === p.id || o.bot) return say('친구 요청을 보낼 사람이 없어요.', 'bad');
+      if (!o || o.id === p.id) return say('친구 요청을 보낼 사람이 없어요.', 'bad');
       if (p.friends.some((f) => f.pid === o.pid)) return say(`${o.name} 님은 이미 친구예요.`, 'bad');
       if (p.friends.length >= FRIEND_MAX) return say(`친구는 ${FRIEND_MAX}명까지예요.`, 'bad');
       // they asked me first: that's a yes from both
@@ -299,7 +299,7 @@ export function tradeOp(w: World, p: Player, op: string, m: { id?: number; slot?
   switch (op) {
     case 'request': {
       const o = w.players.get(Number(m.id));
-      if (!o || o.bot || o.id === p.id) return w.notice(p, '거래할 사람이 없어요.', 'bad');
+      if (!o || o.id === p.id) return w.notice(p, '거래할 사람이 없어요.', 'bad');
       if (t || o.ptrade) return w.notice(p, '이미 거래 중이에요.', 'bad');
       if (Math.hypot(o.x - p.x, o.y - p.y) > TRADE_RANGE) return w.notice(p, '가까이 가야 거래할 수 있어요.', 'bad');
       requests.set(o.id, p.id);

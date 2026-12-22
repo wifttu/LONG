@@ -1,6 +1,6 @@
 // What a player looks like. Everyone builds their own character from parts
 // (looks.ts, all free); the eight made-up characters from before are store
-// skins now, worn only by players who bought them (bots wear them too).
+// skins now, worn only by players who bought them.
 
 import { DEFAULT_LOOK_CODE, isLookCode } from './looks';
 
