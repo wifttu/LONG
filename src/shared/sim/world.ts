@@ -27,7 +27,7 @@ import { updateDaily } from './daily';
 import { FIGHT, isNightTime } from './fishing';
 import { checkTrades, endTrade, type PTrade } from './social';
 import { syncStructHp } from './structhp';
-import { newContest, type ContestCreel, type ContestState } from './contest';
+import { loadContest, newContest, type ContestCreel, type ContestState } from './contest';
 import { newBoard, type BoardState } from './board';
 import { auctionExpire, auctionNews, newAuctions, type AuctionState } from './auction';
 import type { FishRecord, FishSize } from './fishsize';
@@ -1897,7 +1897,7 @@ export class World {
     }
     this.demand = new Map(s.economy?.demand ?? []);
     this.general = s.economy?.general ?? [];
-    if (s.contest?.week) this.contest = s.contest;
+    if (s.contest?.week) this.contest = loadContest(s.contest);
     if (s.board && Array.isArray(s.board.list)) this.board = s.board;
     if (s.auction && Array.isArray(s.auction.list)) this.auction = { next: s.auction.next || 1, list: s.auction.list, box: s.auction.box ?? {} };
     if (s.fishRec && typeof s.fishRec === 'object') this.fishRec = s.fishRec;

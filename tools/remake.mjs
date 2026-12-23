@@ -1,5 +1,5 @@
 // Makes a small game model again from a generated original (1.5 million triangles):
-// shared by remake_sauna.mjs and remake_greenhouse.mjs.
+// shared by remake_sauna.mjs and remake_greenhouse.mjs (remake_mount.mjs only reads with it).
 //
 // Merging triangles alone crushes these models: every plank and bar has its own few
 // triangles, so straight edges bend and the picture smears over them. Here the shape

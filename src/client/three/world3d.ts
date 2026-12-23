@@ -224,6 +224,8 @@ const MODEL_ALIAS: Record<string, string> = { ghost_big: 'ghost', polar_bear: 'b
 const RIG_PAINT: Record<string, string> = { polar_bear: 'polar', deer: 'deer' };
 /** Small animals made in code rather than from a picture: how tall they stand against their sprite size. */
 const MADE_ANIMALS: Record<string, number> = { crab: 0.45 };
+/** how far forward the riding reindeer stands of its rider's middle (tiles) */
+const SADDLE_AHEAD = 0.09;
 /** Model height relative to the sprite size (sprites include empty margins). */
 const KIND_SCALE: Partial<Record<RigKind, number>> = { quad: 0.85, hop: 0.75, bird: 0.7, seal: 0.6, float: 0.95 };
 
@@ -3472,6 +3474,8 @@ export class World3D implements SceneApi {
       } else if (underKey === 'mount_elk') {
         const mv = this.makeCharacter('mount_elk', 1.3);
         mv.root.remove(mv.shadow);
+        // the saddle lies a little behind the reindeer's middle: it comes under the rider
+        mv.body.position.z = SADDLE_AHEAD;
         v.under = mv.root;
         v.underRig = mv.rig;
         v.root.add(v.under);

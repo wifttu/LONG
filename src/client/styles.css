@@ -1094,7 +1094,6 @@ button.greet { font: inherit; text-align: left; cursor: pointer; border: 0; }
 .cb-rank { width: 28px; text-align: center; font-size: 15px; color: var(--c-ink2); }
 .cb-row.top .cb-rank { font-size: 18px; }
 .cb-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.cb-tag { margin-left: 6px; font-size: 11.5px; color: var(--c-ink2); background: #efe0bd; border-radius: 6px; padding: 1px 5px; }
 .cb-score { font-weight: normal; color: var(--c-teal-d); }
 .cb-gap { text-align: center; color: var(--c-ink2); line-height: 1; }
 .cb-prize { display: flex; justify-content: space-between; gap: 10px; padding: 4px 2px; border-top: 2px dashed var(--c-edge); font-size: 14px; }

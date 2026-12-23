@@ -4,10 +4,9 @@
 // only once they are handed in to the host there; each one handed in scores by
 // rarity, and the fish stays with the host. Fish caught anywhere else can't be
 // entered, and catches not handed in by the week's end don't count. The board
-// is everyone who entered fish this week plus a few island
-// regulars whose totals climb as the week goes on, so there is someone to beat
-// when you fish alone. A week runs Monday to Sunday, Korean time. When it ends
-// the places are fixed, and each entrant collects their prize from the host once.
+// holds only the players who entered fish this week: nobody on it is made up.
+// A week runs Monday to Sunday, Korean time. When it ends the places are fixed,
+// and each entrant collects their prize from the host once.
 
 import { FISH } from '../data/items';
 import type { Rarity } from '../data/items';
@@ -28,15 +27,6 @@ export const CONTEST_PRIZES: ContestPrize[] = [
   { upTo: Infinity, mk: 200, items: [] },
 ];
 
-/** island regulars: how much each tends to score in a full week */
-const RIVALS = [
-  { name: '어부 올라프', base: 240 },
-  { name: '그물장이 시리', base: 160 },
-  { name: '노인 베른트', base: 100 },
-  { name: '꼬마 닐스', base: 55 },
-  { name: '아스트리드', base: 25 },
-];
-
 export interface ContestEntry {
   pid: string;
   name: string;
@@ -48,7 +38,7 @@ export interface ContestEntry {
 export interface BoardRow {
   name: string;
   score: number;
-  pid?: string;
+  pid: string;
 }
 export interface ContestState {
   week: string;
@@ -95,30 +85,16 @@ export function newContest(ms = Date.now()): ContestState {
   return { week: weekKey(ms), entries: [] };
 }
 
-function hash01(s: string): number {
-  let h = 2166136261;
-  for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619);
-  return (h >>> 0) / 4294967296;
+/** A saved contest. Older saves have made-up island regulars (no `pid`) in last week's standings: they go. */
+export function loadContest(s: ContestState): ContestState {
+  return { ...s, last: s.last && { ...s.last, board: s.last.board.filter((r) => r.pid) } };
 }
 
-/** The regulars' totals for a week, `frac` of the way through it (1 = final). */
-export function rivalRows(week: string, frac: number): BoardRow[] {
-  const f = Math.min(1, Math.max(0, frac));
-  // they fish in sessions: totals move on the hour
-  const hours = Math.floor(f * 168) / 168;
-  return RIVALS.map((r, k) => {
-    const final = Math.round(r.base * (0.75 + 0.5 * hash01(week + '|' + k)));
-    const pace = 0.8 + 0.4 * hash01(k + '|' + week);
-    return { name: r.name, score: f >= 1 ? final : Math.floor(final * Math.pow(hours, pace)) };
-  });
-}
-
-function sortBoard(rows: BoardRow[]): BoardRow[] {
-  return rows.sort((a, b) => b.score - a.score || (a.pid ? -1 : 0) - (b.pid ? -1 : 0) || a.name.localeCompare(b.name));
-}
-
-function boardOf(c: ContestState, frac: number): BoardRow[] {
-  return sortBoard([...c.entries.filter((e) => e.score > 0).map((e) => ({ name: e.name, score: e.score, pid: e.pid })), ...rivalRows(c.week, frac)]);
+function boardOf(c: ContestState): BoardRow[] {
+  return c.entries
+    .filter((e) => e.score > 0)
+    .map((e) => ({ name: e.name, score: e.score, pid: e.pid }))
+    .sort((a, b) => b.score - a.score || a.name.localeCompare(b.name));
 }
 
 /** Start a new week when the clock has passed the old one; the old one's places are fixed. */
@@ -126,7 +102,7 @@ export function contestRoll(w: ContestHost, ms = Date.now()) {
   const c = w.contest;
   const wk = weekKey(ms);
   if (c.week === wk) return;
-  if (c.entries.some((e) => e.score > 0)) c.last = { week: c.week, board: boardOf(c, 1) };
+  if (c.entries.some((e) => e.score > 0)) c.last = { week: c.week, board: boardOf(c) };
   c.week = wk;
   c.entries = [];
 }
@@ -148,7 +124,7 @@ export function contestCatch(w: ContestHost, p: ContestPlayer, fish: string, ms 
   e.catches++;
   const best = e.best ? FISH.find((f) => f.id === e!.best) : undefined;
   if (row && (!best || CONTEST_POINTS[row.rarity] > CONTEST_POINTS[best.rarity] || (row.rarity === best.rarity && row.value > best.value))) e.best = fish;
-  const board = boardOf(c, (ms - weekStart(ms)) / WEEK);
+  const board = boardOf(c);
   return { points, score: e.score, rank: board.findIndex((r) => r.pid === p.pid) + 1 };
 }
 
@@ -206,10 +182,10 @@ export function contestView(w: ContestHost, p: ContestPlayer, ms = Date.now(), h
   contestRoll(w, ms);
   const c = w.contest;
   const start = weekStart(ms);
-  const board = boardOf(c, (ms - start) / WEEK);
+  const board = boardOf(c);
   const mine = c.entries.find((e) => e.pid === p.pid);
   const myRank = board.findIndex((r) => r.pid === p.pid) + 1;
-  const rows = board.map((r, k) => ({ rank: k + 1, name: r.name, score: r.score, me: r.pid === p.pid, rival: !r.pid }));
+  const rows = board.map((r, k) => ({ rank: k + 1, name: r.name, score: r.score, me: r.pid === p.pid }));
   const top = rows.slice(0, 10);
   if (myRank > 10) top.push(rows[myRank - 1]);
   const lastRank = c.last ? c.last.board.findIndex((r) => r.pid === p.pid) + 1 : 0;

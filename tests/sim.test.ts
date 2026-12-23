@@ -2861,7 +2861,7 @@ describe('weekly fishing contest', () => {
   });
 
   it('fixes the places when the week ends; the prize is collected from the host once', async () => {
-    const { weekKey, contestView, rivalRows } = await import('../src/shared/sim/contest');
+    const { weekKey, contestView } = await import('../src/shared/sim/contest');
     const { w, p } = setup();
     const lastWeek = weekKey(Date.now() - 7 * 86400e3);
     w.contest = { week: lastWeek, entries: [{ pid: p.pid, name: p.name, score: 9999, catches: 500 }] };
@@ -2869,7 +2869,7 @@ describe('weekly fishing contest', () => {
     expect(w.contest.week).toBe(weekKey());
     expect(w.contest.entries.length).toBe(0);
     expect(w.contest.last?.week).toBe(lastWeek);
-    expect(w.contest.last?.board.length).toBe(1 + rivalRows(lastWeek, 1).length);
+    expect(w.contest.last?.board).toEqual([{ name: p.name, score: 9999, pid: p.pid }]);
     expect(v.claim?.rank).toBe(1);
     expect(v.claim?.prize.mk).toBe(3000);
     // collect it at the host
@@ -2892,23 +2892,31 @@ describe('weekly fishing contest', () => {
     expect(p2.mk).toBe(mk2);
   });
 
-  it('regulars climb through the week; a player level with one is placed above', async () => {
-    const { rivalRows, contestCatch, weekStart } = await import('../src/shared/sim/contest');
-    const wk = '2026-11-30';
-    const early = rivalRows(wk, 0.1);
-    const late = rivalRows(wk, 0.9);
-    const final = rivalRows(wk, 1);
-    early.forEach((r, k) => {
-      expect(r.score).toBeLessThanOrEqual(late[k].score);
-      expect(late[k].score).toBeLessThanOrEqual(final[k].score);
-    });
-    expect(final[0].score).toBeGreaterThan(150);
-    expect(rivalRows(wk, 0).every((r) => r.score === 0)).toBe(true);
-    // at the very start of a week nobody has anything: one fish puts you first
+  it('only players who handed fish in are on the board: nobody made up', async () => {
+    const { contestCatch, contestView, weekStart } = await import('../src/shared/sim/contest');
     const host = { contest: { week: '', entries: [] } };
     const t = weekStart(Date.parse('2026-12-01T00:00:00Z'));
-    const r = contestCatch(host, { pid: 'a', name: 'A' }, 'perch', t + 1000);
-    expect(r).toEqual({ points: 1, score: 1, rank: 1 });
+    const [a, b] = [{ pid: 'a', name: 'A' }, { pid: 'b', name: 'B' }];
+    // late in the week and nobody has entered: an empty board, no place
+    const late = t + 6 * 86400e3;
+    expect(contestView(host, a, late)).toMatchObject({ board: [], entrants: 0, rank: 0, claim: null });
+    // one fish puts the only entrant first, whatever the day
+    expect(contestCatch(host, a, 'perch', late)).toEqual({ points: 1, score: 1, rank: 1 });
+    // a rarer catch overtakes; the board is the two of them
+    expect(contestCatch(host, b, 'trout', late)).toEqual({ points: 3, score: 3, rank: 1 });
+    expect(contestView(host, a, late)).toMatchObject({ rank: 2, entrants: 2 });
+    expect(contestView(host, a, late).board.map((r) => [r.rank, r.name, r.me])).toEqual([[1, 'B', false], [2, 'A', true]]);
+  });
+
+  it('older saves: the made-up residents leave last week\'s standings', async () => {
+    const { weekKey, contestView } = await import('../src/shared/sim/contest');
+    const { w, p } = setup();
+    const save = JSON.parse(JSON.stringify(w.serialize()));
+    const lastWeek = weekKey(Date.now() - 7 * 86400e3);
+    save.contest = { week: weekKey(), entries: [], last: { week: lastWeek, board: [{ name: '어부 올라프', score: 240 }, { name: p.name, score: 80, pid: p.pid }, { name: '꼬마 닐스', score: 55 }] } };
+    const w2 = createWorld({ ...DEFAULT_CONFIG }, save);
+    expect(w2.contest.last?.board).toEqual([{ name: p.name, score: 80, pid: p.pid }]);
+    expect(contestView(w2, p).claim).toMatchObject({ rank: 1, score: 80, prize: { mk: 3000 } });
   });
 
   it('keeps the contest and who collected what in the save', async () => {

@@ -1268,11 +1268,12 @@ function contestCards(v: ContestView, where: Record<string, unknown>): HTMLEleme
   }
   // the board
   const board = h('div', { class: 'card contest-board' }, h('div', { class: 'card-title' }, '순위표'));
+  if (!v.board.length) board.append(h('div', { class: 'muted' }, '아직 물고기를 제출한 사람이 없습니다. 가장 먼저 제출하면 1위입니다.'));
   v.board.forEach((r, k) => {
     if (k > 0 && r.rank !== v.board[k - 1].rank + 1) board.append(h('div', { class: 'cb-gap' }, '⋯'));
     board.append(h('div', { class: 'cb-row' + (r.me ? ' me' : '') + (r.rank <= 3 ? ' top' : '') },
       h('span', { class: 'cb-rank' }, r.rank <= 3 ? ['🥇', '🥈', '🥉'][r.rank - 1] : String(r.rank)),
-      h('span', { class: 'cb-name' }, r.me ? `${r.name} (나)` : r.name, r.rival ? h('small', { class: 'cb-tag' }, '주민') : null),
+      h('span', { class: 'cb-name' }, r.me ? `${r.name} (나)` : r.name),
       h('b', { class: 'cb-score' }, `${r.score}점`),
     ));
   });
