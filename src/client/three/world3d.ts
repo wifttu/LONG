@@ -25,7 +25,7 @@ import { controls } from '../controls';
 import { hasClip, playClip, sfx, startLoop, type ClipLoop } from '../sound';
 import { LabelLayer, type Label } from './labels';
 import { Terrain } from './terrain';
-import { GrassField } from './grass';
+import { GrassField, type Ground } from './grass';
 import { MUSHROOM_CAPS, getModel, hasAsset, loadModelManifest, type Model } from './models';
 import { FishSpots, SPOT_FISH, type SpotView } from './fishspots';
 import { STRIKE_HIT, animateRig, makeRig, reachFor, slashHold, toolGrip, type Rig, type RigKind } from './rig';
@@ -2295,6 +2295,7 @@ export class World3D implements SceneApi {
     }
     v.dispose?.();
     this.structs.delete(id);
+    this.grass.cover(id, null);
     // its HP bar and the bullet holes on it go with it (they hung in the air after a
     // shot fence was picked up, like an invisible thing left behind)
     const bar = this.hpBars.get('struct' + id);
@@ -2319,6 +2320,7 @@ export class World3D implements SceneApi {
     v.key = key;
     this.structs.set(s.id, v);
     if (v.anim) this.anims.add(v);
+    this.grass.cover(s.id, groundUnder(s));
   }
 
   private buildStruct(s: Struct, ghost: boolean): StructView {
@@ -2342,6 +2344,11 @@ export class World3D implements SceneApi {
       mesh.scale.setScalar(scale);
       mesh.castShadow = !ghost;
       mesh.receiveShadow = true;
+      if (model.glass) {
+        const panes = new THREE.Mesh(model.glass.geometry, model.glass.material);
+        panes.renderOrder = 3; // after what is seen through it
+        mesh.add(panes);
+      }
       g.add(mesh);
       return mesh;
     };
@@ -2518,11 +2525,10 @@ export class World3D implements SceneApi {
     } else if (k === 'lamp_post' || k === 'village_lamp') {
       add('lamp', 0, undefined, 0, 0, k === 'village_lamp' ? 1.2 : 1);
       if (s.powered) view.light = { x, y: gy + 2.1, z, r: k === 'village_lamp' ? 8 : 6, when: 'night' };
-    } else if (['rug_grey', 'rug_blue', 'garden_tile', 'garden_tile2'].includes(k)) {
+    } else if (FLAT_SIZE[k]) {
       // rugs lie unrolled with their pattern; tiles are stone pavers
       const rug = k.startsWith('rug');
-      const sx = k === 'garden_tile2' ? 2 : rug ? 2.1 : 1;
-      const sz = k === 'garden_tile2' ? 2 : rug ? 1.5 : 1;
+      const [sx, sz] = FLAT_SIZE[k];
       const p = new THREE.Mesh(new THREE.BoxGeometry(sx, rug ? 0.03 : 0.06, sz), [
         new THREE.MeshLambertMaterial({ color: rug ? (k === 'rug_grey' ? '#6e6a66' : '#2c4f86') : '#8d8a84' }),
         new THREE.MeshLambertMaterial({ color: rug ? (k === 'rug_grey' ? '#6e6a66' : '#2c4f86') : '#8d8a84' }),
@@ -5589,7 +5595,7 @@ export class World3D implements SceneApi {
         // multi-material meshes (rugs, tiles: one material per box face) keep one copy per face
         const see = (x: THREE.MeshLambertMaterial) => {
           const map = x.map instanceof THREE.Texture ? x.map : null;
-          return new THREE.MeshLambertMaterial({ map, color: x.color ? x.color.clone() : new THREE.Color('#ffffff'), transparent: true, opacity: 0.7 });
+          return new THREE.MeshLambertMaterial({ map, color: x.color ? x.color.clone() : new THREE.Color('#ffffff'), vertexColors: !!x.vertexColors, transparent: true, opacity: 0.7, depthWrite: x.depthWrite });
         };
         m.material = Array.isArray(m.material) ? (m.material as THREE.MeshLambertMaterial[]).map(see) : see(src);
         m.renderOrder = 20; // after the (blended) terrain and water
@@ -6635,32 +6641,75 @@ export function makeBarrier(kind: string, yaw: number, color?: string, open = fa
     leaf.add(lock);
     into = g;
   } else if (kind === 'stone_wall') {
-    const stone = toon({ color: color ?? '#9a9a96' }, 0.2);
-    const stone2 = toon({ color: shade(color ?? '#9a9a96', -0.12) }, 0.2);
-    for (let r = 0; r < 4; r++) {
-      const off = r % 2 ? 0.25 : 0;
-      for (let c = -1; c < 2; c++) {
-        const x = c * 0.5 + off - 0.0;
-        if (Math.abs(x) > 0.55) continue;
-        box(0.48, 0.3, 0.34, Math.max(-0.26, Math.min(0.26, x)), 0.16 + r * 0.31, (r + c) % 2 ? stone : stone2);
-      }
-    }
+    const m = new THREE.Mesh(stoneWallGeometry(), toon({ color: color ?? '#a5a5a0', vertexColors: true }, 0.2));
+    m.castShadow = m.receiveShadow = true;
+    g.add(m);
   } else {
-    // shooting plate: a round steel target on a post
-    const steel = toon({ color: '#c9ced3' }, 0.6);
-    box(0.08, 0.9, 0.08, 0, 0.45, toon({ color: '#5b6066' }, 0.3));
-    const disc = new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.36, 0.05, 24), steel);
-    disc.rotation.x = Math.PI / 2;
+    // shooting plate: a round steel target held up by a post, the same from both sides
+    const post = toon({ color: '#5b6066' }, 0.3);
+    box(0.08, 0.68, 0.08, 0, 0.34, post);
+    box(0.17, 0.1, 0.13, 0, 0.68, post);
+    const disc = new THREE.Mesh(targetGeometry(), toon({ vertexColors: true, shadowSide: THREE.FrontSide }, 0.35));
     disc.position.y = 1.0;
+    disc.castShadow = disc.receiveShadow = true;
     g.add(disc);
-    for (const [r, col] of [[0.24, '#e74c3c'], [0.12, '#ffffff'], [0.05, '#e74c3c']] as [number, string][]) {
-      const ring = new THREE.Mesh(new THREE.CircleGeometry(r, 24), toon({ color: col }, 0.2));
-      ring.position.set(0, 1.0, 0.03);
-      g.add(ring);
-    }
   }
   g.rotation.y = yaw;
   return g;
+}
+
+/** Every corner of a geometry in one tint (times the material's own colour). */
+function tinted(g: THREE.BufferGeometry, r: number, gr = r, b = r): THREE.BufferGeometry {
+  const c = new Float32Array(g.attributes.position.count * 3);
+  for (let i = 0; i < c.length; i += 3) c.set([r, gr, b], i);
+  g.setAttribute('color', new THREE.BufferAttribute(c, 3));
+  return g;
+}
+
+function painted(g: THREE.BufferGeometry, hex: string): THREE.BufferGeometry {
+  const c = new THREE.Color(hex);
+  return tinted(g, c.r, c.g, c.b);
+}
+
+let stoneWall: THREE.BufferGeometry | null = null;
+/** One tile of stone wall: rounded stones laid in bond over dark mortar. The half stones at the
+ * ends are cut flat at the tile's edge, so two pieces side by side read as one long wall. */
+function stoneWallGeometry(): THREE.BufferGeometry {
+  if (stoneWall) return stoneWall;
+  const GAP = 0.02, H = 0.31, D = 0.34;
+  const parts = [tinted(new THREE.BoxGeometry(0.96, H * 4 - 0.05, D - 0.07).toNonIndexed(), 0.42).translate(0, (H * 4 - 0.05) / 2, 0)];
+  // per row, stones as [middle, width, tint]; the two halves share a tint, being one stone where pieces meet
+  const rows = [
+    [[-0.255, 0.49, 0.95], [0.255, 0.49, 1.05]],
+    [[-0.5, 0.48, 0.87], [0, 0.48, 1.02], [0.5, 0.48, 0.87]],
+    [[-0.255, 0.49, 1.06], [0.255, 0.49, 0.9]],
+    [[-0.5, 0.48, 0.98], [0, 0.48, 0.88], [0.5, 0.48, 0.98]],
+  ];
+  rows.forEach((row, r) => {
+    for (const [x, w, k] of row) {
+      const st = tinted(new RoundedBoxGeometry(w, H - GAP, D, 1, 0.05), k, k * 0.995, k * (r % 2 ? 0.96 : 0.99));
+      const p = st.attributes.position as THREE.BufferAttribute;
+      for (let i = 0; i < p.count; i++) p.setX(i, THREE.MathUtils.clamp(p.getX(i) + x, -0.5, 0.5));
+      parts.push(st.translate(0, r * H + H / 2, 0));
+    }
+  });
+  for (const g of parts) g.deleteAttribute('uv');
+  return (stoneWall = mergeGeometries(parts, false)!);
+}
+
+let target: THREE.BufferGeometry | null = null;
+/** The shooting plate's disc, both faces painted in rings that lie side by side (never one over another). */
+function targetGeometry(): THREE.BufferGeometry {
+  if (target) return target;
+  const T = 0.03;
+  const parts = [painted(new THREE.CylinderGeometry(0.36, 0.36, T * 2, 40, 1, true).rotateX(Math.PI / 2), '#aab0b6')];
+  for (const back of [0, 1]) {
+    for (const [r0, r1, col] of [[0.25, 0.36, '#d5dade'], [0.14, 0.25, '#e74c3c'], [0.06, 0.14, '#ffffff'], [0, 0.06, '#e74c3c']] as [number, number, string][]) {
+      const ring = r0 ? new THREE.RingGeometry(r0, r1, 40) : new THREE.CircleGeometry(r1, 40);
+      parts.push(painted(ring.translate(0, 0, T).rotateY(back * Math.PI), col));
+    }
+  }
+  return (target = mergeGeometries(parts.map((g) => { g.deleteAttribute('uv'); return g.toNonIndexed(); }), false)!);
 }
 
 /** Pieces that line up into a chain when placed one after another. */
@@ -6755,6 +6804,43 @@ function plantKey(seed: string): string {
 
 function ripe(pl: { plantedAt: number; grow: number }): boolean {
   return state.serverTime - pl.plantedAt >= pl.grow;
+}
+
+/** Things that lie flat on the ground, and how big they are (tiles, unturned). */
+const FLAT_SIZE: Record<string, [number, number]> = { rug_grey: [2.1, 1.5], rug_blue: [2.1, 1.5], garden_tile: [1, 1], garden_tile2: [2, 2] };
+
+const floors = new WeakMap<THREE.BufferGeometry, Ground>();
+/** Where a building stands on the ground: its corners up to a hand's height, not its roof's edge. */
+function floorOf(geometry: THREE.BufferGeometry): Ground {
+  let f = floors.get(geometry);
+  if (!f) {
+    f = { x0: Infinity, z0: Infinity, x1: -Infinity, z1: -Infinity };
+    const p = geometry.attributes.position;
+    for (let i = 0; i < p.count; i++) {
+      if (p.getY(i) > 0.25) continue;
+      f.x0 = Math.min(f.x0, p.getX(i));
+      f.x1 = Math.max(f.x1, p.getX(i));
+      f.z0 = Math.min(f.z0, p.getZ(i));
+      f.z1 = Math.max(f.z1, p.getZ(i));
+    }
+    floors.set(geometry, f);
+  }
+  return f;
+}
+
+/** The ground a placed thing covers with its own floor, where no grass may grow through (null: it covers none). */
+function groundUnder(s: Struct): Ground | null {
+  if (s.room || s.lift) return null;
+  const flat = FLAT_SIZE[s.kind];
+  const model = s.kind === 'sauna' || s.kind === 'greenhouse' ? getModel(s.kind) : null;
+  if (!flat && !model) return null;
+  const f = flat ? { x0: -flat[0] / 2, z0: -flat[1] / 2, x1: flat[0] / 2, z1: flat[1] / 2 } : floorOf(model!.geometry);
+  // turned by quarter turns, like the thing itself
+  const r = (((s.rot ?? 0) % 4) + 4) % 4;
+  const turn = (x: number, z: number) => [[x, z], [-z, x], [-x, -z], [z, -x]][r];
+  const a = turn(f.x0, f.z0), b = turn(f.x1, f.z1);
+  const x = px2w(s.x), z = px2w(s.y);
+  return { x0: x + Math.min(a[0], b[0]), z0: z + Math.min(a[1], b[1]), x1: x + Math.max(a[0], b[0]), z1: z + Math.max(a[1], b[1]) };
 }
 
 function structKey(s: Struct): string {

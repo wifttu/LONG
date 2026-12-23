@@ -15,6 +15,8 @@ export interface Model {
   material: THREE.Material;
   height: number;
   fromAsset: boolean;
+  /** its see-through part (a greenhouse's panes), drawn after everything solid */
+  glass?: { geometry: THREE.BufferGeometry; material: THREE.Material };
 }
 
 /** Target heights in world units (1 unit = 1 tile). */
@@ -1067,6 +1069,7 @@ function base64ToBuffer(b64: string): ArrayBuffer {
 async function loadGlb(key: string, src: string | ArrayBuffer, height?: number, yaw?: number): Promise<void> {
   const gltf = typeof src === 'string' ? await loader.loadAsync(src) : await loader.parseAsync(src, '');
   const geos: THREE.BufferGeometry[] = [];
+  const panes: THREE.BufferGeometry[] = [];
   let mat: THREE.Material | null = null;
   gltf.scene.updateMatrixWorld(true);
   gltf.scene.traverse((o) => {
@@ -1075,6 +1078,10 @@ async function loadGlb(key: string, src: string | ArrayBuffer, height?: number, 
     const g = floatGeometry(m.geometry);
     g.applyMatrix4(m.matrixWorld);
     if (!g.attributes.normal) g.computeVertexNormals();
+    if ((m.material as THREE.Material).transparent) {
+      panes.push(g);
+      return;
+    }
     geos.push(g);
     if (!mat) {
       const src = m.material as THREE.MeshStandardMaterial;
@@ -1089,16 +1096,22 @@ async function loadGlb(key: string, src: string | ArrayBuffer, height?: number, 
   });
   if (!geos.length || !mat) return;
   const geometry = geos.length === 1 ? geos[0] : mergeGeometries(geos, false)!;
-  if (yaw) geometry.rotateY(yaw);
+  const pane = panes.length ? mergeGeometries(panes, false)! : null;
+  if (yaw) for (const g of [geometry, pane]) g?.rotateY(yaw);
   geometry.computeBoundingBox();
-  const bb = geometry.boundingBox!;
+  const bb = geometry.boundingBox!.clone();
   const target = height ?? MODEL_HEIGHT[key] ?? MODEL_HEIGHT[key.split('_')[0]] ?? 1;
   const s = target / Math.max(0.001, bb.max.y - bb.min.y);
-  geometry.translate(-(bb.min.x + bb.max.x) / 2, -bb.min.y, -(bb.min.z + bb.max.z) / 2);
-  geometry.scale(s, s, s);
-  geometry.computeBoundingBox();
-  geometry.computeBoundingSphere();
-  models.set(key, { key, geometry, material: mat, height: target, fromAsset: true });
+  for (const g of [geometry, pane]) {
+    if (!g) continue;
+    g.translate(-(bb.min.x + bb.max.x) / 2, -bb.min.y, -(bb.min.z + bb.max.z) / 2);
+    g.scale(s, s, s);
+    g.computeBoundingBox();
+    g.computeBoundingSphere();
+  }
+  // the panes carry their tint and their streaks of light in their corners
+  const glass = pane ? { geometry: pane, material: toon({ vertexColors: true, transparent: true, depthWrite: false }, 0.1, 0, true) } : undefined;
+  models.set(key, { key, geometry, material: mat, height: target, fromAsset: true, glass });
 }
 
 // ---------------------------------------------------------------- recoloured assets

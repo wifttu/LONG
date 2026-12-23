@@ -785,7 +785,7 @@ function renderShop() {
       const price = prices.get(s.id) ?? (buyAll ? Math.max(1, Math.floor(storeWorth(s.id) * buyAll * sellBonus)) : 0);
       if (!price) return;
       list.append(
-        priceRow(itemTile(s.id, s.n), ITEMS[s.id].name, `보유 ${s.n}개 · 개당`, price,
+        priceRow(itemTile(s.id, s.n), ITEMS[s.id].name, '1개 가격', price,
           h('button', { class: 'btn small', onclick: () => act('sell', { ...where, slot: i, n: 1 }) }, '1개'),
           s.n > 1 ? h('button', { class: 'btn small ghost', onclick: () => act('sell', { ...where, slot: i, n: s.n }) }, `모두(${s.n})`) : null),
       );
@@ -873,7 +873,7 @@ function petCards(v: PetShopView, where: Record<string, unknown>): HTMLElement[]
     const out = v.out === o.id;
     const sub = o.owned
       ? isMount ? '보유 중 · 🦌 버튼으로 타고 내려요' : out ? '데리고 다니는 중' : '보유 중 · 집에서 쉬는 중'
-      : `${isMount ? '순록' : o.name} 사냥 ${Math.min(o.kills, v.need)}/${v.need}마리`;
+      : `사냥 ${Math.min(o.kills, v.need)}/${v.need}마리`;
     const btn = o.owned
       ? isMount ? null : h('button', { class: 'btn small' + (out ? ' ghost' : ''), onclick: () => act('pet', { ...where, op: out ? 'away' : 'out', id: o.id }) }, out ? '돌려보내기' : '데리고 다니기')
       : h('button', { class: 'btn small' + (ready && me.mk >= o.price ? '' : ' disabled'), onclick: () => act('pet', { ...where, op: 'buy', id: o.id }) }, '구매');
@@ -1387,11 +1387,14 @@ export function showStruct(data: typeof lastStruct) {
 /** Move or pick up your own placed thing (not houses or crops). */
 function ownerTools(s: Struct, isOwner: boolean): HTMLElement | null {
   if (!isOwner || s.house || s.kind === 'crop') return null;
+  const take = (ask: string, label: string) => h('button', { class: 'btn ghost small', onclick: () => confirmBox(ask, () => { closeSheet(); act('pickup', { id: s.id }); }, label) }, label);
+  // the matches are spent once the fire is lit: it can only be put out
+  if (s.kind === 'matches') return h('div', { class: 'head-tools' }, take('모닥불을 끌까요? 쓴 성냥은 돌아오지 않습니다.', '끄기'));
   return h(
     'div',
     { class: 'head-tools' },
     h('button', { class: 'btn small', onclick: () => { closeSheet(); act('move', { id: s.id }); } }, '↔ 옮기기'),
-    h('button', { class: 'btn ghost small', onclick: () => confirmBox(`${itemName(s.kind)}을(를) 회수할까요? 안에 든 물건도 가방으로 옵니다.`, () => { closeSheet(); act('pickup', { id: s.id }); }, '회수') }, '회수'),
+    take(`${josa(itemName(s.kind), '을', '를')} 회수할까요?${s.inv || s.plots || s.vend || s.show || s.gh ? ' 안에 든 물건도 가방으로 옵니다.' : ''}`, '회수'),
   );
 }
 
@@ -1415,7 +1418,7 @@ function renderStruct() {
     if (!tabBar) return openSheet('struct:' + s.id, name, view, { refresh: renderStruct, full: true, tabs: ownerTools(s, d.isOwner) ?? undefined });
     body.append(view);
   } else if (d.canCook) {
-    return openCook(s.id, name);
+    return openCook(s.id, s.kind === 'matches' ? '모닥불' : name);
   } else if (s.plots) {
     body.append(plotsView(s));
   } else if (s.vend) {
@@ -1800,7 +1803,9 @@ function renderCook() {
   });
   body.append(h('h4', null, '재료'), grid.childNodes.length ? grid : h('div', { class: 'hint' }, '요리할 재료가 없습니다.'));
   body.append(h('button', { class: 'btn ghost', onclick: () => recipeBook('cook') }, hasBook ? '요리 책 보기' : '아는 레시피 보기'));
-  openSheet('cook', '요리 · ' + cookTitle, body, { refresh: renderCook });
+  // my own cooking furniture can be moved or picked up from here, like any other furniture
+  const st = cookStation > 0 ? state.structs.get(cookStation) : undefined;
+  openSheet('cook', '요리 · ' + cookTitle, body, { refresh: renderCook, tabs: (st && ownerTools(st, st.owner === me.pid)) ?? undefined });
 }
 
 export function recipeBook(kind: 'craft' | 'cook') {

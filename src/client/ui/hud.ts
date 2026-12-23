@@ -1024,7 +1024,7 @@ function structInteract(s: Struct, d: number): Interactable {
     ic = pl?.seed ?? 'ui_tools';
     return { label, icon: ic, d, pri: 3, run: () => (ready ? act('harvest', { id: s.id, plot: 0 }) : act('open', { kind: 'struct', id: s.id })) };
   }
-  if (COOK_STATIONS.includes(s.kind)) return { label: '요리하기', icon: 'ui_cook', d, pri: 3, run: () => openCook(s.id, name) };
+  if (COOK_STATIONS.includes(s.kind)) return { label: '요리하기', icon: 'ui_cook', d, pri: 3, run: () => openCook(s.id, s.kind === 'matches' ? '모닥불' : name) };
   if (s.kind === 'boat') {
     if (s.pub && tipSeen('pubBoat')) return { label: '공용 보트 타기', icon: 'boat', d, pri: 2, run: () => act('board', { id: s.id }) };
     return { label: s.pub ? '공용 보트' : mine ? '내 보트' : `${s.ownerName}의 보트`, icon: 'boat', d, pri: 2, run: () => boatMenu(s, mine) };

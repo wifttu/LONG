@@ -1049,6 +1049,11 @@ function pickupStruct(w: World, p: Player, id: number) {
   }
   if (s.inv) for (const it of s.inv) if (it) w.give(p, it.id, it.n);
   if (s.show) w.give(p, s.show.fish, 1);
+  if (s.gh?.seed) {
+    // what the greenhouse has grown, and its seed
+    if (s.gh.stored) w.give(p, s.gh.seed, s.gh.stored);
+    w.give(p, 'seed_' + s.gh.seed, 1);
+  }
   if (s.vend) {
     for (const v of s.vend.sells) w.dropItem(s.x, s.y, v.stack, s.room);
     // the order money held, and the takings not yet collected

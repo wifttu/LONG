@@ -152,7 +152,7 @@ export function toast(text: string, kind: 'info' | 'good' | 'bad' | 'event' = 'i
  *  middle of the screen (it covered the respawn buttons and the workbench list). */
 export function achToast(name: string, desc: string) {
   if (!toastBox) return;
-  const el = h('div', { class: 'toast ach' }, h('span', { class: 'star' }, '★'), h('span', null, h('small', null, '도전 과제 달성 '), h('b', null, name), h('small', null, ' · ' + desc)));
+  const el = h('div', { class: 'toast ach' }, h('span', { class: 'star' }, '★'), h('span', null, h('small', null, '업적 달성 '), h('b', null, name), h('small', null, ' · ' + desc)));
   toastBox.append(el);
   while (toastBox.children.length > 3) toastBox.firstElementChild?.remove();
   setTimeout(() => el.classList.add('out'), 3600);

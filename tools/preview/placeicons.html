@@ -48,7 +48,7 @@ for (const [id, [key, tint]] of Object.entries(MODEL)) {
   shot(id, mesh);
 }
 for (const id of BARRIER) shot(id, makeBarrier(id, 0));
-shot('vending', makeVending('#16a085'));
+shot('vending', makeVending({ kind: 'display', color: '#16a085', goods: [], key: 'icon' }));
 // held tools and throwables, laid at a diagonal like a painted icon
 for (const id of ['hatchet', 'machete', 'chainsaw', 'pickaxe', 'e_pickaxe', 'rod', 'rod_tele', 'rod_bait', 'rod_fortune', 'grenade', 'dynamite', 'big_grenade', 'c4']) {
   const g = makeHeld(id);

@@ -20,12 +20,14 @@ export const fadeUniforms = {
  * texels (clothes) by this many radians to make skin variants of one model. */
 /** Recolourings of a model's own picture, applied before the light (colours here are linear). */
 export const PAINTS: Record<string, string> = {
-  // a polar bear from the brown bear: the fur turns cream-white, the darkest bits (eyes, nose, claws) stay dark
+  // a polar bear from the brown bear: whatever is brown turns cream-white, and what is grey (eyes, nose, claws) turns near-black
   polar: `{
     vec3 c = diffuseColor.rgb;
     float l = dot(pow(max(c, vec3(0.0)), vec3(0.4545)), vec3(0.299, 0.587, 0.114));
+    float mx = max(c.r, max(c.g, c.b)), mn = min(c.r, min(c.g, c.b));
+    float grey = (1.0 - smoothstep(0.5, 0.66, (mx - mn) / max(mx, 0.0001))) * (1.0 - smoothstep(0.5, 0.62, l));
     vec3 fur = vec3(0.86, 0.83, 0.76) * (0.72 + 0.55 * l);
-    diffuseColor.rgb = mix(c, fur, smoothstep(0.1, 0.2, l));
+    diffuseColor.rgb = mix(fur, c * 0.5, grey);
   }`,
   // a deer from the reindeer: warmer, redder brown
   deer: `{

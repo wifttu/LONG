@@ -11,6 +11,14 @@ const CELL = 8;
 const RADIUS = 24; // tiles
 const PER_TILE = 30;
 
+/** A piece of ground with something lying on it, in tiles. */
+export interface Ground {
+  x0: number;
+  z0: number;
+  x1: number;
+  z1: number;
+}
+
 export class GrassField {
   group = new THREE.Group();
   uniforms = {
@@ -22,7 +30,11 @@ export class GrassField {
     uLight: { value: 1 },
     uRadius: { value: RADIUS },
   };
-  private cells = new Map<string, THREE.Mesh>();
+  /** the grown cells, each with the covered ground it was grown around */
+  private cells = new Map<string, { mesh: THREE.Mesh; around: string }>();
+  /** ground under paving, rugs and floors, by the thing's id: no blade grows there */
+  private covered = new Map<number, Ground>();
+  private stale = false;
   private blade: THREE.BufferGeometry;
   private mat: THREE.ShaderMaterial;
 
@@ -88,30 +100,53 @@ export class GrassField {
         if (Math.hypot(dx, dz) > RADIUS) continue;
         const k = cx + ',' + cz;
         want.add(k);
-        if (!this.cells.has(k) && built < 2) {
-          this.cells.set(k, this.buildCell(cx, cz));
-          built++;
-        }
+        const have = this.cells.get(k);
+        if (have && !(this.stale && have.around !== this.around(cx, cz))) continue;
+        if (built < 2) this.grow(cx, cz);
+        built++;
       }
     }
-    for (const [k, m] of this.cells) {
+    if (built <= 2) this.stale = false;
+    for (const [k, c] of this.cells) {
       if (want.has(k)) continue;
-      this.group.remove(m);
-      m.geometry.dispose();
+      this.group.remove(c.mesh);
+      c.mesh.geometry.dispose();
       this.cells.delete(k);
     }
+  }
+
+  /** Something flat lies on this ground now (null: it is gone). The grass there follows in the next frames. */
+  cover(id: number, ground: Ground | null) {
+    if (!ground && !this.covered.has(id)) return;
+    if (ground) this.covered.set(id, ground);
+    else this.covered.delete(id);
+    this.stale = true;
+  }
+
+  private coverOf(cx: number, cz: number): Ground[] {
+    const x = cx * CELL, z = cz * CELL;
+    return [...this.covered.values()].filter((g) => g.x1 > x && g.x0 < x + CELL && g.z1 > z && g.z0 < z + CELL);
+  }
+
+  private around(cx: number, cz: number): string {
+    return this.coverOf(cx, cz).map((g) => `${g.x0},${g.z0},${g.x1},${g.z1}`).sort().join(' ');
+  }
+
+  private grow(cx: number, cz: number) {
+    const k = cx + ',' + cz;
+    const old = this.cells.get(k);
+    if (old) {
+      this.group.remove(old.mesh);
+      old.mesh.geometry.dispose();
+    }
+    this.cells.set(k, { mesh: this.buildCell(cx, cz), around: this.around(cx, cz) });
   }
 
   /** Grow the grass again, at once, on the cells holding tiles x0..x1, y0..y1 (cells not grown yet wait). */
   refresh(x0: number, y0: number, x1: number, y1: number) {
     for (let cz = Math.floor(y0 / CELL); cz <= Math.floor(y1 / CELL); cz++) {
       for (let cx = Math.floor(x0 / CELL); cx <= Math.floor(x1 / CELL); cx++) {
-        const k = cx + ',' + cz;
-        const old = this.cells.get(k);
-        if (!old) continue;
-        this.group.remove(old);
-        old.geometry.dispose();
-        this.cells.set(k, this.buildCell(cx, cz));
+        if (this.cells.has(cx + ',' + cz)) this.grow(cx, cz);
       }
     }
   }
@@ -121,6 +156,7 @@ export class GrassField {
     const off: number[] = [];
     const tint: number[] = [];
     const col = new THREE.Color();
+    const covered = this.coverOf(cx, cz);
     for (let ty = cz * CELL; ty < (cz + 1) * CELL; ty++) {
       for (let tx = cx * CELL; tx < (cx + 1) * CELL; tx++) {
         if (tx < 0 || ty < 0 || tx >= m.w || ty >= m.h) continue;
@@ -130,6 +166,7 @@ export class GrassField {
         for (let i = 0; i < this.perTile; i++) {
           const px = tx + hash2(tx * 31 + i, ty, 1);
           const pz = ty + hash2(tx, ty * 29 + i, 2);
+          if (covered.some((g) => px > g.x0 && px < g.x1 && pz > g.z0 && pz < g.z1)) continue;
           const y = groundAt(m, px * TILE, pz * TILE);
           const tone = 0.88 + hash2(i, tx + ty, 3) * 0.24;
           off.push(px, y, pz, 0.6 + hash2(tx + i, ty - i, 4) * 0.8);

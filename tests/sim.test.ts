@@ -1374,6 +1374,28 @@ describe('placing things', () => {
     expect(said.filter((t) => t.includes('집마다 하나만')).length).toBe(2);
   });
 
+  it('picking up or moving a greenhouse brings its crops and its seed along', () => {
+    const { w, p } = setup();
+    const n = (id: string) => p.inv.reduce((a, q) => a + (q?.id === id ? q.n : 0), 0);
+    const put = (kind: string, more: object) => {
+      const s = { id: w.newId(), kind, x: p.x, y: p.y - 40, rot: 0, owner: p.pid, ownerName: p.name, team: '', hp: 100, maxHp: 100, ...more } as never as Parameters<typeof w.addStruct>[0];
+      w.addStruct(s);
+      return s.id;
+    };
+    let id = put('greenhouse', { gh: { seed: 'carrot', stored: 7, next: 0, auto: false } });
+    w.handle(p.id, { t: 'act', a: 'pickup', id });
+    expect(w.structs.has(id)).toBe(false);
+    expect([n('greenhouse'), n('carrot'), n('seed_carrot')]).toEqual([1, 7, 1]);
+    id = put('greenhouse', { gh: { seed: 'potato', stored: 0, next: 0, auto: true } });
+    w.handle(p.id, { t: 'act', a: 'move', id });
+    expect([n('greenhouse'), n('potato'), n('seed_potato')]).toEqual([2, 0, 1]);
+    // a lit match fire can be put out, but the spent matches do not come back
+    id = put('matches', {});
+    w.handle(p.id, { t: 'act', a: 'pickup', id });
+    expect(w.structs.has(id)).toBe(false);
+    expect(n('matches')).toBe(0);
+  });
+
   it('fence pieces join at corners and T joints, but not across each other', () => {
     const { w, p } = setup();
     const offs = [[0, 0], [64, 0], [-64, 0], [0, 64], [0, -64], [64, 64]];
