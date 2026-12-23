@@ -6677,7 +6677,12 @@ let stoneWall: THREE.BufferGeometry | null = null;
 function stoneWallGeometry(): THREE.BufferGeometry {
   if (stoneWall) return stoneWall;
   const GAP = 0.02, H = 0.31, D = 0.34;
-  const parts = [tinted(new THREE.BoxGeometry(0.96, H * 4 - 0.05, D - 0.07).toNonIndexed(), 0.42).translate(0, (H * 4 - 0.05) / 2, 0)];
+  const mortar = (w: number, y0: number, y1: number) => tinted(new THREE.BoxGeometry(w, y1 - y0, D - 0.07).toNonIndexed(), 0.42).translate(0, (y0 + y1) / 2, 0);
+  // the lines between the rows run on into the next piece; the rounded ends of the stones would leave holes there
+  const parts = [
+    mortar(0.96, 0, H * 4 - 0.05), mortar(1.004, 0, 0.062), mortar(1.004, H - 0.062, H + 0.02),
+    mortar(1.004, H * 2 - 0.02, H * 2 + 0.062), mortar(1.004, H * 3 - 0.062, H * 3 + 0.02),
+  ];
   // per row, stones as [middle, width, tint]; the two halves share a tint, being one stone where pieces meet
   const rows = [
     [[-0.255, 0.49, 0.95], [0.255, 0.49, 1.05]],
