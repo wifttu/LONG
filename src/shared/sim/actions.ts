@@ -4,10 +4,10 @@
 import { CAMPFIRE_LIFETIME, CLAIM_RADIUS, FISH_SPOT_MAX, FISH_SPOT_REGEN, INTERACT_RANGE, START_MK, TILE, BASE_SLOTS, MAX_ENERGY } from '../constants';
 import { CREATURES } from '../data/creatures';
 import { EMOTES, EMOTE_BY_ID, EMOTE_LOOP_MAX } from '../data/emotes';
-import { BAITS, BAIT_MINUTES, BAIT_PULL, FISH, ITEMS, compendiumItems, type CompendiumCat, type EquipSlot, type Rarity } from '../data/items';
+import { BAITS, BAIT_MINUTES, BAIT_PULL, FISH, ITEMS, PAINTABLE, compendiumItems, type CompendiumCat, type EquipSlot, type Rarity } from '../data/items';
 import { ACHIEVEMENTS, FAME_COST, FAME_MAX, QUESTS, type Objective } from '../data/progress';
-import { RECIPES, matchCooking, recipe as getRecipe, storeWorth, type Recipe } from '../data/recipes';
-import { LRI_HOUSE_SLOT_PRICES, LRI_VAULT_PRICE, SHOPS, type ShopDef } from '../data/shops';
+import { RECIPES, matchCooking, partsOf, recipe as getRecipe, storeWorth, type Recipe } from '../data/recipes';
+import { LRI_HOUSE_SLOT_PRICES, LRI_VAULT_PRICE, SHOPS, sellTotal, type ShopDef } from '../data/shops';
 import { Biome, FISH_TABLES, NODE_KINDS, T, TABLE_LUCK, fruitPicks, isWaterTile } from '../world/mapgen';
 import { STRUCT_HP, throwAimed } from './combat';
 import { addItem, count, emptySlots, hasAll, moveSlot, removeItem, room, splitSlot } from './inventory';
@@ -18,7 +18,7 @@ import { CONTEST_POINTS, contestClaimable, contestNote, contestSubmit, contestVi
 import { boardCancel, boardCollect, boardFill, boardPost, boardView, itemLabel } from './board';
 import { auctionBid, auctionCancel, auctionCollect, auctionPost, auctionView, stash, type AuctionResult } from './auction';
 import { petOp, petView } from './pets';
-import { PET_SHOP } from '../data/pets';
+import { PET_SHOP, josa } from '../data/pets';
 import type { ActionMsg, ClientMsg, Equip, Slot, Struct } from './types';
 import { COOK_STATIONS, HEAT_SOURCES, doorDir, doorOutside, roomHome, roomRect, structShape, type Player, type World, structTop } from './world';
 import { INSIDE_HOUSE, NEAR_TENT, footprint, growProblem, placeProblem, stackOnto, type PlaceCtx } from './placement';
@@ -176,11 +176,16 @@ const ACTIONS: Record<string, Handler> = {
     const s = w.structs.get(num(m.id));
     const i = num(m.slot, -1);
     const it = p.inv[i];
-    if (!s || !it || !ITEMS[it.id]?.paint || !w.canAccess(p, s) || !near(p, s.x, s.y, 120)) return;
-    s.color = ITEMS[it.id].paint;
+    const paint = it && ITEMS[it.id]?.paint;
+    if (!s || !paint || !w.canAccess(p, s) || !near(p, s.x, s.y, 120)) return;
+    // no paint is used up on what would look the same after it
+    if (!PAINTABLE.has(s.kind)) return w.notice(p, '여기에는 페인트를 칠할 수 없습니다.', 'bad');
+    if (s.color === paint) return w.notice(p, '이미 그 색입니다.', 'bad');
+    s.color = paint;
     removeItem(p.inv, it.id, 1);
     p.dirty = true;
     w.updateStruct(s);
+    w.notice(p, `${josa(ITEMS[s.kind].name, '을', '를')} 칠했습니다.`, 'good');
   },
   gh: (w, p, m) => greenhouseOp(w, p, num(m.id), str(m.op), m),
   show: (w, p, m) => showOp(w, p, num(m.id), str(m.op), m),
@@ -342,12 +347,12 @@ function nearWater(w: World, x: number, y: number, tiles: number): boolean {
   return false;
 }
 
-/** Step out of the boat onto nearby land; the boat stays moored where it was. */
+/** Step out of the boat onto nearby land (nearest first); the boat stays moored where it was. */
 function toggleBoat(w: World, p: Player) {
   if (!p.inBoat) return w.notice(p, '보트는 가방에서 설치한 뒤 물가에서 타세요.', 'bad');
-  for (let a = 0; a < 16; a++) {
-    const ang = (a / 16) * Math.PI * 2;
-    for (const d of [36, 60]) {
+  for (const d of [36, 60, 84]) {
+    for (let a = 0; a < 16; a++) {
+      const ang = (a / 16) * Math.PI * 2;
       const x = p.x + Math.cos(ang) * d;
       const y = p.y + Math.sin(ang) * d;
       if (!isWaterTile(w.tileAt(x, y)) && !w.blocked(x, y, p.radius, p)) {
@@ -676,7 +681,12 @@ function shopLines(w: World, p: Player, def: ShopDef) {
   if (def.special === 'mystery') sells = w.mystery.map((m) => ({ id: m.id, price: m.price, qty: 1, stock: m.n }));
   if (def.special === 'traveler' && w.traveler) sells = w.traveler.stock.map((m) => ({ id: m.id, price: m.price, qty: 1, stock: 1 }));
   const buys = (def.buys ?? []).map((b) => ({ id: b.id, price: sellPrice(w, p, def, b.id) }));
-  return { sells, buys };
+  // what my things bring here right now: the price has fallen for what was sold a lot
+  const shopKey = def.special === 'general' ? 'general' : def.id;
+  const mine = [...new Set(p.inv.flatMap((x) => (x ? [x.id] : [])))]
+    .map((id) => ({ id, price: sellPrice(w, p, def, id), demand: w.demand.get(demandKey(shopKey, id)) ?? 1 }))
+    .filter((x) => x.price > 0);
+  return { sells, buys, mine };
 }
 
 function openShop(w: World, p: Player, shopId: string, x: number, y: number) {
@@ -697,9 +707,6 @@ function openShop(w: World, p: Player, shopId: string, x: number, y: number) {
   if (def.special === 'lri') data.lri = { slots: p.houseSlots, nextPrice: LRI_HOUSE_SLOT_PRICES[p.houseSlots] ?? null, vault: p.vaultUnlocked, vaultPrice: LRI_VAULT_PRICE, fame: p.fame, fameNext: FAME_COST[p.fame + 1] ?? null };
   if (shopId === 'hermit') {
     if (!p.unlocks.includes('hermit')) data.trades = [];
-  }
-  if (!p.quests.some((q) => q.id === 'hermit') && !p.questsDone.includes('hermit') && shopId === 'hermit') {
-    // talking to the hermit counts for the quest
   }
   for (const q of p.quests) {
     QUESTS[q.id]?.objectives.forEach((o, i) => {
@@ -773,13 +780,8 @@ function sell(w: World, p: Player, m: ActionMsg) {
   const n = Math.max(1, Math.min(s.n, num(m.n, s.n)));
   // price drops a little per unit sold
   const key = demandKey(def.special === 'general' ? 'general' : def.id, s.id);
-  let total = 0;
-  let d = w.demand.get(key) ?? 1;
-  for (let k = 0; k < n; k++) {
-    total += Math.max(1, Math.floor((price / (w.demand.get(key) ?? 1)) * d));
-    d = Math.max(0.4, d * 0.985);
-  }
-  w.demand.set(key, d);
+  const { total, demand } = sellTotal(price, w.demand.get(key) ?? 1, n);
+  w.demand.set(key, demand);
   s.n -= n;
   if (s.n <= 0) p.inv[i] = null;
   p.mk += total;
@@ -973,6 +975,13 @@ function place(w: World, p: Player, i: number, x: number, y: number, rot: number
   const kind = def.place;
   if (!kind) return;
   rot = ((Math.round(rot) % 4) + 4) % 4;
+  if (kind === 'boat' && isWaterTile(w.tileAt(x, y))) {
+    // clear of the shore or pier it is put down at, as its preview shows
+    const at = { x, y };
+    w.floatClear(at);
+    x = at.x;
+    y = at.y;
+  }
   const problem = placeProblem(placeCtx(w, p), kind, x, y, rot);
   if (problem) return w.notice(p, problem, 'bad');
   // stacked: centred on top of the piece below
@@ -1762,9 +1771,14 @@ function auctionOp(w: World, p: Player, op: string, m: ActionMsg) {
 }
 
 // ---------------------------------------------------------------- quests
+/** Does this shop or person give out the quest? Someone you are sent to find only hears the report. */
+function givesQuest(def: ShopDef | undefined, id: string): boolean {
+  return !!def?.quests?.includes(id) && !QUESTS[id]?.objectives.some((o) => o.type === 'talk' && o.npc === def.id);
+}
+
 function questOffers(w: World, p: Player, def: ShopDef) {
   return (def.quests ?? [])
-    .filter((id) => QUESTS[id] && !p.questsDone.includes(id))
+    .filter((id) => QUESTS[id] && !p.questsDone.includes(id) && (givesQuest(def, id) || p.quests.some((q) => q.id === id)))
     .map((id) => ({ id, active: p.quests.some((q) => q.id === id), done: questComplete(w, p, id) }));
 }
 
@@ -1803,7 +1817,7 @@ function questOp(w: World, p: Player, op: string, id: string, m: ActionMsg) {
   const def = QUESTS[id];
   if (!def) return;
   // must talk to a giver (NPC or vending machine with this quest)
-  const giverNear = w.map.npcs.some((n) => SHOPS[n.shop]?.quests?.includes(id) && near(p, n.x, n.y, 120));
+  const giverNear = w.map.npcs.some((n) => (op === 'accept' ? givesQuest(SHOPS[n.shop], id) : SHOPS[n.shop]?.quests?.includes(id)) && near(p, n.x, n.y, 120));
   if (!giverNear) return;
   if (op === 'accept') {
     if (p.questsDone.includes(id) || p.quests.some((q) => q.id === id)) return;
@@ -2013,37 +2027,15 @@ function vendOp(w: World, p: Player, id: number, op: string, m: ActionMsg) {
 }
 
 // ---------------------------------------------------------------- disassembly
-/** Only made things come apart: crafted items, equipment and furniture. Food, fish, raw resources, seeds and the like don't. */
-const DISASSEMBLE_CATS = new Set(['weapon', 'tool', 'furniture', 'gadget', 'back', 'belt', 'hat']);
-export function canDisassemble(id: string): boolean {
-  const def = ITEMS[id];
-  if (!def || id === 'shop_counter') return false;
-  if (RECIPES.some((x) => x.out === id && x.station !== 'cook')) return true;
-  return DISASSEMBLE_CATS.has(def.cat);
-}
-
 function disassemble(w: World, p: Player, slot: number) {
   if (!nearStruct(w, p, ['disassembler'], 120)) return w.notice(p, '분해기 근처에서 하세요.', 'bad');
   const it = p.inv[slot];
   if (!it) return;
-  const def = ITEMS[it.id];
-  if (!canDisassemble(it.id)) return w.notice(p, '이 아이템은 분해할 수 없습니다.', 'bad');
-  const r = RECIPES.find((x) => x.out === it.id && x.station !== 'cook');
+  const parts = partsOf(it.id);
+  if (!parts.length) return w.notice(p, '이 아이템은 분해할 수 없습니다.', 'bad');
   removeItem(p.inv, it.id, 1);
-  if (r) {
-    for (const i of r.inputs) if (i.id) {
-      const back = Math.max(1, Math.floor(i.n / 2));
-      w.give(p, i.id, back);
-    }
-  } else if (def.cat === 'weapon' || def.cat === 'tool') {
-    w.give(p, 'metal_parts', 1);
-    w.give(p, 'gear', 1);
-  } else if (def.cat === 'furniture') {
-    w.give(p, 'plank', 2);
-  } else {
-    w.give(p, 'metal_scrap', 1);
-  }
-  w.notice(p, `${def.name}을(를) 분해했습니다.`, 'good');
+  for (const x of parts) w.give(p, x.id, x.n);
+  w.notice(p, `${josa(ITEMS[it.id].name, '을', '를')} 분해했습니다.`, 'good');
   p.dirty = true;
 }
 

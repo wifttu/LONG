@@ -1,12 +1,12 @@
 # Stand-in icons for regional items that have no painted picture yet, made for free
-# from the painted icons already in the atlas (recoloured), plus two drawn here
-# (the pearl and the frost sorbet). The furniture, the oyster dishes, the obsidian
+# from the painted icons already in the atlas (recoloured), plus three drawn here
+# (the pearl, the frost sorbet and the rain cloud of the clock). The furniture, the oyster dishes, the obsidian
 # pickaxe and the polar bear hat are rendered from their 3D models instead
 # (tools/preview/regionicons.html).
-#   python3 tools/icons/standins.py            -> tools/raw/icons/render_<id>.png
+#   python3 tools/icons/standins.py [ids]      -> tools/raw/icons/render_<id>.png
 #   python3 tools/icons/slice.py --add <ids>   (or --only <ids> to redo them)
-import colorsys, json, math, os
-from PIL import Image, ImageFilter, ImageOps
+import colorsys, json, math, os, sys
+from PIL import Image, ImageDraw, ImageFilter, ImageOps
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 RAW = os.path.join(ROOT, '..', 'raw', 'icons')
@@ -149,6 +149,54 @@ def sorbet():
     return outline(im, '#3d5566', 4).resize((256, 256), Image.LANCZOS)
 
 
+def rain():
+    """A soft grey cloud with three drops, in the colours of the fog and snow icons."""
+    S = 512
+    cloud = Image.new('L', (S, S), 0)
+    d = ImageDraw.Draw(cloud)
+    for cx, cy, r in [(150, 218, 92), (262, 158, 122), (376, 212, 94)]:
+        d.ellipse((cx - r, cy - r, cx + r, cy + r), fill=255)
+    d.rounded_rectangle((60, 214, 468, 318), 52, fill=255)
+    # (blurred and cut again: no notches where the puffs meet)
+    cloud = cloud.filter(ImageFilter.GaussianBlur(9)).point(lambda v: 255 if v > 127 else 0)
+    # light from the upper left: each puff is a pale ball, darker at the bottom
+    body = Image.new('RGBA', (S, S))
+    bp = body.load()
+    lo, hi = hexrgb('#9aa0bf'), hexrgb('#eceef8')
+    for y in range(S):
+        k = max(0, min(1, 1 - (y - 60) / 255))
+        for x in range(S):
+            bp[x, y] = (*[round(lo[i] + (hi[i] - lo[i]) * (0.12 + 0.88 * k)) for i in range(3)], 255)
+    for cx, cy, r in [(118, 186, 46), (226, 102, 62), (350, 176, 42)]:
+        glow = Image.new('L', (S, S), 0)
+        ImageDraw.Draw(glow).ellipse((cx - r, cy - r * 0.62, cx + r, cy + r * 0.62), fill=190)
+        glow = glow.filter(ImageFilter.GaussianBlur(20))
+        body = Image.composite(Image.new('RGBA', (S, S), (255, 255, 255, 255)), body, glow)
+    body.putalpha(cloud.filter(ImageFilter.GaussianBlur(1)))
+    im = Image.new('RGBA', (S, S), (0, 0, 0, 0))
+    for cx, top, s in [(150, 344, 1.0), (262, 372, 1.12), (372, 344, 1.0)]:
+        drop = Image.new('L', (S, S), 0)
+        g = ImageDraw.Draw(drop)
+        r = 32 * s
+        by = top + 78 * s
+        g.ellipse((cx - r, by - r, cx + r, by + r), fill=255)
+        g.polygon([(cx, top), (cx - r * 0.93, by - r * 0.38), (cx + r * 0.93, by - r * 0.38)], fill=255)
+        col = Image.new('RGBA', (S, S))
+        cp = col.load()
+        c0, c1 = hexrgb('#8fdcff'), hexrgb('#2f8fd6')
+        for y in range(int(top) - 4, min(S, int(by + r) + 5)):
+            t = max(0, min(1, (y - top) / (by + r - top)))
+            for x in range(int(cx - r) - 4, int(cx + r) + 5):
+                cp[x, y] = (*[round(c0[i] + (c1[i] - c0[i]) * t) for i in range(3)], 255)
+        shine = Image.new('L', (S, S), 0)
+        ImageDraw.Draw(shine).ellipse((cx - r * 0.58, by - r * 0.5, cx - r * 0.1, by + r * 0.42), fill=210)
+        col = Image.composite(Image.new('RGBA', (S, S), (235, 250, 255, 255)), col, shine.filter(ImageFilter.GaussianBlur(4)))
+        col.putalpha(drop)
+        im.alpha_composite(outline(col, '#1f5f9a', 7))
+    im.alpha_composite(outline(body, '#666b8e', 8))
+    return im.resize((256, 256), Image.LANCZOS)
+
+
 ICONS = {
     # minerals and materials
     'frost_crystal': lambda: gradient(cell('quartz'), [(0, '#1f5b86'), (0.45, '#6cc3ee'), (0.8, '#cdeffc'), (1, '#ffffff')]),
@@ -168,10 +216,14 @@ ICONS = {
     # gear
     'deer_pack': lambda: hsv(cell('backpack_hike'), -16, 1.15, 1.0, 34, 120),
     'sulfur_pack': lambda: hsv(cell('hot_pack'), 18, 1.0, 1.06),
+    # the clock in the rain
+    'ui_rain': rain,
 }
 
 if __name__ == '__main__':
     os.makedirs(RAW, exist_ok=True)
-    for iid, make in ICONS.items():
+    only = sys.argv[1].split(',') if len(sys.argv) > 1 else list(ICONS)
+    for iid in only:
+        make = ICONS[iid]
         make().save(os.path.join(RAW, f'render_{iid}.png'))
         print('made', iid)

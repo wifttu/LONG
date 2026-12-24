@@ -8,7 +8,8 @@ import { LEVEL_H, SEABED_Y, WATER_Y, baseHeight, tileCorners } from '../../share
 import { hash2, fbm } from '../../shared/rng';
 
 export const CHUNK = 16;
-const WALL_H = 1.5;
+/** how high the walls of the map's buildings stand on the ground */
+export const WALL_H = 1.5;
 /** How far the lava's surface lies below the ground round it (tile units). */
 const LAVA_DROP = 0.3;
 

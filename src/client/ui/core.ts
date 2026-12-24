@@ -238,9 +238,9 @@ export function closePopup() {
   clear(popHost);
 }
 
-export function confirmBox(text: string, ok: () => void, okLabel = '확인') {
+export function confirmBox(text: string, ok: () => void, okLabel = '확인', more?: HTMLElement) {
   popup(
-    h('div', null, h('p', { class: 'confirm-text' }, text), h('div', { class: 'row end' }, h('button', { class: 'btn ghost', onclick: closePopup }, '취소'), h('button', { class: 'btn', onclick: () => { closePopup(); ok(); } }, okLabel))),
+    h('div', null, h('p', { class: 'confirm-text' }, text), more ?? null, h('div', { class: 'row end' }, h('button', { class: 'btn ghost', onclick: closePopup }, '취소'), h('button', { class: 'btn', onclick: () => { closePopup(); ok(); } }, okLabel))),
   );
 }
 

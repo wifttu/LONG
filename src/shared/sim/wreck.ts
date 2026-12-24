@@ -5,6 +5,7 @@
 
 import { SURFACE_H, TILE } from '../constants';
 import { Biome, ISLANDS, T, isSolidTile, isWaterTile } from '../world/mapgen';
+import { regionAt } from '../world/places';
 import type { World } from './world';
 
 /** seconds until the crates open */
@@ -81,9 +82,8 @@ export function findWreckSpot(w: World): { x: number; y: number; sx: number; sy:
 
 /** The island a point is on, for the notices (the smaller region wins where they overlap). */
 export function placeName(w: World, x: number, y: number): string {
-  let best: { name: string; r: number } | null = null;
-  for (const r of w.map.regions) if (Math.hypot(r.x - x, r.y - y) < r.r && (!best || r.r < best.r)) best = r;
-  if (best) return best.name;
+  const at = regionAt(w.map.regions, x, y);
+  if (at) return at.name;
   // most beaches lie outside the named places: then the island whose outline is closest
   const tx = x / TILE;
   const ty = y / TILE;

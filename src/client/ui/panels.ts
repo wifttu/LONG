@@ -2,12 +2,12 @@
 // crafting, cooking and small dialogs.
 
 import { ARROW_MAX, BASE_SLOTS, CLAIM_RADIUS, SURFACE_H } from '../../shared/constants';
-import { CREATURES } from '../../shared/data/creatures';
+import { CREATURES, isPerson } from '../../shared/data/creatures';
 import { PET_BY_ID, josa, petName } from '../../shared/data/pets';
-import { FISH, FISH_WHEN_HINT, ITEMS, compendiumItems, type CompendiumCat, type EquipSlot } from '../../shared/data/items';
+import { FISH, FISH_WHEN_HINT, ITEMS, PAINTABLE, compendiumItems, type CompendiumCat, type EquipSlot } from '../../shared/data/items';
 import { ACHIEVEMENTS, FAME_COST, QUESTS, type Objective } from '../../shared/data/progress';
-import { RECIPES, matchCooking, storeWorth, type Recipe } from '../../shared/data/recipes';
-import { SHOPS } from '../../shared/data/shops';
+import { RECIPES, matchCooking, partsOf, storeWorth, type Recipe } from '../../shared/data/recipes';
+import { SHOPS, sellTotal } from '../../shared/data/shops';
 import { STORE_SKINS } from '../../shared/data/skins';
 import { talkLine } from '../../shared/data/dialogue';
 import { taskLabel } from '../../shared/sim/daily';
@@ -16,7 +16,7 @@ import type { PetOffer } from '../../shared/sim/pets';
 import { fmtSize, fmtWeight } from '../../shared/sim/fishsize';
 import { requestFee, requestTotal, type BoardRow, type BoardView, type RequestKind } from '../../shared/sim/board';
 import { auctionFee, auctionable, type AuctionRow, type AuctionView } from '../../shared/sim/auction';
-import { HOUSE_COLORS, HOUSE_UPGRADES, canDisassemble, objectiveValue, recipeAvailable } from '../../shared/sim/actions';
+import { HOUSE_COLORS, HOUSE_UPGRADES, objectiveValue, recipeAvailable } from '../../shared/sim/actions';
 import { growProblem } from '../../shared/sim/placement';
 import { count } from '../../shared/sim/inventory';
 import type { MeState, Slot, Stack, Struct } from '../../shared/sim/types';
@@ -408,7 +408,7 @@ const COMP_TABS: [CompendiumCat, string, string, string][] = [
   ['trophy', '깃털·전리품', '50%: 사냥섬 비밀 사냥터 · 100%: 필로 거래', 'hazel_feather'],
   ['plant', '식물', '50%: 농사섬 비밀 정원 · 100%: 아넬리 거래', 'windflower'],
   ['mineral', '광물', '50%: 채굴섬 동굴 깊은 곳 · 100%: 광부 도윤 거래', 'pickaxe'],
-  ['cooking', '요리', '100%: 요리사에게 요리 모자 구매', 'fish_soup'],
+  ['cooking', '요리', '요리사 마르코가 파는 요리 모자를 쓰면 요리가 빨라져요', 'fish_soup'],
   ['blueprint', '청사진', '배운 청사진마다 새 레시피 해금', 'research_bp'],
 ];
 
@@ -546,7 +546,7 @@ function questCard(me: MeState, id: string, withButtons: boolean, shop?: { shop:
       : allDone
         ? h('button', { class: 'btn small go', onclick: () => act('quest', { op: 'turnin', id, ...shop }) }, '완료하기')
         : status('doing', progress)
-    : allDone ? status('ready', `${giver?.name ?? ''}에게 보고`) : status('doing', progress);
+    : allDone ? status('ready', `${(def.report ? SHOPS[def.report] : giver)?.name ?? ''}에게 보고`) : status('doing', progress);
   return h(
     'div',
     { class: 'upg-group q-card' + (allDone ? ' ready' : active ? '' : ' new') },
@@ -566,7 +566,7 @@ function objectiveText(o: (typeof QUESTS)[string]['objectives'][number]): string
     case 'place': return o.kind === '*' ? `가구 ${o.n ?? 1}개 설치` : `${itemName(o.kind)} 설치`;
     case 'house': return '텐트를 집으로 업그레이드';
     case 'comp': return `도감 ${o.pct}% 달성`;
-    case 'kill': return `${CREATURES[o.creature]?.name ?? o.creature} ${o.n}마리 처치`;
+    case 'kill': return `${CREATURES[o.creature]?.name ?? o.creature} ${o.n}${isPerson(o.creature) ? '명' : '마리'} 처치`;
     case 'catch': return `물고기 ${o.n}마리 잡기`;
     case 'plant': return `씨앗 ${o.n}개 심기`;
     case 'talk': return `${SHOPS[o.npc]?.name ?? o.npc}에게 말 걸기`;
@@ -750,7 +750,7 @@ function renderShop() {
     shopTab = 'aucmine';
   }
   const avail = tabsDef.filter((t) => t[2]);
-  if (!avail.some((t) => t[0] === shopTab) && avail.length) shopTab = avail[0][0];
+  if (!avail.some((t) => t[0] === shopTab)) shopTab = avail[0]?.[0] ?? '';
   // the request board changes while others use it: a tab tap also fetches it again
   const tabs = h('div', { class: 'tabs' }, ...avail.map(([id, label]) => h('button', { class: 'tab' + (shopTab === id ? ' on' : ''), onclick: () => { shopTab = id; renderShop(); if (d.special === 'board' || d.special === 'auction') act('open', { kind: 'shop', ...where }); } }, label)));
   const body = h('div');
@@ -760,6 +760,12 @@ function renderShop() {
   const line = talkLine(shopId, String(d.greet), talkSeen.get(shopId) ?? 0, { house: hasHouse });
   const bubble = h('button', { class: 'greet' + (line.more ? ' more' : ''), onclick: () => { talkSeen.set(shopId, (talkSeen.get(shopId) ?? 0) + 1); renderShop(); } }, line.text);
   body.append(h('div', { class: 'shop-top' }, bubble, money(me.mk)));
+  // the hermit trades only with someone who did his errand: say where it comes from
+  if (d.shop === 'hermit' && !me.unlocks.includes('hermit')) {
+    body.append(h('div', { class: 'card warn' }, art('ui_lock'), me.quests.some((q) => q.id === 'hermit')
+      ? ' 퀘스트를 완료하면 물건을 바꿔 줍니다.'
+      : ` 은둔자는 아직 당신을 믿지 않습니다. ${SHOPS[QUESTS.hermit.giver].name}에서 퀘스트 '${QUESTS.hermit.name}'를 받아 오세요.`));
+  }
   const list = h('div', { class: 'plist' });
   if (d.locked && ['buy', 'sell'].includes(shopTab)) {
     const req = d.require as { comp: CompendiumCat; pct: number };
@@ -777,15 +783,21 @@ function renderShop() {
     }
     if (!(d.sells as unknown[])?.length) body.append(h('div', { class: 'hint' }, '지금은 파는 물건이 없습니다.'));
   } else if (shopTab === 'sell') {
-    const prices = new Map((d.buys as { id: string; price: number }[]).map((b) => [b.id, b.price]));
+    // what the shop pays right now, with how far the price of what I sold a lot has fallen
+    const mine = new Map((d.mine as { id: string; price: number; demand: number }[]).map((x) => [x.id, x]));
     const buyAll = Number(d.buyAll ?? 0);
-    const sellBonus = me.equip.hat?.id === 'hat_merchant' ? 1.15 : 1;
+    // something that came into the bag after the window opened: its usual price
+    const usual = (id: string) => {
+      const price = (d.buys as { id: string; price: number }[]).find((b) => b.id === id)?.price ?? (buyAll ? Math.max(1, Math.floor(storeWorth(id) * buyAll)) : 0);
+      return price ? { id, price, demand: 1 } : null;
+    };
     me.inv.forEach((s, i) => {
       if (!s) return;
-      const price = prices.get(s.id) ?? (buyAll ? Math.max(1, Math.floor(storeWorth(s.id) * buyAll * sellBonus)) : 0);
-      if (!price) return;
+      const q = mine.get(s.id) ?? usual(s.id);
+      if (!q) return;
+      const all = s.n > 1 ? `모두 ${sellTotal(q.price, q.demand, s.n).total.toLocaleString('ko-KR')}` : '1개 가격';
       list.append(
-        priceRow(itemTile(s.id, s.n), ITEMS[s.id].name, '1개 가격', price,
+        priceRow(itemTile(s.id, s.n), ITEMS[s.id].name, q.demand < 0.97 ? `${all} · 값 내려감` : all, q.price,
           h('button', { class: 'btn small', onclick: () => act('sell', { ...where, slot: i, n: 1 }) }, '1개'),
           s.n > 1 ? h('button', { class: 'btn small ghost', onclick: () => act('sell', { ...where, slot: i, n: s.n }) }, `모두(${s.n})`) : null),
       );
@@ -801,12 +813,11 @@ function renderShop() {
           'div',
           { class: 'rrow' + (ok ? '' : ' dim') },
           h('div', { class: 'rrow-name' }, t.get.map((g) => itemName(g.id)).join(', ')),
-          h('div', { class: 'rrow-eq' }, ...t.give.map((g) => ingTile(g.id, count(me.inv, g.id) >= g.n, `${count(me.inv, g.id)}/${g.n}`)), h('span', { class: 'eq' }, '→'), ...t.get.map((g) => itemTile(g.id, g.n)),
+          h('div', { class: 'rrow-eq' }, ...t.give.map((g) => ingTile(g.id, count(me.inv, g.id) >= g.n, `${count(me.inv, g.id)}/${g.n}`)), h('span', { class: 'eq' }, '→'), ...t.get.map((g) => h('div', { class: 'ing out' }, itemTile(g.id, g.n))),
             h('button', { class: 'btn small rrow-btn' + (ok ? '' : ' disabled'), onclick: () => act('trade', { ...where, idx }) }, '교환')),
         ),
       );
     });
-    if (d.shop === 'hermit' && !(d.trades as unknown[]).length) body.append(h('div', { class: 'hint' }, '은둔자는 아직 당신을 믿지 않습니다. 퀘스트를 먼저 완료하세요.'));
   } else if (shopTab === 'quest') {
     const offers = d.quests as { id: string }[];
     if (!offers.length) body.append(h('div', { class: 'hint' }, '받을 수 있는 퀘스트가 없습니다.'));
@@ -1005,9 +1016,7 @@ function boardPostForm(v: BoardView, where: Record<string, unknown>, have: numbe
   const explain = f.kind === 'deliver'
     ? '정한 수량을 한 번에 가져다준 사람이 보상을 모두 받습니다.'
     : '여러 사람이 조금씩 팔 수 있습니다. 판 만큼 개당 가격을 받습니다.';
-  const itemBtn = h('button', { class: 'rq-pick', onclick: () => boardPicker() },
-    f.item ? h('div', { class: 'slot full' }, icon(f.item)) : h('div', { class: 'slot' }, '+'),
-    h('span', null, f.item ? itemName(f.item) : '물건 고르기'));
+  const itemBtn = pickButton(f.item, () => itemPicker('의뢰할 물건 고르기', () => true, (id) => { f.item = id; renderShop(); }, renderShop));
   const field = (label: string, value: string, onTap: () => void) =>
     h('button', { class: 'rq-field', onclick: onTap }, h('small', null, label), h('b', null, value));
   const nField = field('수량', `${f.n}개`, () => amountBox('수량', v.maxN, (n) => { f.n = n; renderShop(); }, f.n, '개'));
@@ -1035,7 +1044,7 @@ function boardPostForm(v: BoardView, where: Record<string, unknown>, have: numbe
   ];
 }
 
-/** A full-screen list of every item to pick what to ask for. */
+/** The groups of the item picker below. */
 const PICK_CATS: [string, string][] = [
   ['all', '전체'], ['resource', '자원'], ['part', '부품'], ['fish', '물고기'], ['cooked', '요리'], ['meat', '고기'], ['ingredient', '식재료'],
   ['berry', '열매'], ['fruit', '과일'], ['crop', '작물'], ['mushroom', '버섯'], ['flower', '꽃'], ['seed', '씨앗'], ['furniture', '가구'],
@@ -1044,8 +1053,10 @@ const PICK_CATS: [string, string][] = [
 ];
 let pickCat = 'all';
 let pickSearch = '';
-function boardPicker() {
-  const all = Object.values(ITEMS);
+
+/** A full-screen list of every item (that is `ok`) to pick one from. */
+function itemPicker(title: string, ok: (d: (typeof ITEMS)[string]) => boolean, pick: (id: string) => void, back: () => void) {
+  const all = Object.values(ITEMS).filter(ok);
   const cats = PICK_CATS.filter(([c]) => c === 'all' || all.some((d) => d.cat === c));
   const grid = h('div', { class: 'cheat-items' });
   const draw = () => {
@@ -1053,7 +1064,7 @@ function boardPicker() {
     const q = pickSearch.trim();
     const list = all.filter((d) => (pickCat === 'all' || d.cat === pickCat) && (!q || d.name.includes(q)));
     for (const d of list) {
-      grid.append(h('button', { class: 'named cheat-item', onclick: () => { boardForm.item = d.id; renderShop(); } }, h('div', { class: 'slot full' }, icon(d.id)), h('div', { class: 'tile-name' }, d.name)));
+      grid.append(h('button', { class: 'named cheat-item', onclick: () => pick(d.id) }, h('div', { class: 'slot full' }, icon(d.id)), h('div', { class: 'tile-name' }, d.name)));
     }
     if (!list.length) grid.append(h('div', { class: 'muted' }, '찾는 물건이 없습니다.'));
   };
@@ -1065,9 +1076,16 @@ function boardPicker() {
   const search = h('input', { class: 'input', placeholder: '물건 이름 검색', value: pickSearch, oninput: (e: Event) => { pickSearch = (e.target as HTMLInputElement).value; draw(); } }) as HTMLInputElement;
   drawChips();
   draw();
-  const back = h('button', { class: 'btn small ghost', onclick: () => renderShop() }, '← 돌아가기');
-  const body = h('div', { class: 'cheat-browser' }, h('div', { class: 'row cheat-top' }, back, search), chips, grid);
-  openSheet('board-pick', '의뢰할 물건 고르기', body, { full: true });
+  const backBtn = h('button', { class: 'btn small ghost', onclick: back }, '← 돌아가기');
+  const body = h('div', { class: 'cheat-browser' }, h('div', { class: 'row cheat-top' }, backBtn, search), chips, grid);
+  openSheet('item-pick', title, body, { full: true });
+}
+
+/** The button that shows the picked item and opens the list of items. */
+function pickButton(id: string, onTap: () => void): HTMLElement {
+  return h('button', { class: 'rq-pick', onclick: onTap },
+    id ? h('div', { class: 'slot full' }, icon(id)) : h('div', { class: 'slot' }, '+'),
+    h('span', null, id ? itemName(id) : '물건 고르기'));
 }
 
 // ---------------------------------------------------------------- the auction board
@@ -1380,7 +1398,7 @@ let lastStruct: { s: Struct; house: Record<string, unknown> | null; vend: Record
 let structTab = '';
 
 export function showStruct(data: typeof lastStruct) {
-  if (!lastStruct || lastStruct.s.id !== data!.s.id) structTab = '';
+  if (!lastStruct || lastStruct.s.id !== data!.s.id) structTab = vendWant = '';
   lastStruct = data;
   renderStruct();
 }
@@ -1395,8 +1413,28 @@ function ownerTools(s: Struct, isOwner: boolean): HTMLElement | null {
     'div',
     { class: 'head-tools' },
     h('button', { class: 'btn small', onclick: () => { closeSheet(); act('move', { id: s.id }); } }, '↔ 옮기기'),
+    PAINTABLE.has(s.kind) && paintsInBag().length ? h('button', { class: 'btn ghost small', onclick: () => paintPicker(s) }, '칠하기') : null,
     take(`${josa(itemName(s.kind), '을', '를')} 회수할까요?${s.inv || s.plots || s.vend || s.show || s.gh ? ' 안에 든 물건도 가방으로 옵니다.' : ''}`, '회수'),
   );
+}
+
+/** The kinds of paint in my bag. */
+function paintsInBag(): string[] {
+  return [...new Set((state.me?.inv ?? []).filter((x) => x && ITEMS[x.id]?.paint).map((x) => x!.id))];
+}
+
+/** Which of the paints in my bag goes on a thing of mine. */
+function paintPicker(s: Struct) {
+  const me = state.me!;
+  const row = (id: string) => {
+    const same = s.color === ITEMS[id].paint;
+    return priceRow(itemTile(id, count(me.inv, id)), itemName(id), same ? '지금 이 색이에요' : '한 통을 써요', null,
+      h('button', { class: 'btn small' + (same ? ' disabled' : ''), onclick: () => { closePopup(); closeSheet(); act('paint', { id: s.id, slot: me.inv.findIndex((x) => x?.id === id) }); } }, '칠하기'));
+  };
+  popup(h('div', { class: 'gear-pick' },
+    h('div', { class: 'gear-pick-title' }, `${itemName(s.kind)} 칠하기`),
+    h('div', { class: 'plist' }, ...paintsInBag().map(row)),
+    h('div', { class: 'row end' }, h('button', { class: 'btn ghost', onclick: closePopup }, '닫기'))));
 }
 
 function renderStruct() {
@@ -1442,12 +1480,14 @@ function renderStruct() {
   } else if (s.kind === 'disassembler') {
     const grid = slotGrid(me.inv, (i) => {
       const id = me.inv[i]!.id;
-      if (!canDisassemble(id)) return toast('이 아이템은 분해할 수 없습니다.', 'bad');
-      confirmBox(`${itemName(id)} 1개를 분해할까요?`, () => act('disassemble', { slot: i }), '분해');
+      const parts = partsOf(id);
+      if (!parts.length) return toast('이 아이템은 분해할 수 없습니다.', 'bad');
+      confirmBox(`${itemName(id)} 1개를 분해하면 나오는 것`, () => act('disassemble', { slot: i }), '분해',
+        h('div', { class: 'dis-parts' }, ...parts.map((x) => h('div', { class: 'dis-part' }, h('div', { class: 'slot full' }, icon(x.id, x.n)), h('span', null, itemName(x.id))))));
     });
     // things that can't come apart are greyed out
-    me.inv.forEach((s, i) => { if (s && !canDisassemble(s.id)) grid.children[i]?.classList.add('no-dis'); });
-    body.append(h('div', { class: 'muted' }, '분해할 물건을 고르세요. 재료의 일부를 돌려받습니다. 흐린 칸은 분해할 수 없는 아이템입니다.'), grid);
+    me.inv.forEach((s, i) => { if (s && !partsOf(s.id).length) grid.children[i]?.classList.add('no-dis'); });
+    body.append(h('div', { class: 'muted' }, '분해할 물건을 고르세요. 만든 재료의 절반쯤을 돌려받습니다. 전구는 그대로 나옵니다. 흐린 칸은 분해할 수 없는 아이템입니다.'), grid);
   } else if (s.turret) {
     const off = s.turret.disabledUntil > state.serverTime;
     body.append(h('div', { class: 'card' }, off ? `무력화됨 · ${fmtTime(s.turret.disabledUntil - state.serverTime)} 후 재가동` : s.kind !== 'mini_turret' && !s.powered ? '전력이 부족해 작동하지 않습니다. 집 전력 업그레이드가 필요합니다.' : '작동 중 · 내 구역에 들어온 침입자와 위험한 동물을 공격합니다.'));
@@ -1460,8 +1500,6 @@ function renderStruct() {
   const foot = h('div', { class: 'row wrap foot' });
   // furniture has 회수 in the header (ownerTools); a tent has no header tools, so it gets it here
   if (d.isOwner && s.house && s.house.stage !== 'house') foot.append(h('button', { class: 'btn ghost', onclick: () => confirmBox(`${name}을(를) 회수할까요? 안에 든 물건도 가방으로 옵니다.`, () => { act('pickup', { id: s.id }); closeSheet(); }, '회수') }, '회수'));
-  const paintSlot = me.inv.findIndex((x) => x && ITEMS[x.id]?.paint);
-  if (paintSlot >= 0 && !s.house && s.kind !== 'crop') foot.append(h('button', { class: 'btn ghost', onclick: () => act('paint', { id: s.id, slot: paintSlot }) }, `${itemName(me.inv[paintSlot]!.id)} 칠하기`));
   if (foot.childNodes.length) body.append(foot);
   const tools = ownerTools(s, d.isOwner);
   const head = tabBar && tools ? h('div', { class: 'head-row' }, tabBar, tools) : tabBar ?? tools ?? undefined;
@@ -1836,6 +1874,9 @@ const TAG_NAMES: Record<string, string> = {
 };
 
 // ---------------------------------------------------------------- player vending machines
+/** what I am about to order for my vending machine */
+let vendWant = '';
+
 function vendOwnerView(s: Struct): HTMLElement {
   const me = state.me!;
   const v = s.vend!;
@@ -1854,8 +1895,12 @@ function vendOwnerView(s: Struct): HTMLElement {
   if (counter) return wrap;
   wrap.append(h('h4', null, '구매 주문'));
   wrap.append(h('div', { class: 'plist' }, ...v.buys.map((b, idx) => priceRow(itemTile(b.id, b.n), itemName(b.id), `${b.n}개 · 개당`, b.price, h('button', { class: 'btn small ghost', onclick: () => act('vend', { id: s.id, op: 'cancel', kind: 'order', idx }) }, '취소')))));
-  const sel = h('select', { class: 'input' }, ...Object.values(ITEMS).filter((d) => d.cat !== 'blueprint').map((d) => h('option', { value: d.id }, d.name))) as HTMLSelectElement;
-  wrap.append(h('div', { class: 'row' }, sel, h('button', { class: 'btn small', onclick: () => amountBox('개당 가격', 999999, (price) => amountBox('몇 개?', 999, (n) => act('vend', { id: s.id, op: 'order', item: sel.value, n, price })), ITEMS[sel.value].value, 'mk') }, '주문 추가')));
+  const want = vendWant;
+  const canOrder = !!want && v.buys.length < 8;
+  wrap.append(h('div', { class: 'row vend-want' },
+    pickButton(want, () => itemPicker('살 물건 고르기', (d) => d.cat !== 'blueprint', (id) => { vendWant = id; renderStruct(); }, renderStruct)),
+    h('button', { class: 'btn small' + (canOrder ? '' : ' disabled'), onclick: () => canOrder && amountBox(`${itemName(want)} 개당 가격`, 999999, (price) => amountBox('몇 개?', 999, (n) => act('vend', { id: s.id, op: 'order', item: want, n, price })), ITEMS[want].value, 'mk') }, '주문 추가')));
+  wrap.append(h('div', { class: 'hint' }, v.buys.length >= 8 ? '구매 주문이 가득 찼습니다.' : '살 물건을 고르고 값과 개수를 정하면, 내가 없어도 다른 사람이 팔고 갑니다. 코인은 주문할 때 미리 맡깁니다.'));
   if (s.inv?.some(Boolean)) wrap.append(h('h4', null, '주문으로 받은 물건'), slotGrid(s.inv, (i) => act('take', { src: 'struct:' + s.id, i })));
   return wrap;
 }

@@ -15,6 +15,7 @@ import { HOUSE_COLORS, placeCtx } from '../src/shared/sim/actions';
 import { footprint, growProblem, placeProblem } from '../src/shared/sim/placement';
 import { ROOM_WALL, roomRect, stairsHeight, stairsRect, structShape } from '../src/shared/sim/world';
 import { Biome, DECK_EDGE, FISH_TABLES, NODE_KINDS, TABLE_LUCK, T as TT, boxTiles, fruitPicks, generateWorld, isSolidTile, isWaterTile, nodeGap, nodeTurn, officialEdits, trappedAreas, type NodeSpawn, type WorldMap } from '../src/shared/world/mapgen';
+import { BOAT_HULL } from '../src/shared/sim/hull';
 import { boatOnlyTiles } from '../src/shared/world/mapedit';
 import { benchFacing } from '../src/shared/world/facing';
 import { spotToward } from '../src/shared/sim/fishing';
@@ -522,7 +523,9 @@ describe('a deck out in the water', () => {
       for (let i = 0; i < 4 * 20; i++) w.step();
       p.input.mx = 0;
       expect(p.inBoat).toBe(true);
-      expect(Math.abs(p.x - x0)).toBeLessThan(80);
+      // the bow stops at the pallets' edge, not in them
+      expect(Math.abs(p.x - x0)).toBeGreaterThan(55.5 + BOAT_HULL - 1);
+      expect(Math.abs(p.x - x0)).toBeLessThan(55.5 + BOAT_HULL + 5);
       w.handle(p.id, { t: 'act', a: 'boat' });
       expect(p.inBoat).toBe(false);
       expect(w.onDeck(p.x, p.y)).toBe(true);
@@ -648,7 +651,8 @@ describe('a small island only a boat reaches', () => {
       for (let i = 0; i < 4 * 20; i++) w.step();
       p.input.mx = 0;
       expect(p.inBoat).toBe(true);
-      expect(west - p.x).toBeLessThan(30);
+      expect(west - p.x).toBeGreaterThan(BOAT_HULL - 1);
+      expect(west - p.x).toBeLessThan(BOAT_HULL + 5);
       w.handle(p.id, { t: 'act', a: 'boat' });
       expect(p.inBoat).toBe(false);
       expect(w.onBoatIsland(p.x, p.y)).toBe(true);
@@ -928,13 +932,15 @@ describe('the main lake', () => {
     for (let i = 0; i < 40; i++) w2.step();
     expect(pubs().length).toBe(0);
     // row along the pier a little and step off onto it: the boat stays there, still public
+    // (it has floated clear of the pier by now)
     p.x = home.x - 32;
+    const leftAt = { x: p.x, y: p.y };
     w2.handle(p.id, { t: 'act', a: 'boat' });
     expect(p.inBoat).toBe(false);
     expect(pubs().length).toBe(1);
     boat = pubs()[0];
     expect(boat.owner).toBe('');
-    expect(Math.hypot(boat.x - (home.x - 32), boat.y - home.y)).toBeLessThan(1);
+    expect(Math.hypot(boat.x - leftAt.x, boat.y - leftAt.y)).toBeLessThan(1);
     expect(bagged()).toBe(0);
     // left alone for two minutes, it is back at its pier
     for (let t = 0; t < 110 * 20; t++) w2.step();
@@ -1544,11 +1550,13 @@ describe('placing things', () => {
     board();
     p.x = water.x + 40;
     w.step();
+    const afloat = { x: p.x, y: p.y };
+    expect(afloat.x - land.x).toBeGreaterThan(60);
     p.x = land.x; p.y = land.y;
     w.step();
     expect(p.inBoat).toBe(false);
     expect(mine().length).toBe(1);
-    expect(Math.hypot(mine()[0].x - (water.x + 40), mine()[0].y - water.y)).toBeLessThan(1);
+    expect(Math.hypot(mine()[0].x - afloat.x, mine()[0].y - afloat.y)).toBeLessThan(1);
     // the ghost cheat rows straight up the beach: the boat stays at the water's edge
     board();
     p.ghost = true;

@@ -41,7 +41,7 @@ const s = (d: ShopDef) => {
 
 s({
   id: 'kitchen', name: '베르그 키친', kind: 'vending', color: '#e67e22', greet: '갓 잡은 생선 삽니다!',
-  sells: [{ id: 'rod', price: 60 }, { id: 'bait_worm', price: 40 }, { id: 'crossbow', price: 900 }, { id: 'arrow_box', price: 300, qty: 5 }],
+  sells: [{ id: 'rod', price: 60 }, { id: 'bait_worm', price: 40 }, { id: 'crossbow', price: 598 }, { id: 'arrow_box', price: 300, qty: 5 }],
   buys: [
     { id: 'perch', price: 30 }, { id: 'pike', price: 60 }, { id: 'trout', price: 120 }, { id: 'rainbow_trout', price: 250 },
     { id: 'catfish', price: 140 }, { id: 'whitefish', price: 150 }, { id: 'haddock', price: 60 }, { id: 'cod', price: 150 },
@@ -72,7 +72,7 @@ s({
   quests: ['craft_basics', 'craft_adv', 'house_builder', 'painter', 'battery'],
 });
 s({
-  id: 'farm_a', name: '에이 농장 상점 A', kind: 'vending', color: '#7cb342', greet: '베리를 삽니다.',
+  id: 'farm_a', name: '리브네 농장 가게 A', kind: 'vending', color: '#7cb342', greet: '베리를 삽니다.',
   buys: [
     { id: 'cloudberry', price: 60 }, { id: 'raspberry', price: 29 }, { id: 'blackberry', price: 5 }, { id: 'pumpkin', price: 49 },
     { id: 'mezereon', price: 20 }, { id: 'blueberry', price: 25 }, { id: 'lingonberry', price: 30 }, { id: 'apple', price: 25 },
@@ -81,7 +81,7 @@ s({
   quests: ['farm_fund_a'],
 });
 s({
-  id: 'farm_b', name: '에이 농장 상점 B', kind: 'vending', color: '#9ccc65', greet: '꽃과 작물을 삽니다. 화분도 팔아요.',
+  id: 'farm_b', name: '리브네 농장 가게 B', kind: 'vending', color: '#9ccc65', greet: '꽃과 작물을 삽니다. 화분도 팔아요.',
   buys: [
     { id: 'hepatica', price: 10 }, { id: 'wheat', price: 5 }, { id: 'poppy', price: 50 }, { id: 'kingcup', price: 8 },
     { id: 'windflower', price: 8 }, { id: 'sugar_beet', price: 12 }, { id: 'potato', price: 14 }, { id: 'carrot', price: 14 },
@@ -122,7 +122,7 @@ s({
     { id: 'stone', price: 2 }, { id: 'metal_scrap', price: 30 }, { id: 'coal', price: 12 }, { id: 'titanium_ore', price: 70 }, { id: 'quartz', price: 60 },
   ],
   sells: [{ id: 'pickaxe', price: 300 }, { id: 'hot_pack', price: 120 }],
-  quests: ['dig'],
+  quests: ['dig', 'hermit'],
 });
 s({
   id: 'volcano_shop', name: '화산섬 항구 자판기', kind: 'vending', color: '#c0392b', greet: '유황과 흑요석을 삽니다. 화산 탐사 물품도 팔아요.',
@@ -146,11 +146,11 @@ s({
 });
 s({ id: 'lri', name: '북방연구소 복지센터', kind: 'vending', color: '#16a085', greet: '집 슬롯과 공용 금고를 관리합니다.', special: 'lri' });
 s({
-  id: 'vendo', name: '벤도-O', kind: 'vending', color: '#f1c40f', greet: '현금 다발을 받습니다.', special: 'vendo',
+  id: 'vendo', name: '땡그랑', kind: 'vending', color: '#f1c40f', greet: '현금 다발을 받습니다.', special: 'vendo',
   buys: [{ id: 'cash', price: 500 }, { id: 'gold_ingot', price: 900 }],
 });
 s({
-  id: 'pix', name: '픽스 교환소', kind: 'vending', color: '#d35400', greet: '수수께끼 가방? 좋은 걸로 바꿔줄게.',
+  id: 'pix', name: '욘의 보따리 교환소', kind: 'vending', color: '#d35400', greet: '수수께끼 가방? 좋은 걸로 바꿔줄게.',
   trades: [
     { give: [{ id: 'mystery_bag', n: 1 }], get: [{ id: 'metal_parts', n: 2 }] },
     { give: [{ id: 'mystery_bag', n: 2 }], get: [{ id: 'research_bp', n: 1 }] },
@@ -215,7 +215,7 @@ s({
   sells: [{ id: 'hat_lumberjack', price: 1800 }],
 });
 s({
-  id: 'chef', name: '요리사 마르코', kind: 'npc', color: '#ecf0f1', sprite: 'npc_chef', greet: '요리 도감을 다 채우면 요리 모자를 주지!',
+  id: 'chef', name: '요리사 마르코', kind: 'npc', color: '#ecf0f1', sprite: 'npc_chef', greet: '요리 모자 하나 어때? 쓰면 요리가 훨씬 빨라지지!',
   sells: [
     { id: 'cooking_book', price: 65 }, { id: 'oil', price: 30 }, { id: 'milk', price: 25 }, { id: 'butter', price: 30 },
     { id: 'salt', price: 10 }, { id: 'pepper', price: 12 }, { id: 'coffee_beans', price: 20 }, { id: 'tea_bag', price: 15 },
@@ -230,11 +230,11 @@ s({ id: 'director', name: '연구소장 하랄', kind: 'npc', color: '#ecf0f1', 
 s({ id: 'keeper', name: '등대지기 시그네', kind: 'npc', color: '#f1c40f', sprite: 'npc_keeper', greet: '등대 위 카지노엔 카드가 있어야 들어가요.', special: 'quest_only', quests: ['lighthouse_heist'] });
 s({ id: 'office', name: '복지센터 직원', kind: 'npc', color: '#16a085', sprite: 'npc_office', greet: '집 슬롯 구매와 금고 업무를 봅니다.', special: 'lri' });
 s({ id: 'builder', name: '키르스텐', kind: 'npc', color: '#2f6fb5', sprite: 'npc_builder', greet: '집 짓는 법을 알려줄게.', special: 'quest_only', quests: ['craft_basics', 'craft_adv', 'house_builder', 'painter', 'battery'] });
-s({ id: 'farmer', name: '농부 에이', kind: 'npc', color: '#7cb342', sprite: 'npc_farmer', greet: '농사는 정직해.', special: 'quest_only', quests: ['farm_basics', 'farm_fund_a', 'farm_fund_b', 'master_farm'] });
+s({ id: 'farmer', name: '농부 리브', kind: 'npc', color: '#7cb342', sprite: 'npc_farmer', greet: '농사는 정직해.', special: 'quest_only', quests: ['farm_basics', 'farm_fund_a', 'farm_fund_b', 'master_farm'] });
 s({ id: 'gunsmith', name: '총포상 시베', kind: 'npc', color: '#34495e', sprite: 'npc_gunsmith', greet: '총이 필요해? 키트를 사서 작업대에서 조립해.', special: 'quest_only', quests: ['lock_load', 'master_hunt'] });
 s({ id: 'mystery_npc', name: '미라', kind: 'npc', color: '#8e44ad', sprite: 'npc_mystery', greet: '후후, 진열은 자주 바뀌어요.', special: 'mystery' });
-s({ id: 'vendo_npc', name: '벤도-O', kind: 'npc', color: '#f1c40f', sprite: 'npc_vendo', greet: '삐빅. 현금 다발 매입 중.', special: 'vendo', buys: [{ id: 'cash', price: 500 }, { id: 'gold_ingot', price: 900 }] });
-s({ id: 'pix_npc', name: '픽스', kind: 'npc', color: '#d35400', sprite: 'npc_pix', greet: '수수께끼 가방 있어? 좋은 걸로 바꿔줄게.', trades: [
+s({ id: 'vendo_npc', name: '땡그랑', kind: 'npc', color: '#f1c40f', sprite: 'npc_vendo', greet: '삐빅. 현금 다발 매입 중.', special: 'vendo', buys: [{ id: 'cash', price: 500 }, { id: 'gold_ingot', price: 900 }] });
+s({ id: 'pix_npc', name: '욘', kind: 'npc', color: '#d35400', sprite: 'npc_pix', greet: '수수께끼 가방 있어? 좋은 걸로 바꿔줄게.', trades: [
   { give: [{ id: 'mystery_bag', n: 1 }], get: [{ id: 'metal_parts', n: 2 }] },
   { give: [{ id: 'mystery_bag', n: 2 }], get: [{ id: 'research_bp', n: 1 }] },
   { give: [{ id: 'mystery_bag', n: 5 }], get: [{ id: 'hat_speed', n: 1 }] },
@@ -262,3 +262,23 @@ export const TRAVELER_POOL = [
 export const LRI_HOUSE_SLOT_PRICES = [0, 9999, 19999]; // slot 1 free, 2 and 3 purchasable
 export const LRI_VAULT_PRICE = 39999;
 export const VAULT_SLOTS = 24;
+
+// ---------------------------------------------------------------- selling many of one thing
+/** Every one sold lowers what the next one brings, down to this share of the full price. */
+const DEMAND_STEP = 0.985;
+const DEMAND_MIN = 0.4;
+
+/**
+ * What `n` of one thing bring when the first brings `price` and the shop's
+ * demand for it is `demand` (1: full price); `demand` after it is what the
+ * demand has fallen to. The shop pays this and the sell window shows it.
+ */
+export function sellTotal(price: number, demand: number, n: number): { total: number; demand: number } {
+  let total = 0;
+  let d = demand;
+  for (let k = 0; k < n; k++) {
+    total += Math.max(1, Math.floor((price / demand) * d));
+    d = Math.max(DEMAND_MIN, d * DEMAND_STEP);
+  }
+  return { total, demand: d };
+}

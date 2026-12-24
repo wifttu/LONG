@@ -6,22 +6,27 @@ import { DEFAULT_CONFIG } from '../src/shared/config';
 import { dayKey } from '../src/shared/sim/daily';
 import { createWorld } from '../src/shared/sim';
 import { SURFACE_H, TICK_DT, TILE } from '../src/shared/constants';
-import { FISH, ITEMS } from '../src/shared/data/items';
+import { FISH, ITEMS, PAINTABLE } from '../src/shared/data/items';
 import { Rng } from '../src/shared/rng';
 import { FISH_SIZE, beats, fmtSize, fmtWeight, rollFishSize } from '../src/shared/sim/fishsize';
 import { fishRecords } from '../src/shared/sim/actions';
 import { TEAM_MAX, peopleView, teamRoster } from '../src/shared/sim/social';
 import { WRECK_LOCK, WRECK_STAY, findWreckSpot, hitsWreck, placeName } from '../src/shared/sim/wreck';
-import { LOOT } from '../src/shared/data/progress';
+import { LOOT, QUESTS } from '../src/shared/data/progress';
+import { TALK } from '../src/shared/data/dialogue';
+import { isPerson } from '../src/shared/data/creatures';
+import { regionAt } from '../src/shared/world/places';
 import { Biome, T as TT, isWaterTile } from '../src/shared/world/mapgen';
 import { MOUNT_OFFER, PET_BY_ID, PET_KILLS, PET_SHOP, PETS, josa } from '../src/shared/data/pets';
-import { SHOPS } from '../src/shared/data/shops';
+import { MYSTERY_POOL, SHOPS, TRAVELER_POOL, sellTotal } from '../src/shared/data/shops';
+import { RECIPES, partsOf, storeWorth } from '../src/shared/data/recipes';
 import { compass, petWatch } from '../src/shared/sim/pets';
-import { canDisassemble, shopCounterOf, vendMax } from '../src/shared/sim/actions';
+import { shopCounterOf, vendMax } from '../src/shared/sim/actions';
 import { count } from '../src/shared/sim/inventory';
 import { damageStruct } from '../src/shared/sim/combat';
 import type { Struct } from '../src/shared/sim/types';
 import { standHeight } from '../src/shared/world/height';
+import { PAINT_AREA, paintCover } from '../src/client/three/paint';
 
 function setup() {
   const w = createWorld({ ...DEFAULT_CONFIG });
@@ -550,7 +555,7 @@ describe('house shops', () => {
     const c = counters(w)[0];
     damageStruct(w, c, 99999, null);
     expect(w.structs.has(c.id)).toBe(true);
-    expect(canDisassemble('shop_counter')).toBe(false);
+    expect(partsOf('shop_counter')).toEqual([]);
     w.give(p, 'apple', 3);
     w.handle(p.id, { t: 'act', a: 'vend', id: c.id, op: 'list', slot: slot('apple'), n: 3, price: 10 });
     c.earned = 75;
@@ -563,5 +568,255 @@ describe('house shops', () => {
     p.inv[slot('shop_counter')] = null;
     upgrade();
     expect(count(p.inv, 'shop_counter')).toBe(1);
+  });
+});
+
+describe('taking things apart, and where bulbs come from', () => {
+  const made = RECIPES.filter((r) => r.station !== 'cook');
+
+  it('never gives back more than went in, however many are made at a time', () => {
+    for (const r of made) {
+      for (const x of partsOf(r.out)) {
+        const input = r.inputs.find((i) => i.id === x.id);
+        expect(input, `${r.out}: ${x.id} was never put in`).toBeDefined();
+        expect(x.n * r.outN, `${r.out}: ${x.id}`).toBeLessThanOrEqual(input!.n);
+      }
+    }
+    // three hot packs from one fuel and one tarp used to give three of each
+    for (const id of ['hot_pack', 'sulfur_pack', 'arrow_box']) expect(partsOf(id)).toEqual([]);
+  });
+
+  it('is never a way to make money: nothing on sale is worth more in parts', () => {
+    const price = new Map<string, number>();
+    for (const s of Object.values(SHOPS)) for (const l of s.sells ?? []) price.set(l.id, Math.min(price.get(l.id) ?? Infinity, l.price / (l.qty ?? 1)));
+    for (const [id, cost] of price) {
+      const worth = partsOf(id).reduce((sum, x) => sum + storeWorth(x.id) * 0.35 * 1.15 * x.n, 0);
+      expect(worth, id).toBeLessThan(cost);
+      // nor a cheap way to parts that a shop sells
+      const inShop = partsOf(id).reduce((sum, x) => sum + (price.get(x.id) ?? 0) * x.n, 0);
+      expect(inShop, id).toBeLessThanOrEqual(cost);
+    }
+  });
+
+  it('bulbs are sold nowhere; crates hold them and lamps give them back whole', () => {
+    for (const s of Object.values(SHOPS)) {
+      expect((s.sells ?? []).some((l) => l.id === 'bulb'), s.name).toBe(false);
+      expect((s.trades ?? []).some((t) => t.get.some((g) => g.id === 'bulb')), s.name).toBe(false);
+    }
+    expect([...MYSTERY_POOL, ...TRAVELER_POOL]).not.toContain('bulb');
+    const perCrate = (type: string) => {
+      const t = LOOT[type];
+      const all = t.entries.reduce((sum, e) => sum + e.w, 0);
+      const one = t.entries.reduce((sum, e) => sum + (e.w / all) * ((e.min + e.max) / 2) * (e.id === 'bulb' ? 1 : partsOf(e.id).find((x) => x.id === 'bulb')?.n ?? 0), 0);
+      return one * ((t.rolls[0] + t.rolls[1]) / 2);
+    };
+    for (const type of ['common', 'military']) {
+      expect(perCrate(type), type).toBeGreaterThan(1 / 8);
+      expect(perCrate(type), type).toBeLessThan(1 / 4);
+    }
+    expect(perCrate('orange')).toBeGreaterThan(1 / 3);
+    expect(partsOf('lamp_post')).toContainEqual({ id: 'bulb', n: 1 });
+    expect(partsOf('village_lamp')).toContainEqual({ id: 'bulb', n: 2 });
+    expect(ITEMS.bulb.desc).toMatch(/상자.*분해/);
+  });
+
+  it('at the disassembler a lamp turns into its bulb; what gives nothing stays in the bag', () => {
+    const { w, p } = setup();
+    w.addStruct({ id: w.newId(), kind: 'disassembler', x: p.x + 30, y: p.y, rot: 0, owner: p.pid, ownerName: p.name, team: '', hp: 100, maxHp: 100 } as Struct);
+    w.give(p, 'lamp_post', 1);
+    w.give(p, 'hot_pack', 3);
+    w.give(p, 'seed_wheat', 2);
+    for (const id of ['lamp_post', 'hot_pack', 'seed_wheat']) w.handle(p.id, { t: 'act', a: 'disassemble', slot: p.inv.findIndex((s) => s?.id === id) });
+    expect([count(p.inv, 'lamp_post'), count(p.inv, 'bulb'), count(p.inv, 'solar_panel'), count(p.inv, 'plank')]).toEqual([0, 1, 1, 1]);
+    expect([count(p.inv, 'hot_pack'), count(p.inv, 'seed_wheat')]).toEqual([3, 2]);
+  });
+});
+
+describe('paint on furniture', () => {
+  const thing = (w: ReturnType<typeof setup>['w'], p: ReturnType<typeof setup>['p'], kind: string) => {
+    const s = { id: w.newId(), kind, x: p.x + 40, y: p.y, rot: 0, owner: p.pid, ownerName: p.name, team: '', hp: 100, maxHp: 100 } as Struct;
+    w.addStruct(s);
+    return s;
+  };
+  const use = (w: ReturnType<typeof setup>['w'], p: ReturnType<typeof setup>['p'], s: Struct, paint: string) =>
+    w.handle(p.id, { t: 'act', a: 'paint', id: s.id, slot: p.inv.findIndex((x) => x?.id === paint) });
+
+  it('everything that takes paint can be placed, and the picture knows what to colour', () => {
+    // these are built in their colour, the rest by what the coat covers
+    const built = new Set(['fence', 'fence_mint', 'fence_blush', 'gate', 'lock_door', 'stone_wall', 'vending']);
+    for (const id of PAINTABLE) {
+      expect(ITEMS[id]?.place, id).toBe(id);
+      expect(built.has(id) || !!PAINT_AREA[id], id).toBe(true);
+    }
+    for (const id of Object.keys(PAINT_AREA)) expect(PAINTABLE.has(id), id).toBe(true);
+    // a bench's boards take it, its iron does not; a planter's soil stays soil
+    const cover = (id: string, hex: string) => paintCover(PAINT_AREA[id], ...([1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255) as [number, number, number]));
+    expect([cover('bench', '#b95823'), cover('bench', '#4f4f54')]).toEqual([1, 0]);
+    expect(cover('planter', '#b2581d')).toBeGreaterThan(0.9);
+    expect(cover('planter', '#4b1e0a')).toBe(0);
+  });
+
+  it('one coat uses one paint and the piece keeps its colour', () => {
+    const { w, p } = setup();
+    const s = thing(w, p, 'sofa');
+    w.give(p, 'paint_blush', 2);
+    w.give(p, 'paint_mint', 1);
+    use(w, p, s, 'paint_mint');
+    expect([s.color, count(p.inv, 'paint_mint'), count(p.inv, 'paint_blush')]).toEqual([ITEMS.paint_mint.paint, 0, 2]);
+    use(w, p, s, 'paint_blush');
+    expect([s.color, count(p.inv, 'paint_blush')]).toEqual([ITEMS.paint_blush.paint, 1]);
+    // the same colour again: nothing is used up
+    use(w, p, s, 'paint_blush');
+    expect(count(p.inv, 'paint_blush')).toBe(1);
+  });
+
+  it('what a coat would not show on takes no paint', () => {
+    const { w, p } = setup();
+    w.give(p, 'paint_blush', 5);
+    for (const kind of ['mini_turret', 'auto_defender', 'marksman', 'trimmed_bush', 'bonfire', 'shop_counter', 'boat']) {
+      const s = thing(w, p, kind);
+      use(w, p, s, 'paint_blush');
+      expect(s.color, kind).toBeUndefined();
+    }
+    expect(count(p.inv, 'paint_blush')).toBe(5);
+  });
+});
+
+describe('selling to a shop', () => {
+  it('the window shows exactly what the shop pays, for one and for a whole stack, also after the price has fallen', () => {
+    const { w, p } = setup();
+    const at = w.map.npcs.find((n) => SHOPS[n.shop]?.special === 'general')!;
+    p.x = at.x;
+    p.y = at.y;
+    p.inv = p.inv.map(() => null);
+    w.give(p, 'metal_scrap', 50);
+    w.give(p, 'pearl', 10);
+    type Quote = { id: string; price: number; demand: number };
+    const seen: Quote[][] = [];
+    const emitTo = w.emitTo.bind(w);
+    w.emitTo = (q, e) => {
+      if (e.k === 'ui' && (e as { ui?: string }).ui === 'shop') seen.push(((e as { data: { mine: Quote[] } }).data).mine);
+      emitTo(q, e);
+    };
+    w.handle(p.id, { t: 'act', a: 'open', kind: 'shop', shop: at.shop, x: at.x, y: at.y });
+    const slot = (id: string) => p.inv.findIndex((x) => x?.id === id);
+    const paid = (id: string, n: number) => {
+      const quote = seen.at(-1)!.find((x) => x.id === id)!;
+      const shown = n === 1 ? quote.price : sellTotal(quote.price, quote.demand, n).total;
+      const before = p.mk;
+      w.handle(p.id, { t: 'act', a: 'sell', shop: at.shop, x: at.x, y: at.y, slot: slot(id), n });
+      return [p.mk - before, shown];
+    };
+    for (const [id, n] of [['metal_scrap', 20], ['metal_scrap', 1], ['metal_scrap', 29], ['pearl', 1], ['pearl', 9]] as [string, number][]) {
+      const [got, shown] = paid(id, n);
+      expect(got, `${n} ${id}`).toBe(shown);
+      expect(got).toBeGreaterThan(0);
+    }
+    expect([count(p.inv, 'metal_scrap'), count(p.inv, 'pearl')]).toEqual([0, 0]);
+  });
+});
+
+describe('what people say, errands and place names', () => {
+  it('shops do not promise what they do not do', () => {
+    // the kitchen wants its fish raw, the farm its berries as they are
+    for (const b of SHOPS.kitchen.buys!) expect(ITEMS[b.id].cat, b.id).toBe('fish');
+    expect(TALK.kitchen.join()).toContain('굽지 말고');
+    for (const b of SHOPS.farm_a.buys!) expect(ITEMS[b.id].cat, b.id).not.toBe('cooked');
+    const top = [...SHOPS.farm_a.buys!].sort((a, b) => b.price - a.price)[0].id;
+    expect(TALK.farm_a.join()).toContain(ITEMS[top].name);
+    // anyone may buy the chef's hat: no compendium asked
+    expect(SHOPS.chef.sells!.some((l) => l.id === 'hat_chef')).toBe(true);
+    expect(SHOPS.chef.require).toBeUndefined();
+    expect(TALK.chef.join()).not.toContain('도감을 다');
+    // one price for one thing
+    const crossbow = Object.values(SHOPS).flatMap((d) => (d.sells ?? []).filter((l) => l.id === 'crossbow').map((l) => l.price));
+    expect(crossbow.length).toBeGreaterThan(1);
+    expect(new Set(crossbow).size).toBe(1);
+    // both coloured fences can be made
+    for (const id of ['fence_mint', 'fence_blush']) expect(RECIPES.some((x) => x.out === id), id).toBe(true);
+    expect([isPerson('soldier'), isPerson('soldier_boss'), isPerson('wolf'), isPerson('ghost')]).toEqual([true, true, false, false]);
+  });
+
+  it('fuel runs as long as its description says', () => {
+    const { w, p } = setup();
+    const s = { id: w.newId(), kind: 'portable_gen', x: p.x + 40, y: p.y, rot: 0, owner: p.pid, ownerName: p.name, team: '', hp: 100, maxHp: 100, fuelUntil: 0 } as Struct;
+    w.addStruct(s);
+    w.give(p, 'fuel', 1);
+    w.handle(p.id, { t: 'act', a: 'fuelGen', id: s.id });
+    expect((s.fuelUntil! - w.time) / 3600).toBeCloseTo(1, 1);
+    expect(ITEMS.fuel.desc).toContain('휴대용 발전기는 1통에 1시간');
+    expect(ITEMS.fuel.desc).not.toContain('전기톱');
+  });
+
+  it('an errand to find someone comes from somebody else, and he hears the report', () => {
+    const { w, p } = setup();
+    // every such errand is handed out by a shop on the map that is not the one to be found
+    for (const [id, def] of Object.entries(QUESTS)) {
+      for (const o of def.objectives) {
+        if (o.type !== 'talk') continue;
+        expect(def.giver, id).not.toBe(o.npc);
+        expect(SHOPS[def.giver].quests, id).toContain(id);
+        expect(w.map.npcs.some((n) => n.shop === def.giver), id).toBe(true);
+      }
+      expect(SHOPS[def.report ?? def.giver].quests, id).toContain(id);
+    }
+    type Shop = { shop: string; quests: { id: string; active: boolean; done: boolean }[]; trades: unknown[] };
+    const seen: Shop[] = [];
+    const emitTo = w.emitTo.bind(w);
+    w.emitTo = (q, e) => {
+      if (e.k === 'ui' && (e as { ui?: string }).ui === 'shop') seen.push((e as { data: Shop }).data);
+      emitTo(q, e);
+    };
+    const visit = (shop: string) => {
+      const n = w.map.npcs.find((x) => x.shop === shop)!;
+      p.x = n.x + 20;
+      p.y = n.y;
+      w.handle(p.id, { t: 'act', a: 'open', kind: 'shop', shop, x: n.x, y: n.y });
+      return { win: seen.at(-1)!, at: { shop, x: n.x, y: n.y } };
+    };
+    // the hermit himself has no errand to give, and will not trade yet
+    const first = visit('hermit');
+    expect([first.win.shop, first.win.quests.length, first.win.trades.length]).toEqual(['hermit', 0, 0]);
+    w.handle(p.id, { t: 'act', a: 'quest', op: 'accept', id: 'hermit', ...first.at });
+    expect(p.quests.some((q) => q.id === 'hermit')).toBe(false);
+    // the ore buyer at the port sends you up the mountain
+    const port = visit('minerals');
+    expect(port.win.quests.map((q) => q.id)).toContain('hermit');
+    w.handle(p.id, { t: 'act', a: 'quest', op: 'accept', id: 'hermit', ...port.at });
+    expect(p.quests.some((q) => q.id === 'hermit')).toBe(true);
+    // finding him is enough: the report is made on the spot and he trades
+    visit('hermit');
+    const top = visit('hermit');
+    expect(top.win.quests).toEqual([{ id: 'hermit', active: true, done: true }]);
+    w.handle(p.id, { t: 'act', a: 'quest', op: 'turnin', id: 'hermit', ...top.at });
+    expect(p.questsDone).toContain('hermit');
+    expect(count(p.inv, 'mystery_bag')).toBe(1);
+    expect(visit('hermit').win.trades.length).toBe(SHOPS.hermit.trades!.length);
+  });
+
+  it('a port goes by its own name, and every named place can be entered', () => {
+    const { w, p } = setup();
+    const named = (tx: number, ty: number) => regionAt(w.map.regions, tx * TILE, ty * TILE)?.name;
+    const ore = w.map.npcs.find((n) => n.shop === 'minerals')!;
+    const hermit = w.map.npcs.find((n) => n.shop === 'hermit')!;
+    expect(named(ore.x / TILE, ore.y / TILE)).toBe('채굴섬 항구');
+    expect(named(hermit.x / TILE, hermit.y / TILE)).toBe('은둔자의 산');
+    expect(named(753, 421)).toBe('군사섬 항구');
+    for (const r of w.map.regions) {
+      let found = false;
+      for (let ring = 0; ring < 8 && !found; ring++) for (let k = 0; k < 24 && !found; k++) {
+        const d = (r.r * 0.98 * ring) / 7;
+        const a = (k / 24) * Math.PI * 2;
+        found = regionAt(w.map.regions, r.x + Math.cos(a) * d, r.y + Math.sin(a) * d) === r;
+      }
+      expect(found, r.id).toBe(true);
+    }
+    // and the game itself says so when you get there
+    const port = w.map.regions.find((r) => r.id === 'military')!;
+    const spot = w.map.npcs.find((n) => Math.hypot(n.x - port.x, n.y - port.y) < port.r)!;
+    p.x = spot.x + 24;
+    p.y = spot.y + 40;
+    for (let i = 0; i < 12; i++) w.step();
+    expect(p.region).toBe('military');
   });
 });

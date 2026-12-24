@@ -690,7 +690,7 @@ function updateStats() {
   const toMorning = Math.ceil((((0.25 - t + 1) % 1) * dayLen));
   // weather: what falls depends on where you are (snow on the cold island, nothing in caves)
   const wx = state.weather === 'clear' || me.climate === Biome.CAVE ? '' : state.weather === 'fog' ? '안개' : me.climate === Biome.COLD ? '눈' : '비';
-  setIcon(els.clock, wx === '안개' ? 'ui_fog' : wx === '눈' ? 'ui_snow' : dIcon);
+  setIcon(els.clock, wx === '안개' ? 'ui_fog' : wx === '눈' ? 'ui_snow' : wx === '비' ? 'ui_rain' : dIcon);
   setText(els.clock, `${phase} ${String(hh).padStart(2, '0')}:${String(Math.floor(mm / 10) * 10).padStart(2, '0')}${wx ? ' · ' + wx : ''}${phase === '밤' || phase === '저녁' ? ` · 아침까지 ${toMorning}분` : ''}`);
   els.clock.classList.toggle('night', phase === '밤' || phase === '저녁');
   els.mount.style.display = me.hasMount ? '' : 'none';
@@ -842,7 +842,8 @@ function findInteractables(x: number, y: number): Interactable[] {
   for (const s of state.structs.values()) {
     if (s.room) continue;
     const d = structDist(s, x, y);
-    if (d > 70) continue;
+    // (a boat lies a little way off the shore)
+    if (d > (s.kind === 'boat' ? 88 : 70)) continue;
     // a house is reached at its door
     const at = s.house ? doorOutside(s, 0) : s;
     out.push({ ...structInteract(s, d), x: at.x, y: at.y });

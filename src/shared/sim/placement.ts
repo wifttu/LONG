@@ -4,6 +4,7 @@
 import { CLAIM_RADIUS, TILE } from '../constants';
 import { MAX_STEP, groundAt } from '../world/height';
 import { NODE_KINDS, T, isSolidTile, isWaterTile, nodeGap, type WorldMap } from '../world/mapgen';
+import { BOAT_HULL, hullGap, hullNodes } from './hull';
 import type { Struct } from './types';
 import { ROOM_WALL, STACKABLE, onStruct, roomHome, roomRect, stairsRect, structShape } from './world';
 
@@ -134,6 +135,7 @@ export function placeProblem(c: PlaceCtx, kind: string, x: number, y: number, ro
     const t = c.map.tiles[Math.floor(y / TILE) * c.map.w + Math.floor(x / TILE)];
     if (kind === 'boat') {
       if (!isWaterTile(t)) return '보트는 물 위에만 놓을 수 있습니다.';
+      if (hullGap(c.map, hullNodes(c.map, c.nodeAlive, x, y), x, y).gap < BOAT_HULL - 1) return '보트가 땅이나 부두에 닿습니다.';
     } else {
       if (NEAR_TENT.has(kind) || INSIDE_HOUSE.has(kind)) return '텐트나 집 안에 들어가서 설치하세요.';
       if (c.townAt(x, y)) return '마을 안에는 설치할 수 없습니다.';

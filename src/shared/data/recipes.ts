@@ -101,6 +101,7 @@ craft('disassembler', [['metal_parts', 3], ['gear', 2], ['battery', 1]], { bp: t
 craft('portable_gen', [['metal_parts', 4], ['fuel', 2], ['gear', 1]], { bp: true });
 craft('arrow_box', [['wood', 2], ['hazel_feather', 1]], { n: 5 });
 craft('fence_mint', [['fence', 1], ['paint_mint', 1]], { n: 1 });
+craft('fence_blush', [['fence', 1], ['paint_blush', 1]], { n: 1 });
 craft('stone_wall', [['stone', 20], ['metal_scrap', 2]]);
 craft('shooting_plate', [['metal_sheet', 4], ['titanium_ingot', 1]]);
 craft('hot_pack', [['fuel', 1], ['tarp', 1]], { n: 3 });
@@ -247,4 +248,40 @@ export function storeWorth(id: string, depth = 0): number {
   }
   if (depth === 0) worthMemo.set(id, best);
   return best;
+}
+
+// ---------------------------------------------------------------- taking things apart
+/** Only made things come apart: crafted items, equipment and furniture. Food, fish, raw resources, seeds and the like don't. */
+const COMES_APART = new Set(['weapon', 'tool', 'furniture', 'gadget', 'back', 'belt', 'hat']);
+/** Made things without a recipe that are not simply metal parts or planks. An empty list: nothing useful comes out. */
+const PARTS: Record<string, Part[]> = {
+  shop_counter: [], map_item: [],
+  rod: [{ id: 'wood', n: 2 }], saddle: [{ id: 'deer_hide', n: 2 }], boat: [{ id: 'plank', n: 4 }],
+};
+
+export interface Part {
+  id: string;
+  n: number;
+}
+
+/**
+ * What the disassembler gives for one item: half of what one of them cost to
+ * make (a material used once comes back, a bulb always comes out whole). Things
+ * made several at a time from less than one material each give nothing, so
+ * nothing can be multiplied by making it and taking it apart again.
+ */
+export function partsOf(id: string): Part[] {
+  const def = ITEMS[id];
+  if (!def || def.cat === 'seed') return [];
+  if (PARTS[id]) return PARTS[id];
+  const r = RECIPES.find((x) => x.out === id && x.station !== 'cook');
+  if (r) {
+    return r.inputs.map((i) => {
+      const cost = i.n / r.outN;
+      return { id: i.id!, n: cost < 1 ? 0 : i.id === 'bulb' ? Math.floor(cost) : Math.max(1, Math.floor(cost / 2)) };
+    }).filter((x) => x.n > 0);
+  }
+  if (!COMES_APART.has(def.cat)) return [];
+  if (def.cat === 'weapon' || def.cat === 'tool') return [{ id: 'metal_parts', n: 1 }, { id: 'gear', n: 1 }];
+  return def.cat === 'furniture' ? [{ id: 'plank', n: 2 }] : [{ id: 'metal_scrap', n: 1 }];
 }

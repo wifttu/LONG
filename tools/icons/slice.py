@@ -8,8 +8,12 @@
 #   python3 tools/icons/slice.py --only hatchet,pickaxe
 # which cuts just those ids from their sources and pastes them into the
 # existing atlas (same layout). New items are appended with
-#   python3 tools/icons/slice.py --add coal,quartz A full rebuild from the sheets needs --all and
-# will undo any hand fixes.
+#   python3 tools/icons/slice.py --add coal,quartz
+# and
+#   python3 tools/icons/slice.py --clean milk,vase
+# takes cut-off bits of the neighbour picture out of cells of the atlas (alone or
+# together with --add/--only, so that the atlas is saved once). A full rebuild from
+# the sheets needs --all and will undo any hand fixes.
 import json, os, sys
 from PIL import Image, ImageOps, ImageEnhance
 ROOT = os.path.dirname(os.path.abspath(__file__))
@@ -19,7 +23,7 @@ OUT = os.path.join(ROOT, '..', '..', 'public', 'assets')
 C = 128
 icons = {}
 # icons whose generated picture has a stray speck beside the object
-CLEAN_SPECKS = {'metal_block'}
+CLEAN_SPECKS = {'metal_block', 'milk', 'vase', 'stool', 'sugar_beet', 'seasoned_fish', 'crab_shrooms', 'paint_mint', 'ui_leaf'}
 
 def drop_specks(cell):
     """Clear detached bits much smaller than the main object."""
@@ -42,7 +46,7 @@ def drop_specks(cell):
     out = cell.copy()
     o = out.load()
     for c in comps:
-        if len(c) < big * 0.02:
+        if len(c) < big * 0.04:
             for (x, y) in c:
                 # a speck's soft edge too
                 for dx in (-1, 0, 1):
@@ -113,11 +117,24 @@ for flag in ('--add', '--only'):
             f = os.path.join(RAW, f'render_{iid}.png')
             if iid not in icons and os.path.exists(f):
                 put(iid, Image.open(f).convert('RGBA'))
+def clean_cells(atlas, meta):
+    """--clean id,id: drop the detached bits from those cells of the committed atlas and centre what is left."""
+    if '--clean' not in sys.argv:
+        return
+    for iid in sys.argv[sys.argv.index('--clean') + 1].split(','):
+        x, y = (meta['ids'][iid] % meta['cols']) * C, (meta['ids'][iid] // meta['cols']) * C
+        CLEAN_SPECKS.add(iid)
+        put(iid, atlas.crop((x, y, x + C, y + C)))
+        atlas.paste(Image.new('RGBA', (C, C), (0, 0, 0, 0)), (x, y))
+        atlas.paste(icons[iid], (x + 4, y + 4))
+        print('cleaned', iid)
+
 if '--add' in sys.argv:
     # new icons go after the last cell of the committed atlas (a row more when it is full)
     index_path = os.path.join(ROOT, '..', '..', 'src', 'client', 'icon-atlas.json')
     meta = json.load(open(index_path))
     atlas = Image.open(os.path.join(OUT, 'icons.webp')).convert('RGBA')
+    clean_cells(atlas, meta)
     add = sys.argv[sys.argv.index('--add') + 1].split(',')
     for iid in add:
         if iid in meta['ids'] or iid not in icons:
@@ -141,12 +158,15 @@ if '--add' in sys.argv:
 ONLY = None
 if '--only' in sys.argv:
     ONLY = sys.argv[sys.argv.index('--only') + 1].split(',')
+elif '--clean' in sys.argv:
+    ONLY = []
 elif '--all' not in sys.argv:
     sys.exit('Use --only id,id to replace just those icons in the committed atlas, or --all to rebuild everything from the sheets (undoes hand fixes).')
 if ONLY is not None:
     index_path = os.path.join(ROOT, '..', '..', 'src', 'client', 'icon-atlas.json')
     meta = json.load(open(index_path))
     atlas = Image.open(os.path.join(OUT, 'icons.webp')).convert('RGBA')
+    clean_cells(atlas, meta)
     for iid in ONLY:
         if iid not in meta['ids'] or iid not in icons:
             sys.exit(f'unknown or uncut icon: {iid}')

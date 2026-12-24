@@ -12,6 +12,7 @@ import { EntFlags, type EntSnap, type GameEvent, type Struct } from '../../share
 import type { WreckState } from '../../shared/sim/wreck';
 import { fmtSize } from '../../shared/sim/fishsize';
 import { ROOM_WALL, STAIRS_RISE, doorDir, roomHome, roomRect, stairsHeight, stairsRect, furnitureTopAt, structTop } from '../../shared/sim/world';
+import { hullClear, hullGap, hullNodes } from '../../shared/sim/hull';
 import { ANYWHERE, footprint, placeProblem, stackOnto } from '../../shared/sim/placement';
 import { throwDistance, throwMinDistance } from '../../shared/sim/combat';
 import { spotToward } from '../../shared/sim/fishing';
@@ -24,12 +25,14 @@ import { state } from '../state';
 import { controls } from '../controls';
 import { hasClip, playClip, sfx, startLoop, type ClipLoop } from '../sound';
 import { LabelLayer, type Label } from './labels';
-import { Terrain } from './terrain';
+import { Terrain, WALL_H } from './terrain';
 import { GrassField, type Ground } from './grass';
 import { MUSHROOM_CAPS, getModel, hasAsset, loadModelManifest, type Model } from './models';
 import { FishSpots, SPOT_FISH, type SpotView } from './fishspots';
 import { STRIKE_HIT, animateRig, makeRig, reachFor, slashHold, toolGrip, type Rig, type RigKind } from './rig';
 import { fadeUniforms, inkUniforms, outlineMat, toon } from './toon';
+import { paintPiece } from './paint';
+import { CAM_COMFORT, camAngle, camRoom, lookBehind, type Behind } from './camroom';
 import { wear, type Worn } from './wear';
 import { WeatherFx, type Fall } from './weather';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
@@ -451,6 +454,9 @@ interface EntView {
   /** where it stood last frame (sim px), to tell walking along a slope from a drop */
   gx?: number;
   gz?: number;
+  /** drawn this far (tiles) from where it is, to keep clear of a wall beside it (eased) */
+  offX?: number;
+  offZ?: number;
   mats: THREE.Material[];
   glb: boolean;
   shadow: THREE.Mesh;
@@ -540,6 +546,17 @@ interface StructView {
   anim?: { update(dt: number): void; dispose(): void };
   /** a house: frees its own materials when it goes */
   dispose?: () => void;
+  /** a house, tent, sauna or greenhouse: the camera doesn't stand in it */
+  block?: Block;
+}
+
+/** Something big: the space it takes (tiles) and the height of its top. */
+interface Block {
+  x0: number;
+  z0: number;
+  x1: number;
+  z1: number;
+  top: number;
 }
 
 interface LightSrc {
@@ -677,7 +694,14 @@ export class World3D implements SceneApi {
   camDist = 4.6;
   private camDistTarget = 4.6;
   private camDistShown = 4.6;
-  private roofs: { obj: THREE.Object3D; x0: number; y0: number; x1: number; y1: number }[] = [];
+  /** how much steeper than camPitch the camera looks for lack of room behind the player */
+  private camUp = 0;
+  private camPitchWas = 0.38;
+  /** the camera takes its place at once (after a jump), not gliding there */
+  private camSnap = true;
+  private behind: Behind[] = [[], [], []];
+  /** the walled buildings on the map and their roofs */
+  private roofs: (Block & { obj: THREE.Object3D })[] = [];
   private particles: { m: THREE.Mesh; v: THREE.Vector3; life: number; max: number }[] = [];
   private tracers: { l: THREE.Line; life: number }[] = [];
   private fishLine: THREE.Mesh;
@@ -1272,7 +1296,7 @@ export class World3D implements SceneApi {
     ridge.castShadow = true;
     roof.add(slab, ridge);
     this.scene.add(roof);
-    this.roofs.push({ obj: roof, x0: b.x, y0: b.y, x1: b.x + b.w, y1: b.y + b.h });
+    this.roofs.push({ obj: roof, x0: b.x, z0: b.y, x1: b.x + b.w, z1: b.y + b.h, top: base + 0.6 });
   }
 
   refreshNpcMarkers() {
@@ -1450,32 +1474,76 @@ export class World3D implements SceneApi {
     }, { passive: false });
   }
 
+  /** What stands behind the player as the camera looks: straight back and a hand's width to both sides (the lens isn't a point). */
+  private camBehind(): Behind[] {
+    const sinY = Math.sin(this.camYaw);
+    const cosY = Math.cos(this.camYaw);
+    // houses and the like nearby, and the walled buildings (not the one the player is in)
+    const near: Block[] = [];
+    const reach = this.camDist + 1;
+    const { x: tx, z: tz } = this.camTarget;
+    const close = (b: Block) => b.x0 < tx + reach && b.x1 > tx - reach && b.z0 < tz + reach && b.z1 > tz - reach;
+    if (!this.interior) {
+      for (const v of this.structs.values()) if (v.block && close(v.block)) near.push(v.block);
+      for (const r of this.roofs) if (close(r) && (tx < r.x0 || tx > r.x1 || tz < r.z0 || tz > r.z1)) near.push(r);
+    }
+    const m = state.map;
+    const height = (x: number, z: number) => {
+      if (this.interior) return this.roomTop(x * TILE, z * TILE);
+      let h = groundAt(m, x * TILE, z * TILE);
+      if (m.tiles[Math.floor(z) * m.w + Math.floor(x)] === T.WALL) h += WALL_H;
+      for (const b of near) if (x > b.x0 && x < b.x1 && z > b.z0 && z < b.z1) h = Math.max(h, b.top);
+      return h;
+    };
+    const out: Behind[] = [];
+    [0, -0.12, 0.12].forEach((side, i) => {
+      const x = this.camTarget.x + cosY * side;
+      const z = this.camTarget.z - sinY * side;
+      // (walking along a wall: that side doesn't count, or the camera would never come down)
+      if (side && height(x, z) > this.camTarget.y) return;
+      out.push(lookBehind(height, x, z, sinY, cosY, this.camDist + 0.6, this.behind[i]));
+    });
+    return out;
+  }
+
   private updateCamera(dt: number, gy: number) {
     const k = this.editMode ? 1 : 1 - Math.exp(-10 * dt);
     this.camTarget.x += (this.myX - this.camTarget.x) * k;
     this.camTarget.z += (this.myZ - this.camTarget.z) * k;
     this.camTarget.y += (gy + 0.95 - this.camTarget.y) * (1 - Math.exp(-6 * dt));
     this.camDist += (this.camDistTarget - this.camDist) * (1 - Math.exp(-8 * dt));
-    // pull in when a cliff or wall is between the player and the camera (not
-    // in the map editor, which looks down from high above, over the cave's walls too);
-    // in a room, when the stairs are (the lens never ends up inside them)
+    // never inside a cliff, a cave wall or the stairs of a room: with one close
+    // behind the player the camera goes up and looks down over their head (not
+    // in the map editor, which looks down from high above anyway)
+    let pitch = this.camPitch;
     let dist = this.camDist;
-    const cp = Math.cos(this.camPitch);
-    const dx = Math.sin(this.camYaw) * cp;
-    const dz = Math.cos(this.camYaw) * cp;
-    const dy = Math.sin(this.camPitch);
-    const N = 18;
-    for (let i = 1; i <= N && !this.editMode; i++) {
-      const d = (this.camDist * i) / N;
-      const px = this.camTarget.x + dx * d;
-      const pz = this.camTarget.z + dz * d;
-      const ground = this.interior ? this.roomTop(px * TILE, pz * TILE) : groundAt(state.map, px * TILE, pz * TILE);
-      if (ground + 0.3 > this.camTarget.y + dy * d) {
-        dist = Math.max(0.45, d - (this.camDist / N) * 1.5);
-        break;
-      }
+    if (this.editMode) {
+      this.camUp = 0;
+      this.camDistShown = dist;
+    } else {
+      const behind = this.camBehind();
+      const y = this.camTarget.y;
+      // in a cave the lens stays under the rock roof; its walls bulge out a bit
+      const roof = this.inCave && !this.interior ? this.caveRoofY - 0.25 : Infinity;
+      const gap = this.inCave && !this.interior ? 0.35 : 0.22;
+      const steep = camAngle(behind, this.camPitch, dist, y, roof, gap, this.photo ? 1.4 : CAM_COMFORT);
+      // turned up or down by hand while raised: the view itself holds still
+      this.camUp = Math.max(0, this.camUp - (this.camPitch - this.camPitchWas));
+      // up right along with the wall coming closer (but no jerks), down again gently
+      const up = steep - this.camPitch;
+      if (this.camSnap) this.camUp = up;
+      else if (up > this.camUp) this.camUp = Math.min(up, this.camUp + 5.5 * dt);
+      else this.camUp += (up - this.camUp) * (1 - Math.exp(-3 * dt));
+      if (up === 0 && this.camUp < 0.004) this.camUp = 0;
+      pitch += this.camUp;
+      dist = Math.max(0.6, Math.min(camRoom(behind, steep, dist, y, roof, gap), camRoom(behind, pitch, dist, y, roof, gap)));
+      this.camDistShown += (dist - this.camDistShown) * (this.camSnap ? 1 : 1 - Math.exp((dist < this.camDistShown ? -22 : -4) * dt));
     }
-    this.camDistShown += (dist - this.camDistShown) * (dist < this.camDistShown ? 1 - Math.exp(-20 * dt) : 1 - Math.exp(-4 * dt));
+    this.camPitchWas = this.camPitch;
+    this.camSnap = false;
+    const sinY = Math.sin(this.camYaw);
+    const cosY = Math.cos(this.camYaw);
+    const back = Math.cos(pitch) * this.camDistShown;
     let sx = 0;
     let sy = 0;
     if (this.shake > 0) {
@@ -1483,13 +1551,14 @@ export class World3D implements SceneApi {
       sy = (Math.random() - 0.5) * this.shake * 0.4;
       this.shake = Math.max(0, this.shake - dt * 1.5);
     }
-    const d = this.camDistShown;
-    this.camera.position.set(this.camTarget.x + dx * d + sx, this.camTarget.y + dy * d + sy, this.camTarget.z + dz * d);
+    this.camera.position.set(this.camTarget.x + sinY * back + sx, this.camTarget.y + Math.sin(pitch) * this.camDistShown + sy, this.camTarget.z + cosY * back);
     const floor = this.floorAt(this.camera.position.x * TILE, this.camera.position.z * TILE);
     if (this.camera.position.y < Math.max(floor, WATER_Y) + 0.3) this.camera.position.y = Math.max(floor, WATER_Y) + 0.3;
     // in a cave the camera stays under the rock roof
     if (this.inCave && !this.editMode && this.camera.position.y > this.caveRoofY - 0.25) this.camera.position.y = this.caveRoofY - 0.25;
-    this.camera.lookAt(this.camTarget.x, this.camTarget.y, this.camTarget.z);
+    // looking down from above, it looks a little ahead of the player: more of the way in front shows
+    const ahead = this.camUp ? 0.25 * this.camDistShown * Math.min(1, this.camUp / 0.9) : 0;
+    this.camera.lookAt(this.camTarget.x - sinY * ahead, this.camTarget.y, this.camTarget.z - cosY * ahead);
     this.camera.updateMatrixWorld();
     this.projView.multiplyMatrices(this.camera.projectionMatrix, this.camera.matrixWorldInverse);
     fadeUniforms.uFadeOn.value = 1;
@@ -2446,7 +2515,7 @@ export class World3D implements SceneApi {
     } else if (k === 'vending') {
       // a player's machine shows what its owner put in it
       const goods = [...new Set((s.vend?.sells ?? []).map((l) => l.stack.id))].filter((id) => ITEMS[id] && !VEND_HIDE.has(ITEMS[id].cat));
-      g.add(makeVending({ kind: 'display', color: '#16a085', goods, key: 'mine:' + goods.join(',') }));
+      g.add(makeVending({ kind: 'display', color: s.color ?? '#16a085', goods, key: `mine:${s.color ?? ''}:${goods.join(',')}` }));
       if (!ghost) {
         view.label = this.labels.add('name npc', `${escapeHtml(s.ownerName)}의 자판기`);
         view.label.pos.set(x, gy + 2.3, z);
@@ -2469,9 +2538,9 @@ export class World3D implements SceneApi {
     } else if (k === 'workbench' || k === 'adv_workbench') {
       add(k);
     } else if (k === 'container') {
-      add('chest', 0, s.color);
+      add('chest');
     } else if (k === 'cabinet') {
-      add('cabinet', 0, s.color);
+      add('cabinet');
     } else if (k === 'frost_lamp') {
       // a frost crystal in an iron cage: it glows blue at night, no power needed
       add('frost_lamp');
@@ -2548,11 +2617,19 @@ export class World3D implements SceneApi {
       g.add(makeStandee(k, big));
       if ((k === 'sprinkler' || k === 'elec_well' || k === 'fountain') && s.powered) view.light = { x, y: gy + 0.8, z, r: 3, when: 'night' };
     }
+    if (s.color) paintPiece(g, k, s.color);
     // turn by the chosen quarter (fences and walls already face their way)
     if (!FENCES.includes(k) && k !== 'boat' && k !== 'bench') g.rotation.y = -rot * (Math.PI / 2); // tents and houses: the entrance turns
     g.traverse((o) => {
       if (o.userData.board) (view.boards ??= []).push(o);
     });
+    if (!ghost && (s.house || k === 'sauna' || k === 'greenhouse')) {
+      const f = footprint(s);
+      const house = s.house?.stage === 'house';
+      const eaves = house ? 0.32 : s.house ? 0 : 0.12;
+      const top = house ? gy + houseTop : new THREE.Box3().setFromObject(g).max.y;
+      view.block = { x0: px2w(f.x0) - eaves, z0: px2w(f.y0) - eaves, x1: px2w(f.x1) + eaves, z1: px2w(f.y1) + eaves, top };
+    }
     if (!ghost) this.scene.add(g);
     return view;
   }
@@ -3066,6 +3143,16 @@ export class World3D implements SceneApi {
     this.labels.remove(v.bar);
   }
 
+  /** How far to draw a body of radius r at (x, z) away from the walls beside it (cliffs, cave walls). */
+  private offWall(x: number, z: number, y: number, r: number): [number, number] {
+    const m = state.map;
+    const fx = x - Math.floor(x);
+    const fz = z - Math.floor(z);
+    const wall = (dx: number, dz: number) => groundAt(m, (x + dx) * TILE, (z + dz) * TILE) > y + 0.9;
+    const near = (f: number, at: (d: number) => boolean) => (f < r && at(-f - 0.02) ? r - f : 1 - f < r && at(1.02 - f) ? 1 - f - r : 0);
+    return [near(fx, (d) => wall(d, 0)), near(fz, (d) => wall(0, d))];
+  }
+
   private updateEnts(dt: number, now: number) {
     const seen = new Set<number>();
     const interpDelay = Math.min(140, state.snapInterval * 1.3);
@@ -3111,8 +3198,8 @@ export class World3D implements SceneApi {
         es.rx = e.x;
         es.ry = e.y;
       }
-      const x = px2w(es.rx);
-      const z = px2w(es.ry);
+      let x = px2w(es.rx);
+      let z = px2w(es.ry);
       let y = this.floorAt(es.rx, es.ry);
       const st = e.st ?? 0;
       const swim = !!(st & EntFlags.SWIM);
@@ -3176,6 +3263,13 @@ export class World3D implements SceneApi {
           v.vy = 0;
         }
         y = v.ry;
+        // right at a cliff or a cave wall: drawn a touch away from it, so the head and back aren't sunk into the rock
+        const [ox, oz] = this.interior || swim || boat ? [0, 0] : this.offWall(x, z, y, e.k === 'p' ? 0.45 : Math.min(0.5, v.size * 0.4));
+        const ok = Math.min(1, dt * 10);
+        v.offX = (v.offX ?? ox) + (ox - (v.offX ?? ox)) * ok;
+        v.offZ = (v.offZ ?? oz) + (oz - (v.offZ ?? oz)) * ok;
+        x += v.offX;
+        z += v.offZ;
       }
       v.root.position.set(x, y, z);
       if (e.k === 'b') {
@@ -3350,7 +3444,7 @@ export class World3D implements SceneApi {
         v.bar.visible = h < 100 && !dead;
         (v.bar.el.firstChild as HTMLElement).style.width = h + '%';
         v.bar.el.classList.toggle('low', h < 30);
-        v.bar.pos.set(x, y + v.size + 0.3, z);
+        this.overHead(v.bar, x, y + v.size + 0.3, z);
       }
       // gone in the smoke: its name and bubbles go with it
       if (v.label) v.label.visible = gone < 1;
@@ -3652,7 +3746,7 @@ export class World3D implements SceneApi {
       this.labels.setHtml(v.label, name);
       v.label.el.classList.toggle('me', e.id === state.myId);
       v.label.el.classList.toggle('aggro', !!(st & EntFlags.AGGRO));
-      v.label.pos.set(x, y + v.size + 0.22 + (mount ? 0.55 : 0), z);
+      this.overHead(v.label, x, y + v.size + 0.22 + (mount ? 0.55 : 0), z);
     }
     // bubble: typing, emote, bite
     let bubble = '';
@@ -3664,7 +3758,7 @@ export class World3D implements SceneApi {
       this.labels.remove(v.bubble);
       v.bubble = bubble ? this.labels.add('bubble emoji', bubble) : null;
     }
-    if (v.bubble) v.bubble.pos.set(x, y + v.size + 0.75 + (mount ? 0.55 : 0), z);
+    if (v.bubble) this.overHead(v.bubble, x, y + v.size + 0.75 + (mount ? 0.55 : 0), z);
     this.emoteFace(v, e, x, y + (mount ? 0.55 : 0), z, now);
     if (now >= v.sayUntil && v.bubbleKind === '__say') {
       this.labels.remove(v.bubble);
@@ -3677,6 +3771,12 @@ export class World3D implements SceneApi {
     }
   }
 
+  /** A name or a bubble over a head; seen from high above it moves on past the head, so it doesn't lie on top of it. */
+  private overHead(l: Label, x: number, y: number, z: number) {
+    const on = 0.6 * Math.min(1, this.camUp / 0.9);
+    l.pos.set(x - Math.sin(this.camYaw) * on, y, z - Math.cos(this.camYaw) * on);
+  }
+
   private speech(ev: Extract<GameEvent, { k: 'chat' }>) {
     if (!ev.id || ev.ch === 'system') return;
     const v = this.ents.get(ev.id);
@@ -3687,7 +3787,7 @@ export class World3D implements SceneApi {
     v.bubbleKind = '__say';
     v.sayUntil = performance.now() + 4500;
     const p = v.root.position;
-    v.bubble.pos.set(p.x, p.y + v.size + 0.75, p.z);
+    this.overHead(v.bubble, p.x, p.y + v.size + 0.75, p.z);
   }
 
   /** Surfaces of the models one climbs (rocks): for each model, the height
@@ -4714,7 +4814,7 @@ export class World3D implements SceneApi {
     if (this.jumped) {
       this.jumped = false;
       this.camTarget.set(this.myX, Math.max(WATER_Y - 0.3, gy) + 0.95, this.myZ);
-      this.camDistShown = this.camDist;
+      this.camSnap = true;
       if (!this.interior) this.guard('terrain', () => this.terrain.update(this.myX, this.myZ, 34, 40));
     }
     this.guard('camera', () => this.updateCamera(dt, Math.max(WATER_Y - 0.3, gy)));
@@ -4743,7 +4843,7 @@ export class World3D implements SceneApi {
     this.animateIdleRigs(dt, now);
     // roofs fade when the local player is inside
     for (const r of this.roofs) {
-      const inside = this.myX > r.x0 && this.myX < r.x1 && this.myZ > r.y0 && this.myZ < r.y1;
+      const inside = this.myX > r.x0 && this.myX < r.x1 && this.myZ > r.z0 && this.myZ < r.z1;
       r.obj.visible = !inside && !this.interior;
     }
     // picture boards turn toward the camera, but stay within 60 degrees of their placed heading
@@ -5505,6 +5605,13 @@ export class World3D implements SceneApi {
     }
     let x = Math.round(bx);
     let y = Math.round(by);
+    if (this.placing?.kind === 'boat') {
+      // it floats clear of the shore or the pier it is put down beside
+      const near = hullNodes(state.map, (id) => !state.nodesDown.has(id), x, y);
+      const to = hullClear((ax, ay) => hullGap(state.map, near, ax, ay), x, y);
+      x = Math.round(to.x);
+      y = Math.round(to.y);
+    }
     // in a room: never past a wall, and close to one it goes flush against it
     if (home?.house && this.placing) {
       const R = roomRect(home);
@@ -6608,7 +6715,7 @@ export function makeBarrier(kind: string, yaw: number, color?: string, open = fa
     into.add(m);
     return m;
   };
-  const woodCol = kind === 'fence_mint' ? '#8fd3c1' : kind === 'fence_blush' ? '#e8a0b4' : color ?? '#b07a45';
+  const woodCol = color ?? (kind === 'fence_mint' ? '#8fd3c1' : kind === 'fence_blush' ? '#e8a0b4' : '#b07a45');
   const wood = toon({ color: woodCol }, 0.25);
   const dark = toon({ color: kind === 'fence' || kind === 'gate' || kind === 'lock_door' ? '#7d5330' : '#ffffff' }, 0.25);
   if (kind === 'fence' || kind === 'fence_mint' || kind === 'fence_blush') {

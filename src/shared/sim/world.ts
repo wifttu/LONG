@@ -17,6 +17,7 @@ import { Rng } from '../rng';
 import { EMOTE_BY_ID } from '../data/emotes';
 import { Biome, DECK_EDGE, NODE_KINDS, NODE_REACH, T, fruitPicks, generateWorld, isSolidTile, isWaterTile, nodeGap, squareReach, type WorldMap } from '../world/mapgen';
 import { MAX_STEP, climbTooHigh, standHeight } from '../world/height';
+import { regionAt } from '../world/places';
 import { addItem, emptySlots, room } from './inventory';
 import type {
   Buff, ClientMsg, CookJob, CrateState, EntSnap, Equip, FishingState, GameEvent, MeState, PlayerSave,
@@ -25,6 +26,7 @@ import type {
 import { EntFlags, type DailyState, type Weather } from './types';
 import { updateDaily } from './daily';
 import { FIGHT, isNightTime } from './fishing';
+import { BOAT_DRIFT, BOAT_HULL, hullClear, hullGap, type HullGap } from './hull';
 import { checkTrades, endTrade, type PTrade } from './social';
 import { syncStructHp } from './structhp';
 import { loadContest, newContest, type ContestCreel, type ContestState } from './contest';
@@ -936,6 +938,39 @@ export class World {
     this.emitAll({ k: 'unstruct', id });
   }
 
+  /** How much room there is around a boat's middle at (x,y). */
+  hullGapAt(x: number, y: number): HullGap {
+    const nodes = this.gridQuery(this.nodeGrid, x, y, BOAT_HULL + NODE_REACH).filter((id) => this.nodeAlive(id)).map((id) => this.map.nodes[id - 1]);
+    return hullGap(this.map, nodes, x, y, this.wreck?.hull);
+  }
+
+  /**
+   * Row to (nx,ny). The whole boat is held off land, piers and decks and slides
+   * along them. One that lies closer than it can turn in (tied up at a pier)
+   * never gets closer, and floats clear by `drift` px a step.
+   */
+  private row(p: Player, nx: number, ny: number, drift: number) {
+    const gapAt = (x: number, y: number) => this.hullGapAt(x, y);
+    const now = gapAt(p.x, p.y).gap;
+    if (now >= BOAT_HULL && nx === p.x && ny === p.y) return;
+    for (const [tx, ty, room] of [[nx, ny, now + drift], [nx, ny, now], [nx, p.y, now], [p.x, ny, now]]) {
+      const to = hullClear(gapAt, tx, ty, Math.min(BOAT_HULL, room));
+      if (gapAt(to.x, to.y).gap < now - 0.1 || this.blocked(to.x, to.y, p.radius, p, true, p)) continue;
+      p.x = to.x;
+      p.y = to.y;
+      return;
+    }
+  }
+
+  /** Moves a boat put down or moored with too little room out to where it can turn, if there is such a place beside it. */
+  floatClear(b: { x: number; y: number }) {
+    const gapAt = (x: number, y: number) => this.hullGapAt(x, y);
+    const to = hullClear(gapAt, b.x, b.y);
+    if (!isWaterTile(this.tileAt(to.x, to.y)) || gapAt(to.x, to.y).gap <= gapAt(b.x, b.y).gap) return;
+    b.x = to.x;
+    b.y = to.y;
+  }
+
   // ---------------------------------------------------------------- player update
   updatePlayer(p: Player, dt: number) {
     const now = this.time;
@@ -991,12 +1026,17 @@ export class World {
         // ghost: straight through cliffs, rocks, trees, buildings and water (only the map's edge stops it)
         p.x = Math.max(p.radius, Math.min(WORLD_W - p.radius, nx));
         p.y = Math.max(p.radius, Math.min(WORLD_H - p.radius, ny));
+      } else if (p.inBoat) {
+        this.row(p, nx, ny, BOAT_DRIFT * dt);
       } else {
-        if (!this.blocked(nx, p.y, p.radius, p, p.inBoat, p)) p.x = nx;
-        if (!this.blocked(p.x, ny, p.radius, p, p.inBoat, p)) p.y = ny;
+        if (!this.blocked(nx, p.y, p.radius, p, false, p)) p.x = nx;
+        if (!this.blocked(p.x, ny, p.radius, p, false, p)) p.y = ny;
       }
       if (p.inside) this.stairsWalk(p);
       if (!p.input.fire) p.face = Math.atan2(my, mx);
+    } else if (p.inBoat && !p.ghost) {
+      // climbed into where it was tied up close to a pier: it floats clear of it
+      this.row(p, p.x, p.y, BOAT_DRIFT * dt);
     }
     if (p.inBoat && isWaterTile(this.tileAt(p.x, p.y))) {
       p.boatX = p.x;
@@ -1070,8 +1110,7 @@ export class World {
     if (this.tick % 20 === p.id % 20 && updateDaily(this, p)) p.dirty = true;
     // region tracking (visit objectives, achievements)
     if (this.tick % 10 === p.id % 10) {
-      let reg = '';
-      for (const r of this.map.regions) if (Math.hypot(r.x - p.x, r.y - p.y) < r.r) reg = r.id;
+      const reg = regionAt(this.map.regions, p.x, p.y)?.id ?? '';
       if (reg !== p.region) {
         p.region = reg;
         p.dirty = true; // the HUD shows where you are
@@ -1873,6 +1912,8 @@ export class World {
       syncStructHp(st);
       if (st.inv) st.inv = st.inv.map(known);
       if (st.vend) st.vend.sells = st.vend.sells.filter((x) => known(x.stack));
+      // older saves: a boat could be left with its bow in a pier
+      if (st.kind === 'boat' && !st.pub) this.floatClear(st);
       this.structs.set(st.id, st);
       this.structGrid[this.cellOf(st.x, st.y)].push(st.id);
     }

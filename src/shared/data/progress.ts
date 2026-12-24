@@ -19,6 +19,8 @@ export interface QuestDef {
   name: string;
   desc: string;
   giver: string;          // shop / npc id
+  /** who hears the report, when that is not the giver */
+  report?: string;
   objectives: Objective[];
   reward: { items?: { id: string; n: number }[]; mk?: number; unlock?: string };
 }
@@ -74,7 +76,7 @@ q({ id: 'papers_2', name: '군사섬 연구 문서', giver: 'director', desc: '�
   objectives: [{ type: 'have', id: 'research_doc', n: 2, consume: true }], reward: { items: [{ id: 'research_bp', n: 2 }], mk: 3000 } });
 q({ id: 'papers_3', name: '늪섬 연구 문서', giver: 'director', desc: '연구 문서 3장을 가져오세요.',
   objectives: [{ type: 'have', id: 'research_doc', n: 3, consume: true }], reward: { items: [{ id: 'research_bp', n: 3 }], mk: 5000 } });
-q({ id: 'hermit', name: '산의 은둔자', giver: 'hermit', desc: '채굴섬 산꼭대기의 은둔자를 찾아가 말을 거세요.',
+q({ id: 'hermit', name: '산의 은둔자', giver: 'minerals', report: 'hermit', desc: '채굴섬 산꼭대기의 은둔자를 찾아가 말을 거세요.',
   objectives: [{ type: 'talk', npc: 'hermit' }], reward: { items: [{ id: 'mystery_bag', n: 1 }], unlock: 'hermit' } });
 
 // ---------------------------------------------------------------- achievements
@@ -124,6 +126,7 @@ export interface LootEntry {
   w: number;
 }
 
+// Bulbs are sold nowhere: crates (and the lamps found in them, taken apart) are where they come from.
 export const LOOT: Record<string, { rolls: [number, number]; mk?: [number, number]; entries: LootEntry[] }> = {
   common: {
     rolls: [1, 3], mk: [0, 60],
@@ -135,10 +138,10 @@ export const LOOT: Record<string, { rolls: [number, number]; mk?: [number, numbe
       { id: 'seed_wheat', min: 1, max: 2, w: 3 }, { id: 'seed_blackberry', min: 1, max: 1, w: 2 }, { id: 'matches', min: 1, max: 2, w: 4 },
       { id: 'pistol', min: 1, max: 1, w: 1 }, { id: 'crossbow', min: 1, max: 1, w: 0.8 }, { id: 'arrow_box', min: 5, max: 10, w: 2 },
       { id: 'chainsaw', min: 1, max: 1, w: 0.6 }, { id: 'fuel', min: 1, max: 1, w: 2 }, { id: 'satcom', min: 1, max: 1, w: 0.5 },
-      { id: 'hat_combat', min: 1, max: 1, w: 0.3 }, { id: 'hat_strawberry', min: 1, max: 1, w: 0.2 }, { id: 'bulb', min: 1, max: 1, w: 1.5 },
+      { id: 'hat_combat', min: 1, max: 1, w: 0.3 }, { id: 'hat_strawberry', min: 1, max: 1, w: 0.2 }, { id: 'bulb', min: 1, max: 1, w: 6 },
       { id: 'battery', min: 1, max: 1, w: 0.8 }, { id: 'kit_shotgun', min: 1, max: 1, w: 0.8 }, { id: 'barrel_short', min: 1, max: 1, w: 1 },
       { id: 'stock_wood', min: 1, max: 1, w: 1 }, { id: 'campfire_painting', min: 1, max: 1, w: 0 },
-      { id: 'grill', min: 1, max: 1, w: 0.6 }, { id: 'fireplace', min: 1, max: 1, w: 0.8 }, { id: 'bp_sofa', min: 1, max: 1, w: 0.3 },
+      { id: 'grill', min: 1, max: 1, w: 0.6 }, { id: 'fireplace', min: 1, max: 1, w: 0.8 }, { id: 'lamp_post', min: 1, max: 1, w: 1.5 }, { id: 'bp_sofa', min: 1, max: 1, w: 0.3 },
       { id: 'hat_lumberjack', min: 1, max: 1, w: 0.25 }, { id: 'treasure_map', min: 1, max: 1, w: 0.5 }, { id: 'rod_tele', min: 1, max: 1, w: 0.5 },
     ],
   },
@@ -153,6 +156,7 @@ export const LOOT: Record<string, { rolls: [number, number]; mk?: [number, numbe
       { id: 'metal_parts', min: 1, max: 1, w: 3 }, { id: 'battery', min: 1, max: 1, w: 2 }, { id: 'circuit', min: 1, max: 1, w: 1.5 },
       { id: 'antenna', min: 1, max: 1, w: 1.2 }, { id: 'hat_combat', min: 1, max: 1, w: 0.6 }, { id: 'access_std', min: 1, max: 1, w: 0.8 },
       { id: 'satcom', min: 1, max: 1, w: 0.8 }, { id: 'workbench', min: 1, max: 1, w: 0.8 }, { id: 'dynamite', min: 1, max: 1, w: 0.6 },
+      { id: 'bulb', min: 1, max: 1, w: 3 },
     ],
   },
   orange: {
@@ -164,6 +168,7 @@ export const LOOT: Record<string, { rolls: [number, number]; mk?: [number, numbe
       { id: 'ammo_box', min: 30, max: 60, w: 6 }, { id: 'c4', min: 1, max: 1, w: 0.4 }, { id: 'kit_turret', min: 1, max: 1, w: 0.8 },
       { id: 'access_std', min: 1, max: 1, w: 1.5 }, { id: 'access_casino', min: 1, max: 1, w: 1 }, { id: 'research_bp', min: 1, max: 1, w: 1.2 },
       { id: 'chainsaw', min: 1, max: 1, w: 1.5 }, { id: 'battery', min: 1, max: 2, w: 2 }, { id: 'bp_machinegun', min: 1, max: 1, w: 0.3 },
+      { id: 'bulb', min: 1, max: 2, w: 2.5 }, { id: 'lamp_post', min: 1, max: 1, w: 1 },
     ],
   },
   vault: {

@@ -116,12 +116,12 @@ add({ id: 'metal_parts', name: '금속 부품', icon: '🔧', cat: 'part', value
 add({ id: 'circuit', name: '회로 기판', icon: '📟', cat: 'part', value: 120 });
 add({ id: 'antenna', name: '안테나 상자', icon: '📦', cat: 'part', value: 120 });
 add({ id: 'battery', name: '배터리', icon: '🔋', cat: 'part', value: 200 });
-add({ id: 'bulb', name: '전구', icon: '💡', cat: 'part', value: 80 });
+add({ id: 'bulb', name: '전구', icon: '💡', cat: 'part', value: 80, desc: '파는 가게가 없다. 상자를 뒤져 찾거나, 가로등을 분해기로 분해해서 얻는다.' });
 add({ id: 'solar_kit', name: '태양광 키트', icon: '☀️', cat: 'part', value: 400 });
-add({ id: 'fuel', name: '연료', icon: '⛽', cat: 'part', value: 130, desc: '전기톱과 발전기에 쓴다. 발전기는 1통에 3시간.' });
+add({ id: 'fuel', name: '연료', icon: '⛽', cat: 'part', value: 130, desc: '발전기에 넣는다. 휴대용 발전기는 1통에 1시간, 집에 다는 대형 발전기는 1통에 3시간 돌아간다.' });
 add({ id: 'empty_bottle', name: '빈 병', icon: '🍾', cat: 'misc', value: 5, desc: '물가나 우물에서 물을 채울 수 있다.' });
 add({ id: 'water_bottle', name: '물병', icon: '💧', cat: 'ingredient', value: 15, cookTags: ['water'] });
-add({ id: 'cash', name: '현금 다발', icon: '💵', cat: 'valuable', value: 500, desc: '카지노섬 벤도-O에서 약 500mk에 팔린다.' });
+add({ id: 'cash', name: '현금 다발', icon: '💵', cat: 'valuable', value: 500, desc: '카지노섬의 땡그랑이 한 다발에 500mk를 준다.' });
 add({ id: 'mystery_bag', name: '수수께끼 가방', icon: '🎁', cat: 'valuable', value: 300, desc: '교환섬이나 은둔자에게 교환할 수 있다.' });
 add({ id: 'research_doc', name: '연구 문서', icon: '📄', cat: 'misc', value: 0, stack: 10, desc: '벙커 연구 탁자에서 얻는다. 연구 퀘스트에 제출.' });
 add({ id: 'research_bp', name: '연구 청사진', icon: '📘', cat: 'blueprint', value: 250, tool: 'research_bp', desc: '사용하면 아직 모르는 청사진 하나를 무작위로 배운다.' });
@@ -335,7 +335,7 @@ add({ id: 'pickaxe', name: '곡괭이', icon: '⛏️', cat: 'tool', value: 300,
 add({ id: 'e_pickaxe', name: '전기 곡괭이', icon: '⛏️', cat: 'tool', value: 3000, stack: 1, equip: 'hand', tool: 'pickaxe', tint: '#4aa3df', weapon: { kind: 'melee', dmg: 7, rate: 3, range: 40, mine: 1 }, desc: '돌과 광석을 빠르게 캔다.' });
 add({ id: 'rod', name: '낚싯대', icon: '🎣', cat: 'tool', value: 60, stack: 1, equip: 'hand', tool: 'rod', rod: { speed: 1, range: 100 } });
 add({ id: 'rod_tele', name: '텔레스코픽 릴 낚싯대', icon: '🎣', cat: 'tool', value: 600, stack: 1, equip: 'hand', tool: 'rod', tint: '#3f7fd1', rod: { speed: 1.2, range: 200 } });
-add({ id: 'rod_bait', name: '베이트 버스터', icon: '🎣', cat: 'tool', value: 1500, stack: 1, equip: 'hand', tool: 'rod', tint: '#9b51e0', rod: { speed: 1.5, range: 250 } });
+add({ id: 'rod_bait', name: '대물 낚싯대', icon: '🎣', cat: 'tool', value: 1500, stack: 1, equip: 'hand', tool: 'rod', tint: '#9b51e0', rod: { speed: 1.5, range: 250 } });
 add({ id: 'rod_fortune', name: '행운의 릴', icon: '🎣', cat: 'tool', value: 4000, stack: 1, equip: 'hand', tool: 'rod', tint: '#e2a400', rod: { speed: 0.85, range: 110, noDeplete: true }, desc: '낚시터가 고갈되지 않지만 15% 느리다.' });
 // regional tools (no harder hitting than the tools they stand beside)
 add({ id: 'obsidian_pickaxe', name: '흑요석 곡괭이', icon: '⛏️', cat: 'tool', value: 1200, stack: 1, equip: 'hand', tool: 'pickaxe', tint: '#4a4458', weapon: { kind: 'melee', dmg: 3, rate: 2, range: 38, mine: 1 }, desc: '날이 날카로워 곡괭이보다 빨리 캔다. 무기로는 곡괭이와 같다.' });
@@ -413,9 +413,10 @@ add({ id: 'cooking_book', name: '요리 책', icon: '📕', cat: 'misc', value: 
 add({ id: 'access_std', name: '출입 카드: 일반', icon: '💳', cat: 'key', value: 400, stack: 5 });
 add({ id: 'access_high', name: '출입 카드: 고급', icon: '💳', cat: 'key', value: 1200, stack: 5, tint: '#e2a400' });
 add({ id: 'access_casino', name: '출입 카드: 카지노', icon: '💳', cat: 'key', value: 1500, stack: 5, tint: '#9b51e0' });
-add({ id: 'paint_charcoal', name: '숯색 페인트', icon: '🎨', cat: 'misc', value: 200, stack: 5, tool: 'paint', paint: '#3a3a3a' });
-add({ id: 'paint_blush', name: '분홍 페인트', icon: '🎨', cat: 'misc', value: 200, stack: 5, tool: 'paint', paint: '#e8a0b4' });
-add({ id: 'paint_mint', name: '민트 페인트', icon: '🎨', cat: 'misc', value: 200, stack: 5, tool: 'paint', paint: '#8fd3c1' });
+const PAINT_DESC = '내가 놓은 가구를 누르고 [칠하기]를 고르면 그 색이 된다. 한 번에 한 통.';
+add({ id: 'paint_charcoal', name: '숯색 페인트', icon: '🎨', cat: 'misc', value: 200, stack: 5, tool: 'paint', paint: '#3a3a3a', desc: PAINT_DESC });
+add({ id: 'paint_blush', name: '분홍 페인트', icon: '🎨', cat: 'misc', value: 200, stack: 5, tool: 'paint', paint: '#e8a0b4', desc: PAINT_DESC });
+add({ id: 'paint_mint', name: '민트 페인트', icon: '🎨', cat: 'misc', value: 200, stack: 5, tool: 'paint', paint: '#8fd3c1', desc: PAINT_DESC });
 
 // ---------------------------------------------------------------- gun kits and parts
 const part = (id: string, name: string, value: number, icon = '🧰', tint?: string) => add({ id, name, icon, cat: 'part', value, stack: 10, tint });
@@ -446,7 +447,7 @@ bp('sprinkler', '물 스프링클러', 'sprinkler');
 bp('auto_pistol', '풀오토 권총', 'auto_pistol');
 bp('modern_rifle', '모던 라이플', 'modern_rifle');
 bp('burst_rifle', '모던 버스트 라이플', 'burst_rifle');
-bp('bait_buster', '베이트 버스터', 'rod_bait');
+bp('bait_buster', '대물 낚싯대', 'rod_bait');
 bp('reel_fortune', '행운의 릴', 'rod_fortune');
 bp('disassembler', '분해기', 'disassembler');
 bp('machinegun', '기관총', 'machinegun');
@@ -463,7 +464,7 @@ furn('cabinet', '모듈 캐비닛', '🗄️', 799, '20칸 보관함.');
 furn('fence', '울타리', '🚧', 30, '전기톱으로 부술 수 있다.', 20);
 furn('fence_mint', '정원 울타리(민트)', '🚧', 300, undefined, 20);
 furn('fence_blush', '정원 울타리(분홍)', '🚧', 300, undefined, 20);
-furn('gate', '울타리 문', '🚪', 60, '주인과 팀만 열 수 있다.', 10);
+furn('gate', '울타리 문', '🚪', 60, '누구나 열고 닫을 수 있다. 아무나 못 들어오게 하려면 잠금장치 달린 문을 쓴다.', 10);
 furn('lock_door', '잠금장치 달린 문', '🚪', 400, 'PIN을 아는 사람만 열 수 있다.', 5);
 furn('stone_wall', '돌벽', '🧱', 480, '부수기 어렵다.', 20);
 furn('planter', '화분 상자', '🪴', 2300, '2x2 화분. 추운 곳에서도 재배 가능.');
@@ -511,6 +512,19 @@ furn('obsidian_brazier', '흑요석 화로', '🔥', 2500, '바깥 전용. 꺼�
 // fish displays: one caught fish shown with its catcher's record
 furn('fish_tank', '물고기 수조', '🐠', 1500, '잡은 물고기 한 마리를 넣어 두고 보는 유리 수조. 넣은 사람의 그 물고기 최고 기록(길이·무게)이 함께 붙고, 기록을 깨면 저절로 바뀐다. 꺼내면 물고기가 가방으로 돌아온다.');
 furn('fish_mount', '물고기 박제', '🐟', 900, '잡은 물고기 한 마리를 나무판에 박제해 세워 둔다. 넣은 사람의 그 물고기 최고 기록(길이·무게)이 함께 붙고, 기록을 깨면 저절로 바뀐다. 꺼내면 물고기가 가방으로 돌아온다.');
+
+/**
+ * Placed things a coat of paint changes the colour of. Not houses (they have
+ * their own swatches), plants, fires and boats, nor turrets, whose colour tells
+ * them apart, nor the shop counter, which wears its house's colour.
+ */
+export const PAINTABLE: ReadonlySet<string> = new Set([
+  'workbench', 'adv_workbench', 'container', 'cabinet', 'bench', 'stool', 'table', 'old_table', 'sofa', 'sign', 'planter', 'slab_planter',
+  'fireplace', 'garden_firepit', 'grill', 'gas_stove', 'lamp_post', 'village_lamp', 'frost_lamp', 'mushroom_lamp', 'obsidian_brazier',
+  'vase', 'scarecrow', 'fountain', 'elec_well', 'sprinkler', 'portable_gen', 'solar_panel', 'disassembler', 'greenhouse', 'sauna',
+  'vending', 'fish_tank', 'fish_mount', 'shooting_plate', 'rug_grey', 'rug_blue', 'garden_tile', 'garden_tile2',
+  'fence', 'fence_mint', 'fence_blush', 'gate', 'lock_door', 'stone_wall',
+]);
 
 export function item(id: string): ItemDef {
   const d = ITEMS[id];

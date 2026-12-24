@@ -1,5 +1,5 @@
-// Where my active quests send me: places to visit, people to talk to, and the
-// quest giver once everything is done. Drawn on the full map and the minimap.
+// Where my active quests send me: places to visit, people to talk to, and whoever
+// hears the report once everything is done. Drawn on the full map and the minimap.
 
 import { SURFACE_H } from '../../shared/constants';
 import { ITEMS } from '../../shared/data/items';
@@ -58,7 +58,7 @@ export function questTargets(me: MeState | null): QuestTarget[] {
       }
     });
     if (allDone) {
-      const s = npcSpot(def.giver);
+      const s = npcSpot(def.report ?? def.giver);
       if (s) out.push({ ...s, label: '완료 보고: ' + def.name, turnIn: true });
     }
   }

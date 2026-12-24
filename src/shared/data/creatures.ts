@@ -94,3 +94,9 @@ export function isHostile(id: string): boolean {
   const b = CREATURES[id]?.behavior;
   return b === 'aggressive' || b === 'soldier' || b === 'ghost' || b === 'boss';
 }
+
+/** People, not animals: counted with 명. */
+export function isPerson(id: string): boolean {
+  const b = CREATURES[id]?.behavior;
+  return b === 'soldier' || b === 'boss';
+}
