@@ -404,7 +404,8 @@ export function withHidden(U, hid) {
   return { ...U, pos: join(U.pos, hid.pos), nor: join(U.nor, hid.nor), uv: join(U.uv, new Float32Array(k * 2).fill(0.5)), idx };
 }
 
-export async function write(out, { pos, nor, uv, idx, W, H }, { rgb, wt }, quality = 90, png, glass) {
+/** `turned`: the front is +z and goes to the file as +x, as the originals lie; `notes`: read by the game from the material. */
+export async function write(out, { pos, nor, uv, idx, W, H }, { rgb, wt }, quality = 90, png, glass, { turned = true, notes } = {}) {
   fillIn(rgb, wt, W, H);
   const img = Buffer.alloc(W * H * 3);
   for (let i = 0; i < img.length; i++) img[i] = clamp(Math.round(rgb[i]), 0, 255);
@@ -415,6 +416,7 @@ export async function write(out, { pos, nor, uv, idx, W, H }, { rgb, wt }, quali
     buf = doc.createBuffer(),
     acc = (type, a) => doc.createAccessor().setType(type).setArray(a).setBuffer(buf);
   const turn = (a) => {
+    if (!turned) return a;
     const o = new Float32Array(a.length);
     for (let i = 0; i < a.length; i += 3) o.set([a[i + 2], a[i + 1], -a[i]], i);
     return o;
@@ -429,6 +431,7 @@ export async function write(out, { pos, nor, uv, idx, W, H }, { rgb, wt }, quali
     .setMetallicFactor(0)
     .setRoughnessFactor(0.9)
     .setBaseColorTexture(doc.createTexture('prop').setImage(new Uint8Array(webp)).setMimeType('image/webp'));
+  if (notes) mat.setExtras(notes);
   const pr = doc
     .createPrimitive()
     .setAttribute('POSITION', acc('VEC3', turn(pos)))

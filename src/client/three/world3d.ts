@@ -587,6 +587,8 @@ interface EntView {
   /** progress of that strike this frame (undefined when not swinging) */
   strikeK?: number;
   gunT?: number;
+  /** how far the gun's muzzle hangs down (radians; eases between carried and shouldered), before any recoil */
+  gunTilt?: number;
   label: Label | null;
   bubble: Label | null;
   bar: Label | null;
@@ -3827,41 +3829,48 @@ export class World3D implements SceneApi {
     }
   }
 
+  /** Where a gun's grip is to shoot, in the body's space: a long gun in the shoulder pocket below the chin (not at the
+   *  face), as far out as its butt needs to stay inside the chest; a pistol out in front at chest height. */
+  private aimedGrip(v: EntView, gun: THREE.Object3D, rig: Rig, out: THREE.Vector3): THREE.Vector3 {
+    // the measures fit a player: as much larger as this one is
+    const k = v.size / 1.25;
+    v.body.worldToLocal(rig.b[7].getWorldPosition(out));
+    if (gun.userData.long) return out.set(out.x * 0.42, out.y - 0.1 * k, out.z + Math.max(0.22, gun.userData.butt - 0.07) * k);
+    return out.set(out.x * 0.15, out.y - 0.05 * k, out.z + 0.3 * k);
+  }
+
+  /** Where a shot fired along `ang` leaves the shooter's gun (its muzzle, or the port its shells fly from); null without a gun. */
+  private onGun(v: EntView | undefined, ang: number, note: 'muzzle' | 'port'): THREE.Vector3 | null {
+    if (!v?.rig || !v.gun?.userData.muzzle) return null;
+    v.root.updateMatrixWorld(true);
+    const p = this.aimedGrip(v, v.gun, v.rig, new THREE.Vector3()).addScaledVector(v.gun.userData[note], v.size / 1.25);
+    const o = v.root.position;
+    return p.set(o.x + p.x * Math.sin(ang) + p.z * Math.cos(ang), o.y + v.body.position.y + p.y, o.z - p.x * Math.cos(ang) + p.z * Math.sin(ang));
+  }
+
   /** A gun lying in the right hand: carried low, or brought up to shoot with both hands on it. `rise`: how far
    *  a burst can lift the muzzle (radians). */
   private poseGun(v: EntView, gun: THREE.Object3D, rig: Rig, now: number, rise = Infinity) {
-    // the measures below fit a player: as much larger as this one is
-    const k = v.size / 1.25;
     const aim = now < (v.aimUntil ?? 0);
     const long = !!gun.userData.long;
     // aiming: long guns come up to the shoulder (butt against it, cheek on the stock),
     // pistols are pushed out in front at eye level with both hands
     v.aimBlend = (v.aimBlend ?? 0) + ((aim ? 1 : 0) - (v.aimBlend ?? 0)) * Math.min(1, (now - (v.aimT ?? now)) / 70);
     v.aimT = now;
-    if (v.aimBlend > 0.01) {
-      // into the shoulder pocket below the chin (not at the face); pistols out in front at chest height
-      const sh = rig.b[7].getWorldPosition(this.tmpV2);
-      v.body.worldToLocal(sh);
-      if (long) sh.set(sh.x * 0.45, sh.y - 0.1 * k, sh.z + 0.22 * k);
-      else sh.set(sh.x * 0.15, sh.y - 0.05 * k, sh.z + 0.36 * k);
-      gun.position.lerp(sh, v.aimBlend);
-    }
-    const tx = aim ? 0 : long ? 0.22 : 0.3;
-    const ty = aim ? 0 : long ? -0.4 : 0;
-    gun.rotation.x += (tx - gun.rotation.x) * Math.min(1, (now - (v.gunT ?? now)) / 60);
-    gun.rotation.y += (ty - gun.rotation.y) * Math.min(1, (now - (v.gunT ?? now)) / 60);
+    if (v.aimBlend > 0.01) gun.position.lerp(this.aimedGrip(v, gun, rig, this.tmpV2), v.aimBlend);
+    const low = long ? 0.22 : 0.3;
+    v.gunTilt ??= low;
+    v.gunTilt += ((aim ? 0 : low) - v.gunTilt) * Math.min(1, (now - (v.gunT ?? now)) / 60);
     v.gunT = now;
     // recoil: the gun jumps back and the muzzle flips up, then returns
     const kick = aim && v.shotT0 !== undefined ? Math.max(0, 1 - (now - v.shotT0) / (110 + 60 * (v.kickAmp ?? 1))) * (v.kickAmp ?? 1) : 0;
-    if (kick > 0) {
-      gun.position.z -= kick * 0.07;
-      gun.rotation.x = Math.max(-rise, gun.rotation.x - kick * 0.22);
-    }
+    gun.position.z -= kick * (long ? 0.02 : 0.04);
+    gun.rotation.x = v.gunTilt - Math.min(rise, kick * 0.24);
     if (v.aimBlend > 0.6) {
-      // both hands on the gun: grip and fore-end (pistols: both on the grip)
+      // both hands on the gun: grip and fore-end (pistols: both on the grip); arms this short stretch a little for it
       gun.updateMatrixWorld(true);
-      reachFor(rig, 7, gun.localToWorld(this.tmpV.set(0, 0, 0)));
-      reachFor(rig, 6, gun.localToWorld(this.tmpV.set(long ? 0 : 0.012, long ? 0.04 : -0.01, long ? 0.34 : 0.03)));
+      reachFor(rig, 7, gun.localToWorld(this.tmpV.set(0, 0, 0)), 1.4);
+      reachFor(rig, 6, gun.localToWorld(this.tmpV.copy(gun.userData.fore)), 1.4);
     }
   }
 
@@ -4335,43 +4344,49 @@ export class World3D implements SceneApi {
   }
 
   // ---------------------------------------------------------------- bullets in flight and the holes they leave
-  private vbullets: { obj: THREE.Object3D; trail: THREE.Mesh; x: number; y: number; dx: number; dy: number; h: number; sp: number; d: number; max: number; fade: number; w: number; len: number }[] = [];
+  private vbullets: { obj: THREE.Object3D; trail: THREE.Mesh; from: THREE.Vector3; dir: THREE.Vector3; back: number; sp: number; d: number; max: number; fade: number; w: number; len: number }[] = [];
   private trailGeo = new THREE.BoxGeometry(1, 0.035, 0.035);
   private holes: { obj: THREE.Sprite; t: number; sid?: number }[] = [];
   private holeTex: THREE.Texture | null = null;
 
-  /** A visible bullet from the muzzle along the shot, until it reaches its impact or range. */
-  private fireTracer(px: number, py: number, ang: number, h: number, sp: number, range: number, g: GunFx = GUN_FX.assault) {
+  /** A visible bullet from the muzzle along the shot, until it reaches its impact or range. The sim shoots from (px, py)
+   *  at height h; the muzzle is a little beside and below that line, and the bullet comes onto it as it flies. */
+  private fireTracer(px: number, py: number, ang: number, h: number, sp: number, range: number, g: GunFx, muzzle: THREE.Vector3 | null) {
+    const along = (d: number) => new THREE.Vector3(px2w(px + Math.cos(ang) * d), h, px2w(py + Math.sin(ang) * d));
+    const from = muzzle ?? along(22);
+    const dir = along(22 + range).sub(from);
+    const max = dir.length() * TILE;
+    dir.normalize();
     const obj = makeBulletStreak(g.color);
-    const dx = Math.cos(ang);
-    const dy = Math.sin(ang);
-    obj.rotation.y = -ang;
+    obj.quaternion.setFromUnitVectors(this.tmpV.set(1, 0, 0), dir);
     this.scene.add(obj);
     // a fading smoke-light trail from the muzzle to the bullet
     const trail = new THREE.Mesh(this.trailGeo, new THREE.MeshBasicMaterial({ color: g.color, transparent: true, opacity: 0.45 * g.core, blending: THREE.AdditiveBlending, depthWrite: false }));
-    trail.rotation.y = -ang;
+    trail.quaternion.copy(obj.quaternion);
     this.scene.add(trail);
+    // how far behind the muzzle something can still be hit: right in front of the shooter
+    const back = Math.hypot(from.x * TILE - px, from.z * TILE - py) - 2;
     // the visible flight is slowed a little so the eye can follow it
-    const vb = { obj, trail, x: px + dx * 22, y: py + dy * 22, dx, dy, h, sp: Math.min(sp, g.speed), d: 0, max: range, fade: -1, w: g.core, len: g.len };
+    const vb = { obj, trail, from, dir, back, sp: Math.min(sp, g.speed), d: 0, max, fade: -1, w: g.core, len: g.len };
     this.vbullets.push(vb);
     this.placeTracer(vb);
   }
   private placeTracer(b: (typeof this.vbullets)[number]) {
-    b.obj.position.set(px2w(b.x + b.dx * b.d), b.h, px2w(b.y + b.dy * b.d));
-    const tl = Math.max(0.01, px2w(b.d));
-    b.trail.scale.set(tl, b.w, b.w);
-    b.trail.position.set(px2w(b.x + (b.dx * b.d) / 2), b.h, px2w(b.y + (b.dy * b.d) / 2));
+    const d = px2w(b.d);
+    b.obj.position.copy(b.from).addScaledVector(b.dir, d);
+    b.trail.scale.set(Math.max(0.01, d), b.w, b.w);
+    b.trail.position.copy(b.from).addScaledVector(b.dir, d / 2);
     // the streak is never longer than the way already travelled
-    const len = Math.min(1, (b.d + 22) / 40);
-    b.obj.scale.set(len * b.len, b.w, b.w);
+    b.obj.scale.set(Math.min(b.len, (b.d + 4) / 54), b.w, b.w);
   }
   /** An impact at (x,y) ends the flight of tracers passing through it. */
   private stopTracers(x: number, y: number) {
     for (const b of this.vbullets) {
-      const t = (x - b.x) * b.dx + (y - b.y) * b.dy;
-      if (t < -20) continue;
-      const off = Math.abs((x - b.x) * b.dy - (y - b.y) * b.dx);
-      if (off < 34) b.max = Math.min(b.max, Math.max(0, t));
+      const ox = x - b.from.x * TILE;
+      const oy = y - b.from.z * TILE;
+      const t = ox * b.dir.x + oy * b.dir.z;
+      if (t < -b.back) continue;
+      if (Math.abs(ox * b.dir.z - oy * b.dir.x) < 34) b.max = Math.min(b.max, Math.max(0, t));
     }
   }
   private updateTracers(dt: number) {
@@ -4591,22 +4606,31 @@ export class World3D implements SceneApi {
         if (shooter) {
           shooter.shotT0 = performance.now();
           shooter.aimUntil = performance.now() + 1400;
+          // the shot is fired from the shoulder, however fast the gun came up
+          shooter.aimBlend = 1;
+          shooter.gunTilt = 0;
         }
+        const muzzle = this.onGun(shooter, ang, 'muzzle');
         // the shooter's feet: the sim sends the bullet's height (up on a bench, up the stairs)
         const feet = ev.h !== undefined ? ev.h / 100 - 0.75 : y;
         if (ev.fx === 'bow') {
           // a crossbow: just a soft white puff of the string, no sparks
-          this.burst(x + Math.cos(ang) * 0.45, feet + 0.8, z + Math.sin(ang) * 0.45, 0xf2efe8, 2);
+          const at = muzzle ?? new THREE.Vector3(x + Math.cos(ang) * 0.45, feet + 0.8, z + Math.sin(ang) * 0.45);
+          this.burst(at.x, at.y, at.z, 0xf2efe8, 2);
           sfx('bow', vol);
           break;
         }
         // each gun has its own flash, tracer, sound, kick and shells
         const g = GUN_FX[ev.it ?? ''] ?? GUN_FX.assault;
         if (shooter) shooter.kickAmp = g.kick;
-        this.burst(x + Math.cos(ang) * 0.5, feet + 0.8, z + Math.sin(ang) * 0.5, 0xfff0a0, Math.round(2 * g.flash + 1));
-        this.muzzleFlash(x + Math.cos(ang) * 0.75, feet + 0.78, z + Math.sin(ang) * 0.75, g.flash);
-        for (const a of ev.a ?? [ev.v ?? 0]) this.fireTracer(ev.x, ev.y, a / 100, feet + 0.75, ev.sp ?? 900, ev.rg ?? 420, g);
-        if (g.shell) this.ejectShell(x + Math.cos(ang) * 0.3, feet + 0.8, z + Math.sin(ang) * 0.3, ang, g.shell);
+        const at = muzzle ?? new THREE.Vector3(x + Math.cos(ang) * 0.75, feet + 0.78, z + Math.sin(ang) * 0.75);
+        this.burst(at.x, at.y, at.z, 0xfff0a0, Math.round(2 * g.flash + 1));
+        this.muzzleFlash(at.x + Math.cos(ang) * 0.06, at.y, at.z + Math.sin(ang) * 0.06, g.flash);
+        for (const a of ev.a ?? [ev.v ?? 0]) this.fireTracer(ev.x, ev.y, a / 100, feet + 0.75, ev.sp ?? 900, ev.rg ?? 420, g, muzzle);
+        if (g.shell) {
+          const port = this.onGun(shooter, ang, 'port') ?? new THREE.Vector3(x + Math.cos(ang) * 0.3, feet + 0.8, z + Math.sin(ang) * 0.3);
+          this.ejectShell(port.x, port.y, port.z, ang, g.shell);
+        }
         if (ev.id === state.myId) this.shake = Math.max(this.shake, g.shake);
         sfx(g.sound, vol);
         break;

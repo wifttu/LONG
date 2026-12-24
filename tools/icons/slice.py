@@ -15,7 +15,7 @@
 # together with --add/--only, so that the atlas is saved once). A full rebuild from
 # the sheets needs --all and will undo any hand fixes.
 import json, os, sys
-from PIL import Image, ImageOps, ImageEnhance
+from PIL import Image
 ROOT = os.path.dirname(os.path.abspath(__file__))
 sheets = json.load(open(os.path.join(ROOT, 'sheets.json')))
 RAW = os.path.join(ROOT, '..', 'raw', 'icons')
@@ -71,13 +71,11 @@ def put(iid, cell):
 
 for k, sh in enumerate(sheets):
     if sh.get('render'):
-        # weapons: rendered from the game's own 3D models (muzzle to the right)
+        # guns: the design pictures their 3D models were made from, cut out and turned muzzle up-right
         for iid in sh['ids']:
-            im = ImageOps.mirror(Image.open(os.path.join(RAW, f'render_{iid}.png')).convert('RGBA'))
-            rgb = ImageEnhance.Brightness(im.convert('RGB')).enhance(1.35)
-            rgb = ImageEnhance.Color(rgb).enhance(1.2)
-            im = Image.merge('RGBA', (*rgb.split(), im.split()[3]))
-            put(iid, im)
+            f = os.path.join(RAW, f'render_{iid}.png')
+            if os.path.exists(f):
+                put(iid, Image.open(f).convert('RGBA'))
         continue
     p = os.path.join(RAW, f'sheet{k:02d}.png')
     if not os.path.exists(p):
@@ -105,11 +103,13 @@ for iid in ['tent', 'workbench', 'adv_workbench', 'container', 'cabinet', 'lamp_
         put(iid, Image.open(f).convert('RGBA'))
 # matches: keep only the matchbox from the wood-and-matches picture
 from PIL import ImageDraw
-m = Image.open(os.path.join(RAW, 'sheet18.png')).convert('RGBA').crop((0, 0, 256, 256))
-mask = Image.new('L', m.size, 0)
-ImageDraw.Draw(mask).polygon([(110, 199), (138, 177), (182, 140), (239, 159), (236, 203), (191, 222), (188, 234), (109, 217)], fill=255)
-m.putalpha(Image.composite(m.split()[3], Image.new('L', m.size, 0), mask))
-put('matches', m)
+f = os.path.join(RAW, 'sheet18.png')
+if os.path.exists(f):
+    m = Image.open(f).convert('RGBA').crop((0, 0, 256, 256))
+    mask = Image.new('L', m.size, 0)
+    ImageDraw.Draw(mask).polygon([(110, 199), (138, 177), (182, 140), (239, 159), (236, 203), (191, 222), (188, 234), (109, 217)], fill=255)
+    m.putalpha(Image.composite(m.split()[3], Image.new('L', m.size, 0), mask))
+    put('matches', m)
 # any other icon named in --add/--only: its own picture, tools/raw/icons/render_<id>.png
 for flag in ('--add', '--only'):
     if flag in sys.argv:

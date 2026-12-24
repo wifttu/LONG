@@ -406,5 +406,53 @@
   "obsidian_brazier": {
     "file": "obsidian_brazier.glb",
     "height": 0.972
+  },
+  "gun_crossbow": {
+    "file": "gun_crossbow.glb",
+    "asMade": true
+  },
+  "gun_pistol": {
+    "file": "gun_pistol.glb",
+    "asMade": true
+  },
+  "gun_auto_pistol": {
+    "file": "gun_auto_pistol.glb",
+    "asMade": true
+  },
+  "gun_shotgun": {
+    "file": "gun_shotgun.glb",
+    "asMade": true
+  },
+  "gun_auto_shotgun": {
+    "file": "gun_auto_shotgun.glb",
+    "asMade": true
+  },
+  "gun_assault": {
+    "file": "gun_assault.glb",
+    "asMade": true
+  },
+  "gun_smg": {
+    "file": "gun_smg.glb",
+    "asMade": true
+  },
+  "gun_semi_rifle": {
+    "file": "gun_semi_rifle.glb",
+    "asMade": true
+  },
+  "gun_modern_rifle": {
+    "file": "gun_modern_rifle.glb",
+    "asMade": true
+  },
+  "gun_burst_rifle": {
+    "file": "gun_burst_rifle.glb",
+    "asMade": true
+  },
+  "gun_machinegun": {
+    "file": "gun_machinegun.glb",
+    "asMade": true
+  },
+  "gun_sniper": {
+    "file": "gun_sniper.glb",
+    "asMade": true
   }
 }

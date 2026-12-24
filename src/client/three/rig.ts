@@ -795,7 +795,7 @@ const _rest = new THREE.Vector3();
  * space): the hand stays on a held tool or gun however it moves. Call after
  * animateRig, with the rig's world matrices up to date.
  */
-export function reachFor(r: Rig, bone: 6 | 7, target: THREE.Vector3) {
+export function reachFor(r: Rig, bone: 6 | 7, target: THREE.Vector3, stretch = 1) {
   const arm = r.b[bone];
   const parent = arm.parent;
   if (!parent) return;
@@ -805,6 +805,7 @@ export function reachFor(r: Rig, bone: 6 | 7, target: THREE.Vector3) {
   if (_reach.lengthSq() < 1e-8) return;
   _rest.copy(r.hand);
   if (bone === 6) _rest.x = -_rest.x;
+  arm.scale.y = Math.min(stretch, Math.max(1, _reach.length() / _rest.length()));
   arm.quaternion.setFromUnitVectors(_rest.normalize(), _reach.normalize());
   arm.updateMatrixWorld(true);
 }
@@ -851,9 +852,11 @@ function animateBiped(r: Rig, a: AnimInput, dt: number) {
   const t = a.t;
   let aimLook = 0;
   let aimKick = 0;
-  // a twist left by reachFor last frame is cleared; the poses below only use x and z
+  // a twist and stretch left by reachFor last frame are cleared; the poses below only use x and z
   armL.rotation.y = 0;
   armR.rotation.y = 0;
+  armL.scale.y = 1;
+  armR.scale.y = 1;
   legL.rotation.x = damp(legL.rotation.x, Math.sin(ph) * legAmp - air * 0.75 - sit * 1.3, 18, dt);
   legR.rotation.x = damp(legR.rotation.x, -Math.sin(ph) * legAmp + air * 0.35 - sit * 1.3, 18, dt);
   r.swing = a.attack ? Math.min(1, r.swing + dt * 6) : Math.max(0, r.swing - dt * 4);
@@ -880,17 +883,18 @@ function animateBiped(r: Rig, a: AnimInput, dt: number) {
     armL.rotation.x = damp(armL.rotation.x, -0.7, 12, dt);
     armL.rotation.z = damp(armL.rotation.z, -0.42, 12, dt);
   } else if (a.gun && !a.swim && !a.dead) {
-    // weapon poses: raised to the shoulder when shooting, carried low otherwise
+    // weapon poses: raised to the shoulder when shooting, else carried low at the right side
+    // (a long gun a little out from the hip: its butt goes past the body, not into it)
     const two = a.gun === 2;
     const aim = a.aim ? 1 : 0;
     const sway = armSwing * 0.25 * (1 - aim);
     // the shot kicks the arms (and muzzle) up, then they settle back on target
     const kick = (a.recoil ?? 0) * aim;
-    armR.rotation.x = damp(armR.rotation.x, aim ? -1.45 : two ? -0.75 + sway : -0.45 + sway, 18, dt) - kick * 0.32;
-    armR.rotation.z = damp(armR.rotation.z, aim ? (two ? 0.18 : 0.08) : two ? 0.35 : 0.14, 18, dt);
-    if (two || aim) {
-      armL.rotation.x = damp(armL.rotation.x, aim ? (two ? -1.35 : -1.4) : -1.0 + sway, 18, dt) - kick * 0.28;
-      armL.rotation.z = damp(armL.rotation.z, aim ? (two ? -0.55 : -0.7) : -0.75, 18, dt);
+    armR.rotation.x = damp(armR.rotation.x, aim ? -1.45 : -0.45 + sway, 18, dt) - kick * 0.32;
+    armR.rotation.z = damp(armR.rotation.z, aim ? (two ? 0.18 : 0.08) : two ? -0.12 : 0.14, 18, dt);
+    if (aim) {
+      armL.rotation.x = damp(armL.rotation.x, two ? -1.35 : -1.4, 18, dt) - kick * 0.28;
+      armL.rotation.z = damp(armL.rotation.z, two ? -0.55 : -0.7, 18, dt);
     }
     aimLook = aim;
     aimKick = kick;

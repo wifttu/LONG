@@ -749,8 +749,16 @@ const loader = new GLTFLoader();
 loader.setMeshoptDecoder(MeshoptDecoder);
 const models = new Map<string, Model>();
 /** file: a .glb next to the manifest; data: the same bytes inline as base64
- * (used where .glb files can't be hosted). */
-let manifest: Record<string, { file?: string; data?: string; height?: number; yaw?: number }> = {};
+ * (used where .glb files can't be hosted). asMade: its size and its origin are its
+ * own (a gun's grip lies at the origin); others get their height and stand on y = 0. */
+interface Entry {
+  file?: string;
+  data?: string;
+  height?: number;
+  yaw?: number;
+  asMade?: boolean;
+}
+let manifest: Record<string, Entry> = {};
 
 let manifestLoad: Promise<void> | null = null;
 function fetchManifest(base: string): Promise<void> {
@@ -781,7 +789,7 @@ function loadEntry(key: string, base: string): Promise<void> {
         let src: string | ArrayBuffer = base + m.file;
         if (m.data) src = base64ToBuffer(m.data);
         else if (m.file?.endsWith('.json')) src = base64ToBuffer(((await (await fetch(base + m.file)).json()) as { data: string }).data);
-        await loadGlb(key, src, m.height, m.yaw);
+        await loadGlb(key, src, m);
       } catch (err) {
         console.warn('model', key, err);
         loading.delete(key);
@@ -1066,7 +1074,7 @@ function base64ToBuffer(b64: string): ArrayBuffer {
   return out.buffer;
 }
 
-async function loadGlb(key: string, src: string | ArrayBuffer, height?: number, yaw?: number): Promise<void> {
+async function loadGlb(key: string, src: string | ArrayBuffer, { height, yaw, asMade }: Entry): Promise<void> {
   const gltf = typeof src === 'string' ? await loader.loadAsync(src) : await loader.parseAsync(src, '');
   const geos: THREE.BufferGeometry[] = [];
   const panes: THREE.BufferGeometry[] = [];
@@ -1099,6 +1107,11 @@ async function loadGlb(key: string, src: string | ArrayBuffer, height?: number, 
   const pane = panes.length ? mergeGeometries(panes, false)! : null;
   if (yaw) for (const g of [geometry, pane]) g?.rotateY(yaw);
   geometry.computeBoundingBox();
+  if (asMade) {
+    geometry.computeBoundingSphere();
+    models.set(key, { key, geometry, material: mat, height: geometry.boundingBox!.max.y - geometry.boundingBox!.min.y, fromAsset: true });
+    return;
+  }
   const bb = geometry.boundingBox!.clone();
   const target = height ?? MODEL_HEIGHT[key] ?? MODEL_HEIGHT[key.split('_')[0]] ?? 1;
   const s = target / Math.max(0.001, bb.max.y - bb.min.y);
