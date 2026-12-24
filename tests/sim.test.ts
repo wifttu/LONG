@@ -1283,6 +1283,89 @@ describe('hostiles give up', () => {
   });
 });
 
+describe('creatures strike', () => {
+  const w = createWorld({ ...DEFAULT_CONFIG });
+  const p = w.addPlayer({ name: 'prey', skin: 'player_orange', pid: 'prey' });
+  const melee = Object.values(CREATURES).filter((d) => d.dmg && !d.ranged);
+  // flat open grass well away from any town
+  const m = w.map;
+  let spot: { x: number; y: number } | null = null;
+  for (let y = 20; y < m.h - 20 && !spot; y += 4) for (let x = 20; x < m.w - 20 && !spot; x += 4) {
+    if (m.tiles[y * m.w + x] !== 3 || m.towns.some((t) => Math.hypot(t.x - x * 32, t.y - y * 32) < t.r + 500)) continue;
+    let ok = true;
+    for (let dy = -6; dy <= 6 && ok; dy++) for (let dx = -6; dx <= 6 && ok; dx++) {
+      const i = (y + dy) * m.w + x + dx;
+      ok = m.elev[i] === 0 && !m.ramp[i] && tilePassable(w, i, false) && !w.blocked((x + dx) * 32 + 16, (y + dy) * 32 + 16, 16, null);
+    }
+    if (ok) spot = { x: x * 32 + 16, y: y * 32 + 16 };
+  }
+  /** One creature after the player on that meadow, with nobody else about; stepped until it draws back to strike. */
+  const attack = (type: string) => {
+    for (const id of [...w.creatures.keys()]) w.creatures.delete(id);
+    Object.assign(p, { x: spot!.x, y: spot!.y, energy: 100 });
+    const c = w.spawnCreature(type, p.x + 90, p.y, -1);
+    Object.assign(c, { homeR: 900, state: 'chase', target: p.id, chaseStart: w.time, angryUntil: w.time + 999, seen: true, seenAt: w.time });
+    for (let k = 0; k < 40 && !c.lastAttack; k++) w.step(TICK_DT);
+    expect(c.lastAttack, `${type} attacks`).toBeGreaterThan(0);
+    return c;
+  };
+
+  it('each has its own move, over before the next one starts; the shooters have a gun', () => {
+    expect(spot).not.toBeNull();
+    expect(melee.length).toBeGreaterThan(7);
+    for (const d of Object.values(CREATURES)) {
+      if (!d.dmg) continue;
+      if (d.ranged) expect(ITEMS[d.gun ?? '']?.weapon, d.id).toBeTruthy();
+      else {
+        expect(d.attack, d.id).toBeTruthy();
+        expect(d.attack!.hit).toBeLessThan(d.attack!.dur);
+        expect(d.attack!.dur, d.id).toBeLessThan(1 / d.attackRate!);
+      }
+    }
+  });
+
+  it('draw back first: the blow lands when the move says, as hard as ever', () => {
+    for (const d of melee) {
+      const c = attack(d.id);
+      const t0 = c.lastAttack;
+      expect(p.energy, d.id).toBeGreaterThan(99.5);
+      while (p.energy > 99.5 && w.time < t0 + 2) w.step(TICK_DT);
+      expect(w.time - t0, d.id).toBeGreaterThanOrEqual(d.attack!.hit - 1e-6);
+      expect(w.time - t0, d.id).toBeLessThan(d.attack!.hit + TICK_DT * 1.5);
+      expect(100 - p.energy, d.id).toBeCloseTo(d.dmg!, 0);
+    }
+  });
+
+  it('miss someone who got away in time, and strike no more once dead', () => {
+    attack('bear');
+    p.x -= 200;
+    for (let k = 0; k < 16; k++) w.step(TICK_DT);
+    expect(p.energy).toBeGreaterThan(99.5);
+    const wolf = attack('wolf');
+    combat.killCreature(w, wolf, null);
+    for (let k = 0; k < 16; k++) w.step(TICK_DT);
+    expect(p.energy).toBeGreaterThan(99.5);
+  });
+
+  it('strike as often as their rate says at someone standing still, and stop short of them', () => {
+    for (const d of melee) {
+      const c = attack(d.id);
+      let hits = 0;
+      const secs = 10;
+      for (let k = 0; k < secs / TICK_DT; k++) {
+        p.energy = 100;
+        w.step(TICK_DT);
+        if (p.energy < 99) hits++;
+      }
+      // (a turn starts on the first tick after 1 / rate)
+      const most = secs * d.attackRate!;
+      expect(hits, d.id).toBeLessThanOrEqual(Math.ceil(most));
+      expect(hits, d.id).toBeGreaterThanOrEqual(Math.floor(secs / (1 / d.attackRate! + TICK_DT * 1.5)) - 1);
+      expect(Math.hypot(c.x - p.x, c.y - p.y), d.id).toBeGreaterThan(d.attackRange! - 4);
+    }
+  });
+});
+
 describe('dropping', () => {
   it('a dropped item stays on the ground until you walk away and come back', () => {
     const w = createWorld({ ...DEFAULT_CONFIG });

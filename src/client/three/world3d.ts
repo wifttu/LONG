@@ -3,7 +3,7 @@
 
 import * as THREE from 'three';
 import { CAVE_TOP, CLAIM_RADIUS, FISH_SPOT_MAX, MAP_W0, SURFACE_H, TILE } from '../../shared/constants';
-import { CREATURES } from '../../shared/data/creatures';
+import { CREATURES, type AttackMove } from '../../shared/data/creatures';
 import { petHeight } from '../../shared/data/pets';
 import { ITEMS } from '../../shared/data/items';
 import { QUESTS } from '../../shared/data/progress';
@@ -29,7 +29,7 @@ import { Terrain, WALL_H } from './terrain';
 import { GrassField, type Ground } from './grass';
 import { MUSHROOM_CAPS, getModel, hasAsset, loadModelManifest, type Model } from './models';
 import { FishSpots, SPOT_FISH, type SpotView } from './fishspots';
-import { STRIKE_HIT, animateRig, makeRig, reachFor, slashHold, toolGrip, type Rig, type RigKind } from './rig';
+import { STRIKE_HIT, animateRig, makeRig, reachFor, slashHold, toolGrip, type Attack, type Rig, type RigKind } from './rig';
 import { fadeUniforms, inkUniforms, outlineMat, toon } from './toon';
 import { paintPiece } from './paint';
 import { Lift, type HeightAt, type View } from './camroom';
@@ -285,6 +285,70 @@ function fxTexture(kind: 'heart' | 'puff' | 'anger'): THREE.Texture {
   return t;
 }
 
+/** What a creature's blow shows for a moment where it lands: three claw strokes, a row of teeth (one jaw), a burst. */
+type BlowMark = 'claw' | 'jaw' | 'bump';
+const markTex = new Map<BlowMark, THREE.Texture>();
+function markTexture(kind: BlowMark): THREE.Texture {
+  let t = markTex.get(kind);
+  if (t) return t;
+  const c = document.createElement('canvas');
+  c.width = c.height = 160;
+  const g = c.getContext('2d')!;
+  g.lineJoin = 'round';
+  const shape = (fill: string) => {
+    g.lineWidth = 9;
+    g.strokeStyle = '#40242b';
+    g.stroke();
+    g.fillStyle = fill;
+    g.fill();
+  };
+  const star = (scale: number) => {
+    g.beginPath();
+    for (let i = 0; i < 20; i++) {
+      const a = (i / 20) * Math.PI * 2 - Math.PI / 2;
+      const r = (i % 2 ? 36 : i % 4 ? 58 : 72) * scale;
+      g.lineTo(80 + Math.cos(a) * r, 80 + Math.sin(a) * r);
+    }
+    g.closePath();
+  };
+  if (kind === 'claw') {
+    // each stroke is thin where it starts, widest in the middle and drawn out to a point
+    for (const [dx, k] of [[-40, 0.84], [0, 1], [40, 0.84]]) {
+      g.beginPath();
+      g.moveTo(98 + dx, 80 - 68 * k);
+      g.quadraticCurveTo(104 + dx, 84, 62 + dx, 80 + 68 * k);
+      g.quadraticCurveTo(76 + dx, 74, 98 + dx, 80 - 68 * k);
+      g.closePath();
+      shape('#fffdf5');
+    }
+  } else if (kind === 'jaw') {
+    // the gum's arch over the top, the teeth down to the middle, longest at the corners
+    const n = 6;
+    const gum = (x: number) => 60 - 14 * Math.sin((Math.PI * (x - 14)) / 132);
+    g.beginPath();
+    g.moveTo(14, 60);
+    g.quadraticCurveTo(80, 2, 146, 60);
+    for (let i = n; i > 0; i--) {
+      const x1 = 14 + (132 * i) / n;
+      const x0 = 14 + (132 * (i - 1)) / n;
+      g.lineTo((x0 + x1) / 2, gum((x0 + x1) / 2) + (i === n || i === 1 ? 34 : 24));
+      g.lineTo(x0, gum(x0));
+    }
+    g.closePath();
+    shape('#fffdf5');
+  } else {
+    star(1);
+    shape('#ffd84f');
+    star(0.6);
+    g.fillStyle = '#fffdf5';
+    g.fill();
+  }
+  t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  markTex.set(kind, t);
+  return t;
+}
+
 /** The moment of each emote shown in its picture on the emote wheel (seconds in). */
 const EMOTE_SNAP: Record<string, number> = { wave: 0.9, bow: 0.8, dance: 0.24, sit: 1, cheer: 0.29, heart: 1, angry: 0.13, laugh: 0.6, r_heart: 1, r_cry: 1.1, r_laugh: 0.6, r_rage: 1.6 };
 const SKIN_HUE: Record<string, number> = {
@@ -508,6 +572,15 @@ interface EntView {
   shotT0?: number;
   /** how hard that gun kicks (1 = rifle) */
   kickAmp?: number;
+  /** a creature's attack under way: since when (ms), on whom, with which paw, and how far off its target was last */
+  atkT0?: number;
+  atkOn?: number;
+  atkSide?: number;
+  atkGap?: number;
+  /** struck by a creature: when (ms), and which way that knocks it */
+  knockT0?: number;
+  knockX?: number;
+  knockZ?: number;
   /** 0 carried .. 1 shouldered (eases between) */
   aimBlend?: number;
   aimT?: number;
@@ -706,6 +779,9 @@ export class World3D implements SceneApi {
   private roofs: (Block & { obj: THREE.Object3D })[] = [];
   private particles: { m: THREE.Mesh; v: THREE.Vector3; life: number; max: number }[] = [];
   private tracers: { l: THREE.Line; life: number }[] = [];
+  /** marks of creatures' blows: when they landed (ms), how large (units), which are jaws snapping shut, and whom
+   *  they are on (they go with them, `at` from their feet) */
+  private marks: { s: THREE.Sprite; t0: number; size: number; jaw: boolean; on: THREE.Object3D; at: THREE.Vector3 }[] = [];
   private fishLine: THREE.Mesh;
   private bobber: THREE.Mesh;
   private snow: THREE.Points;
@@ -3272,6 +3348,15 @@ export class World3D implements SceneApi {
         z += v.offZ;
       }
       v.root.position.set(x, y, z);
+      if (v.knockT0 !== undefined) {
+        // struck by a creature: a lurch away from it, and upright again
+        const k = (now - v.knockT0) / 340;
+        const f = k >= 1 || dead ? 0 : k < 0.2 ? Math.max(0, k) / 0.2 : (1 - (k - 0.2) / 0.8) ** 2;
+        v.root.rotation.set(0.32 * f * v.knockZ!, 0, -0.32 * f * v.knockX!);
+        v.root.position.x += 0.12 * f * v.knockX!;
+        v.root.position.z += 0.12 * f * v.knockZ!;
+        if (k >= 1 || dead) v.knockT0 = undefined;
+      }
       if (e.k === 'b') {
         if (e.vx || e.vy) v.body.rotation.y = -Math.atan2(e.vy ?? 0, e.vx ?? 0);
         continue;
@@ -3347,7 +3432,8 @@ export class World3D implements SceneApi {
         v.body.position.y = hop + (mount ? 0.55 : 0);
         v.body.rotation.z = dead ? 1.45 : 0;
         v.body.rotation.x = 0;
-        const hid = e.k === 'p' ? e.e ?? '' : '';
+        const beast = e.k === 'c' ? CREATURES[e.s!] : undefined;
+        const hid = e.k === 'p' ? e.e ?? '' : beast?.gun ?? '';
         const front = FRONT_TOOLS.has(hid);
         // a power tool runs while the button is held: mine straight from the button,
         // others from their snapshots (with a short hold to bridge between them)
@@ -3384,10 +3470,11 @@ export class World3D implements SceneApi {
           emote: em ? em[1] : undefined,
           emoteT: em ? (now - (v.emoteT0 ?? now)) / 1000 : undefined,
           speed: boat || mount ? 0 : v.speed,
-          walk: (e.k === 'c' ? (CREATURES[e.s!]?.speed ?? 120) * 0.45 : WALK_SPEED) / TILE,
-          run: (e.k === 'c' ? (CREATURES[e.s!]?.speed ?? 120) : RUN_SPEED) / TILE,
-          sprint: (e.k === 'c' ? (CREATURES[e.s!]?.speed ?? 120) * 1.4 : MOUNT_SPEED) / TILE,
-          air: hop > 0.03 || falling, attack: !!(st & EntFlags.ATTACK) && !gunKind && !front && !striking && throwK === undefined, swim: swim && !boat, sit: boat || mount, dead, t: now / 1000,
+          walk: (e.k === 'c' ? (beast?.speed ?? 120) * 0.45 : WALK_SPEED) / TILE,
+          run: (e.k === 'c' ? (beast?.speed ?? 120) : RUN_SPEED) / TILE,
+          sprint: (e.k === 'c' ? (beast?.speed ?? 120) * 1.4 : MOUNT_SPEED) / TILE,
+          atk: beast?.attack && this.attackOf(v, beast.attack, now),
+          air: hop > 0.03 || falling, attack: !!(st & EntFlags.ATTACK) && !beast && !gunKind && !front && !striking && throwK === undefined, swim: swim && !boat, sit: boat || mount, dead, t: now / 1000,
           strike: striking && !SLASH_TOOLS.has(hid) ? strikeK : undefined,
           slash: striking && SLASH_TOOLS.has(hid) ? strikeK : undefined,
           throwK: throwK,
@@ -3398,6 +3485,7 @@ export class World3D implements SceneApi {
           row: boat && !boatFish ? v.rowT ?? 0 : undefined, rowing: boat && !boatFish && v.speed > 0.3,
           rodOut: boatFish,
         }, dt);
+        if (beast?.gun) this.enemyGun(v, beast.gun, dead, now);
         const onFoot = !boat && !mount && !dead && hop <= 0.03 && !falling;
         if (id === state.myId) this.stepSounds(v, e, swim && !boat && !dead, onFoot);
         else if (e.k === 'p') {
@@ -3702,39 +3790,7 @@ export class World3D implements SceneApi {
               reachFor(v.rig, 7, v.gun.getWorldPosition(this.tmpV));
             }
           }
-        } else {
-        const aim = now < (v.aimUntil ?? 0);
-        const long = !!v.gun.userData.long;
-        // aiming: long guns come up to the shoulder (butt against it, cheek on the stock),
-        // pistols are pushed out in front at eye level with both hands
-        v.aimBlend = (v.aimBlend ?? 0) + ((aim ? 1 : 0) - (v.aimBlend ?? 0)) * Math.min(1, (now - (v.aimT ?? now)) / 70);
-        v.aimT = now;
-        if (v.aimBlend > 0.01) {
-          // into the shoulder pocket below the chin (not at the face); pistols out in front at chest height
-          const sh = v.rig.b[7].getWorldPosition(this.tmpV2);
-          v.body.worldToLocal(sh);
-          if (long) sh.set(sh.x * 0.45, sh.y - 0.1, sh.z + 0.22);
-          else sh.set(sh.x * 0.15, sh.y - 0.05, sh.z + 0.36);
-          v.gun.position.lerp(sh, v.aimBlend);
-        }
-        const tx = aim ? 0 : long ? 0.22 : 0.3;
-        const ty = aim ? 0 : long ? -0.4 : 0;
-        v.gun.rotation.x += (tx - v.gun.rotation.x) * Math.min(1, (now - (v.gunT ?? now)) / 60);
-        v.gun.rotation.y += (ty - v.gun.rotation.y) * Math.min(1, (now - (v.gunT ?? now)) / 60);
-        v.gunT = now;
-        // recoil: the gun jumps back and the muzzle flips up, then returns
-        const kick = aim && v.shotT0 !== undefined ? Math.max(0, 1 - (now - v.shotT0) / (110 + 60 * (v.kickAmp ?? 1))) * (v.kickAmp ?? 1) : 0;
-        if (kick > 0) {
-          v.gun.position.z -= kick * 0.07;
-          v.gun.rotation.x -= kick * 0.22;
-        }
-        if (v.aimBlend > 0.6) {
-          // both hands on the gun: grip and fore-end (pistols: both on the grip)
-          v.gun.updateMatrixWorld(true);
-          reachFor(v.rig, 7, v.gun.localToWorld(this.tmpV.set(0, 0, 0)));
-          reachFor(v.rig, 6, v.gun.localToWorld(this.tmpV.set(long ? 0 : 0.012, long ? 0.04 : -0.01, long ? 0.34 : 0.03)));
-        }
-        }
+        } else this.poseGun(v, v.gun, v.rig, now);
       }
       v.held.position.set(Math.cos(face) * 0.42, 0.62 + (mount ? 0.55 : 0), Math.sin(face) * 0.3 + 0.1);
       (v.held.material as THREE.SpriteMaterial).rotation = st & EntFlags.ATTACK ? -0.7 : 0;
@@ -3768,6 +3824,101 @@ export class World3D implements SceneApi {
     if (e.id !== state.myId) {
       const h = e.h ?? 100;
       if (!v.bar && h < 100 && !dead) v.bar = this.labels.add('hpbar', '<i></i>');
+    }
+  }
+
+  /** A gun lying in the right hand: carried low, or brought up to shoot with both hands on it. `rise`: how far
+   *  a burst can lift the muzzle (radians). */
+  private poseGun(v: EntView, gun: THREE.Object3D, rig: Rig, now: number, rise = Infinity) {
+    // the measures below fit a player: as much larger as this one is
+    const k = v.size / 1.25;
+    const aim = now < (v.aimUntil ?? 0);
+    const long = !!gun.userData.long;
+    // aiming: long guns come up to the shoulder (butt against it, cheek on the stock),
+    // pistols are pushed out in front at eye level with both hands
+    v.aimBlend = (v.aimBlend ?? 0) + ((aim ? 1 : 0) - (v.aimBlend ?? 0)) * Math.min(1, (now - (v.aimT ?? now)) / 70);
+    v.aimT = now;
+    if (v.aimBlend > 0.01) {
+      // into the shoulder pocket below the chin (not at the face); pistols out in front at chest height
+      const sh = rig.b[7].getWorldPosition(this.tmpV2);
+      v.body.worldToLocal(sh);
+      if (long) sh.set(sh.x * 0.45, sh.y - 0.1 * k, sh.z + 0.22 * k);
+      else sh.set(sh.x * 0.15, sh.y - 0.05 * k, sh.z + 0.36 * k);
+      gun.position.lerp(sh, v.aimBlend);
+    }
+    const tx = aim ? 0 : long ? 0.22 : 0.3;
+    const ty = aim ? 0 : long ? -0.4 : 0;
+    gun.rotation.x += (tx - gun.rotation.x) * Math.min(1, (now - (v.gunT ?? now)) / 60);
+    gun.rotation.y += (ty - gun.rotation.y) * Math.min(1, (now - (v.gunT ?? now)) / 60);
+    v.gunT = now;
+    // recoil: the gun jumps back and the muzzle flips up, then returns
+    const kick = aim && v.shotT0 !== undefined ? Math.max(0, 1 - (now - v.shotT0) / (110 + 60 * (v.kickAmp ?? 1))) * (v.kickAmp ?? 1) : 0;
+    if (kick > 0) {
+      gun.position.z -= kick * 0.07;
+      gun.rotation.x = Math.max(-rise, gun.rotation.x - kick * 0.22);
+    }
+    if (v.aimBlend > 0.6) {
+      // both hands on the gun: grip and fore-end (pistols: both on the grip)
+      gun.updateMatrixWorld(true);
+      reachFor(rig, 7, gun.localToWorld(this.tmpV.set(0, 0, 0)));
+      reachFor(rig, 6, gun.localToWorld(this.tmpV.set(long ? 0 : 0.012, long ? 0.04 : -0.01, long ? 0.34 : 0.03)));
+    }
+  }
+
+  /** An enemy's gun, in its hands as a player holds one. */
+  private enemyGun(v: EntView, id: string, dead: boolean, now: number) {
+    if (!v.gun) {
+      v.gun = makeHeld(id);
+      if (!v.gun) return;
+      v.gun.scale.multiplyScalar(v.size / 1.25);
+      v.body.add(v.gun);
+    }
+    v.gun.visible = !dead;
+    if (dead) return;
+    v.root.updateMatrixWorld(true);
+    const hand = v.rig!.b[7].localToWorld(this.tmpV.copy(v.rig!.hand));
+    v.gun.position.copy(v.body.worldToLocal(hand));
+    // they fire long bursts: the gun stays on its target
+    this.poseGun(v, v.gun, v.rig!, now, 0.1);
+  }
+
+  /** A creature's attack under way, for its pose: how far into it, and how far off its target is now. */
+  private attackOf(v: EntView, move: AttackMove, now: number): Attack | undefined {
+    if (v.atkT0 === undefined || !v.rig) return undefined;
+    const t = (now - v.atkT0) / 1000;
+    if (t >= move.dur) {
+      v.atkT0 = undefined;
+      return undefined;
+    }
+    const at = this.ents.get(v.atkOn ?? 0)?.root.position;
+    // from its nose to the front of whom it goes for
+    if (at) v.atkGap = Math.min(0.95, Math.max(0, Math.hypot(at.x - v.root.position.x, at.z - v.root.position.z) - (v.rig.nose ?? 0.5) * v.rig.height - 0.26));
+    return { move, t, side: v.atkSide ?? 1, gap: v.atkGap ?? 0.3 };
+  }
+
+  /** A creature's blow has landed: its claws, teeth or horns show for a moment, and whom it struck lurches back. */
+  private struck(by: number, id: number) {
+    const a = this.ents.get(by);
+    const t = this.ents.get(id);
+    const def = CREATURES[state.ents.get(by)?.snap.s ?? ''];
+    if (!a?.rig || !t || !def?.attack) return;
+    const p = t.root.position;
+    const dx = p.x - a.root.position.x;
+    const dz = p.z - a.root.position.z;
+    const d = Math.hypot(dx, dz) || 1;
+    const now = performance.now();
+    t.knockT0 = now;
+    t.knockX = dx / d;
+    t.knockZ = dz / d;
+    const { style } = def.attack;
+    const kind: BlowMark = style === 'bite' ? 'jaw' : style === 'antler' || style === 'tusk' ? 'bump' : 'claw';
+    const size = 0.42 + 0.3 * a.rig.height;
+    for (const turn of kind === 'jaw' ? [0, Math.PI] : [kind === 'claw' ? (a.atkSide ?? 1) * 0.3 : Math.random() * 0.6]) {
+      // seen over whom it struck, from whatever side one looks
+      const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: markTexture(kind), color: def.behavior === 'ghost' ? 0xa6fff0 : 0xffffff, transparent: true, depthTest: false, depthWrite: false, rotation: turn }));
+      s.renderOrder = 20;
+      this.scene.add(s);
+      this.marks.push({ s, t0: now, size, jaw: kind === 'jaw', on: t.root, at: new THREE.Vector3((-dx / d) * 0.08, t.size * 0.58, (-dz / d) * 0.08) });
     }
   }
 
@@ -4468,7 +4619,28 @@ export class World3D implements SceneApi {
         this.burst(x, y + 0.7, z, 0xff6b6b, 4);
         sfx('hit', vol);
         if (ev.id === state.myId) this.shake = 0.25;
+        if (ev.by && ev.id) this.struck(ev.by, ev.id);
         break;
+      case 'catk': {
+        // a creature draws back to strike: its voice first (not every time), the swish just before the blow
+        const v = ev.id ? this.ents.get(ev.id) : undefined;
+        const kind = state.ents.get(ev.id ?? -1)?.snap.s ?? '';
+        const move = CREATURES[kind]?.attack;
+        if (!v || !move) break;
+        const t0 = performance.now();
+        v.atkT0 = t0;
+        v.atkOn = ev.to;
+        v.atkSide = ev.v;
+        if (CALLS[kind] && t0 - (v.callLast ?? -Infinity) > 1700) {
+          v.callLast = t0;
+          v.callAt = t0 + 5000 + Math.random() * 5000;
+          playClip(CALLS[kind], this.volAt(ev.x, ev.y, 650), { rate: (CALL_RATE[kind] ?? 1) * (1 + Math.random() * 0.1) });
+        }
+        setTimeout(() => {
+          if (v.atkT0 === t0 && v.deadT0 === undefined) sfx('swing', vol * 0.7);
+        }, Math.max(0, move.hit - 0.08) * 1000);
+        break;
+      }
       case 'chop':
       case 'mine': {
         // the blow lands part-way through the swing: wait for the tool to come down
@@ -4917,6 +5089,22 @@ export class World3D implements SceneApi {
       p.s.scale.setScalar(p.s0 + (p.s1 - p.s0) * (1 - (1 - a) * (1 - a)));
       p.s.material.opacity = p.o * Math.min(1, a / 0.06) * Math.pow(1 - a, 1.3);
       p.s.material.rotation += p.spin * dt;
+    }
+    // the marks of blows: they spring out (jaws snap shut) and fade
+    for (let i = this.marks.length - 1; i >= 0; i--) {
+      const { s, t0, size, jaw, on, at } = this.marks[i];
+      const a = (now - t0) / 300;
+      if (a >= 1) {
+        this.scene.remove(s);
+        s.material.dispose();
+        this.marks.splice(i, 1);
+        continue;
+      }
+      s.position.copy(on.position).add(at);
+      const out = Math.min(1, Math.max(0, a) / 0.28);
+      if (jaw) s.center.y = 0.5 - 0.42 * (1 - out * out);
+      s.scale.setScalar(size * (jaw ? 1 : 0.7 + 0.3 * out));
+      s.material.opacity = Math.min(1, (1 - a) / 0.45);
     }
     for (let i = this.tracers.length - 1; i >= 0; i--) {
       const t = this.tracers[i];

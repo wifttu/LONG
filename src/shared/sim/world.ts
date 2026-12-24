@@ -57,6 +57,9 @@ export interface Creature {
   t: number;           // timer
   face: number;
   lastAttack: number;
+  strikeAt?: number;   // when the blow of the attack it has begun lands (0: none under way)
+  strikeOn?: number;   // whom it is meant for (entity id)
+  side?: 1 | -1;       // the paw it struck with last (they take turns)
   angryUntil: number;
   hurtUntil: number;
   respawnAt: number;

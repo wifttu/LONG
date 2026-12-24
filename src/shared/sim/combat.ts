@@ -353,7 +353,7 @@ export function setAggro(w: World, p: Player) {
   if (!was) w.notice(p, '⚠️ 마을에서 공격하여 마을 포탑의 표적이 되었습니다!', 'bad');
 }
 
-export function damagePlayer(w: World, t: Player, dmg: number, attacker: Player | null, opts: { gun?: boolean; creature?: boolean; turret?: boolean }) {
+export function damagePlayer(w: World, t: Player, dmg: number, attacker: Player | null, opts: { gun?: boolean; creature?: boolean; turret?: boolean; by?: number }) {
   if (t.dead || dmg <= 0) return;
   if (attacker && attacker !== t) {
     if (!w.cfg.PVP) return;
@@ -366,7 +366,7 @@ export function damagePlayer(w: World, t: Player, dmg: number, attacker: Player 
   if (t.riding) t.riding = false;
   if (t.fishing) t.fishing = null;
   t.dirty = true;
-  w.emitNear(t.x, t.y, { k: 'fx', fx: 'hit', x: t.x, y: t.y, id: t.id, v: Math.round(d) });
+  w.emitNear(t.x, t.y, { k: 'fx', fx: 'hit', x: t.x, y: t.y, id: t.id, v: Math.round(d), by: opts.by });
   w.changeEnergy(t, -d, attacker ? 'pvp' : opts.creature ? 'creature' : opts.turret ? 'turret' : 'drain', attacker);
 }
 

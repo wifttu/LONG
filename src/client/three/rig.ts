@@ -8,6 +8,7 @@ import { getModel } from './models';
 
 import { inkMat, outlineMat, toon } from './toon';
 import { EMOTE_BY_ID } from '../../shared/data/emotes';
+import type { AttackMove } from '../../shared/data/creatures';
 export { outlineMat, toon } from './toon';
 
 /** biped: people and robots; quad: four-legged animals; bird: two-legged
@@ -25,6 +26,12 @@ export interface Rig {
   b: THREE.Bone[];
   restY: number;
   height: number;
+  /** creatures: how far forward the body's own bone lies, and how far the nose reaches (unit height) */
+  restZ?: number;
+  nose?: number;
+  /** the bones as the walk left them, while an attack is laid over it */
+  under?: { p: THREE.Vector3; r: THREE.Euler }[];
+  posed?: boolean;
   phase: number;
   lean: number;
   swing: number;
@@ -610,7 +617,22 @@ export function makeRig(key: string, height: number, hue = 0, withOutline = true
     }
     if (n) hand.set(acc.x / n - j.x, lowY + 0.025 - j.y, acc.z / n - j.z);
   }
-  return { kind, root: group, body, mats: [bodyMat], b: bones, restY: bones[1].position.y, height, phase: Math.random() * 6, lean: 0, swing: 0, armLen, hand, model: key };
+  if (!geo.boundingBox) geo.computeBoundingBox();
+  return {
+    kind, root: group, body, mats: [bodyMat], b: bones, restY: bones[1].position.y, restZ: bones[1].position.z, nose: geo.boundingBox!.max.z,
+    height, phase: Math.random() * 6, lean: 0, swing: 0, armLen, hand, model: key,
+  };
+}
+
+/** A creature's attack under way. */
+export interface Attack {
+  move: AttackMove;
+  /** seconds since it began to draw back */
+  t: number;
+  /** the paw it strikes with: 1 its left, -1 its right */
+  side: number;
+  /** how far ahead of its nose the target is (units) */
+  gap: number;
 }
 
 export interface AnimInput {
@@ -649,6 +671,8 @@ export interface AnimInput {
   /** an emote being acted out, and seconds since it started */
   emote?: string;
   emoteT?: number;
+  /** a creature's attack: laid over the walk */
+  atk?: Attack;
   t: number;
 }
 
@@ -786,9 +810,28 @@ export function reachFor(r: Rig, bone: 6 | 7, target: THREE.Vector3) {
 }
 
 export function animateRig(r: Rig, a: AnimInput, dt: number) {
+  if (r.posed) {
+    // the attack of the last frame comes off again: the walk goes on from where it was
+    r.b.forEach((b, i) => {
+      b.position.copy(r.under![i].p);
+      b.rotation.copy(r.under![i].r);
+      b.scale.setScalar(1);
+    });
+    r.posed = false;
+  }
   if (r.kind === 'biped' || r.kind === 'float') animateBiped(r, a, dt);
   else if (r.kind === 'bird') animateBird(r, a, dt);
   else animateQuad(r, a, dt);
+  if (a.atk && !a.dead && a.atk.t < a.atk.move.dur) {
+    r.under ??= r.b.map(() => ({ p: new THREE.Vector3(), r: new THREE.Euler() }));
+    r.b.forEach((b, i) => {
+      r.under![i].p.copy(b.position);
+      r.under![i].r.copy(b.rotation);
+    });
+    r.posed = true;
+    if (r.kind === 'float') poseSwoop(r, a.atk);
+    else poseAttack(r, a.atk, smooth(0.1, a.walk * 0.4, a.speed));
+  }
 }
 
 function animateBiped(r: Rig, a: AnimInput, dt: number) {
@@ -1165,6 +1208,196 @@ export function poseEmote(r: Rig, id: string, t: number) {
   hips.position.y += lift * f;
 }
 
+const _foot = new THREE.Vector3();
+const _turn = new THREE.Quaternion();
+const _down = new THREE.Vector3(0, -1, 0);
+/**
+ * Keeps a leg on the ground while the body moves: from the shoulder or hip, wherever that is now, to where the
+ * foot stands (`ahead` of its usual place and `up` off the ground, unit height). These legs have no knees, so
+ * they get shorter in a crouch and a little longer in a stretch. `w`: how much of it, over the pose it has.
+ */
+function plant(r: Rig, leg: THREE.Bone, ahead: number, up: number, w: number) {
+  const body = r.b[1];
+  _foot.set(leg.position.x, up, (r.restZ ?? 0) + leg.position.z + ahead);
+  _foot.sub(body.position).applyQuaternion(_turn.copy(body.quaternion).invert()).sub(leg.position);
+  const long = _foot.length() / (r.restY + leg.position.y);
+  leg.quaternion.slerp(_turn.setFromUnitVectors(_down, _foot.normalize()), w);
+  leg.scale.y = 1 + (Math.min(1.35, Math.max(0.45, long)) - 1) * w;
+}
+
+const _free = new THREE.Euler();
+/** Holds a leg off the ground at an angle to the body: `fore` swings it ahead (and up past PI / 2), `out` away from the body. */
+function hold(leg: THREE.Bone, fore: number, out: number, w: number) {
+  leg.quaternion.slerp(_turn.setFromEuler(_free.set(-fore, 0, leg.position.x > 0 ? out : -out)), w);
+  leg.scale.y += (1 - leg.scale.y) * w;
+}
+
+/**
+ * A four-legged animal's attack: it draws back, the blow lands at `hit`, and it is back on its feet by `dur`.
+ * The body turns about the hind hips and springs ahead to its target; `run` (0..1): it is still running after
+ * it, so the legs go on running and the pose is lower.
+ */
+function poseAttack(r: Rig, k: Attack, run: number) {
+  const [, body, head, tail, FL, FR, BL, BR] = r.b;
+  const { style, hit, dur } = k.move;
+  const t = k.t;
+  const gap = k.gap / r.height;
+  const stand = 1 - run;
+  // drawn back: in and held before the blow; let go: ever faster up to the blow, a moment there, and back
+  const back = smooth(0, hit * 0.55, t) * (1 - smooth(hit * 0.66, hit * 0.96, t));
+  const rush = Math.min(1, Math.max(0, (t - hit * 0.64) / (hit * 0.36)));
+  const go = t < hit ? rush * rush : 1 - smooth(hit + 0.12, dur, t);
+  const after = Math.max(0, t - hit);
+  // in the air from the spring until just after the blow
+  const leap = Math.sin(Math.PI * Math.min(1, Math.max(0, (t - hit * 0.64) / (hit * 0.36 + 0.2))));
+  // what follows the blow: a quick jerk that dies away
+  const jerk = t < hit ? 0 : Math.sin(after * 34) * Math.max(0, 1 - after / 0.3);
+  let ahead = 0;
+  let up = 0;
+  let pitch = 0; // + chest down, - rearing
+  let yaw = 0;
+  let roll = 0;
+  let nod = 0; // + head down
+  let turn = 0;
+  let tilt = 0;
+  const near = k.side > 0 ? FL : FR; // the paw that strikes
+  const far = k.side > 0 ? FR : FL;
+  const legs: (() => void)[] = [];
+  const planted = (w: number, fore = 0, hind = 0) =>
+    legs.push(() => {
+      for (const l of [FL, FR]) plant(r, l, fore, 0, w * stand);
+      for (const l of [BL, BR]) plant(r, l, hind, 0, w * stand);
+    });
+  const on = smooth(0, 0.07, t) * (1 - smooth(dur - 0.12, dur, t));
+
+  if (style === 'bite') {
+    // low on its haunches, then a spring at the throat: jaws in, and shaken
+    ahead = -0.2 * back + (gap + 0.12) * go;
+    up = -0.1 * back + 0.2 * leap;
+    pitch = 0.2 * back - 0.34 * leap;
+    nod = -0.3 * back - 0.25 * leap + 0.5 * go;
+    turn = 0.55 * jerk;
+    roll = 0.16 * jerk;
+    planted(on);
+    legs.push(() => {
+      for (const l of [FL, FR]) hold(l, 1.05, 0.1, Math.max(leap, go * 0.6));
+      for (const l of [BL, BR]) hold(l, -0.75, 0, leap * 0.9 * stand);
+    });
+  } else if (style === 'pounce') {
+    // flat to the ground, the rump wriggling, then a high leap with both paws out
+    ahead = -0.22 * back + (gap + 0.1) * go;
+    up = -0.14 * back + 0.42 * leap;
+    pitch = 0.18 * back - 0.62 * leap;
+    yaw = Math.sin(t * 42) * 0.09 * back;
+    nod = -0.25 * back + 0.4 * leap + 0.1 * go;
+    tilt = 0.2 * jerk;
+    planted(on);
+    legs.push(() => {
+      for (const l of [FL, FR]) hold(l, 1.75 - 0.75 * smooth(hit * 0.85, hit + 0.1, t), 0.16, Math.max(leap, go * 0.5));
+      for (const l of [BL, BR]) hold(l, -0.95, 0, leap * stand);
+    });
+  } else if (style === 'claw') {
+    // up on its hind legs, one paw across and straight after it the other
+    const second = Math.min(1, Math.max(0, (after - 0.03) / 0.15));
+    const rear = smooth(0, hit * 0.7, t) * (1 - smooth(hit + 0.2, dur, t));
+    ahead = -0.1 * back + (gap + 0.14) * go;
+    pitch = -(0.35 + 0.3 * stand) * rear;
+    yaw = k.side * (0.3 * back - 0.42 * go * (1 - second) + 0.42 * go * second);
+    nod = 0.5 * rear;
+    turn = -yaw * 0.7;
+    planted(on);
+    const swipe = (l: THREE.Bone, at: number) => {
+      const s = Math.min(1, Math.max(0, (t - at + 0.1) / 0.16));
+      hold(l, 2.2 - 1.5 * s, 0.75 - 1.25 * s, rear);
+    };
+    legs.push(() => {
+      swipe(near, hit);
+      swipe(far, hit + 0.17);
+    });
+  } else if (style === 'maul') {
+    // rears up tall, a paw high over its head, and comes down with it
+    const tall = smooth(0, hit * 0.6, t) * (1 - smooth(hit * 0.7, hit + 0.1, t));
+    ahead = -0.06 * back + (gap + 0.1) * go;
+    pitch = -(0.45 + 0.65 * stand) * tall + 0.1 * go;
+    roll = k.side * (-0.1 * tall + 0.16 * go);
+    yaw = -k.side * 0.3 * go;
+    nod = (0.35 + 0.35 * stand) * tall + 0.12 * go;
+    turn = k.side * 0.2 * go;
+    planted(on, 0, 0.12 * go);
+    legs.push(() => {
+      const s = smooth(hit * 0.72, hit + 0.06, t);
+      hold(near, 2.5 - 1.5 * s, 0.55 - 0.9 * s, Math.max(tall, go * (1 - smooth(hit + 0.1, hit + 0.3, t))));
+      hold(far, 0.9, 0.2, tall);
+    });
+  } else if (style === 'antler' || style === 'tusk') {
+    // head down and a foot scraping the ground, a short charge, then the head thrown up (a boar's to one side)
+    const boar = style === 'tusk';
+    const toss = smooth(hit - 0.03, hit + 0.1, t) * (1 - smooth(hit + 0.16, dur, t));
+    const low = smooth(0, hit * 0.45, t) * (1 - smooth(hit - 0.02, hit + 0.08, t));
+    ahead = (boar ? -0.2 : -0.24) * back + (gap + (boar ? 0.1 : 0.06)) * go;
+    up = -0.05 * low + 0.05 * leap;
+    pitch = 0.14 * low - (boar ? 0.3 : 0.26) * toss;
+    nod = (boar ? 0.42 : 0.85) * low - (boar ? 0.55 : 0.5) * toss;
+    tilt = boar ? k.side * 0.6 * toss : 0;
+    turn = boar ? k.side * 0.3 * toss : 0.25 * jerk;
+    roll = boar ? -k.side * 0.12 * toss : 0;
+    planted(on, 0, 0);
+    legs.push(() => {
+      // the scrape, and the few steps of the charge
+      const scrape = Math.sin(t * 26);
+      plant(r, near, -0.1 - 0.12 * scrape, 0.05 * Math.max(0, scrape), back * stand);
+      const step = Math.sin(t * 40);
+      const w = rush * (t < hit ? 1 : 1 - smooth(hit, hit + 0.12, t));
+      for (const l of [FL, BR]) hold(l, 0.7 * step, 0, w);
+      for (const l of [FR, BL]) hold(l, -0.7 * step, 0, w);
+      if (toss > 0) for (const l of [FL, FR]) hold(l, 0.55, 0, toss * 0.8 * stand);
+    });
+  }
+
+  // the body turns about its hind hips
+  const hipY = (BL.position.y + BR.position.y) / 2;
+  const hipZ = (BL.position.z + BR.position.z) / 2;
+  const c = Math.cos(pitch);
+  const s = Math.sin(pitch);
+  body.position.y += up + hipY - (hipY * c - hipZ * s);
+  body.position.z += ahead + hipZ - (hipY * s + hipZ * c);
+  body.rotation.x += pitch;
+  body.rotation.y += yaw;
+  body.rotation.z += roll;
+  // it looks at its target, not about
+  head.rotation.y = head.rotation.y * (1 - on) + turn;
+  head.rotation.x = head.rotation.x * (1 - on) + nod;
+  head.rotation.z = tilt;
+  tail.rotation.x += 0.35 * back - 0.3 * go;
+  for (const l of legs) l();
+}
+
+/** A ghost's: it swells up with its arms over its head, then sweeps down on its target. */
+function poseSwoop(r: Rig, k: Attack) {
+  const [, hips, spine, head, , , armL, armR] = r.b;
+  const { hit, dur } = k.move;
+  const t = k.t;
+  const gap = k.gap / r.height;
+  const back = smooth(0, hit * 0.6, t) * (1 - smooth(hit * 0.68, hit, t));
+  const rush = Math.min(1, Math.max(0, (t - hit * 0.64) / (hit * 0.36)));
+  const go = t < hit ? rush * rush : 1 - smooth(hit + 0.1, dur, t);
+  const claw = smooth(hit * 0.75, hit + 0.12, t);
+  const on = smooth(0, hit * 0.4, t) * (1 - smooth(hit + 0.2, dur, t));
+  hips.position.y += 0.2 * back + 0.02 * go;
+  hips.position.z += -0.16 * back + Math.max(0, gap - 0.12) * go;
+  hips.rotation.x += -0.3 * back + 0.5 * go;
+  hips.rotation.y += k.side * (0.35 * back - 0.4 * go);
+  hips.scale.set(1 - 0.06 * back, 1 + 0.16 * back - 0.06 * go, 1 - 0.06 * back + 0.14 * go);
+  spine.rotation.x += -0.2 * back + 0.25 * go;
+  head.rotation.x += 0.3 * back - 0.45 * go;
+  head.rotation.y *= 1 - on;
+  for (const arm of [armL, armR]) {
+    const out = arm === armL ? 1 : -1;
+    _turn.setFromEuler(_free.set(-2.7 + 1.9 * claw, 0, out * (0.7 - 0.9 * claw)));
+    arm.quaternion.slerp(_turn, on);
+  }
+}
+
 function animateQuad(r: Rig, a: AnimInput, dt: number) {
   const [, body, head, tail, FL, FR, BL, BR] = r.b;
   const sp = a.speed;
@@ -1174,7 +1407,6 @@ function animateQuad(r: Rig, a: AnimInput, dt: number) {
   const ph = r.phase;
   const t = a.t;
   const idle = (1 - moveK) * (a.dead ? 0 : 1);
-  r.swing = a.attack ? Math.min(1, r.swing + dt * 6) : Math.max(0, r.swing - dt * 4);
   if (r.kind === 'hop') {
     // hares: both pairs push off together, body arcs through the air
     const hop = Math.max(0, Math.sin(ph * 0.8));
@@ -1205,8 +1437,8 @@ function animateQuad(r: Rig, a: AnimInput, dt: number) {
     body.position.y = r.restY + Math.abs(Math.sin(ph)) * (0.015 + 0.04 * runK) * moveK + Math.sin(t * 2) * 0.004 * idle;
     body.rotation.x = Math.sin(ph * 2) * 0.03 * moveK * (1 + runK * 2);
   }
-  // head: nods with the stride, looks around when idle, lunges on attack
-  head.rotation.x = damp(head.rotation.x, Math.sin(ph * 2) * 0.05 * moveK + Math.sin(t * 0.7) * 0.06 * idle + r.swing * (0.35 + Math.sin(t * 16) * 0.2), 10, dt);
+  // head: nods with the stride, looks around when idle
+  head.rotation.x = damp(head.rotation.x, Math.sin(ph * 2) * 0.05 * moveK + Math.sin(t * 0.7) * 0.06 * idle, 10, dt);
   head.rotation.y = damp(head.rotation.y, Math.sin(t * 0.45) * 0.35 * idle, 3, dt);
   if (r.kind !== 'seal') tail.rotation.y = Math.sin(t * (moveK > 0.5 ? 9 : 2.5)) * (0.15 + 0.2 * moveK);
 }

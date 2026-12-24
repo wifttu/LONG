@@ -108,6 +108,7 @@ export function updateAI(w: World, dt: number) {
       c.sleeping = !near;
     }
     if (c.state === 'dead') {
+      c.strikeAt = 0;
       if (now >= c.respawnAt && c.spawn >= 0) {
         // respawn only out of sight of players
         const sp = w.map.spawns[c.spawn];
@@ -267,10 +268,28 @@ function safeSpot(w: World, x: number, y: number): boolean {
   return false;
 }
 
+/** How near (centre to centre, px) a melee creature must be to strike. */
+function meleeReach(c: Creature, t: Player): number {
+  const def = CREATURES[c.type];
+  return (def.attackRange ?? 30) + def.radius + t.radius;
+}
+/** A target may slip this much further away while the creature draws back, and is still hit (px). */
+const STRIKE_SLACK = 12;
+
+/** The blow of an attack begun earlier lands now, if its target is still within reach. */
+function strike(w: World, c: Creature) {
+  const t = w.players.get(c.strikeOn ?? 0);
+  c.strikeAt = 0;
+  if (!t || t.dead || t.inside || Math.hypot(t.x - c.x, t.y - c.y) > meleeReach(c, t) + STRIKE_SLACK) return;
+  if (!bodyCovers(w, t.x, t.y, feetZ(w, c.x, c.y))) return;
+  damagePlayer(w, t, CREATURES[c.type].dmg ?? 5, null, { creature: true, by: c.id });
+}
+
 function thinkCreature(w: World, c: Creature, dt: number, players: Player[]) {
   const def = CREATURES[c.type];
   const now = w.time;
   c.t -= dt;
+  if (c.strikeAt && now >= c.strikeAt) strike(w, c);
   let nearest: Player | null = null;
   let nd = Infinity;
   for (const p of players) {
@@ -399,19 +418,23 @@ function thinkCreature(w: World, c: Creature, dt: number, players: Player[]) {
             falloff: 0.3, radius: 0, structDmg: 0, pierce: false, fromCreature: true, item: 'enemy', z: feetZ(w, c.x, c.y),
           };
           w.projs.set(p.id, p);
-          w.emitNear(c.x, c.y, { k: 'fx', fx: 'shot', x: c.x, y: c.y, id: c.id, v: Math.round(ang * 100), sp: spd, rg: range + 60, h: Math.round((p.z + 0.75) * 100) });
+          w.emitNear(c.x, c.y, { k: 'fx', fx: 'shot', x: c.x, y: c.y, id: c.id, v: Math.round(ang * 100), sp: spd, rg: range + 60, h: Math.round((p.z + 0.75) * 100), it: def.gun });
         }
       } else {
-        const reach = (def.attackRange ?? 30) + def.radius + t.radius;
         const level = bodyCovers(w, t.x, t.y, feetZ(w, c.x, c.y));
-        if (d > (def.attackRange ?? 30) + 6 || !level) navTo(w, c, t.x, t.y, def.speed, dt);
+        // it comes up until its head is at the target, not into it
+        if (d > (def.attackRange ?? 30) + def.radius || !level) navTo(w, c, t.x, t.y, def.speed, dt);
         else {
           c.vx = c.vy = 0;
           c.face = Math.atan2(t.y - c.y, t.x - c.x);
         }
-        if (d < reach && level && now - c.lastAttack > 1 / (def.attackRate ?? 1)) {
+        if (d < meleeReach(c, t) && level && !c.strikeAt && now - c.lastAttack > 1 / (def.attackRate ?? 1)) {
+          // it draws back to strike; the blow lands a moment later (see strike)
           c.lastAttack = now;
-          damagePlayer(w, t, def.dmg ?? 5, null, { creature: true });
+          c.strikeAt = now + (def.attack?.hit ?? 0);
+          c.strikeOn = t.id;
+          c.side = c.side === 1 ? -1 : 1;
+          w.emitNear(c.x, c.y, { k: 'fx', fx: 'catk', x: c.x, y: c.y, id: c.id, to: t.id, v: c.side });
         }
       }
       return;
