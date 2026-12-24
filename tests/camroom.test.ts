@@ -98,6 +98,28 @@ describe('the camera behind the player', () => {
     expect(l.up).toBe(0);
   });
 
+  it('comes back down evenly and soon once nothing is in the way', () => {
+    for (const pitch of [0.1, PITCH, 0.7]) {
+      const l = new Lift();
+      l.follow(view((x) => (x > 1.5 ? LEVEL_H * 2 : 0), 0, 0, Math.PI / 2, { pitch }), 1 / 60, true);
+      const high = l.up;
+      expect(high).toBeGreaterThan(0.3);
+      const open = view(() => 0, 0, 0, Math.PI / 2, { pitch });
+      let was = high;
+      let speed = 0;
+      for (let i = 0; i < 120; i++) {
+        l.follow(open, 1 / 60);
+        const s = (was - l.up) * 60;
+        // it never stops or jerks on the way
+        expect(s, `frame ${i}`).toBeGreaterThan(0);
+        expect(Math.abs(s - speed), `frame ${i}`).toBeLessThan(high * 0.12);
+        was = l.up;
+        speed = s;
+      }
+      expect(l.up).toBeLessThan(high * 0.06);
+    }
+  });
+
   const map = generateWorld(DEFAULT_CONFIG.Seed);
   const H: HeightAt = (x, z) => Math.max(0, groundAt(map, x * TILE, z * TILE));
 
@@ -147,9 +169,7 @@ describe('the camera behind the player', () => {
         v.tx += (x - v.tx) * (1 - Math.exp(-10 * dt));
         v.tz += (z - v.tz) * (1 - Math.exp(-10 * dt));
         v.ty += (feet + HEAD - v.ty) * (1 - Math.exp(-6 * dt));
-        lift.step(camLift(v), dt);
-        const least = lensAngle(v, PITCH + lift.up) - PITCH;
-        if (least > lift.up) lift.push(least);
+        lift.follow(v, dt);
         const p = PITCH + lift.up;
         expect(Math.abs(p - was) * DEG, `trip ${trip}, frame ${f}`).toBeLessThan(5);
         const c = lens(v, p);

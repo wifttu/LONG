@@ -32,7 +32,7 @@ import { FishSpots, SPOT_FISH, type SpotView } from './fishspots';
 import { STRIKE_HIT, animateRig, makeRig, reachFor, slashHold, toolGrip, type Rig, type RigKind } from './rig';
 import { fadeUniforms, inkUniforms, outlineMat, toon } from './toon';
 import { paintPiece } from './paint';
-import { Lift, camLift, lensAngle, type HeightAt, type View } from './camroom';
+import { Lift, type HeightAt, type View } from './camroom';
 import { wear, type Worn } from './wear';
 import { WeatherFx, type Fall } from './weather';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
@@ -1531,12 +1531,7 @@ export class World3D implements SceneApi {
         yaw: this.camYaw, pitch: this.camPitch, dist, gap: 0.22,
       };
       this.lift.tilt(this.camPitch - this.camPitchWas);
-      const up = camLift(view);
-      if (this.camSnap) this.lift.set(up);
-      else this.lift.step(up, dt);
-      // the lens itself never stands in a cliff or a house, however quickly the view turns
-      const least = lensAngle(view, this.camPitch + this.lift.up) - this.camPitch;
-      if (least > this.lift.up) this.lift.push(least);
+      this.lift.follow(view, dt, this.camSnap);
     }
     const pitch = this.camPitch + this.lift.up;
     this.camPitchWas = this.camPitch;

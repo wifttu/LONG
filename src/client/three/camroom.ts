@@ -15,7 +15,7 @@ export const CAM_STEEP = 1.63;
 const EARLY = 1;
 /** How long it takes to go up, and to come down again (seconds). */
 const RISE = 0.26;
-const FALL = 0.55;
+const FALL = 0.8;
 
 /** How high things are at a point: the ground, a wall, a house. */
 export type HeightAt = (x: number, z: number) => number;
@@ -185,6 +185,21 @@ export class Lift {
   /** how much higher than the player's own angle it is now */
   up = 0;
   private speed = 0;
+
+  /**
+   * One frame: towards where the player shows over what is behind them
+   * (`atOnce`: there already), and never with the lens itself in a cliff or a
+   * house, however quickly the view turns.
+   */
+  follow(v: View, dt: number, atOnce = false) {
+    const up = camLift(v);
+    if (atOnce) this.set(up);
+    else this.step(up, dt);
+    // (whole angles compared: with the pitch taken off again a rounding error is left, and even that would stop the way down)
+    const now = v.pitch + this.up;
+    const least = lensAngle(v, now);
+    if (least > now) this.push(least - v.pitch);
+  }
 
   /** One frame towards where it should be. */
   step(to: number, dt: number) {
