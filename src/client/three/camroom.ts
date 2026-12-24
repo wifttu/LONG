@@ -1,35 +1,62 @@
-// Where the camera can stand: behind the player, but never inside a cliff, a
-// cave wall or the cave's roof, and with the whole player in view. With a wall
-// close behind the player it goes up and looks down over them instead of
-// pressing into the wall. Distances are in tiles. (No three.js in here, so the
-// tests use it as it is.)
+// Where the camera stands: behind the player and always as far away as they
+// set it. It never moves in by itself. With a cliff or a house between them it
+// goes up instead, just far enough to look over the edge at the player, and
+// gently. It never stands inside either. In the cave there is no going up, with
+// a roof on it: there the rock in the way sinks into the ground. Distances are
+// in tiles, angles in radians. No three.js in here, so the tests use it as it is.
 
-/** The lens stays this far above the ground. */
+/** The lens stays this far above whatever is under it. */
 const CLEAR = 0.3;
-/** The player shows from the knees up: that far below the point the camera looks at (their head). */
-const KNEES = 0.6;
-/** Any closer and the character fills the screen: go up instead. */
-export const CAM_COMFORT = 3;
-/** The steepest the camera goes by itself: straight above, all but a hair. */
-export const CAM_STEEP = 1.566;
+/** What has to show of the player: everything from this high above their feet (the head and a bit of the shoulders). */
+export const CAM_SEE = 0.6;
+/** The steepest the camera goes by itself: straight above, a hand's width past it for a player with their back to a house. */
+export const CAM_STEEP = 1.63;
+/** It starts to go up this far before the lens would touch a wall. */
+const EARLY = 1;
+/** How long it takes to go up, and to come down again (seconds). */
+const RISE = 0.26;
+const FALL = 0.55;
 
+/** How high things are at a point: the ground, a wall, a house. */
+export type HeightAt = (x: number, z: number) => number;
 /**
  * What stands behind the player, nearest first: pairs of how far back and how
  * high, straight in between. A wall is two pairs at the same distance.
  */
 export type Behind = number[];
 
-/** Look back along (dx, dz) from (x, z) as far as `reach`; `height` tells how high things are at a point. */
-export function lookBehind(height: (x: number, z: number) => number, x: number, z: number, dx: number, dz: number, reach: number, out: Behind = []): Behind {
+/** What the camera has to know each frame. */
+export interface View {
+  height: HeightAt;
+  /** the player's body: where it is, how high its feet are, how it moves (tiles a second) */
+  x: number;
+  z: number;
+  feet: number;
+  vx: number;
+  vz: number;
+  /** the point the camera looks at: the player's head, followed a little later */
+  tx: number;
+  ty: number;
+  tz: number;
+  /** as the player set it: which way it looks, how steeply down, how far away */
+  yaw: number;
+  pitch: number;
+  dist: number;
+  /** how far the lens stays off a wall */
+  gap: number;
+}
+
+/** Look back along (dx, dz) from (x, z) as far as `reach`. */
+export function lookBehind(height: HeightAt, x: number, z: number, dx: number, dz: number, reach: number, out: Behind = [], step = 0.1): Behind {
   const at = (d: number) => height(x + dx * d, z + dz * d);
   out.length = 0;
   let d0 = 0;
   let h0 = at(0);
   out.push(d0, h0);
   while (d0 < reach) {
-    const d1 = d0 + 0.1;
+    const d1 = d0 + step;
     const h1 = at(d1);
-    if (Math.abs(h1 - h0) > 0.2) {
+    if (Math.abs(h1 - h0) > step * 2) {
       // a wall in between: find its face
       let a = d0, b = d1, ha = h0, hb = h1;
       for (let i = 0; i < 7; i++) {
@@ -52,69 +79,203 @@ export function lookBehind(height: (x: number, z: number) => number, x: number, 
   return out;
 }
 
-/**
- * How far from the player the camera can stand when it looks down at `pitch`
- * (at most `want`). `y`: height of the point it looks at; `roof`: the highest
- * the lens may be; `gap`: how far it stays off a wall.
- */
-export function camRoom(behind: Behind[], pitch: number, want: number, y: number, roof: number, gap: number): number {
-  const c = Math.cos(pitch);
-  const s = Math.sin(pitch);
-  let far = want;
-  if (s > 0.01) far = Math.min(far, Math.max(0, (roof - y) / s));
-  const back = far * c;
-  const up = far * s;
-  let free = Infinity;
-  for (const b of behind) {
-    let was = 0; // how much lower than the line of sight the last point was
-    let from = 0;
-    for (let i = 0; i < b.length; i += 2) {
-      const d = b[i];
-      if (d > back + gap || d >= free) break;
-      // the first thing in the way, going back: the lens has to stay in front of
-      // it, unless it is well above it and still sees the player over its edge
-      const k = Math.min(1, d / back);
-      const under = y - KNEES + (up + KNEES - CLEAR) * k - b[i + 1];
-      if (under < 0 && d > 0) {
-        free = Math.min(free, from + ((d - from) * was) / Math.max(1e-6, was - under));
-        break;
-      }
-      was = Math.max(0, under);
-      from = d;
+/** The lowest angle from `from` up that is `ok`, found to a hair so the camera glides instead of ticking. */
+function lowest(from: number, ok: (p: number) => boolean): number {
+  if (ok(from)) return from;
+  for (let p = from; p < CAM_STEEP; ) {
+    let a = p;
+    p = Math.min(p + 0.04, CAM_STEEP);
+    if (!ok(p)) continue;
+    let b = p;
+    for (let i = 0; i < 8; i++) {
+      const m = (a + b) / 2;
+      if (ok(m)) b = m;
+      else a = m;
     }
+    return b;
   }
-  // (with the wall at the player's back there is still the room straight above)
-  return free === Infinity ? far : Math.min(far, Math.max(free - gap, 0.02) / c);
+  return CAM_STEEP;
 }
 
 /**
- * The angle to look from: `pitch` itself while there is room behind the player,
- * else the lowest steeper one with `comfort` tiles of room, else the one with
- * the most room.
+ * The angle to look down from, `dist` away: `pitch` itself while nothing is in
+ * the way, else the lowest steeper one from which the player shows over what
+ * stands behind them, or with the lens in front of it. `y`: height of the point
+ * the camera looks at; `see`: the height from which on the player has to show;
+ * `gap`: how far the lens stays off a wall; `lag`: how much further back that
+ * point is than the player.
  */
-export function camAngle(behind: Behind[], pitch: number, want: number, y: number, roof: number, gap: number, comfort = CAM_COMFORT): number {
-  const need = Math.min(want, comfort);
-  let room = camRoom(behind, pitch, want, y, roof, gap);
-  if (room >= need) return pitch;
-  let best = pitch;
-  for (let p = pitch; p < CAM_STEEP; ) {
-    const low = p;
-    p = Math.min(p + 0.04, CAM_STEEP);
-    const r = camRoom(behind, p, want, y, roof, gap);
-    if (r >= need) {
-      // the very angle where the room begins, so the camera glides instead of ticking
-      let a = low, b = p;
-      for (let i = 0; i < 8; i++) {
-        const m = (a + b) / 2;
-        if (camRoom(behind, m, want, y, roof, gap) >= need) b = m;
-        else a = m;
+export function camAngle(b: Behind, pitch: number, dist: number, y: number, see: number, gap: number, lag = 0): number {
+  const low = y + Math.sin(pitch) * dist - CLEAR; // where the lens is without going up
+  return lowest(pitch, (p) => {
+    const back = Math.cos(p) * dist + lag;
+    const lens = y + Math.sin(p) * dist - CLEAR;
+    for (let i = 0; i < b.length; i += 2) {
+      const d = b[i];
+      const off = d - back - gap;
+      if (off > EARLY) break;
+      const h = b[i + 1];
+      if (off > 0) {
+        // behind the lens: the nearer the wall, the more of it counts
+        if (h > low && low + (h - low) * (1 - off / EARLY) > lens) return false;
+      } else if (d > 0 && h > (d < back ? see + ((lens - see) * d) / back : lens)) {
+        return false; // between them: above the line from the lens to the player; at the lens: above the lens
       }
-      return b;
     }
-    if (r > room + 0.001) {
-      room = r;
-      best = p;
+    return true;
+  });
+}
+
+/**
+ * The looks back from the player: straight behind and a hand's width to both
+ * sides (a body isn't a point), from where they will be in a moment, and fanned
+ * out, counting less the further they turn away. So the camera starts to go up
+ * before a corner is right behind them.
+ */
+const LOOKS: { side: number; turn: number; soon: number; part: number }[] = [
+  { side: 0, turn: 0, soon: 0, part: 1 },
+  { side: -0.12, turn: 0, soon: 0, part: 1 },
+  { side: 0.12, turn: 0, soon: 0, part: 1 },
+  { side: 0, turn: 0, soon: 0.2, part: 1 },
+  { side: 0, turn: -0.17, soon: 0, part: 0.6 },
+  { side: 0, turn: 0.17, soon: 0, part: 0.6 },
+  { side: 0, turn: -0.36, soon: 0, part: 0.25 },
+  { side: 0, turn: 0.36, soon: 0, part: 0.25 },
+];
+const found: Behind = [];
+
+/** How much higher than the player's own angle the camera should be. */
+export function camLift(v: View): number {
+  const see = v.feet + CAM_SEE;
+  const sin = Math.sin(v.yaw);
+  const cos = Math.cos(v.yaw);
+  const lag = (v.tx - v.x) * sin + (v.tz - v.z) * cos;
+  const reach = v.dist + v.gap + EARLY + Math.max(0, lag);
+  let up = 0;
+  for (const l of LOOKS) {
+    if (l.soon && !v.vx && !v.vz) continue;
+    const x = v.x + cos * l.side + v.vx * l.soon;
+    const z = v.z - sin * l.side + v.vz * l.soon;
+    // (right beside a wall: that side doesn't count, or the camera would never come down)
+    if ((l.side || l.soon) && v.height(x, z) > see) continue;
+    const a = v.yaw + l.turn;
+    lookBehind(v.height, x, z, Math.sin(a), Math.cos(a), reach, found, l.turn ? 0.2 : 0.1);
+    up = Math.max(up, l.part * (camAngle(found, v.pitch, v.dist, v.ty, see, v.gap, lag) - v.pitch));
+  }
+  return up;
+}
+
+/** The lowest angle from `pitch` up with the lens itself outside of everything. */
+export function lensAngle(v: View, pitch: number): number {
+  const s = Math.sin(v.yaw);
+  const c = Math.cos(v.yaw);
+  const g = v.gap;
+  return lowest(pitch, (p) => {
+    const back = Math.cos(p) * v.dist;
+    const lens = v.ty + Math.sin(p) * v.dist - CLEAR;
+    const x = v.tx + s * back;
+    const z = v.tz + c * back;
+    return v.height(x, z) <= lens && v.height(x + s * g, z + c * g) <= lens && v.height(x - s * g, z - c * g) <= lens
+      && v.height(x + c * g, z - s * g) <= lens && v.height(x - c * g, z + s * g) <= lens;
+  });
+}
+
+/** The camera going up and down: like a soft spring, so it neither jerks nor swings past. */
+export class Lift {
+  /** how much higher than the player's own angle it is now */
+  up = 0;
+  private speed = 0;
+
+  /** One frame towards where it should be. */
+  step(to: number, dt: number) {
+    const k = 2 / (to > this.up ? RISE : FALL);
+    const off = this.up - to;
+    const t = (this.speed + k * off) * dt;
+    const e = Math.exp(-k * dt);
+    this.speed = (this.speed - k * t) * e;
+    this.up = Math.max(0, to + (off + t) * e);
+    if (!to && this.up < 0.002) this.set(0);
+  }
+
+  /** There at once. */
+  set(up: number) {
+    this.up = up;
+    this.speed = 0;
+  }
+
+  /** Pushed up further by something the lens must not be in. */
+  push(up: number) {
+    this.up = up;
+    this.speed = Math.max(0, this.speed);
+  }
+
+  /** The player tilted the view by hand while it was up: the picture itself holds still. */
+  tilt(by: number) {
+    this.up = Math.max(0, this.up - by);
+  }
+}
+
+// ---- the cave: rock makes way
+
+/** Is this tile solid rock? */
+export type RockAt = (tx: number, tz: number) => boolean;
+/** A tile as one number. */
+export const tileKey = (tx: number, tz: number): number => tz * 4096 + tx;
+/** How far around them the player sees the cave whole. */
+const CAVE_SEE = 7;
+/** Rock this much further from the camera than the player still makes way; what is behind that stays. */
+const CAVE_PAST = 1.2;
+
+/** Go through the tiles from one point to another, both ends included; stops when `visit` says so (then true). */
+function alongTiles(x0: number, z0: number, x1: number, z1: number, visit: (tx: number, tz: number) => boolean): boolean {
+  let tx = Math.floor(x0);
+  let tz = Math.floor(z0);
+  const ex = Math.floor(x1);
+  const ez = Math.floor(z1);
+  const dx = x1 - x0;
+  const dz = z1 - z0;
+  const sx = dx > 0 ? 1 : -1;
+  const sz = dz > 0 ? 1 : -1;
+  const ax = dx ? Math.abs(1 / dx) : Infinity;
+  const az = dz ? Math.abs(1 / dz) : Infinity;
+  let nx = dx ? (dx > 0 ? tx + 1 - x0 : x0 - tx) * ax : Infinity;
+  let nz = dz ? (dz > 0 ? tz + 1 - z0 : z0 - tz) * az : Infinity;
+  for (let i = 0; i < 80; i++) {
+    if (visit(tx, tz)) return true;
+    if (tx === ex && tz === ez) return false;
+    if (nx < nz) {
+      tx += sx;
+      nx += ax;
+    } else {
+      tz += sz;
+      nz += az;
     }
   }
-  return best;
+  return false;
+}
+
+/**
+ * The cave's rock that makes way for the camera at (cx, cz): whatever stands
+ * between it and the ground the player at (x, z) sees around them, and what the
+ * camera itself is in. The far walls stay, and so does all other rock.
+ */
+export function caveCut(rock: RockAt, x: number, z: number, cx: number, cz: number, out: Set<number> = new Set()): Set<number> {
+  out.clear();
+  const far = Math.hypot(x - cx, z - cz) || 1;
+  const vx = (x - cx) / far;
+  const vz = (z - cz) / far;
+  const clear = (tx: number, tz: number) => {
+    if (rock(tx, tz) && (tx + 0.5 - cx) * vx + (tz + 0.5 - cz) * vz < far + CAVE_PAST) out.add(tileKey(tx, tz));
+    return false;
+  };
+  const px = Math.floor(x);
+  const pz = Math.floor(z);
+  for (let tz = pz - CAVE_SEE; tz <= pz + CAVE_SEE; tz++) for (let tx = px - CAVE_SEE; tx <= px + CAVE_SEE; tx++) {
+    if (Math.hypot(tx - px, tz - pz) > CAVE_SEE || rock(tx, tz) || alongTiles(x, z, tx + 0.5, tz + 0.5, rock)) continue;
+    alongTiles(tx + 0.5, tz + 0.5, cx, cz, clear);
+  }
+  // the player whole, and room for the lens
+  for (const s of [-0.4, 0, 0.4]) alongTiles(x - vz * s, z + vx * s, cx, cz, clear);
+  for (const [ox, oz] of [[0, 0], [-0.6, 0], [0.6, 0], [0, -0.6], [0, 0.6]]) clear(Math.floor(cx + ox), Math.floor(cz + oz));
+  return out;
 }

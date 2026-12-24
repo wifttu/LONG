@@ -1,73 +1,241 @@
 import { describe, expect, it } from 'vitest';
-import { CAM_COMFORT, camAngle, camRoom, lookBehind, type Behind } from '../src/client/three/camroom';
+import * as THREE from 'three';
+import { camLift, CAM_SEE, CAM_STEEP, caveCut, lensAngle, Lift, lookBehind, tileKey, type HeightAt, type View } from '../src/client/three/camroom';
+import { CaveRock } from '../src/client/three/caverock';
 import { DEFAULT_CONFIG } from '../src/shared/config';
 import { TILE } from '../src/shared/constants';
-import { groundAt, LEVEL_H, standHeight } from '../src/shared/world/height';
-import { generateWorld, T } from '../src/shared/world/mapgen';
+import { groundAt, LEVEL_H } from '../src/shared/world/height';
+import { generateWorld, isSolidTile, isWaterTile, T } from '../src/shared/world/mapgen';
 
 const PITCH = 0.38;
-const WANT = 4.6;
+const DIST = 4.6;
 const HEAD = 0.95;
-/** flat ground with a wall of this height so far behind the player */
-const wall = (at: number, h: number): Behind[] => [lookBehind((x) => (x > at ? h : 0), 0, 0, 1, 0, WANT + 0.6)];
+const DEG = 180 / Math.PI;
+/** a player standing still at (x, z), the camera set as at the start of the game */
+const view = (height: HeightAt, x: number, z: number, yaw = Math.PI / 2, more: Partial<View> = {}): View => {
+  const feet = height(x, z);
+  return { height, x, z, feet, vx: 0, vz: 0, tx: x, ty: feet + HEAD, tz: z, yaw, pitch: PITCH, dist: DIST, gap: 0.22, ...more };
+};
+/** flat ground with a wall of this height so far behind a player who looks away from it */
+const wall = (at: number, h: number) => view((x) => (x > at ? h : 0), 0, 0);
+/** where the lens is, at this angle */
+const lens = (v: View, p: number) => ({
+  x: v.tx + Math.sin(v.yaw) * Math.cos(p) * v.dist,
+  y: v.ty + Math.sin(p) * v.dist,
+  z: v.tz + Math.cos(v.yaw) * Math.cos(p) * v.dist,
+});
+/** Does anything stand between the lens and the player's head? */
+const headHidden = (v: View, p: number) => {
+  const c = lens(v, p);
+  const y = v.feet + 1;
+  for (let k = 1; k < 60; k++) {
+    const f = k / 60;
+    if (v.height(v.x + (c.x - v.x) * f, v.z + (c.z - v.z) * f) > y + (c.y - y) * f) return true;
+  }
+  return false;
+};
 
-describe('camera room', () => {
-  it('stays where the player put it on open ground', () => {
-    const open = [lookBehind(() => 0, 0, 0, 1, 0, WANT + 0.6)];
-    expect(camAngle(open, PITCH, WANT, HEAD, Infinity, 0.22)).toBe(PITCH);
-    expect(camRoom(open, PITCH, WANT, HEAD, Infinity, 0.22)).toBe(WANT);
+describe('the camera behind the player', () => {
+  it('stays as the player set it on open ground', () => {
+    for (const pitch of [0, 0.38, 1.2]) for (const dist of [2.2, 4.6, 10]) expect(camLift(view(() => 0, 0, 0, 1, { pitch, dist }))).toBe(0);
   });
 
   it('finds the face of a wall exactly', () => {
-    const b = wall(1.234, 3)[0];
+    const b = lookBehind((x) => (x > 1.234 ? 3 : 0), 0, 0, 1, 0, 5);
     const i = b.findIndex((v, k) => k % 2 === 1 && v === 3);
     expect(b[i - 1]).toBeCloseTo(1.234, 2);
   });
 
-  it('goes up, not into the player, when a wall comes close', () => {
+  it('goes up as a wall comes closer, and the lens is never in it', () => {
     let last = 0;
-    for (const at of [4, 3, 2, 1, 0.5, 0.3]) {
-      const w = wall(at, 5);
-      const p = camAngle(w, PITCH, WANT, HEAD, 5.15, 0.35);
-      const d = camRoom(w, p, WANT, HEAD, 5.15, 0.35);
-      expect(d, `${at} tiles from the wall`).toBeGreaterThan(CAM_COMFORT - 0.01);
-      expect(p).toBeGreaterThanOrEqual(last);
+    for (const at of [7, 6, 5, 4, 3, 2, 1, 0.5, 0.3]) {
+      const v = wall(at, 5);
+      const p = PITCH + camLift(v);
+      expect(p, `${at} tiles from the wall`).toBeGreaterThanOrEqual(last);
+      const c = lens(v, p);
+      expect(c.x + 0.2 < at || c.y > 5, `${at} tiles from the wall`).toBe(true);
+      expect(lensAngle(v, p)).toBeCloseTo(p, 1);
       last = p;
     }
     expect(last).toBeGreaterThan(1.4);
+    expect(last).toBeLessThanOrEqual(CAM_STEEP);
+    expect(camLift(wall(7, 5))).toBe(0);
   });
 
-  it('looks over a low cliff, whole player in view', () => {
-    const w = wall(0.5, LEVEL_H);
-    const p = camAngle(w, PITCH, WANT, HEAD, Infinity, 0.22);
-    const d = camRoom(w, p, WANT, HEAD, Infinity, 0.22);
-    expect(d).toBe(WANT);
-    // the line from the lens to the player's knees clears the edge
-    const at = (HEAD - 0.6) + ((d * Math.sin(p) + 0.6) * 0.5) / (d * Math.cos(p));
-    expect(at).toBeGreaterThan(LEVEL_H);
+  it('looks over a low cliff at the player', () => {
+    for (const at of [0.4, 0.8, 1.5, 3]) {
+      const v = wall(at, LEVEL_H);
+      const p = PITCH + camLift(v);
+      const c = lens(v, p);
+      // the line from the lens to the player's shoulders clears the edge
+      const see = CAM_SEE + ((c.y - CAM_SEE) * at) / c.x;
+      if (at < c.x) expect(see, `${at} tiles from the cliff`).toBeGreaterThan(LEVEL_H);
+      expect(headHidden(v, p)).toBe(false);
+    }
   });
 
-  it('never stands in the rock or on top of the player, anywhere in the cave', () => {
-    const map = generateWorld(DEFAULT_CONFIG.Seed);
-    const H = (x: number, z: number) => groundAt(map, x * TILE, z * TILE);
-    const rock = Math.max(...Array.from({ length: map.w }, (_, x) => map.tiles[1117 * map.w + x] === T.CLIFF ? H(x + 0.5, 1117.5) : 0));
-    const roof = rock + 0.05;
+  it('goes up and down like a soft spring', () => {
+    const l = new Lift();
+    let was = 0;
+    for (let i = 0; i < 120; i++) {
+      l.step(1, 1 / 60);
+      expect(l.up).toBeGreaterThanOrEqual(was);
+      expect(l.up).toBeLessThanOrEqual(1);
+      was = l.up;
+    }
+    expect(l.up).toBeGreaterThan(0.99);
+    for (let i = 0; i < 300; i++) {
+      l.step(0, 1 / 60);
+      expect(l.up).toBeLessThanOrEqual(was);
+      was = l.up;
+    }
+    expect(l.up).toBe(0);
+    // the player tilts the view while the camera is up: the picture holds still until there is nothing left to give
+    l.set(0.5);
+    l.tilt(0.2);
+    expect(l.up).toBeCloseTo(0.3);
+    l.tilt(0.7);
+    expect(l.up).toBe(0);
+  });
+
+  const map = generateWorld(DEFAULT_CONFIG.Seed);
+  const H: HeightAt = (x, z) => Math.max(0, groundAt(map, x * TILE, z * TILE));
+
+  it('glides on a long walk over the main island: no jumps, no lens in the ground, the head in view', () => {
+    // a steady pseudo-random walk, turning now and then, like a player crossing cliffs and ramps
+    let seed = 7;
+    const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+    const dt = 1 / 60;
+    const walkable = (x: number, z: number) => {
+      const t = map.tiles[Math.floor(z) * map.w + Math.floor(x)];
+      return !isWaterTile(t) && !isSolidTile(t);
+    };
+    let frames = 0;
+    let hidden = 0;
+    for (let trip = 0; trip < 40; trip++) {
+      let x = 0;
+      let z = 0;
+      do {
+        x = 420 + rnd() * 200;
+        z = 390 + rnd() * 220;
+      } while (!walkable(x, z));
+      const yaw = rnd() * Math.PI * 2;
+      let dir = rnd() * Math.PI * 2;
+      let feet = H(x, z);
+      const lift = new Lift();
+      const v = view(H, x, z, yaw);
+      lift.set(camLift(v));
+      let was = PITCH + lift.up;
+      for (let f = 0; f < 60 * 12; f++) {
+        if (rnd() < dt / 2) dir += (rnd() - 0.5) * 3;
+        const nx = x + Math.sin(dir) * 3.6 * dt;
+        const nz = z + Math.cos(dir) * 3.6 * dt;
+        // cliffs can be dropped down but not climbed
+        if (walkable(nx, nz) && H(nx, nz) - H(x, z) < 0.2) {
+          x = nx;
+          z = nz;
+          v.vx = Math.sin(dir) * 3.6;
+          v.vz = Math.cos(dir) * 3.6;
+        } else {
+          dir += 1.2;
+          v.vx = v.vz = 0;
+        }
+        feet = H(x, z);
+        v.x = x;
+        v.z = z;
+        v.feet = feet;
+        v.tx += (x - v.tx) * (1 - Math.exp(-10 * dt));
+        v.tz += (z - v.tz) * (1 - Math.exp(-10 * dt));
+        v.ty += (feet + HEAD - v.ty) * (1 - Math.exp(-6 * dt));
+        lift.step(camLift(v), dt);
+        const least = lensAngle(v, PITCH + lift.up) - PITCH;
+        if (least > lift.up) lift.push(least);
+        const p = PITCH + lift.up;
+        expect(Math.abs(p - was) * DEG, `trip ${trip}, frame ${f}`).toBeLessThan(5);
+        const c = lens(v, p);
+        expect(H(c.x, c.z), `trip ${trip}, frame ${f}`).toBeLessThan(c.y);
+        if (headHidden(v, p)) hidden++;
+        was = p;
+        frames++;
+      }
+    }
+    expect(hidden / frames).toBeLessThan(0.02);
+  });
+});
+
+describe('the cave: rock in the way of the camera sinks', () => {
+  const map = generateWorld(DEFAULT_CONFIG.Seed);
+  const rock = (tx: number, tz: number) => map.tiles[tz * map.w + tx] === T.CLIFF;
+  const back = Math.cos(PITCH) * DIST;
+
+  it('takes the wall behind the player away, and leaves the one in front and the rest', () => {
+    // a passage four tiles wide, seen from the side: the camera stands in the rock south of it
+    const passage = (_: number, tz: number) => tz < 99 || tz > 102;
+    const cut = caveCut(passage, 100.5, 100.5, 100.5, 100.5 + back);
+    for (const z of [103, 104]) expect(cut.has(tileKey(100, z))).toBe(true);
+    for (const k of cut) {
+      expect(Math.floor(k / 4096)).toBeGreaterThan(102);
+      expect(Math.abs((k % 4096) - 100)).toBeLessThan(8);
+    }
+    // nothing around: nothing sinks
+    expect(caveCut(() => false, 100.5, 100.5, 100.5, 100.5 + back).size).toBe(0);
+  });
+
+  it('shows the player wherever they stand in the cave, and never what is well behind them', () => {
     let n = 0;
+    let all = 0;
+    const cut = new Set<number>();
     for (let ty = 1040; ty < map.h; ty += 3) for (let tx = 0; tx < map.w; tx += 3) {
       if (map.tiles[ty * map.w + tx] !== T.CAVE) continue;
       for (const o of [0.25, 0.5]) for (let k = 0; k < 8; k++) {
-        const yaw = (k * Math.PI) / 4;
-        const [x, z, dx, dz] = [tx + o, ty + o, Math.sin(yaw), Math.cos(yaw)];
-        const y = standHeight(map, x * TILE, z * TILE) + HEAD;
-        const b = [lookBehind(H, x, z, dx, dz, WANT + 0.6)];
-        const p = camAngle(b, PITCH, WANT, y, roof, 0.35);
-        const d = camRoom(b, p, WANT, y, roof, 0.35);
-        const lens = [x + dx * Math.cos(p) * d, z + dz * Math.cos(p) * d];
-        expect(d).toBeGreaterThan(2.5);
-        expect(H(lens[0], lens[1])).toBeLessThan(y + Math.sin(p) * d);
+        const yaw = (k * Math.PI) / 4 + 0.1;
+        const x = tx + o;
+        const z = ty + o;
+        const dx = Math.sin(yaw);
+        const dz = Math.cos(yaw);
+        const cx = x + dx * back;
+        const cz = z + dz * back;
+        caveCut(rock, x, z, cx, cz, cut);
+        for (const s of [-0.25, 0, 0.25]) for (let f = 0; f <= 1; f += 0.02) {
+          const lx = Math.floor(x + (cx - x) * f + dz * s * (1 - f));
+          const lz = Math.floor(z + (cz - z) * f - dx * s * (1 - f));
+          if (rock(lx, lz) && !cut.has(tileKey(lx, lz))) throw new Error(`rock at ${lx}, ${lz} hides the player at ${x}, ${z}, yaw ${yaw}`);
+        }
+        for (const c of cut) {
+          const past = -((c % 4096) + 0.5 - x) * dx - (Math.floor(c / 4096) + 0.5 - z) * dz;
+          if (past > 1.21) throw new Error(`rock ${past} behind the player at ${x}, ${z} sinks`);
+        }
         n++;
+        all += cut.size;
       }
     }
     expect(n).toBeGreaterThan(1000);
+    // a few blocks at a time, not half the cave
+    expect(all / n).toBeLessThan(20);
+  });
+
+  it('lets the blocks down quickly and up again gently, and shows the sides of those next to them', () => {
+    const c = new CaveRock((_, tz) => tz < 98 || tz > 103, new THREE.Texture());
+    const go = (z: number, secs: number, atOnce = false) => {
+      for (let t = 0; t < secs; t += 1 / 60) c.update(100.5, z, 100.5, z + back, 1 / 60, atOnce);
+    };
+    go(98.5, 0.02, true);
+    expect(c.at(100, 104)).toBe(0);
+    expect(c.sides.geometry.drawRange.count).toBe(0);
+    // towards the camera's wall: what is between goes down, soon
+    go(100.5, 0.2);
+    expect(c.at(100, 104)).toBe(1);
+    expect(c.at(100, 97)).toBe(0);
+    expect(c.at(112, 104)).toBe(0);
+    const drawn = c.sides.geometry.drawRange.count;
+    expect(drawn).toBeGreaterThan(0);
+    const pos = c.sides.geometry.getAttribute('position');
+    for (let i = 0; i < drawn; i++) expect(Number.isFinite(pos.getX(i) + pos.getY(i) + pos.getZ(i))).toBe(true);
+    // and back
+    go(98.5, 0.1);
+    expect(c.at(100, 104)).toBeGreaterThan(0.5);
+    go(98.5, 0.5);
+    expect(c.at(100, 104)).toBe(0);
+    expect(c.sides.geometry.drawRange.count).toBe(0);
   });
 });

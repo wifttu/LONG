@@ -1,0 +1,77 @@
+<!doctype html>
+<html><head><meta charset="utf-8"></head><body style="margin:0;background:transparent">
+<script type="module">
+// Pictures of the wild animals for the admin menu's summon window, drawn from the
+// very models the game shows (window.__icons). Run again when an animal's model changes:
+//   node tools/preview/rendericons.cjs animalicons public/assets/animals   (dev server on :5173, or PORT=...)
+import * as THREE from 'three';
+import { getModel, loadModelManifest } from '/src/client/three/models.ts';
+import { animateRig, makeRig } from '/src/client/three/rig.ts';
+import { inkUniforms } from '/src/client/three/toon.ts';
+import { MADE_ANIMALS, MODEL_ALIAS, RIG_KIND, RIG_PAINT } from '/src/client/three/world3d.ts';
+import { ANIMALS } from '/src/shared/data/creatures.ts';
+await loadModelManifest('/assets/models/');
+const S = 160;
+const r = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true });
+r.setSize(S * 2, S * 2);
+r.setClearColor(0x000000, 0);
+r.outputColorSpace = THREE.SRGBColorSpace;
+document.body.appendChild(r.domElement);
+inkUniforms.uInkRes.value.set(S * 2, S * 2);
+inkUniforms.uInkPx.value = 3;
+const out = {};
+for (const id of ANIMALS) {
+  const key = MODEL_ALIAS[id] ?? id;
+  const kind = RIG_KIND[key];
+  let obj;
+  if (kind) {
+    const rig = makeRig(key, 1, 0, true, kind, RIG_PAINT[id] ?? '');
+    for (let k = 0; k < 20; k++) animateRig(rig, { speed: 0, walk: 1.5, run: 3.5, sprint: 6, t: k / 30 }, 1 / 30);
+    obj = rig.root;
+  } else {
+    const m = getModel(id);
+    obj = new THREE.Mesh(m.geometry, m.material);
+    obj.scale.setScalar(1 / m.height);
+    if (!MADE_ANIMALS[id]) console.log('no model of its own', id);
+  }
+  // from the front left, a little from above
+  obj.rotation.y = -0.75;
+  const scene = new THREE.Scene();
+  scene.add(new THREE.HemisphereLight(0xffffff, 0x9fb08a, 2.1));
+  const sun = new THREE.DirectionalLight(0xfff4e0, 2);
+  sun.position.set(-3, 5, 4);
+  scene.add(sun, obj);
+  obj.updateMatrixWorld(true);
+  // fit what is drawn, not the skeleton's box: once to find it, once to fill the picture
+  const cam = new THREE.OrthographicCamera(-1.6, 1.6, 1.6, -1.6, 0.01, 50);
+  const look = new THREE.Vector3(0, 0.5, 0);
+  const from = new THREE.Vector3(0, 0.36, 1).normalize();
+  cam.position.copy(look).addScaledVector(from, 10);
+  cam.lookAt(look);
+  r.render(scene, cam);
+  const cv = document.createElement('canvas');
+  cv.width = cv.height = S * 2;
+  const g = cv.getContext('2d', { willReadFrequently: true });
+  g.drawImage(r.domElement, 0, 0);
+  const px = g.getImageData(0, 0, S * 2, S * 2).data;
+  let x0 = S * 2, x1 = 0, y0 = S * 2, y1 = 0;
+  for (let y = 0; y < S * 2; y++) for (let x = 0; x < S * 2; x++) if (px[(y * S * 2 + x) * 4 + 3] > 8) {
+    x0 = Math.min(x0, x); x1 = Math.max(x1, x + 1); y0 = Math.min(y0, y); y1 = Math.max(y1, y + 1);
+  }
+  const u = 3.2 / (S * 2);
+  const half = (Math.max(x1 - x0, y1 - y0) * u) / 2 + 0.03;
+  const cx = -1.6 + ((x0 + x1) / 2) * u;
+  const cy = 1.6 - ((y0 + y1) / 2) * u;
+  cam.left = cx - half; cam.right = cx + half; cam.top = cy + half; cam.bottom = cy - half;
+  cam.updateProjectionMatrix();
+  r.render(scene, cam);
+  const o = document.createElement('canvas');
+  o.width = o.height = S;
+  const og = o.getContext('2d');
+  og.imageSmoothingQuality = 'high';
+  og.drawImage(r.domElement, 0, 0, S, S);
+  out[id] = o.toDataURL('image/webp', 0.88);
+}
+window.__icons = out;
+document.title = 'done';
+</script></body></html>

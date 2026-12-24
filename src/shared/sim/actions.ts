@@ -1,14 +1,15 @@
 // Player actions: everything a client can ask the world to do besides moving
 // and shooting. All rules are enforced here so cheating clients cannot skip them.
 
-import { CAMPFIRE_LIFETIME, CLAIM_RADIUS, FISH_SPOT_MAX, FISH_SPOT_REGEN, INTERACT_RANGE, START_MK, TILE, BASE_SLOTS, MAX_ENERGY } from '../constants';
-import { CREATURES } from '../data/creatures';
+import { CAMPFIRE_LIFETIME, CAVE_TOP, CLAIM_RADIUS, FISH_SPOT_MAX, FISH_SPOT_REGEN, INTERACT_RANGE, START_MK, TILE, BASE_SLOTS, MAX_ENERGY } from '../constants';
+import { ANIMALS, CREATURES } from '../data/creatures';
 import { EMOTES, EMOTE_BY_ID, EMOTE_LOOP_MAX } from '../data/emotes';
 import { BAITS, BAIT_MINUTES, BAIT_PULL, FISH, ITEMS, PAINTABLE, compendiumItems, type CompendiumCat, type EquipSlot, type Rarity } from '../data/items';
 import { ACHIEVEMENTS, FAME_COST, FAME_MAX, QUESTS, type Objective } from '../data/progress';
 import { RECIPES, matchCooking, partsOf, recipe as getRecipe, storeWorth, type Recipe } from '../data/recipes';
 import { LRI_HOUSE_SLOT_PRICES, LRI_VAULT_PRICE, SHOPS, sellTotal, type ShopDef } from '../data/shops';
 import { Biome, FISH_TABLES, NODE_KINDS, T, TABLE_LUCK, fruitPicks, isWaterTile } from '../world/mapgen';
+import { SUMMON_MAX, summonAnimals, summonedAnimals } from './ai';
 import { STRUCT_HP, throwAimed } from './combat';
 import { addItem, count, emptySlots, hasAll, moveSlot, removeItem, room, splitSlot } from './inventory';
 import { FIGHT, FISH_FIGHT, fishBites, fishSky } from './fishing';
@@ -2163,6 +2164,25 @@ function cheat(w: World, p: Player, op: string, tx = 0, ty = 0, id = '', n = 1) 
       const left = w.give(p, id, k);
       if (left < k) say(`${def.name} ×${k - left}`);
       break;
+    }
+    case 'animal': {
+      // any wild animal, in front of the player: (tx, ty) is a point the camera looks towards
+      if (!ANIMALS.includes(id)) return;
+      if (p.inside) return w.notice(p, '집 안에서는 동물을 소환할 수 없습니다. 밖에서 소환하세요.', 'bad');
+      if (p.y >= CAVE_TOP * TILE) return w.notice(p, '동굴에는 동물을 소환할 수 없습니다. 밖에서 소환하세요.', 'bad');
+      const room = SUMMON_MAX - summonedAnimals(w).length;
+      if (room <= 0) return w.notice(p, `소환한 동물은 한 번에 ${SUMMON_MAX}마리까지입니다. 먼저 잡거나 모두 지우세요.`, 'bad');
+      const want = Math.max(1, Math.min(10, Math.floor(n) || 1));
+      const dir = tx || ty ? Math.atan2(ty - p.y, tx - p.x) : p.face;
+      const got = summonAnimals(w, p, id, Math.min(want, room), dir);
+      if (!got) return w.notice(p, `근처에 ${josa(CREATURES[id].name, '이', '가')} 설 자리가 없습니다. 넓은 땅에서 소환하세요.`, 'bad');
+      say(`${CREATURES[id].name} ${got}마리 소환` + (got < want ? (room < want ? ` (한 번에 ${SUMMON_MAX}마리까지)` : ' (자리가 모자랍니다)') : ''));
+      return;
+    }
+    case 'animalsoff': {
+      const list = summonedAnimals(w);
+      for (const c of list) w.creatures.delete(c.id);
+      return say(list.length ? `소환한 동물 ${list.length}마리를 지웠습니다.` : '소환한 동물이 없습니다.');
     }
     case 'mk':
       p.mk += 10000;

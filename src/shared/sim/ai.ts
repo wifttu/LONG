@@ -52,6 +52,50 @@ function randomNear(w: World, x: number, y: number, r: number, type: string): { 
   return { x, y };
 }
 
+/** No more than this many animals from the admin menu at a time. */
+export const SUMMON_MAX = 30;
+/** Animals called up from the admin menu that are still alive. */
+export function summonedAnimals(w: World): Creature[] {
+  return [...w.creatures.values()].filter((c) => c.summoned && c.state !== 'dead');
+}
+
+/**
+ * The admin menu: `n` animals of a kind on open ground in front of the player
+ * (`dir`: which way that is), far enough away for a shy one not to run at once.
+ * They behave and drop things like any other; they don't come back once killed.
+ * Returns how many found a place.
+ */
+export function summonAnimals(w: World, p: Player, type: string, n: number, dir: number): number {
+  const def = CREATURES[type];
+  const far = Math.max(4.5 * TILE, def.behavior === 'flee' ? (def.sight ?? 150) * 0.8 + TILE : 0);
+  const spots: { x: number; y: number; cost: number }[] = [];
+  for (let r = 3 * TILE; r <= 11 * TILE; r += TILE * 0.75) {
+    for (let k = -24; k < 24; k++) {
+      const turn = (k / 24) * Math.PI;
+      spots.push({ x: p.x + Math.cos(dir + turn) * r, y: p.y + Math.sin(dir + turn) * r, cost: Math.abs(r - far) / TILE + Math.abs(turn) * 2.5 });
+    }
+  }
+  spots.sort((a, b) => a.cost - b.cost);
+  const level = standHeight(w.map, p.x, p.y);
+  const got: Creature[] = [];
+  // on the player's own level and in plain sight first; behind something only when there is no room there
+  for (const plain of [true, false]) {
+    for (const s of spots) {
+      if (got.length >= n) return got.length;
+      if (w.blocked(s.x, s.y, def.radius, null) || (!swimmer(type) && isWaterTile(w.tileAt(s.x, s.y)))) continue;
+      if (got.some((c) => Math.hypot(c.x - s.x, c.y - s.y) < def.radius * 2 + 10)) continue;
+      if (plain && (Math.abs(standHeight(w.map, s.x, s.y) - level) > 1 || !canSee(w, p.x, p.y, s.x, s.y))) continue;
+      const c = w.spawnCreature(type, s.x, s.y, -1);
+      c.summoned = true;
+      c.face = Math.atan2(p.y - s.y, p.x - s.x);
+      // a moment to look at it before it charges
+      c.calmUntil = w.time + 1.5;
+      got.push(c);
+    }
+  }
+  return got.length;
+}
+
 export function updateAI(w: World, dt: number) {
   const now = w.time;
   const players = [...w.players.values()].filter((p) => !p.dead && !p.inside);
@@ -106,7 +150,7 @@ function moveCreature(w: World, c: Creature, dx: number, dy: number, speed: numb
   const vy = (dy / len) * speed;
   const nx = c.x + vx * dt;
   const ny = c.y + vy * dt;
-  const ok = (x: number, y: number) => !w.blocked(x, y, def.radius, null, false, c) && (swimmer(c.type) || !isWaterTile(w.tileAt(x, y))) && !w.townAt(x, y);
+  const ok = (x: number, y: number) => !w.blocked(x, y, def.radius, null, false, c) && (swimmer(c.type) || !isWaterTile(w.tileAt(x, y))) && (c.summoned || !w.townAt(x, y));
   let moved = false;
   if (ok(nx, c.y)) {
     c.x = nx;

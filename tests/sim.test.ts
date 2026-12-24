@@ -4,6 +4,8 @@ import { dayKey, rollTasks, updateDaily } from '../src/shared/sim/daily';
 import { createWorld } from '../src/shared/sim';
 import { TICK_DT } from '../src/shared/constants';
 import { FISH, ITEMS } from '../src/shared/data/items';
+import { ANIMALS, CREATURES } from '../src/shared/data/creatures';
+import { SUMMON_MAX } from '../src/shared/sim/ai';
 import { matchCooking } from '../src/shared/data/recipes';
 import { canSee, shotClear } from '../src/shared/sim/los';
 import { findPath, tilePassable } from '../src/shared/sim/path';
@@ -1950,6 +1952,107 @@ describe('cheats', () => {
     w.handle(p.id, { t: 'act', a: 'cheat', op: 'ghost' });
     expect(p.ghost).toBe(false);
     expect(w.blocked(p.x, p.y, p.radius, p, false, p)).toBe(false);
+  });
+
+  const animals = (w: ReturnType<typeof setup>['w']) => [...w.creatures.values()].filter((c) => c.summoned);
+  const last = (w: ReturnType<typeof setup>['w'], p: ReturnType<typeof setup>['p']) => w.drainEvents(p).map((e) => (e.k === 'notice' ? e.text : '')).filter(Boolean).at(-1) ?? '';
+
+  it('summons every wild animal in front of the player, on ground it can stand on', () => {
+    const { w, p } = setup();
+    p.admin = true;
+    // open grass south of the start town
+    p.x = 521 * 32;
+    p.y = 556 * 32;
+    expect(ANIMALS.length).toBe(19);
+    for (const id of ANIMALS) {
+      // to the west
+      w.handle(p.id, { t: 'act', a: 'cheat', op: 'animal', id, n: 1, x: p.x - 320, y: p.y });
+      const c = animals(w).at(-1)!;
+      expect(c?.type).toBe(id);
+      expect(w.blocked(c.x, c.y, CREATURES[id].radius, null), id).toBe(false);
+      const d = Math.hypot(c.x - p.x, c.y - p.y) / 32;
+      expect(d, id).toBeGreaterThan(2.9);
+      expect(d, id).toBeLessThan(11.1);
+      expect(canSee(w, p.x, p.y, c.x, c.y), id).toBe(true);
+      expect(Math.cos(Math.atan2(c.y - p.y, c.x - p.x) - Math.PI), id).toBeGreaterThan(0.5);
+      w.handle(p.id, { t: 'act', a: 'cheat', op: 'animalsoff' });
+      expect(animals(w).length).toBe(0);
+    }
+    // enemies and the like are not animals
+    for (const id of ['soldier', 'soldier_boss', 'ghost', 'mount_elk', 'nothing']) w.handle(p.id, { t: 'act', a: 'cheat', op: 'animal', id, n: 1 });
+    expect(animals(w).length).toBe(0);
+  });
+
+  it('keeps summoned animals to thirty, and they are gone for good once killed', () => {
+    const { w, p } = setup();
+    p.admin = true;
+    p.x = 521 * 32;
+    p.y = 556 * 32;
+    const before = w.creatures.size;
+    for (let k = 0; k < 5; k++) w.handle(p.id, { t: 'act', a: 'cheat', op: 'animal', id: 'hare', n: 10 });
+    expect(animals(w).length).toBe(SUMMON_MAX);
+    // no two on one spot
+    for (const a of animals(w).slice(0, 10)) for (const b of animals(w).slice(0, 10)) if (a !== b) expect(Math.hypot(a.x - b.x, a.y - b.y)).toBeGreaterThan(16);
+    const c = animals(w)[0];
+    const drops = w.drops.size;
+    combat.damageCreature(w, c, 999, p);
+    expect(c.state).toBe('dead');
+    expect(w.drops.size).toBeGreaterThan(drops);
+    expect(p.stats.kill_hare).toBe(1);
+    for (let k = 0; k < 20 * 5; k++) w.step(TICK_DT);
+    expect(w.creatures.has(c.id)).toBe(false);
+    w.handle(p.id, { t: 'act', a: 'cheat', op: 'animalsoff' });
+    expect(w.creatures.size).toBe(before);
+  });
+
+  it('summoned animals walk about in towns too, and leave people there alone', () => {
+    const { w, p } = setup();
+    p.admin = true;
+    const town = w.map.towns[0];
+    expect(w.townAt(p.x, p.y)).toBeTruthy();
+    w.handle(p.id, { t: 'act', a: 'cheat', op: 'animal', id: 'wolf', n: 3 });
+    const pack = animals(w);
+    expect(pack.length).toBe(3);
+    const from = pack.map((c) => [c.x, c.y]);
+    const e = p.energy;
+    let went = 0;
+    for (let k = 0; k < 20 * 20; k++) {
+      p.energy = e;
+      w.step(TICK_DT);
+      expect(p.energy).toBeGreaterThan(e - 1);
+      pack.forEach((c, i) => (went = Math.max(went, Math.hypot(c.x - from[i][0], c.y - from[i][1]))));
+    }
+    expect(went).toBeGreaterThan(40);
+    expect(Math.hypot(pack[0].x - town.x, pack[0].y - town.y)).toBeLessThan(town.r + 400);
+  });
+
+  it('summons nothing in the cave, in a room, out at sea, or for someone without the admin rights', () => {
+    const { w, p } = setup();
+    const summon = (id = 'bear') => w.handle(p.id, { t: 'act', a: 'cheat', op: 'animal', id, n: 3 });
+    const [x, y] = [p.x, p.y];
+    p.admin = false;
+    w.cfg.Cheats = false;
+    summon();
+    expect(animals(w).length).toBe(0);
+    p.admin = true;
+    const cave = w.map.caves[0];
+    p.x = cave.inStand.x;
+    p.y = cave.inStand.y;
+    last(w, p);
+    summon();
+    expect(last(w, p)).toContain('동굴');
+    p.x = x;
+    p.y = y;
+    p.inside = 12345;
+    summon();
+    expect(last(w, p)).toContain('집 안');
+    p.inside = 0;
+    // far from any shore
+    p.x = 20 * 32;
+    p.y = 20 * 32;
+    summon();
+    expect(last(w, p)).toContain('곰이 설 자리가 없습니다');
+    expect(animals(w).length).toBe(0);
   });
 });
 

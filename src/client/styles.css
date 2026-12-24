@@ -914,6 +914,16 @@ summary { cursor: pointer; padding: 6px 0; }
 /* cheat browser (test tool) on the cream paper */
 .sheet .cheat-cats .chip, .sheet .cheat-qty .chip { background: #fff8e6; border-color: var(--c-edge-d); color: var(--c-ink); }
 .sheet .cheat-cats .chip.on, .sheet .cheat-qty .chip.on { background: var(--c-orange); border-color: var(--c-orange); color: #fff; }
+/* animals to call up (test tool): a card each, the temper in its colour */
+.cheat-animals { display: grid; grid-template-columns: repeat(auto-fill, minmax(68px, 1fr)); gap: 6px; padding-bottom: 0; }
+.cheat-animal { display: flex; flex-direction: column; align-items: center; gap: 0; padding: 3px 0 5px; border: 2px solid var(--c-edge); border-radius: 12px; background: #fff8e6; color: var(--c-ink); font: inherit; cursor: pointer; }
+.cheat-animal:active { transform: scale(0.95); }
+.cheat-animal img { width: 60px; height: 60px; object-fit: contain; pointer-events: none; }
+.cheat-animal .tile-name { width: auto; min-height: 0; font-size: 13px; }
+.cheat-animal .temper { font-size: 12px; line-height: 1.25; }
+.temper.flee { color: var(--c-green-t); }
+.temper.defensive { color: var(--c-orange-t); }
+.temper.aggressive { color: #b3352f; }
 
 /* title screen */
 #menu.open, #menu:has(.loading) { background: var(--c-board); }

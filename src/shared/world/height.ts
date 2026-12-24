@@ -58,6 +58,8 @@ export function groundAt(map: WorldMap, px: number, py: number): number {
   const fy = py / TILE;
   const tx = Math.floor(fx);
   const ty = Math.floor(fy);
+  const i = tileIndex(map, tx, ty);
+  if (i >= 0 && !map.ramp[i]) return baseHeight(map.tiles[i]) + (isWaterTile(map.tiles[i]) ? 0 : map.elev[i] * LEVEL_H); // flat
   const [nw, ne, se, sw] = tileCorners(map, tx, ty);
   const u = fx - tx;
   const v = fy - ty;

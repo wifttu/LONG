@@ -4,7 +4,7 @@
 import { FISH_SPOT_MAX, SURFACE_H, TILE } from '../../shared/constants';
 import { ownedItems } from '../store';
 import { EMOTES } from '../../shared/data/emotes';
-import { CREATURES } from '../../shared/data/creatures';
+import { ANIMALS, CREATURES, type Behavior } from '../../shared/data/creatures';
 import { FISH, ITEMS } from '../../shared/data/items';
 import { ACHIEVEMENTS } from '../../shared/data/progress';
 import { SHOPS } from '../../shared/data/shops';
@@ -468,12 +468,13 @@ function cheatMenu() {
   ];
   const tpBtn = h('button', { class: 'btn', onclick: () => cheatTeleportMap() }, '🗺️ 지도에서 골라 순간이동');
   const itemsBtn = h('button', { class: 'btn gold', onclick: () => { closePopup(); cheatItems(); } }, '📦 모든 아이템 꺼내기');
+  const animalsBtn = h('button', { class: 'btn gold', onclick: () => { closePopup(); cheatAnimals(); } }, '🦌 동물 소환');
   const soundsBtn = h('button', { class: 'btn', onclick: () => { closePopup(); soundBoard(); } }, '🔊 효과음 전부 듣기');
   popup(
     h('div', null,
       h('div', { class: 'pop-title' }, '🛠 테스트 치트'),
       h('div', { class: 'muted' }, '테스트 버전 전용입니다. 혼자 하기에서는 항상, 서버에서는 Cheats=true일 때만 동작합니다.'),
-      itemsBtn,
+      h('div', { class: 'cheat-grid' }, itemsBtn, animalsBtn),
       h('div', { class: 'cheat-grid' }, ...ops.map(([op, label]) => h('button', { class: 'btn ghost', onclick: () => act('cheat', { op }) }, label))),
       tpBtn,
       soundsBtn,
@@ -521,6 +522,37 @@ function cheatItems() {
   draw();
   const body = h('div', { class: 'cheat-browser' }, h('div', { class: 'row cheat-top' }, search, qty), chips, grid);
   openSheet('cheat-items', '📦 모든 아이템 (테스트)', body, { full: true });
+}
+
+// cheat animal browser: tap one and it stands in front of me
+const TEMPERS: Partial<Record<Behavior, string>> = { flee: '도망가요', defensive: '반격해요', aggressive: '공격해요' };
+let cheatHerd = 1;
+function cheatAnimals() {
+  const summon = (id: string) => {
+    // the window closes so the animal can be seen (and what it does)
+    closeSheet();
+    const me = state.myEnt();
+    const yaw = ctx.scene?.camYaw ?? 0;
+    act('cheat', { op: 'animal', id, n: cheatHerd, x: (me?.rx ?? 0) - Math.sin(yaw) * 10 * TILE, y: (me?.ry ?? 0) - Math.cos(yaw) * 10 * TILE });
+  };
+  const order = Object.keys(TEMPERS);
+  const list = ANIMALS.map((id) => CREATURES[id]).sort((a, b) => order.indexOf(a.behavior) - order.indexOf(b.behavior));
+  const grid = h('div', { class: 'cheat-items cheat-animals' }, ...list.map((d) =>
+    h('button', { class: 'cheat-animal', onclick: () => summon(d.id) },
+      h('img', { src: `assets/animals/${d.id}.webp`, alt: '' }),
+      h('div', { class: 'tile-name' }, d.name),
+      h('div', { class: 'temper ' + d.behavior }, TEMPERS[d.behavior]!),
+    )));
+  const qty = h('div', { class: 'row cheat-qty' });
+  const drawQty = () => {
+    qty.innerHTML = '';
+    for (const n of [1, 3, 5, 10]) qty.append(h('button', { class: 'chip' + (cheatHerd === n ? ' on' : ''), onclick: () => { cheatHerd = n; drawQty(); } }, `${n}마리`));
+  };
+  drawQty();
+  const body = h('div', { class: 'cheat-browser' },
+    h('div', { class: 'row cheat-top' }, qty, h('div', { class: 'grow muted' }, '누르면 바라보는 쪽 앞에 나타나요.'), h('button', { class: 'btn ghost small', onclick: () => act('cheat', { op: 'animalsoff' }) }, '소환한 동물 모두 지우기')),
+    grid);
+  openSheet('cheat-animals', '🦌 동물 소환 (테스트)', body, { full: true });
 }
 
 /** The emote wheel: a ring of pictures of my character doing each emote; tap one to act it out. */

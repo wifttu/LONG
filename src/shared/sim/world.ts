@@ -69,6 +69,7 @@ export interface Creature {
   seenAt: number;
   chaseStart?: number; // when the current chase began
   calmUntil?: number;  // ignores players until then after giving up
+  summoned?: boolean;  // called up from the admin menu: may walk about in towns too
 }
 
 export interface Proj {

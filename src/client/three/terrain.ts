@@ -2,6 +2,7 @@
 // and one animated water surface for the whole archipelago.
 
 import * as THREE from 'three';
+import { CAVE_COLS, CAVE_FLOOR_Y, CAVE_ROWS, CaveRock, caveBend } from './caverock';
 import { toon } from './toon';
 import { Biome, T, isWaterTile, type WorldMap } from '../../shared/world/mapgen';
 import { LEVEL_H, SEABED_Y, WATER_Y, baseHeight, tileCorners } from '../../shared/world/height';
@@ -202,24 +203,6 @@ function rockTexture(): THREE.Texture {
   return t;
 }
 
-// Cave walls stand two terraces high on the cave floor. They are built in
-// rows at fixed heights and bent by a noise that depends only on the world
-// position, so neighbouring faces still meet without cracks; the bend fades
-// to nothing at the floor and at the top edge.
-const CAVE_FLOOR_Y = baseHeight(T.CAVE);
-const CAVE_WALL_Y = CAVE_FLOOR_Y + 2 * LEVEL_H;
-const CAVE_ROWS = [1, 2, 3].map((k) => CAVE_FLOOR_Y + (k * (CAVE_WALL_Y - CAVE_FLOOR_Y)) / 4);
-const CAVE_COLS = 3;
-
-function caveBend(x: number, y: number, z: number, out: THREE.Vector3): THREE.Vector3 {
-  const t = y <= CAVE_FLOOR_Y + 0.001 || y >= CAVE_WALL_Y - 0.001 ? 0 : Math.sin((Math.PI * (y - CAVE_FLOOR_Y)) / (CAVE_WALL_Y - CAVE_FLOOR_Y));
-  const k = Math.pow(t, 0.6);
-  const n1 = fbm(x * 0.8 + y * 0.35, z * 0.8 - y * 0.2, 41, 3) - 0.5;
-  const n2 = fbm(x * 0.8 - y * 0.3, z * 0.8 + y * 0.25, 57, 3) - 0.5;
-  const n3 = fbm(x * 0.6 + z * 0.4, y * 0.9, 63, 2) - 0.5;
-  return out.set(x + n1 * 0.95 * k, y + n3 * 0.5 * k, z + n2 * 0.95 * k);
-}
-
 /** Ground that is natural terrain (gets grass edges and stones on its cliffs). */
 const NATURAL = new Set<number>([T.GRASS, T.FOREST, T.AUTUMN, T.SNOW, T.SWAMP, T.ROCK, T.CLIFF, T.SAND, T.ASH]);
 /** Tops whose cover hangs over the cliff edge. */
@@ -236,15 +219,18 @@ interface Buf {
   nor: number[];
   col: number[];
   uv: number[];
+  /** the cave's rock: the tile of the block each point belongs to */
+  tile: number[];
 }
-const newBuf = (): Buf => ({ pos: [], nor: [], col: [], uv: [] });
+const newBuf = (): Buf => ({ pos: [], nor: [], col: [], uv: [], tile: [] });
 
 function toGeometry(b: Buf): THREE.BufferGeometry {
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute(b.pos, 3));
   g.setAttribute('normal', new THREE.Float32BufferAttribute(b.nor, 3));
-  g.setAttribute('color', new THREE.Float32BufferAttribute(b.col, 3));
+  if (b.col.length) g.setAttribute('color', new THREE.Float32BufferAttribute(b.col, 3));
   g.setAttribute('uv', new THREE.Float32BufferAttribute(b.uv, 2));
+  if (b.tile.length) g.setAttribute('caveTile', new THREE.Float32BufferAttribute(b.tile, 2));
   g.computeBoundingSphere();
   return g;
 }
@@ -256,6 +242,10 @@ export class Terrain {
   sideMat: THREE.Material;
   builtMat: THREE.Material;
   caveMat: THREE.Material;
+  /** the cave's rock: solid blocks that make way for the camera */
+  readonly caveRock: CaveRock;
+  /** its top as the map editor shows it */
+  private rockTop: THREE.Material;
   water: THREE.Mesh;
   waterMat: THREE.ShaderMaterial;
   lavaMat: THREE.ShaderMaterial;
@@ -265,7 +255,11 @@ export class Terrain {
     this.topMat = toon({ vertexColors: true, map: noiseTexture() }, 0);
     this.sideMat = toon({ vertexColors: true, map: cliffTexture(), side: THREE.DoubleSide }, 0.1);
     this.builtMat = toon({ vertexColors: true, map: stripeTexture(), side: THREE.DoubleSide }, 0.1);
-    this.caveMat = toon({ vertexColors: true, map: rockTexture(), side: THREE.DoubleSide }, 0.05);
+    const stone = rockTexture();
+    this.caveRock = new CaveRock((x, y) => this.isCaveRock(x, y), stone);
+    this.caveMat = this.caveRock.sinking(toon({ vertexColors: true, map: stone, side: THREE.DoubleSide }, 0.05), 'wall', 0.08);
+    this.rockTop = toon({ vertexColors: true, map: (this.topMat as THREE.MeshToonMaterial).map }, 0);
+    this.rockTop.visible = false;
     this.waterMat = makeWaterMaterial(map);
     this.lavaMat = makeLavaMaterial();
     const wg = new THREE.PlaneGeometry(map.w + 200, map.h + 200, 1, 1);
@@ -273,10 +267,25 @@ export class Terrain {
     wg.translate(map.w / 2, WATER_Y, map.h / 2);
     this.water = new THREE.Mesh(wg, this.waterMat);
     this.water.renderOrder = -1;
-    this.group.add(this.water);
+    this.group.add(this.water, this.caveRock.sides);
   }
 
-  /** Keep chunks around (x,z) loaded. */
+  /** The map editor sees all of the cave's rock, whole and in its own colours. */
+  setEditing(on: boolean) {
+    this.rockTop.visible = on;
+    this.caveRock.topMat.visible = !on;
+    this.caveRock.sides.visible = !on;
+    this.caveRock.clear();
+  }
+
+  /** Is this tile the cave's solid rock? */
+  isCaveRock(tx: number, ty: number): boolean {
+    const m = this.map;
+    if (tx < 0 || ty < 0 || tx >= m.w || ty >= m.h) return true;
+    const i = ty * m.w + tx;
+    return m.tiles[i] === T.CLIFF && m.biome[i] === Biome.CAVE;
+  }
+
   /** Keep the chunks around (x,z) built; at most `budget` new ones this frame, nearest first. */
   update(x: number, z: number, radius: number, budget = 4) {
     const c0x = Math.floor((x - radius) / CHUNK);
@@ -368,6 +377,8 @@ export class Terrain {
     const built = newBuf();
     const rock = newBuf();
     const lava = newBuf();
+    const cap = newBuf();
+    const lid = newBuf();
     const x0 = cx * CHUNK;
     const z0 = cz * CHUNK;
     const col = this.tmpC;
@@ -376,6 +387,7 @@ export class Terrain {
         const i = ty * m.w + tx;
         const t = m.tiles[i];
         if (isWaterTile(t)) continue;
+        const cave = t === T.CLIFF && m.biome[i] === Biome.CAVE;
         const [nw, ne, se, sw] = this.corners(tx, ty);
         // ---- top: corner colours blend with same-level neighbours so
         // grass, sand and dirt meet softly instead of in a checkerboard
@@ -394,7 +406,7 @@ export class Terrain {
           nx /= l;
           ny /= l;
           nz /= l;
-          const b = t === T.LAVA ? lava : top;
+          const b = t === T.LAVA ? lava : cave ? cap : top;
           b.pos.push(ax, ay, az, bx, by, bz, cx2, cy, cz2);
           b.nor.push(nx, ny, nz, nx, ny, nz, nx, ny, nz);
           b.col.push(ca.r, ca.g, ca.b, cb.r, cb.g, cb.b, cc.r, cc.g, cc.b);
@@ -402,10 +414,18 @@ export class Terrain {
         };
         tri(tx, nw, ty, cNW, tx, sw, ty + 1, cSW, tx + 1, se, ty + 1, cSE);
         tri(tx, nw, ty, cNW, tx + 1, se, ty + 1, cSE, tx + 1, ne, ty, cNE);
+        if (cave) {
+          // the block's top, and dark ground under it for the chinks while blocks move
+          for (const y of [nw, CAVE_FLOOR_Y - 0.03]) for (const [x, z] of [[tx, ty], [tx, ty + 1], [tx + 1, ty + 1], [tx, ty], [tx + 1, ty + 1], [tx + 1, ty]]) {
+            lid.pos.push(x, y, z);
+            lid.nor.push(0, 1, 0);
+            lid.uv.push(x * 0.4, z * 0.4);
+            lid.tile.push(tx, ty);
+          }
+        }
         // ---- sides towards lower neighbours
         const sideColor = this.sideColor(t, i);
         // cave walls are rough rock; everything else keeps clean terraces
-        const cave = t === T.CLIFF && m.biome[i] === Biome.CAVE;
         const face = cave ? this.rockSide.bind(this, rock) : this.side.bind(this, NATURAL.has(t) ? side : built);
         // outdoor cliffs get a grass edge along the top and stones at the foot
         const deco = !cave && NATURAL.has(t) ? (nb: number, ax: number, az: number, aT: number, aB: number, bx: number, bz: number, bT: number, bB: number, nx: number, nz: number) =>
@@ -423,6 +443,7 @@ export class Terrain {
         const wv = this.corners(tx - 1, ty);
         face(sideColor, tx, ty + 1, sw, wv[2], tx, ty, nw, wv[1], -1, 0, 0);
         deco?.(tx > 0 ? i - 1 : -1, tx, ty + 1, sw, wv[2], tx, ty, nw, wv[1], -1, 0);
+        while (rock.tile.length / 2 < rock.pos.length / 3) rock.tile.push(tx, ty);
       }
     }
     const g = new THREE.Group();
@@ -446,6 +467,12 @@ export class Terrain {
     }
     if (rock.pos.length) {
       const mesh = new THREE.Mesh(toGeometry(rock), this.caveMat);
+      mesh.receiveShadow = true;
+      g.add(mesh);
+    }
+    for (const [b, mat] of [[cap, this.rockTop], [lid, this.caveRock.topMat]] as const) {
+      if (!b.pos.length) continue;
+      const mesh = new THREE.Mesh(toGeometry(b), mat);
       mesh.receiveShadow = true;
       g.add(mesh);
     }
@@ -611,7 +638,8 @@ export class Terrain {
   private rockSide(b: Buf, color: THREE.Color, ax: number, az: number, aTop: number, aBot: number, bx: number, bz: number, bTop: number, bBot: number, nx: number, ny: number, nz: number) {
     if (aTop <= aBot + 0.001 && bTop <= bBot + 0.001) return;
     if (Math.abs(aTop - bTop) > 0.001 || Math.abs(aBot - bBot) > 0.001) {
-      this.side(b, color, ax, az, aTop, aBot, bx, bz, bTop, bBot, nx, ny, nz);
+      // (other way round, so their fronts look into the cave)
+      this.side(b, color, bx, bz, bTop, bBot, ax, az, aTop, aBot, nx, ny, nz);
       return;
     }
     const ys = [aTop, ...CAVE_ROWS.filter((y) => y < aTop - 0.01 && y > aBot + 0.01).reverse(), aBot];
@@ -629,7 +657,8 @@ export class Terrain {
     const put = (r: number, c: number, fx: number, fy: number, fz: number) => {
       const p = grid[r * C + c];
       b.pos.push(p.x, p.y, p.z);
-      b.nor.push(fx, fy, fz);
+      // (lit as from within: the plain grey the cave has always had)
+      b.nor.push(-fx, -fy, -fz);
       // bulges catch the light, hollows and the foot of the wall stay dark
       const k = c / CAVE_COLS;
       const out = (p.x - (ax + (bx - ax) * k)) * nx + (p.z - (az + (bz - az) * k)) * nz;
@@ -645,9 +674,10 @@ export class Terrain {
       const p2 = grid[r2 * C + c2];
       tmp.set(p1.x - p0.x, p1.y - p0.y, p1.z - p0.z).cross(this.bendB.set(p2.x - p0.x, p2.y - p0.y, p2.z - p0.z)).normalize();
       if (tmp.x * nx + tmp.z * nz < 0) tmp.negate();
+      // (a to b runs the other way round: their fronts look into the cave)
       put(r0, c0, tmp.x, tmp.y, tmp.z);
-      put(r1, c1, tmp.x, tmp.y, tmp.z);
       put(r2, c2, tmp.x, tmp.y, tmp.z);
+      put(r1, c1, tmp.x, tmp.y, tmp.z);
     };
     for (let r = 0; r + 1 < R; r++) for (let c = 0; c < CAVE_COLS; c++) {
       tri(r, c, r + 1, c, r + 1, c + 1);

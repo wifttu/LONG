@@ -100,3 +100,6 @@ export function isPerson(id: string): boolean {
   const b = CREATURES[id]?.behavior;
   return b === 'soldier' || b === 'boss';
 }
+
+/** The wild animals, in the table's order: not the enemies, nor the riding reindeer. */
+export const ANIMALS: string[] = Object.values(CREATURES).filter((c) => c.behavior === 'flee' || c.behavior === 'defensive' || c.behavior === 'aggressive').map((c) => c.id);

@@ -1,4 +1,5 @@
 // Render icons from tools/preview/<page>.html (gunicons, placeicons) into <outdir>/render_<id>.png
+// (a page that makes webp pictures, like animalicons, into <outdir>/<id>.webp)
 //   node tools/preview/rendericons.cjs gunicons tools/raw/icons [id,id,...]   (dev server on :5173, or PORT=...)
 const { chromium } = require('playwright');
 const fs = require('fs');
@@ -14,7 +15,7 @@ const fs = require('fs');
   let n = 0;
   for (const [k, v] of Object.entries(icons)) {
     if (want && !want.has(k)) continue;
-    fs.writeFileSync(`${outdir}/render_${k}.png`, Buffer.from(v.split(',')[1], 'base64'));
+    fs.writeFileSync(`${outdir}/${v.startsWith('data:image/webp') ? `${k}.webp` : `render_${k}.png`}`, Buffer.from(v.split(',')[1], 'base64'));
     n++;
   }
   console.log(n);

@@ -17,7 +17,7 @@ import { ANYWHERE, footprint, placeProblem, stackOnto } from '../../shared/sim/p
 import { throwDistance, throwMinDistance } from '../../shared/sim/combat';
 import { spotToward } from '../../shared/sim/fishing';
 import { Biome, DECK_EDGE, NODE_KINDS, T, TABLE_LUCK, fruitPicks, isWaterTile, nodeGap, onSquareTop, type WorldMap } from '../../shared/world/mapgen';
-import { MAX_STEP, WATER_Y, footLift, groundAt, standHeight, tileCorners } from '../../shared/world/height';
+import { MAX_STEP, WATER_Y, baseHeight, footLift, groundAt, standHeight, tileCorners } from '../../shared/world/height';
 import { benchFacing } from '../../shared/world/facing';
 import { hash2 } from '../../shared/rng';
 import type { Connection } from '../net';
@@ -32,7 +32,7 @@ import { FishSpots, SPOT_FISH, type SpotView } from './fishspots';
 import { STRIKE_HIT, animateRig, makeRig, reachFor, slashHold, toolGrip, type Rig, type RigKind } from './rig';
 import { fadeUniforms, inkUniforms, outlineMat, toon } from './toon';
 import { paintPiece } from './paint';
-import { CAM_COMFORT, camAngle, camRoom, lookBehind, type Behind } from './camroom';
+import { Lift, camLift, lensAngle, type HeightAt, type View } from './camroom';
 import { wear, type Worn } from './wear';
 import { WeatherFx, type Fall } from './weather';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
@@ -217,16 +217,16 @@ function chainlinkTexture(): THREE.Texture {
 }
 
 /** How each Higgsfield model is rigged and animated. */
-const RIG_KIND: Record<string, RigKind> = {
+export const RIG_KIND: Record<string, RigKind> = {
   bear: 'quad', boar: 'quad', fox: 'quad', goat: 'quad', lynx: 'quad', moose: 'quad', mount_elk: 'quad', reindeer: 'quad', wolf: 'quad', wolverine: 'quad',
   hare: 'hop', seal: 'seal', duck: 'bird', capercaillie: 'bird', hazel_hen: 'bird', ptarmigan: 'bird', peacock: 'bird', ghost: 'float',
 };
 const HUMANOIDS = new Set(['soldier', 'soldier_boss', 'bunker_guard', 'casino_guard', 'commander', 'hermit', 'traveler']);
-const MODEL_ALIAS: Record<string, string> = { ghost_big: 'ghost', polar_bear: 'bear', deer: 'reindeer' };
+export const MODEL_ALIAS: Record<string, string> = { ghost_big: 'ghost', polar_bear: 'bear', deer: 'reindeer' };
 /** Animals drawn as another one's model in other colours (see PAINTS). */
-const RIG_PAINT: Record<string, string> = { polar_bear: 'polar', deer: 'deer' };
+export const RIG_PAINT: Record<string, string> = { polar_bear: 'polar', deer: 'deer' };
 /** Small animals made in code rather than from a picture: how tall they stand against their sprite size. */
-const MADE_ANIMALS: Record<string, number> = { crab: 0.45 };
+export const MADE_ANIMALS: Record<string, number> = { crab: 0.45 };
 /** how far forward the riding reindeer stands of its rider's middle (tiles) */
 const SADDLE_AHEAD = 0.09;
 /** Model height relative to the sprite size (sprites include empty margins). */
@@ -660,10 +660,12 @@ export class World3D implements SceneApi {
   private fishGroup = new THREE.Group();
   private npcLabels: { shop: string; name: Label; marker: Label; x: number; y: number; z: number }[] = [];
   private staticLights: LightSrc[] = [];
-  /** the rock roof over the caves (its height, for keeping the camera under it) */
-  private caveRoofY = Infinity;
-  /** the rock roof itself (hidden while the map editor looks down into the cave) */
+  /** the rock roof over the caves (hidden while the map editor looks down into the cave) */
   private caveRoof: THREE.Mesh | null = null;
+  /** from this high up the camera looks down into the cave as if it had none */
+  private caveRoofY = 0;
+  /** the ways out of the caves, each in a wall facing (nx, nz): gone while that wall is down */
+  private caveDoors: { g: THREE.Object3D; nx: number; nz: number }[] = [];
   private inCave = false;
   private pointLights: THREE.PointLight[] = [];
   private flames: THREE.Mesh[] = [];
@@ -693,13 +695,13 @@ export class World3D implements SceneApi {
   camPitch = 0.38;
   camDist = 4.6;
   private camDistTarget = 4.6;
-  private camDistShown = 4.6;
-  /** how much steeper than camPitch the camera looks for lack of room behind the player */
-  private camUp = 0;
+  /** how much steeper than camPitch the camera looks, to see the player over what stands behind them */
+  private lift = new Lift();
   private camPitchWas = 0.38;
+  /** where my body was drawn last frame, and how it moves (tiles a second) */
+  private bodyWas = { x: 0, z: 0, vx: 0, vz: 0 };
   /** the camera takes its place at once (after a jump), not gliding there */
   private camSnap = true;
-  private behind: Behind[] = [[], [], []];
   /** the walled buildings on the map and their roofs */
   private roofs: (Block & { obj: THREE.Object3D })[] = [];
   private particles: { m: THREE.Mesh; v: THREE.Vector3; life: number; max: number }[] = [];
@@ -1037,6 +1039,7 @@ export class World3D implements SceneApi {
     spill.position.set(0, 0.03, 1.6);
     door.add(spill);
     this.scene.add(door);
+    this.caveDoors.push({ g: door, nx: -wall[0], nz: -wall[1] });
     const lx = ix - wall[0] * 1.2;
     const lz = iz - wall[1] * 1.2;
     this.staticLights.push({ x: lx, y: gy + 1.6, z: lz, r: 8, when: 'always', color: 0xfff3c4 });
@@ -1050,7 +1053,7 @@ export class World3D implements SceneApi {
    * rock lumps set into the walls so they aren't flat cliff faces.
    */
   private buildCaveRoof() {
-    if (this.caveRoofY < Infinity) return;
+    if (this.caveRoof) return;
     const m = state.map;
     let x0 = m.w, x1 = 0, y0 = m.h, y1 = 0;
     for (let y = CAVE_TOP; y < m.h; y++) for (let x = 0; x < m.w; x++) {
@@ -1059,12 +1062,12 @@ export class World3D implements SceneApi {
     }
     if (x1 < x0) return;
     x0 -= 6; y0 -= 6; x1 += 7; y1 += 7;
-    // the walls stand two terraces high; the roof hangs a little above them
+    // the roof hangs a little above the walls
     let wallTop = 0;
     for (let x = x0; x <= x1 && !wallTop; x++) if (m.tiles[(y0 + 1) * m.w + x] === T.CLIFF) wallTop = groundAt(m, x * TILE + 16, (y0 + 1) * TILE + 16);
     if (!wallTop) wallTop = 3.2;
     const top = wallTop + 0.45;
-    this.caveRoofY = top - 0.15;
+    this.caveRoofY = top - 0.3;
     const W = x1 - x0;
     const H = y1 - y0;
     const geo = new THREE.PlaneGeometry(W, H, Math.round(W / 1.5), Math.round(H / 1.5)).toNonIndexed();
@@ -1084,7 +1087,7 @@ export class World3D implements SceneApi {
     }
     geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
     geo.computeVertexNormals();
-    const roofMesh = new THREE.Mesh(geo, toon({ color: 0xffffff, vertexColors: true, side: THREE.DoubleSide }, 0.1));
+    const roofMesh = new THREE.Mesh(geo, toon({ color: 0xffffff, vertexColors: true }, 0.1));
     roofMesh.visible = !this.editMode;
     this.caveRoof = roofMesh;
     this.scene.add(roofMesh);
@@ -1474,36 +1477,30 @@ export class World3D implements SceneApi {
     }, { passive: false });
   }
 
-  /** What stands behind the player as the camera looks: straight back and a hand's width to both sides (the lens isn't a point). */
-  private camBehind(): Behind[] {
-    const sinY = Math.sin(this.camYaw);
-    const cosY = Math.cos(this.camYaw);
+  /** Down in the cave (not in a room there)? By where I stand, so the camera knows in the very frame I get there. */
+  private get underground(): boolean {
+    return !this.interior && this.myZ >= CAVE_TOP;
+  }
+
+  /** How high things around the player are, for the camera: the ground, walls and houses (not the cave's rock, which makes way). */
+  private camHeights(): HeightAt {
+    if (this.interior) return (x, z) => this.roomTop(x * TILE, z * TILE);
     // houses and the like nearby, and the walled buildings (not the one the player is in)
     const near: Block[] = [];
-    const reach = this.camDist + 1;
+    const reach = this.camDist + 1.5;
     const { x: tx, z: tz } = this.camTarget;
     const close = (b: Block) => b.x0 < tx + reach && b.x1 > tx - reach && b.z0 < tz + reach && b.z1 > tz - reach;
-    if (!this.interior) {
-      for (const v of this.structs.values()) if (v.block && close(v.block)) near.push(v.block);
-      for (const r of this.roofs) if (close(r) && (tx < r.x0 || tx > r.x1 || tz < r.z0 || tz > r.z1)) near.push(r);
-    }
+    for (const v of this.structs.values()) if (v.block && close(v.block)) near.push(v.block);
+    for (const r of this.roofs) if (close(r) && (tx < r.x0 || tx > r.x1 || tz < r.z0 || tz > r.z1)) near.push(r);
     const m = state.map;
-    const height = (x: number, z: number) => {
-      if (this.interior) return this.roomTop(x * TILE, z * TILE);
-      let h = groundAt(m, x * TILE, z * TILE);
-      if (m.tiles[Math.floor(z) * m.w + Math.floor(x)] === T.WALL) h += WALL_H;
+    const cave = this.underground;
+    return (x, z) => {
+      const i = Math.floor(z) * m.w + Math.floor(x);
+      let h = cave && m.tiles[i] === T.CLIFF ? baseHeight(T.CAVE) : groundAt(m, x * TILE, z * TILE);
+      if (m.tiles[i] === T.WALL) h += WALL_H;
       for (const b of near) if (x > b.x0 && x < b.x1 && z > b.z0 && z < b.z1) h = Math.max(h, b.top);
       return h;
     };
-    const out: Behind[] = [];
-    [0, -0.12, 0.12].forEach((side, i) => {
-      const x = this.camTarget.x + cosY * side;
-      const z = this.camTarget.z - sinY * side;
-      // (walking along a wall: that side doesn't count, or the camera would never come down)
-      if (side && height(x, z) > this.camTarget.y) return;
-      out.push(lookBehind(height, x, z, sinY, cosY, this.camDist + 0.6, this.behind[i]));
-    });
-    return out;
   }
 
   private updateCamera(dt: number, gy: number) {
@@ -1512,38 +1509,42 @@ export class World3D implements SceneApi {
     this.camTarget.z += (this.myZ - this.camTarget.z) * k;
     this.camTarget.y += (gy + 0.95 - this.camTarget.y) * (1 - Math.exp(-6 * dt));
     this.camDist += (this.camDistTarget - this.camDist) * (1 - Math.exp(-8 * dt));
-    // never inside a cliff, a cave wall or the stairs of a room: with one close
-    // behind the player the camera goes up and looks down over their head (not
-    // in the map editor, which looks down from high above anyway)
-    let pitch = this.camPitch;
-    let dist = this.camDist;
-    if (this.editMode) {
-      this.camUp = 0;
-      this.camDistShown = dist;
-    } else {
-      const behind = this.camBehind();
-      const y = this.camTarget.y;
-      // in a cave the lens stays under the rock roof; its walls bulge out a bit
-      const roof = this.inCave && !this.interior ? this.caveRoofY - 0.25 : Infinity;
-      const gap = this.inCave && !this.interior ? 0.35 : 0.22;
-      const steep = camAngle(behind, this.camPitch, dist, y, roof, gap, this.photo ? 1.4 : CAM_COMFORT);
-      // turned up or down by hand while raised: the view itself holds still
-      this.camUp = Math.max(0, this.camUp - (this.camPitch - this.camPitchWas));
-      // up right along with the wall coming closer (but no jerks), down again gently
-      const up = steep - this.camPitch;
-      if (this.camSnap) this.camUp = up;
-      else if (up > this.camUp) this.camUp = Math.min(up, this.camUp + 5.5 * dt);
-      else this.camUp += (up - this.camUp) * (1 - Math.exp(-3 * dt));
-      if (up === 0 && this.camUp < 0.004) this.camUp = 0;
-      pitch += this.camUp;
-      dist = Math.max(0.6, Math.min(camRoom(behind, steep, dist, y, roof, gap), camRoom(behind, pitch, dist, y, roof, gap)));
-      this.camDistShown += (dist - this.camDistShown) * (this.camSnap ? 1 : 1 - Math.exp((dist < this.camDistShown ? -22 : -4) * dt));
+    // always as far away as the player set it. With a cliff or a house between
+    // them it goes up, just enough to see the player over it (not in the map
+    // editor, which looks down from high above anyway)
+    const dist = this.camDist;
+    const cave = this.underground;
+    if (this.editMode) this.lift.set(0);
+    else {
+      // my body as it is drawn: a little off a wall it walks along
+      const body = this.ents.get(state.myId)?.root.position;
+      const x = body?.x ?? this.myX;
+      const z = body?.z ?? this.myZ;
+      const was = this.bodyWas;
+      const vk = this.camSnap ? 0 : 1 - Math.exp(-12 * dt);
+      was.vx = vk ? was.vx + ((x - was.x) / Math.max(dt, 0.004) - was.vx) * vk : 0;
+      was.vz = vk ? was.vz + ((z - was.z) / Math.max(dt, 0.004) - was.vz) * vk : 0;
+      was.x = x;
+      was.z = z;
+      const view: View = {
+        height: this.camHeights(), x, z, feet: gy, vx: was.vx, vz: was.vz, tx: this.camTarget.x, ty: this.camTarget.y, tz: this.camTarget.z,
+        yaw: this.camYaw, pitch: this.camPitch, dist, gap: 0.22,
+      };
+      this.lift.tilt(this.camPitch - this.camPitchWas);
+      const up = camLift(view);
+      if (this.camSnap) this.lift.set(up);
+      else this.lift.step(up, dt);
+      // the lens itself never stands in a cliff or a house, however quickly the view turns
+      const least = lensAngle(view, this.camPitch + this.lift.up) - this.camPitch;
+      if (least > this.lift.up) this.lift.push(least);
     }
+    const pitch = this.camPitch + this.lift.up;
     this.camPitchWas = this.camPitch;
+    const snap = this.camSnap;
     this.camSnap = false;
     const sinY = Math.sin(this.camYaw);
     const cosY = Math.cos(this.camYaw);
-    const back = Math.cos(pitch) * this.camDistShown;
+    const back = Math.cos(pitch) * dist;
     let sx = 0;
     let sy = 0;
     if (this.shake > 0) {
@@ -1551,13 +1552,17 @@ export class World3D implements SceneApi {
       sy = (Math.random() - 0.5) * this.shake * 0.4;
       this.shake = Math.max(0, this.shake - dt * 1.5);
     }
-    this.camera.position.set(this.camTarget.x + sinY * back + sx, this.camTarget.y + Math.sin(pitch) * this.camDistShown + sy, this.camTarget.z + cosY * back);
-    const floor = this.floorAt(this.camera.position.x * TILE, this.camera.position.z * TILE);
+    this.camera.position.set(this.camTarget.x + sinY * back + sx, this.camTarget.y + Math.sin(pitch) * dist + sy, this.camTarget.z + cosY * back);
+    const floor = cave && !this.editMode ? gy : this.floorAt(this.camera.position.x * TILE, this.camera.position.z * TILE);
     if (this.camera.position.y < Math.max(floor, WATER_Y) + 0.3) this.camera.position.y = Math.max(floor, WATER_Y) + 0.3;
-    // in a cave the camera stays under the rock roof
-    if (this.inCave && !this.editMode && this.camera.position.y > this.caveRoofY - 0.25) this.camera.position.y = this.caveRoofY - 0.25;
+    if (cave && !this.editMode) {
+      const me = this.ents.get(state.myId)?.root.position;
+      this.terrain.caveRock.update(me?.x ?? this.myX, me?.z ?? this.myZ, this.camera.position.x, this.camera.position.z, dt, snap);
+      if (this.caveRoof) this.caveRoof.visible = this.camera.position.y < this.caveRoofY;
+      for (const d of this.caveDoors) d.g.visible = this.terrain.caveRock.at(Math.floor(d.g.position.x - d.nx * 0.5), Math.floor(d.g.position.z - d.nz * 0.5)) < 0.3;
+    }
     // looking down from above, it looks a little ahead of the player: more of the way in front shows
-    const ahead = this.camUp ? 0.25 * this.camDistShown * Math.min(1, this.camUp / 0.9) : 0;
+    const ahead = this.lift.up ? Math.max(0.25 * dist * Math.min(1, this.lift.up / 0.9), 0.02 * dist - back) : 0;
     this.camera.lookAt(this.camTarget.x - sinY * ahead, this.camTarget.y, this.camTarget.z - cosY * ahead);
     this.camera.updateMatrixWorld();
     this.projView.multiplyMatrices(this.camera.projectionMatrix, this.camera.matrixWorldInverse);
@@ -3773,7 +3778,7 @@ export class World3D implements SceneApi {
 
   /** A name or a bubble over a head; seen from high above it moves on past the head, so it doesn't lie on top of it. */
   private overHead(l: Label, x: number, y: number, z: number) {
-    const on = 0.6 * Math.min(1, this.camUp / 0.9);
+    const on = 0.6 * Math.min(1, this.lift.up / 0.9);
     l.pos.set(x - Math.sin(this.camYaw) * on, y, z - Math.cos(this.camYaw) * on);
   }
 
@@ -5248,6 +5253,8 @@ export class World3D implements SceneApi {
     if (x !== undefined && z !== undefined) this.editFocus.set(x, z);
     this.editCave = on && this.editFocus.y >= SURFACE_H;
     if (this.caveRoof) this.caveRoof.visible = !on;
+    this.terrain.setEditing(on);
+    for (const d of this.caveDoors) d.g.visible = true;
     if (!this.editLayer) {
       this.editLayer = new THREE.Group();
       this.scene.add(this.editLayer);
