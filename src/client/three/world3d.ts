@@ -3913,6 +3913,8 @@ export class World3D implements SceneApi {
     const { style } = def.attack;
     const kind: BlowMark = style === 'bite' ? 'jaw' : style === 'antler' || style === 'tusk' ? 'bump' : 'claw';
     const size = 0.42 + 0.3 * a.rig.height;
+    // several at once: one mark is enough
+    if (this.marks.some((m) => m.on === t.root && now - m.t0 < 120)) return;
     for (const turn of kind === 'jaw' ? [0, Math.PI] : [kind === 'claw' ? (a.atkSide ?? 1) * 0.3 : Math.random() * 0.6]) {
       // seen over whom it struck, from whatever side one looks
       const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: markTexture(kind), color: def.behavior === 'ghost' ? 0xa6fff0 : 0xffffff, transparent: true, depthTest: false, depthWrite: false, rotation: turn }));
