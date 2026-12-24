@@ -52,7 +52,7 @@ const damp = (cur: number, to: number, k: number, dt: number) => cur + (to - cur
 interface Layout {
   joints: THREE.Vector3[]; // world-space joint positions per bone (unit height)
   parents: number[];
-  weights: (x: number, y: number, z: number, out: Float32Array) => void;
+  weights: (x: number, y: number, z: number, out: Float32Array, i: number) => void;
 }
 
 // ---------------------------------------------------------------- measuring
@@ -228,65 +228,161 @@ function bipedLayout(pos: THREE.BufferAttribute): Layout {
   };
 }
 
+/** Which vertices are one and the same point (the mesh is split along its texture seams). */
+function weldMap(pos: THREE.BufferAttribute): { weld: Int32Array; count: number } {
+  const at = new Map<string, number>();
+  const weld = new Int32Array(pos.count);
+  for (let i = 0; i < pos.count; i++) {
+    const k = Math.round(pos.getX(i) * 2e4) + ',' + Math.round(pos.getY(i) * 2e4) + ',' + Math.round(pos.getZ(i) * 2e4);
+    let w = at.get(k);
+    if (w === undefined) at.set(k, (w = at.size));
+    weld[i] = w;
+  }
+  return { weld, count: at.size };
+}
+
+interface Legs {
+  /** per vertex: which leg it is part of, -1 the body, -2 something else that hangs down (tail, beard) */
+  of: Int8Array;
+  /** where each leg leaves the body, and how thick it is there */
+  at: { x: number; z: number; r: number }[];
+  /** the height at which they part from the body */
+  y: number;
+}
+/** Where a loose piece below the cut stands. */
+type Piece = { k: number; x: number; z: number };
+/**
+ * The legs, found by following the surface: cut off below the belly, each leg is
+ * a piece of its own that reaches the ground. The cut starts at `from` and goes
+ * down until `pick` can name them (left before right, front before hind) among
+ * the pieces; null when it never can.
+ */
+function findLegs(geo: THREE.BufferGeometry, from: number, to: number, pick: (pieces: Piece[]) => (Piece | undefined)[] | null): Legs | null {
+  const pos = geo.attributes.position as THREE.BufferAttribute;
+  const { weld, count } = weldMap(pos);
+  const index = geo.index;
+  const tris = (index ? index.count : pos.count) / 3;
+  const corner = (t: number, c: number) => (index ? index.getX(t * 3 + c) : t * 3 + c);
+  for (let y = from; y > to; y -= 0.015) {
+    const up = Int32Array.from({ length: count }, (_, i) => i);
+    const root = (a: number) => {
+      while (up[a] !== a) a = up[a] = up[up[a]];
+      return a;
+    };
+    for (let t = 0; t < tris; t++) {
+      const c = [corner(t, 0), corner(t, 1), corner(t, 2)];
+      if (c.some((i) => pos.getY(i) > y)) continue;
+      up[root(weld[c[1]])] = root(weld[c[0]]);
+      up[root(weld[c[2]])] = root(weld[c[0]]);
+    }
+    const parts = new Map<number, { x: number; z: number; n: number; low: number }>();
+    for (let i = 0; i < pos.count; i++) {
+      if (pos.getY(i) > y) continue;
+      const k = root(weld[i]);
+      const p = parts.get(k) ?? { x: 0, z: 0, n: 0, low: Infinity };
+      p.x += pos.getX(i);
+      p.z += pos.getZ(i);
+      p.n++;
+      p.low = Math.min(p.low, pos.getY(i));
+      parts.set(k, p);
+    }
+    const pieces = [...parts].filter(([, p]) => p.low < 0.05 && p.n > 20).map(([k, p]) => ({ k, x: p.x / p.n, z: p.z / p.n }));
+    const legs = pick(pieces) as Piece[] | null;
+    if (!legs || legs.some((l) => !l)) continue;
+    const of = new Int8Array(pos.count).fill(-1);
+    const at = legs.map(() => ({ x: 0, z: 0, r: 0, n: 0 }));
+    const top = (i: number) => pos.getY(i) > y - 0.07;
+    for (let i = 0; i < pos.count; i++) {
+      if (pos.getY(i) > y) continue;
+      const k = legs.findIndex((l) => l.k === root(weld[i]));
+      of[i] = k < 0 ? -2 : k;
+      if (k < 0 || !top(i)) continue;
+      at[k].x += pos.getX(i);
+      at[k].z += pos.getZ(i);
+      at[k].n++;
+    }
+    for (const a of at) {
+      if (!a.n) return null;
+      a.x /= a.n;
+      a.z /= a.n;
+    }
+    for (let i = 0; i < pos.count; i++) if (of[i] >= 0 && top(i)) at[of[i]].r = Math.max(at[of[i]].r, Math.hypot(pos.getX(i) - at[of[i]].x, pos.getZ(i) - at[of[i]].z));
+    return { of, at, y };
+  }
+  return null;
+}
+
 /** Four-legged (and hopping / crawling) animals, head towards +z. */
-function quadLayout(pos: THREE.BufferAttribute, kind: RigKind): Layout {
+function quadLayout(geo: THREE.BufferGeometry, kind: RigKind): Layout {
+  const pos = geo.attributes.position as THREE.BufferAttribute;
   const n = pos.count;
   const { min, max } = bounds(pos);
   const L = max.z - min.z;
   const zc = (min.z + max.z) / 2;
-  // belly: lowest point of the middle of the body (no legs there)
-  let belly = Infinity;
-  for (let i = 0; i < n; i++) if (Math.abs(pos.getZ(i) - zc) < L * 0.07) belly = Math.min(belly, pos.getY(i));
-  if (!isFinite(belly) || kind === 'seal') belly = kind === 'seal' ? 0.02 : 0.3;
-  belly = Math.min(0.6, Math.max(0.02, belly));
-  // leg columns
-  let fz = 0;
-  let fn = 0;
-  let bz = 0;
-  let bn = 0;
-  let lx = 0;
-  for (let i = 0; i < n; i++) {
-    const y = pos.getY(i);
-    if (y > belly * 0.55) continue;
-    const z = pos.getZ(i);
-    lx += Math.abs(pos.getX(i));
-    if (z > zc) {
-      fz += z;
-      fn++;
-    } else {
-      bz += z;
-      bn++;
-    }
+  const top = max.y;
+  // the feet: everything near the ground; the widest gap along the body parts the front pair from the hind pair
+  const feet: number[] = [];
+  let mid = 0;
+  for (let i = 0; i < n; i++) if (pos.getY(i) < 0.05) feet.push(i);
+  for (const i of feet) mid += pos.getX(i) / feet.length;
+  const along = feet.map((i) => pos.getZ(i)).sort((a, b) => a - b);
+  let cut = zc;
+  let gap = 0;
+  for (let i = 1; i < along.length; i++) {
+    const d = along[i] - along[i - 1];
+    if (d <= gap || along[i] < zc - L * 0.25 || along[i - 1] > zc + L * 0.25) continue;
+    gap = d;
+    cut = (along[i] + along[i - 1]) / 2;
   }
-  const zF = fn ? fz / fn : zc + L * 0.25;
-  const zB = bn ? bz / bn : zc - L * 0.25;
-  const legX = fn + bn ? Math.max(0.03, lx / (fn + bn)) : 0.08;
+  const crawls = kind === 'seal' || gap < L * 0.05;
+  const mean = (list: number[], of: (i: number) => number, none: number) => (list.length ? list.reduce((t, i) => t + of(i), 0) / list.length : none);
+  const zF = mean(feet.filter((i) => pos.getZ(i) > cut), (i) => pos.getZ(i), zc + L * 0.25);
+  const zB = mean(feet.filter((i) => pos.getZ(i) <= cut), (i) => pos.getZ(i), zc - L * 0.25);
+  const legX = Math.max(0.03, mean(feet, (i) => Math.abs(pos.getX(i) - mid), 0.08));
+  // belly: the lowest point of the underside between the two pairs of legs
+  let belly = Infinity;
+  for (let i = 0; i < n; i++) if (Math.abs(pos.getZ(i) - cut) < gap / 2 - 0.02 && Math.abs(pos.getX(i) - mid) < legX * 0.5 && pos.getY(i) > 0.07) belly = Math.min(belly, pos.getY(i));
+  belly = crawls ? 0.02 : Math.min(0.6, isFinite(belly) ? belly : 0.3);
   const zNeck = Math.min(max.z - L * 0.12, zF + L * 0.08);
   const zTail = Math.max(min.z + L * 0.08, zB - L * 0.12);
-  const top = max.y;
+  // the back's highest line between the legs: antlers reach back over it, but belong to the head
+  let back = 0;
+  for (let i = 0; i < n; i++) if (Math.abs(pos.getX(i)) < legX * 0.8 && pos.getZ(i) > zB && pos.getZ(i) < zF) back = Math.max(back, pos.getY(i));
+  const legs = crawls ? null : findLegs(geo, belly - 0.01, belly * 0.45, (l) => {
+    const pair = (p: typeof l) => p.sort((a, b) => b.x - a.x);
+    const front = pair(l.filter((p) => p.z > cut));
+    const hind = pair(l.filter((p) => p.z <= cut));
+    return front.length === 2 && hind.length === 2 ? [...front, ...hind] : null;
+  });
+  const at = legs?.at ?? [[1, zF], [-1, zF], [1, zB], [-1, zB]].map(([k, z]) => ({ x: mid + legX * k, z, r: L * 0.08 }));
+  // they turn at the shoulder and hip, a little way up inside the body
+  const up = crawls ? 0 : Math.min(0.12, (back - belly) * 0.2);
   const joints = [
     new THREE.Vector3(0, 0, 0),
     new THREE.Vector3(0, belly + (top - belly) * 0.35, zc),
     new THREE.Vector3(0, belly + (top - belly) * 0.55, zNeck),
     new THREE.Vector3(0, belly + (top - belly) * 0.5, zTail),
-    new THREE.Vector3(legX, belly, zF),
-    new THREE.Vector3(-legX, belly, zF),
-    new THREE.Vector3(legX, belly, zB),
-    new THREE.Vector3(-legX, belly, zB),
+    ...at.map((l) => new THREE.Vector3(l.x, belly + up, l.z)),
   ];
   return {
     joints,
     parents: [-1, 0, 1, 1, 1, 1, 1, 1],
-    weights: (x, y, z, w) => {
-      const leg = kind === 'seal' ? 0 : smooth(belly + 0.04, belly - 0.03, y);
-      const front = smooth(zc - L * 0.05, zc + L * 0.05, z);
-      const side = smooth(-0.02, 0.02, x);
-      w[4] = leg * front * side;
-      w[5] = leg * front * (1 - side);
-      w[6] = leg * (1 - front) * side;
-      w[7] = leg * (1 - front) * (1 - side);
+    weights: (x, y, z, w, i) => {
+      // below the belly each leg moves whole; above it the shoulder or thigh around it gives a little
+      const own = legs ? legs.of[i] : !crawls && y < belly - 0.03 ? (z > cut ? 0 : 2) + (x > mid ? 0 : 1) : -1;
+      const give = crawls || own === -2 ? 0 : smooth(belly + up * 1.6, belly - 0.03, y);
+      let sum = 0;
+      for (let k = 0; k < 4; k++) {
+        const l = at[k];
+        const near = own >= 0 ? (own === k ? 1 : 0) : (x - mid) * (l.x - mid) < -0.0004 ? 0 : smooth(l.r + 0.09, l.r, Math.hypot(x - l.x, z - l.z));
+        w[4 + k] = give * near;
+        sum += w[4 + k];
+      }
+      if (sum > 1) for (let k = 4; k < 8; k++) w[k] /= sum;
+      const leg = Math.min(1, sum);
       const rest = 1 - leg;
-      const head = smooth(zNeck - L * 0.04, zNeck + L * 0.05, z);
+      const antler = z > zc ? smooth(legX, legX * 1.4, Math.abs(x)) * smooth(back + 0.01, back + 0.04, y) : 0;
+      const head = Math.max(antler, smooth(zNeck - L * 0.04, zNeck + L * 0.05, z));
       const tail = kind === 'seal' ? smooth(zc + L * 0.05, zc - L * 0.15, z) : smooth(zTail + L * 0.04, zTail - L * 0.04, z);
       w[2] = rest * head;
       w[3] = rest * tail * (1 - head);
@@ -296,22 +392,21 @@ function quadLayout(pos: THREE.BufferAttribute, kind: RigKind): Layout {
 }
 
 /** Two-legged birds, head towards +z. */
-function birdLayout(pos: THREE.BufferAttribute): Layout {
+function birdLayout(geo: THREE.BufferGeometry): Layout {
+  const pos = geo.attributes.position as THREE.BufferAttribute;
   const n = pos.count;
   const { min, max } = bounds(pos);
   const L = max.z - min.z;
   const zc = (min.z + max.z) / 2;
-  let belly = Infinity;
-  for (let i = 0; i < n; i++) if (Math.abs(pos.getZ(i) - zc) < L * 0.12 && Math.abs(pos.getX(i)) > 0.06) belly = Math.min(belly, pos.getY(i));
-  if (!isFinite(belly)) belly = 0.2;
-  belly = Math.min(0.4, Math.max(0.06, belly));
-  let lz = 0;
-  let ln = 0;
-  for (let i = 0; i < n; i++) if (pos.getY(i) < belly * 0.6) {
-    lz += pos.getZ(i);
-    ln++;
-  }
-  const zL = ln ? lz / ln : zc;
+  // one foot on either side, under the middle of the body (a long tail trails on the ground behind)
+  const legs = findLegs(geo, 0.4, 0.05, (l) => {
+    const foot = (side: number) => l.filter((p) => p.x * side > 0.03).sort((a, b) => Math.abs(a.z - zc) - Math.abs(b.z - zc))[0];
+    return [foot(1), foot(-1)];
+  });
+  let belly = legs ? legs.y : Infinity;
+  if (!legs) for (let i = 0; i < n; i++) if (Math.abs(pos.getZ(i) - zc) < L * 0.12 && Math.abs(pos.getX(i)) > 0.06) belly = Math.min(belly, pos.getY(i));
+  belly = Math.min(0.4, Math.max(0.06, isFinite(belly) ? belly : 0.2));
+  const at = legs?.at ?? [{ x: 0.05, z: zc, r: 0 }, { x: -0.05, z: zc, r: 0 }];
   const zNeck = zc + L * 0.18;
   const top = max.y;
   const joints = [
@@ -319,17 +414,19 @@ function birdLayout(pos: THREE.BufferAttribute): Layout {
     new THREE.Vector3(0, belly + (top - belly) * 0.3, zc),
     new THREE.Vector3(0, belly + (top - belly) * 0.55, zNeck),
     new THREE.Vector3(0, belly + (top - belly) * 0.3, zc - L * 0.2),
-    new THREE.Vector3(0.05, belly, zL),
-    new THREE.Vector3(-0.05, belly, zL),
+    new THREE.Vector3(at[0].x, belly + 0.02, at[0].z),
+    new THREE.Vector3(at[1].x, belly + 0.02, at[1].z),
     new THREE.Vector3(0.1, belly + (top - belly) * 0.45, zc),
     new THREE.Vector3(-0.1, belly + (top - belly) * 0.45, zc),
   ];
   return {
     joints,
     parents: [-1, 0, 1, 1, 1, 1, 1, 1],
-    weights: (x, y, z, w) => {
-      const leg = smooth(belly + 0.03, belly - 0.02, y);
-      const side = smooth(-0.015, 0.015, x);
+    weights: (x, y, z, w, i) => {
+      const own = legs?.of[i] ?? -1;
+      const near = !legs || own >= 0 ? 1 : own === -2 ? 0 : Math.max(...at.map((l) => smooth(l.r + 0.06, l.r, Math.hypot(x - l.x, z - l.z))));
+      const leg = smooth(belly + 0.03, belly - 0.02, y) * near;
+      const side = own >= 0 ? 1 - own : smooth(-0.015, 0.015, x);
       w[4] = leg * side;
       w[5] = leg * (1 - side);
       const rest = 1 - leg;
@@ -353,18 +450,7 @@ const skinned = new Map<string, { geo: THREE.BufferGeometry; layout: Layout }>()
 function outlineNormals(geo: THREE.BufferGeometry): THREE.BufferAttribute {
   const pos = geo.attributes.position as THREE.BufferAttribute;
   const n = pos.count;
-  const keyOf = new Map<string, number>();
-  const weld = new Int32Array(n);
-  let W = 0;
-  for (let i = 0; i < n; i++) {
-    const k = Math.round(pos.getX(i) * 2e4) + ',' + Math.round(pos.getY(i) * 2e4) + ',' + Math.round(pos.getZ(i) * 2e4);
-    let w = keyOf.get(k);
-    if (w === undefined) {
-      w = W++;
-      keyOf.set(k, w);
-    }
-    weld[i] = w;
-  }
+  const { weld, count: W } = weldMap(pos);
   const index = geo.index;
   const tris = (index ? index.count : n) / 3;
   const corner = (t: number, c: number) => weld[index ? index.getX(t * 3 + c) : t * 3 + c];
@@ -428,14 +514,14 @@ function skinnedGeometry(key: string, kind: RigKind) {
   const s = 1 / model.height;
   geo.scale(s, s, s);
   const pos = geo.attributes.position as THREE.BufferAttribute;
-  const layout = kind === 'biped' || kind === 'float' ? bipedLayout(pos) : kind === 'bird' ? birdLayout(pos) : quadLayout(pos, kind);
+  const layout = kind === 'biped' || kind === 'float' ? bipedLayout(pos) : kind === 'bird' ? birdLayout(geo) : quadLayout(geo, kind);
   const n = pos.count;
   const skinIndex = new Uint16Array(n * 4);
   const skinWeight = new Float32Array(n * 4);
   const w = new Float32Array(8);
   for (let i = 0; i < n; i++) {
     w.fill(0);
-    layout.weights(pos.getX(i), pos.getY(i), pos.getZ(i), w);
+    layout.weights(pos.getX(i), pos.getY(i), pos.getZ(i), w, i);
     const order = [...w.keys()].sort((a, b) => w[b] - w[a]).slice(0, 4);
     let sum = 0;
     for (const k of order) sum += w[k];
