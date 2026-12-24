@@ -59,6 +59,8 @@ export class LabelLayer {
     const el = document.createElement('div');
     el.className = 'l3d ' + kind;
     if (html) el.innerHTML = html;
+    // it shows once the next frame has put it in its place (until then it would lie in the screen's corner)
+    el.style.display = 'none';
     this.root.appendChild(el);
     const l: Label = { el, pos: new THREE.Vector3(), visible: true, kind, avoid: AVOID[kind] };
     this.labels.add(l);
