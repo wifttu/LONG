@@ -1,6 +1,6 @@
-// Render icons from tools/preview/<page>.html (gunicons, placeicons) into <outdir>/render_<id>.png
+// Render icons from tools/preview/<page>.html (placeicons, regionicons, animalicons) into <outdir>/render_<id>.png
 // (a page that makes webp pictures, like animalicons, into <outdir>/<id>.webp)
-//   node tools/preview/rendericons.cjs gunicons tools/raw/icons [id,id,...]   (dev server on :5173, or PORT=...)
+//   node tools/preview/rendericons.cjs placeicons tools/raw/icons [id,id,...]   (dev server on :5173, or PORT=...)
 const { chromium } = require('playwright');
 const fs = require('fs');
 (async () => {

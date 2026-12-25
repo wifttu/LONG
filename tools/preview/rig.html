@@ -80,7 +80,7 @@ if (held) rigs.forEach((rg, i) => {
     const sh = rg.b[7].getWorldPosition(new THREE.Vector3());
     rg.root.worldToLocal(sh);
     const long = tool.userData.long;
-    if (long) sh.set(sh.x * 0.42, sh.y - 0.1, sh.z + Math.max(0.22, tool.userData.butt - 0.07)); else sh.set(sh.x * 0.15, sh.y - 0.05, sh.z + 0.3);
+    if (long) sh.set(sh.x * 0.42, sh.y - 0.1, sh.z + Math.max(0.23, tool.userData.butt - 0.025)); else sh.set(sh.x * 0.15, sh.y - 0.05, sh.z + 0.3);
     tool.position.copy(sh);
     tool.rotation.set(-k * 0.24, 0, 0);
     tool.position.z -= k * (long ? 0.02 : 0.04);

@@ -3835,7 +3835,7 @@ export class World3D implements SceneApi {
     // the measures fit a player: as much larger as this one is
     const k = v.size / 1.25;
     v.body.worldToLocal(rig.b[7].getWorldPosition(out));
-    if (gun.userData.long) return out.set(out.x * 0.42, out.y - 0.1 * k, out.z + Math.max(0.22, gun.userData.butt - 0.07) * k);
+    if (gun.userData.long) return out.set(out.x * 0.42, out.y - 0.1 * k, out.z + Math.max(0.23, gun.userData.butt - 0.025) * k);
     return out.set(out.x * 0.15, out.y - 0.05 * k, out.z + 0.3 * k);
   }
 
