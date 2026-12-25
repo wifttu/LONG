@@ -3,7 +3,7 @@
 # them into public/assets/models (front-facing people: yaw -90; side-view
 # animals: yaw 180).
 cd "$(dirname "$0")/.."
-ANIMALS=" bear boar fox goat lynx moose mount_elk reindeer wolf wolverine hare seal duck capercaillie hazel_hen ptarmigan peacock "
+ANIMALS=" bear boar fox goat lynx moose reindeer wolf wolverine hare seal duck capercaillie hazel_hen ptarmigan peacock "
 while read -r k u; do
   [ -z "$k" ] && continue
   [ -f "tools/raw/tripo/$k.glb" ] || curl -s -o "tools/raw/tripo/$k.glb" "$u"

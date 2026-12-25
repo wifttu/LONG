@@ -5,6 +5,7 @@ import { FISH_SPOT_MAX, SURFACE_H, TILE } from '../../shared/constants';
 import { ownedItems } from '../store';
 import { EMOTES } from '../../shared/data/emotes';
 import { ANIMALS, CREATURES, type Behavior } from '../../shared/data/creatures';
+import { MOUNT_KILLS, josa, mountName } from '../../shared/data/mounts';
 import { FISH, ITEMS } from '../../shared/data/items';
 import { ACHIEVEMENTS } from '../../shared/data/progress';
 import { SHOPS } from '../../shared/data/shops';
@@ -22,6 +23,7 @@ import { markTipSeen, tipSeen } from '../prefs';
 import { sfx } from '../sound';
 import { state } from '../state';
 import { achToast, amount, art, closePopup, closeSheet, currentSheet, drawArt, h, icon, iconArt, initPopups, initSheets, initToasts, coin, itemName, mk, openSheet, popup, rarityLabel, sheetOpen, toast } from './core';
+import { beastPic } from './upg';
 import { soundBoard } from './soundboard';
 import { houseSetupDialog, mapImage, openCook, openInventory, openMap, pinDialog, recipeBook, refreshOpenPanels, openPeople, showContainer, showPeople, showShop, showStruct, showTrade, showVend, structChanged, structGone } from './panels';
 import { openBeds } from './beds';
@@ -355,6 +357,7 @@ export function initHud(root: HTMLElement) {
     const a = ACHIEVEMENTS.find((x) => x.id === (ev as { id: string }).id);
     if (a) achPopup(a.name, a.desc);
   });
+  state.on('mount', (ev) => mountPopup((ev as Extract<GameEvent, { k: 'mount' }>).id));
   state.on('catch', (ev) => catchPopup(ev as { fish: string; cm?: number; g?: number; best?: 'me' | 'island'; again?: boolean }));
   setInterval(() => {
     updateInteract();
@@ -739,8 +742,13 @@ function updateStats() {
   setIcon(els.clock, wx === '안개' ? 'ui_fog' : wx === '눈' ? 'ui_snow' : wx === '비' ? 'ui_rain' : dIcon);
   setText(els.clock, `${phase} ${String(hh).padStart(2, '0')}:${String(Math.floor(mm / 10) * 10).padStart(2, '0')}${wx ? ' · ' + wx : ''}${phase === '밤' || phase === '저녁' ? ` · 아침까지 ${toMorning}분` : ''}`);
   els.clock.classList.toggle('night', phase === '밤' || phase === '저녁');
-  els.mount.style.display = me.hasMount ? '' : 'none';
+  // the ride button: the animal I ride
+  els.mount.style.display = me.mount ? '' : 'none';
   els.mount.classList.toggle('on', me.riding);
+  if (els.mount.dataset.k !== me.mount) {
+    els.mount.dataset.k = me.mount;
+    els.mount.replaceChildren(me.mount ? h('img', { class: 'beast-ic', src: `assets/animals/${me.mount}.webp`, alt: '' }) : art('ui_mount'));
+  }
 }
 
 /** Each buff shows the picture of the thing that gives it. */
@@ -1360,6 +1368,17 @@ function routeUi(ev: Extract<GameEvent, { k: 'ui' }>) {
 function achPopup(name: string, desc: string) {
   sfx('ach');
   achToast(name, desc);
+}
+
+/** An animal hunted for the hundredth time: mine to ride from now on. */
+function mountPopup(id: string) {
+  sfx('ach');
+  const el = h('div', { class: 'catch-pop r-legendary mount-pop' }, beastPic(id),
+    h('div', null, h('div', { class: 'muted' }, `${MOUNT_KILLS}마리 사냥 · 새 탈것`), h('b', null, `${josa(mountName(id), '을', '를')} 탈 수 있어요!`),
+      h('div', { class: 'muted' }, '화면 위쪽 버튼으로 타고 내려요.')));
+  document.getElementById('ui')!.append(el);
+  setTimeout(() => el.classList.add('out'), 4200);
+  setTimeout(() => el.remove(), 4800);
 }
 
 function catchPopup(ev: { fish: string; cm?: number; g?: number; best?: 'me' | 'island'; again?: boolean }) {

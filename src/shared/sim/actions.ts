@@ -21,8 +21,8 @@ import { friendOp, teamChat, teamOp, tradeOp } from './social';
 import { CONTEST_POINTS, contestClaimable, contestNote, contestSubmit, contestView } from './contest';
 import { boardCancel, boardCollect, boardFill, boardPost, boardView, itemLabel } from './board';
 import { auctionBid, auctionCancel, auctionCollect, auctionPost, auctionView, stash, type AuctionResult } from './auction';
-import { petOp, petView } from './pets';
-import { PET_SHOP, josa } from '../data/pets';
+import { pickMount, toggleRide } from './mounts';
+import { josa } from '../data/mounts';
 import type { ActionMsg, ClientMsg, Equip, HouseData, Plot, Slot, Struct } from './types';
 import { COOK_STATIONS, HEAT_SOURCES, doorDir, doorOutside, hasRoom, roomHome, roomRect, structShape, type Player, type World, structTop } from './world';
 import { INSIDE_HOUSE, NEAR_TENT, footprint, growProblem, placeProblem, sowProblem, stackOnto, type PlaceCtx } from './placement';
@@ -198,17 +198,8 @@ const ACTIONS: Record<string, Handler> = {
   beds: (w, p, m) => bedsOp(w, p, num(m.id), str(m.op), m),
   show: (w, p, m) => showOp(w, p, num(m.id), str(m.op), m),
   disassemble: (w, p, m) => disassemble(w, p, num(m.slot, -1)),
-  mount: (w, p) => {
-    if (!p.hasMount) return w.notice(p, '탈것이 없습니다. 순록을 100마리 사냥하면 본섬 탈것·펫 상인에게서 살 수 있어요.', 'bad');
-    if (p.swimming || p.inBoat) return;
-    p.riding = !p.riding;
-    p.dirty = true;
-  },
-  pet: (w, p, m) => {
-    const changed = petOp(w, p, str(m.op), str(m.id));
-    // at the merchant, the list is drawn again with what changed
-    if (changed && str(m.shop) === PET_SHOP) openShop(w, p, PET_SHOP, num(m.x), num(m.y));
-  },
+  mount: (w, p) => toggleRide(w, p),
+  mount_pick: (w, p, m) => pickMount(p, str(m.id)),
   boat: (w, p) => toggleBoat(w, p),
   board: (w, p, m) => boardBoat(w, p, num(m.id)),
   move: (w, p, m) => {
@@ -740,7 +731,6 @@ function openShop(w: World, p: Player, shopId: string, x: number, y: number) {
   if (def.special === 'contest') data.contest = contestView(w, p, Date.now(), (id) => count(p.inv, id));
   if (def.special === 'board') data.board = boardView(w.board, p);
   if (def.special === 'auction') data.auction = auctionView(w.auction, p);
-  if (def.special === 'pets') data.pets = petView(p);
   if (def.special === 'lri') data.lri = { slots: p.houseSlots, nextPrice: LRI_HOUSE_SLOT_PRICES[p.houseSlots] ?? null, vault: p.vaultUnlocked, vaultPrice: LRI_VAULT_PRICE, fame: p.fame, fameNext: FAME_COST[p.fame + 1] ?? null };
   if (shopId === 'hermit') {
     if (!p.unlocks.includes('hermit')) data.trades = [];
@@ -1997,7 +1987,6 @@ function fameUp(w: World, p: Player) {
   p.blueprints = [];
   p.known = [];
   p.houseSlots = 1;
-  p.hasMount = false;
   p.unlocks = [];
   w.noticeAll(`⭐ ${p.name} 님이 명성 ${p.fame}단계가 되었습니다!`, 'event');
   p.dirty = true;

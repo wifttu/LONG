@@ -15,7 +15,7 @@ export interface Trade {
 }
 
 export type ShopSpecial =
-  | 'general' | 'mystery' | 'traveler' | 'dock' | 'plane' | 'lri' | 'vendo' | 'quest_only' | 'contest' | 'board' | 'pets' | 'auction';
+  | 'general' | 'mystery' | 'traveler' | 'dock' | 'plane' | 'lri' | 'vendo' | 'quest_only' | 'contest' | 'board' | 'auction';
 
 export interface ShopDef {
   id: string;
@@ -239,7 +239,6 @@ s({ id: 'pix_npc', name: '욘', kind: 'npc', color: '#d35400', sprite: 'npc_pix'
   { give: [{ id: 'mystery_bag', n: 2 }], get: [{ id: 'research_bp', n: 1 }] },
   { give: [{ id: 'mystery_bag', n: 5 }], get: [{ id: 'hat_speed', n: 1 }] },
 ], buys: [{ id: 'mezereon', price: 6 }] });
-s({ id: 'pet_merchant', name: '탈것·펫 상인 하콘', kind: 'npc', color: '#8d6e4a', sprite: 'npc_fisher', greet: '사냥 솜씨 좀 볼까? 한 종류를 100마리 잡았다면 그 녀석을 데려가게 해 주지.', special: 'pets' });
 s({ id: 'request_board', name: '의뢰 게시판', kind: 'board', color: '#8a5a33', greet: '필요한 물건을 의뢰하거나, 남의 의뢰를 받아 코인을 벌어 보세요.', special: 'board' });
 s({ id: 'auction_board', name: '경매 게시판', kind: 'board', color: '#2f5d8a', greet: '물건을 경매에 올리거나, 남이 올린 물건에 입찰해 보세요.', special: 'auction' });
 s({ id: 'contest_host', name: '대회 진행자 헤니', kind: 'npc', color: '#1e88b8', sprite: 'npc_office', greet: '노르빅 주간 낚시 대회에 어서 오세요!', special: 'contest' });

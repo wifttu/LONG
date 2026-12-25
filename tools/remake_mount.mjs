@@ -1,4 +1,5 @@
-// Makes the riding reindeer: the reindeer's own body, with the saddle of the model ridden before it.
+// Makes tools/art/saddled_reindeer.glb: the reindeer's own body, with the saddle of the model ridden before it.
+// (fit_saddles.mjs takes the saddle from it and lays it on every animal that can be ridden.)
 //
 //   node tools/remake_mount.mjs <old mount.glb> <reindeer.glb> <out.glb>
 //

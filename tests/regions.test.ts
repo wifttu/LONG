@@ -8,7 +8,7 @@ import { dayKey } from '../src/shared/sim/daily';
 import { canSee, shotClear } from '../src/shared/sim/los';
 import { findPath, tilePassable } from '../src/shared/sim/path';
 import { ITEMS } from '../src/shared/data/items';
-import { PET_BY_ID } from '../src/shared/data/pets';
+import { MOUNTS } from '../src/shared/data/mounts';
 import { RECIPES, matchCooking } from '../src/shared/data/recipes';
 import { standHeight } from '../src/shared/world/height';
 import { Biome, CRATER, ISLANDS, T, isWaterTile } from '../src/shared/world/mapgen';
@@ -134,16 +134,16 @@ describe("each region's own resources and animals", () => {
     }
   });
 
-  it('keeps the animals in their regions; the polar bear and the deer can become pets, the crab not', () => {
+  it('keeps the animals in their regions; the polar bear and the deer can be ridden, the crab not', () => {
     const home: Record<string, string> = { polar_bear: 'military', deer: 'hunt', crab: 'fish' };
     for (const [creature, island] of Object.entries(home)) {
       const sp = m.spawns.filter((s) => s.creature === creature);
       expect(sp.length, creature).toBeGreaterThanOrEqual(3);
       for (const s of sp) expect(isle(s.x, s.y), creature).toBe(island);
     }
-    expect(PET_BY_ID.polar_bear).toBeTruthy();
-    expect(PET_BY_ID.deer).toBeTruthy();
-    expect(PET_BY_ID.crab).toBeUndefined();
+    expect(MOUNTS).toContain('polar_bear');
+    expect(MOUNTS).toContain('deer');
+    expect(MOUNTS).not.toContain('crab');
   });
 });
 

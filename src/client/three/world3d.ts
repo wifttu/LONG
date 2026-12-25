@@ -4,21 +4,20 @@
 import * as THREE from 'three';
 import { CAVE_TOP, CLAIM_RADIUS, FISH_SPOT_MAX, MAP_W0, SURFACE_H, TILE } from '../../shared/constants';
 import { CREATURES, type AttackMove } from '../../shared/data/creatures';
-import { petHeight } from '../../shared/data/pets';
 import { ITEMS } from '../../shared/data/items';
 import { QUESTS } from '../../shared/data/progress';
 import { SHOPS } from '../../shared/data/shops';
 import { EntFlags, type EntSnap, type GameEvent, type Struct } from '../../shared/sim/types';
-import type { WreckState } from '../../shared/sim/wreck';
+import { hitsWreck, type WreckState } from '../../shared/sim/wreck';
 import { fmtSize } from '../../shared/sim/fishsize';
-import { ROOM_WALL, STAIRS_RISE, doorDir, powerBox, roomHome, roomRect, stairsHeight, stairsRect, furnitureTopAt, structTop } from '../../shared/sim/world';
+import { ROOM_WALL, STAIRS_RISE, doorDir, powerBox, roomHome, roomRect, stairsHeight, stairsRect, furnitureTopAt, onStruct, structTop } from '../../shared/sim/world';
 import { isWalkIn, stoveSpot } from '../../shared/sim/walkin';
 import { powerPlan } from '../../shared/sim/power';
 import { hullClear, hullGap, hullNodes } from '../../shared/sim/hull';
 import { ANYWHERE, WALLS, footprint, placeProblem, sowSpot, stackOnto, type PlaceCtx } from '../../shared/sim/placement';
 import { throwDistance, throwMinDistance } from '../../shared/sim/combat';
 import { isNightTime, spotToward } from '../../shared/sim/fishing';
-import { Biome, DECK_EDGE, NODE_KINDS, T, TABLE_LUCK, fruitPicks, isWaterTile, nodeGap, onSquareTop, type WorldMap } from '../../shared/world/mapgen';
+import { Biome, DECK_EDGE, NODE_KINDS, T, TABLE_LUCK, fruitPicks, isWaterTile, nodeGap, onSquareTop, type NodeSpawn, type WorldMap } from '../../shared/world/mapgen';
 import { MAX_STEP, WATER_Y, baseHeight, footLift, groundAt, standHeight, tileCorners } from '../../shared/world/height';
 import { benchFacing } from '../../shared/world/facing';
 import { hash2 } from '../../shared/rng';
@@ -34,6 +33,7 @@ import { makePowerBox, makeWalkin, type RoomWall, type WalkinRoom, type Yard } f
 import { GrassField, type Ground } from './grass';
 import { MUSHROOM_CAPS, getModel, hasAsset, loadModelManifest, type Model } from './models';
 import { FishSpots, SPOT_FISH, type SpotView } from './fishspots';
+import { loadSaddles, makeMount, seatNow, type Mount } from './mounts';
 import { STRIKE_HIT, animateRig, makeRig, reachFor, slashHold, toolGrip, type Attack, type Rig, type RigKind } from './rig';
 import { fadeUniforms, inkUniforms, outlineMat, toon } from './toon';
 import { paintPiece } from './paint';
@@ -223,7 +223,7 @@ function chainlinkTexture(): THREE.Texture {
 
 /** How each Higgsfield model is rigged and animated. */
 export const RIG_KIND: Record<string, RigKind> = {
-  bear: 'quad', boar: 'quad', fox: 'quad', goat: 'quad', lynx: 'quad', moose: 'quad', mount_elk: 'quad', reindeer: 'quad', snow_reindeer: 'quad', wolf: 'quad', wolverine: 'quad',
+  bear: 'quad', boar: 'quad', fox: 'quad', goat: 'quad', lynx: 'quad', moose: 'quad', reindeer: 'quad', snow_reindeer: 'quad', wolf: 'quad', wolverine: 'quad',
   hare: 'hop', seal: 'seal', duck: 'bird', chicken: 'bird', seagull: 'bird', capercaillie: 'bird', hazel_hen: 'bird', ptarmigan: 'bird', peacock: 'bird', ghost: 'float',
 };
 const HUMANOIDS = new Set(['soldier', 'soldier_boss', 'bunker_guard', 'casino_guard', 'commander', 'hermit', 'traveler']);
@@ -232,8 +232,6 @@ export const MODEL_ALIAS: Record<string, string> = { ghost_big: 'ghost', polar_b
 export const RIG_PAINT: Record<string, string> = { polar_bear: 'polar', deer: 'deer' };
 /** Small animals made in code rather than from a picture: how tall they stand against their sprite size. */
 export const MADE_ANIMALS: Record<string, number> = { crab: 0.45 };
-/** how far forward the riding reindeer stands of its rider's middle (tiles) */
-const SADDLE_AHEAD = 0.09;
 /** Model height relative to the sprite size (sprites include empty margins). */
 const KIND_SCALE: Partial<Record<RigKind, number>> = { quad: 0.85, hop: 0.75, bird: 0.7, seal: 0.6, float: 0.95 };
 
@@ -492,21 +490,6 @@ function mooredYaw(px: number, py: number, geo: THREE.BufferGeometry, id: number
   return (alongX === longX ? 0 : Math.PI / 2) + (hash2(id, 9, 4) < 0.5 ? Math.PI : 0);
 }
 
-/** A pet trotting after its owner. The sim gives it no body: it is drawn only here. */
-interface PetView {
-  id: string;
-  v: EntView;
-  /** where it stands (tiles; NaN until placed) and its rendered height */
-  x: number;
-  z: number;
-  ry?: number;
-  /** its last warning (ms) and where that enemy was (tiles) */
-  warnT0: number;
-  foeX: number;
-  foeZ: number;
-  mark: Label | null;
-}
-
 interface EntView {
   root: THREE.Group;
   body: THREE.Object3D;
@@ -530,9 +513,13 @@ interface EntView {
   glb: boolean;
   shadow: THREE.Mesh;
   under: THREE.Object3D | null;
-  underKey: string;
-  /** the ridden elk's legs */
-  underRig?: Rig | null;
+  /** the animal they ride */
+  mount?: Mount | null;
+  mountId?: string;
+  /** how far it stands back from a wall, nose up on a slope (radians), and up or down on it (tiles) */
+  mountBack?: number;
+  mountTilt?: number;
+  mountLift?: number;
   held: THREE.Sprite | null;
   heldId: string;
   gun?: THREE.Group | null;
@@ -729,8 +716,6 @@ export class World3D implements SceneApi {
   private nodeChunkReady = new Set<string>();
   private nodeLights = new Map<number, LightSrc>();
   private ents = new Map<number, EntView>();
-  /** pets out, by their owner's entity id */
-  private pets = new Map<number, PetView>();
   private structs = new Map<number, StructView>();
   /** struct views with a fish swimming in them */
   private anims = new Set<StructView>();
@@ -886,7 +871,7 @@ export class World3D implements SceneApi {
   }
 
   async init(onProgress?: (done: number, total: number) => void) {
-    await loadModelManifest('assets/models/', onProgress);
+    await Promise.all([loadModelManifest('assets/models/', onProgress), loadSaddles()]);
     this.terrain = new Terrain(state.map);
     this.scene.add(this.terrain.group);
     this.grass = new GrassField(state.map, matchMedia('(pointer:coarse)').matches ? 20 : 30);
@@ -905,7 +890,6 @@ export class World3D implements SceneApi {
     this.guard('wreck', () => this.setWreck(state.wreck));
     this.unsub.push(state.on('wreck', (wr) => this.guard('wreck', () => this.setWreck(wr as WreckState | null))));
     this.unsub.push(state.on('fx', (ev) => this.fx(ev as Extract<GameEvent, { k: 'fx' }>)));
-    this.unsub.push(state.on('petwarn', (ev) => this.petWarn(ev as Extract<GameEvent, { k: 'petwarn' }>)));
     this.unsub.push(state.on('me', () => this.refreshNpcMarkers()));
     this.unsub.push(state.on('chat', (ev) => this.speech(ev as Extract<GameEvent, { k: 'chat' }>)));
     const me = state.myEnt();
@@ -1588,11 +1572,16 @@ export class World3D implements SceneApi {
     };
   }
 
+  /** How far over my feet the camera looks: higher in the saddle of a tall animal. */
+  private eyeUp(): number {
+    return 0.95 + Math.max(0, ((this.ents.get(state.myId)?.mount?.rise ?? 0) - 0.55) * 0.8);
+  }
+
   private updateCamera(dt: number, gy: number) {
     const k = this.editMode ? 1 : 1 - Math.exp(-10 * dt);
     this.camTarget.x += (this.myX - this.camTarget.x) * k;
     this.camTarget.z += (this.myZ - this.camTarget.z) * k;
-    this.camTarget.y += (gy + 0.95 - this.camTarget.y) * (1 - Math.exp(-6 * dt));
+    this.camTarget.y += (gy + this.eyeUp() - this.camTarget.y) * (1 - Math.exp(-6 * dt));
     this.camDist += (this.camDistTarget - this.camDist) * (1 - Math.exp(-8 * dt));
     // always as far away as the player set it. With a cliff or a house between
     // them it goes up, just enough to see the player over it (not in the map
@@ -1653,9 +1642,12 @@ export class World3D implements SceneApi {
     this.clouds.position.set(this.camTarget.x * 0.9, 0, this.camTarget.z * 0.9);
     // character outlines only close to the camera (they double the triangles)
     const olR = this.quality === 'high' ? 260 : 0;
-    for (const v of this.ents.values()) if (v.rig?.root.children[1]) v.rig.root.children[1].visible = !v.inkOff && v.root.position.distanceToSquared(this.camera.position) < olR;
+    for (const v of this.ents.values()) {
+      const ink = !v.inkOff && v.root.position.distanceToSquared(this.camera.position) < olR;
+      if (v.rig?.root.children[1]) v.rig.root.children[1].visible = ink;
+      for (const o of v.mount?.inks ?? []) o.visible = ink;
+    }
     for (const v of this.idleRigs) if (v.rig!.root.children[1]) v.rig!.root.children[1].visible = v.root.position.distanceToSquared(this.camera.position) < olR;
-    for (const { v } of this.pets.values()) if (v.rig?.root.children[1]) v.rig.root.children[1].visible = v.root.visible && v.root.position.distanceToSquared(this.camera.position) < olR;
     const wp = this.tmpV;
     for (const b of this.billboards) {
       b.rotation.y = this.camYaw;
@@ -2762,7 +2754,7 @@ export class World3D implements SceneApi {
     pivot.add(body);
     root.add(pivot);
     return {
-      root, body: pivot, rig, mats, glb, shadow, under: null, underKey: '', held: null, heldId: '', label: null, bubble: null, bar: null, size,
+      root, body: pivot, rig, mats, glb, shadow, under: null, held: null, heldId: '', label: null, bubble: null, bar: null, size,
       walkT: Math.random() * 10, hurtUntil: 0, yaw: 0, sayUntil: 0, bubbleKind: '',
     };
   }
@@ -3145,7 +3137,7 @@ export class World3D implements SceneApi {
     shadow.visible = e.k === 'd';
     root.add(shadow);
     const v: EntView = {
-      root, body, mats: [], glb: false, shadow, under: null, underKey: '', held: null, heldId: '', label: null, bubble: null, bar: null, size: 0.6,
+      root, body, mats: [], glb: false, shadow, under: null, held: null, heldId: '', label: null, bubble: null, bar: null, size: 0.6,
       walkT: Math.random() * 10, hurtUntil: 0, yaw: 0, sayUntil: 0, bubbleKind: '',
     };
     if (e.k === 'd' && (e.s === 'bag' || (e.n ?? 0) > 1)) {
@@ -3322,7 +3314,7 @@ export class World3D implements SceneApi {
         // a player over the water who isn't swimming stands on a deck's pallets sticking out over it
         if (!onWater || (e.k === 'p' && !swim && !boat)) {
           // on a slope, high enough that no shoe sinks into the uphill side
-          if (!this.interior && !swim) y += footLift(m, es.rx, es.ry, (e.f ?? 0) / 100, y, v.size);
+          if (!this.interior && !swim && !mount) y += footLift(m, es.rx, es.ry, (e.f ?? 0) / 100, y, v.size);
           const base = y;
           y = Math.max(y, this.objectTop(es.rx, es.ry, y, e.k === 'p'));
           const furn = furnitureTopAt(state.structs.values(), es.rx, es.ry, this.interior?.id ?? 0, 8);
@@ -3444,7 +3436,14 @@ export class World3D implements SceneApi {
             if (e.k === 'p' && !swim && !boat) playClip('land', this.volAt(e.x, e.y, 600));
           } else hop = 3.4 * (v.jumpT / T) * (1 - v.jumpT / T);
         }
-        v.body.position.y = hop + (mount ? 0.55 : 0);
+        const seat = this.updateMount(v, mount ? e.mt ?? '' : '', x, y, z, dt, now);
+        if (seat) {
+          x += seat.dx;
+          y += seat.dy;
+          z += seat.dz;
+        }
+        const ahead = seat?.ahead ?? 0;
+        v.body.position.set(Math.sin(v.yaw) * ahead, hop + (seat?.up ?? 0), Math.cos(v.yaw) * ahead);
         v.body.rotation.z = dead ? 1.45 : 0;
         v.body.rotation.x = 0;
         const beast = e.k === 'c' ? CREATURES[e.s!] : undefined;
@@ -3489,7 +3488,8 @@ export class World3D implements SceneApi {
           run: (e.k === 'c' ? (beast?.speed ?? 120) : RUN_SPEED) / TILE,
           sprint: (e.k === 'c' ? (beast?.speed ?? 120) * 1.4 : MOUNT_SPEED) / TILE,
           atk: beast?.attack && this.attackOf(v, beast.attack, now),
-          air: hop > 0.03 || falling, attack: !!(st & EntFlags.ATTACK) && !beast && !gunKind && !front && !striking && throwK === undefined, swim: swim && !boat, sit: boat || mount, dead, t: now / 1000,
+          air: hop > 0.03 || falling, attack: !!(st & EntFlags.ATTACK) && !beast && !gunKind && !front && !striking && throwK === undefined, swim: swim && !boat, sit: boat, dead, t: now / 1000,
+          ride: seat ? v.mount!.half : undefined, pitch: seat?.pitch, holds: !!hid && !em && !gunKind && !front,
           strike: striking && !SLASH_TOOLS.has(hid) ? strikeK : undefined,
           slash: striking && SLASH_TOOLS.has(hid) ? strikeK : undefined,
           throwK: throwK,
@@ -3512,7 +3512,7 @@ export class World3D implements SceneApi {
         if (moving && !dead) v.walkT += dt * (st & EntFlags.RUN ? 15 : 10);
         const bob = moving && !dead ? Math.abs(Math.sin(v.walkT)) * 0.09 : Math.sin(now / 600 + id) * 0.012;
         const inner = v.body.children[0] ?? v.body;
-        inner.position.y = bob + (mount ? 0.55 : 0);
+        inner.position.y = bob;
         v.body.rotation.z = dead ? 1.45 : moving ? Math.sin(v.walkT) * 0.07 : 0;
         v.body.rotation.x = st & EntFlags.ATTACK ? 0.18 : moving && st & EntFlags.RUN ? 0.1 : 0;
       }
@@ -3538,7 +3538,7 @@ export class World3D implements SceneApi {
         mm.transparent = dead || e.s === 'ghost' || e.s === 'ghost_big';
         if (e.s === 'ghost' || e.s === 'ghost_big') mm.opacity = 0.75 * (1 - gone);
       }
-      if (e.k === 'p') this.updatePlayer(v, e, x, y, z, boat, mount, swim, dead, now, dt);
+      if (e.k === 'p') this.updatePlayer(v, e, x, y, z, boat, swim, dead, now, dt);
       else if (v.bar === null && (e.h ?? 100) < 100 && !dead) {
         v.bar = this.labels.add('hpbar', '<i></i>');
       }
@@ -3547,7 +3547,7 @@ export class World3D implements SceneApi {
         v.bar.visible = h < 100 && !dead;
         (v.bar.el.firstChild as HTMLElement).style.width = h + '%';
         v.bar.el.classList.toggle('low', h < 30);
-        this.overHead(v.bar, x, y + v.size + 0.3, z);
+        this.overHead(v.bar, x, y + v.size + 0.3 + (v.mount?.rise ?? 0), z);
       }
       // gone in the smoke: its name and bubbles go with it
       if (v.label) v.label.visible = gone < 1;
@@ -3561,132 +3561,93 @@ export class World3D implements SceneApi {
     }
   }
 
-  /** Pets: each trots after its owner, a tile behind and a little to the side. */
-  private updatePets(dt: number, now: number) {
-    for (const [owner, pv] of this.pets) {
-      if (state.ents.get(owner)?.snap.pt === pv.id) continue;
-      this.disposeEnt(pv.v);
-      this.labels.remove(pv.mark);
-      this.pets.delete(owner);
-    }
+  /**
+   * How far (tiles, `reach` at most) the way is free from (x, z) in the direction `yaw`, for something as high as
+   * an animal's chest standing at height y: up to a cliff, a wall, a building, a tree or a placed thing.
+   */
+  private clearTo(x: number, z: number, y: number, yaw: number, reach: number): number {
     const m = state.map;
-    for (const [owner, es] of state.ents) {
-      const e = es.snap;
-      if (e.k !== 'p' || !e.pt || !CREATURES[e.pt]) continue;
-      let pv = this.pets.get(owner);
-      if (!pv) {
-        const v = this.makeCharacter(CREATURES[e.pt].sprite ?? e.pt, petHeight(e.pt));
-        this.scene.add(v.root);
-        pv = { id: e.pt, v, x: NaN, z: NaN, warnT0: -1e9, foeX: 0, foeZ: 0, mark: null };
-        this.pets.set(owner, pv);
-      }
-      const v = pv.v;
-      // out of sight while its owner rows, lies fallen or is indoors; it comes running back after
-      const st = e.st ?? 0;
-      const away = !!(st & (EntFlags.DEAD | EntFlags.BOAT)) || !!this.interior;
-      v.root.visible = !away;
-      if (away) {
-        pv.x = NaN;
-        this.labels.remove(pv.mark);
-        pv.mark = null;
-        continue;
-      }
-      const f = (e.f ?? 0) / 100;
-      const tx = px2w(es.rx) - Math.cos(f) * 1.0 - Math.sin(f) * 0.55;
-      const tz = px2w(es.ry) - Math.sin(f) * 1.0 + Math.cos(f) * 0.55;
-      let dx = tx - pv.x;
-      let dz = tz - pv.z;
-      let d = Math.hypot(dx, dz);
-      if (!(d < 8)) {
-        // first seen, or left far behind (a ferry, a fast ride): it is there at once
-        pv.x = tx;
-        pv.z = tz;
-        pv.ry = undefined;
-        dx = dz = d = 0;
-      }
-      let step = 0;
-      if (d > 0.08) {
-        step = Math.min(d, Math.min(11, Math.max(1.2, d * 4)) * dt);
-        pv.x += (dx / d) * step;
-        pv.z += (dz / d) * step;
-      }
-      const sp = step / Math.max(dt, 1e-3);
-      v.speed = (v.speed ?? 0) + (sp - (v.speed ?? 0)) * Math.min(1, dt * 10);
-      // it faces the way it goes, its owner's way when standing, and the enemy while it warns
-      const warnK = (now - pv.warnT0) / 1000;
-      const warn = warnK < 2.6;
-      const yawTo = warn ? Math.atan2(pv.foeX - pv.x, pv.foeZ - pv.z) : step > 0.004 ? Math.atan2(dx, dz) : Math.atan2(Math.cos(f), Math.sin(f));
-      let dy = yawTo - v.yaw;
-      while (dy > Math.PI) dy -= Math.PI * 2;
-      while (dy < -Math.PI) dy += Math.PI * 2;
-      v.yaw += dy * Math.min(1, dt * 10);
-      v.body.rotation.y = v.yaw;
-      // on the ground (or floating where it swims after its owner)
-      const px = pv.x * TILE;
-      const pz = pv.z * TILE;
-      const water = isWaterTile(m.tiles[Math.floor(pz / TILE) * m.w + Math.floor(px / TILE)]);
-      let y = water ? WATER_Y - 0.08 : this.floorAt(px, pz);
-      if (!water) y += footLift(m, px, pz, Math.atan2(Math.cos(v.yaw), Math.sin(v.yaw)), y, v.size);
-      pv.ry = pv.ry === undefined || Math.abs(y - pv.ry) > 3 ? y : pv.ry + (y - pv.ry) * Math.min(1, dt * 14);
-      // a warning: a startled hop and a '!' over its head
-      const hop = warn && warnK < 0.45 ? Math.sin((warnK / 0.45) * Math.PI) * 0.25 : 0;
-      v.root.position.set(pv.x, pv.ry, pv.z);
-      v.body.position.y = hop;
-      if (v.rig) {
-        animateRig(v.rig, { speed: v.speed, walk: (WALK_SPEED / TILE) * 0.5, run: (RUN_SPEED / TILE) * 0.8, sprint: MOUNT_SPEED / TILE, air: hop > 0.03, t: now / 1000 }, dt);
-      }
-      if (warn && !pv.mark) pv.mark = this.labels.add('petwarn', '!');
-      else if (!warn && pv.mark) {
-        this.labels.remove(pv.mark);
-        pv.mark = null;
-      }
-      pv.mark?.pos.set(pv.x, pv.ry + v.size + 0.12 + hop, pv.z);
+    const over = y + 0.55;
+    const cx = Math.floor(x / NODE_CHUNK);
+    const cz = Math.floor(z / NODE_CHUNK);
+    const nodes: NodeSpawn[] = [];
+    for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) for (const id of nodesInChunk(cx + dx, cz + dz)) {
+      const n = m.nodes[id - 1];
+      const k = NODE_KINDS[n.kind];
+      if (!k.radius || (k.height ?? 3) < 0.55 || state.nodesDown.has(id) || nodeGap(n, x * TILE, z * TILE) > reach * TILE) continue;
+      nodes.push(n);
     }
+    const things = [...state.structs.values()].filter((s) => !s.room && !s.open && Math.abs(s.x - x * TILE) < 120 && Math.abs(s.y - z * TILE) < 120 && structTop(s) > 0.55);
+    for (let d = 0.2; d < reach; d += 0.05) {
+      const ax = (x + Math.sin(yaw) * d) * TILE;
+      const az = (z + Math.cos(yaw) * d) * TILE;
+      if (m.tiles[Math.floor(az / TILE) * m.w + Math.floor(ax / TILE)] === T.WALL || groundAt(m, ax, az) > over) return d;
+      if (nodes.some((n) => nodeGap(n, ax, az) < 0) || things.some((s) => onStruct(s, ax, az)) || hitsWreck(state.wreck, ax, az, 0)) return d;
+    }
+    return reach;
   }
 
-  /** My pet has smelt an enemy: it turns to it, hops and calls out. */
-  private petWarn(ev: Extract<GameEvent, { k: 'petwarn' }>) {
-    const pv = this.pets.get(state.myId);
-    if (!pv) return;
-    pv.warnT0 = performance.now();
-    pv.foeX = px2w(ev.x);
-    pv.foeZ = px2w(ev.y);
-    const clip = CALLS[pv.id];
-    if (clip) playClip(clip, 0.6, { rate: (CALL_RATE[pv.id] ?? 1) * 1.3 });
-    buzz(40);
+  /**
+   * The animal someone rides: made as they get on or change over to another, moving under them as fast as they go.
+   * It stands on a slope with all its feet on it, and steps back from a wall it is ridden up to instead of sticking
+   * its head into it. (x, y, z) is its rider's place; returns how far off it they are drawn, and how the saddle
+   * carries their body just now (null on foot).
+   */
+  private updateMount(v: EntView, id: string, x: number, y: number, z: number, dt: number, now: number) {
+    if (id !== (v.mountId ?? '')) {
+      if (v.mount) v.root.remove(v.mount.root);
+      v.mount = id ? makeMount(id) : null;
+      v.mountId = id;
+      v.mountBack = v.mountTilt = v.mountLift = 0;
+      if (v.mount) v.root.add(v.mount.root);
+    }
+    const m = v.mount;
+    if (!m) return null;
+    const own = (CREATURES[id]?.speed ?? 170) / TILE;
+    animateRig(m.rig, { speed: v.speed ?? 0, walk: own * 0.45, run: own, sprint: own * 1.4, bow: m.bow, t: now / 1000 }, dt);
+    // nose and rump clear of what is ahead and behind
+    const sin = Math.sin(v.yaw);
+    const cos = Math.cos(v.yaw);
+    const back = m.nose - this.clearTo(x, z, y, v.yaw, m.nose) - (m.rump - this.clearTo(x, z, y, v.yaw + Math.PI, m.rump));
+    const step = back - (v.mountBack ?? 0);
+    v.mountBack = (v.mountBack ?? 0) + Math.sign(step) * Math.min(Math.abs(step), (Math.abs(back) > Math.abs(v.mountBack ?? 0) ? 10 : 4) * dt);
+    const dx = -sin * v.mountBack;
+    const dz = -cos * v.mountBack;
+    // fore and hind feet on a slope
+    const map = state.map;
+    const at = (d: number) => groundAt(map, (x + dx + sin * d) * TILE, (z + dz + cos * d) * TILE);
+    const ground = groundAt(map, x * TILE, z * TILE);
+    let tilt = 0;
+    let lift = 0;
+    if (Math.abs(y - ground) < 0.05) {
+      const run = m.fore - m.hind;
+      const hind = at(m.hind);
+      const rise = at(m.fore) - hind;
+      if (Math.abs(rise) < run * 0.62) {
+        tilt = Math.atan2(rise, run);
+        lift = hind - (m.hind / run) * rise - ground;
+      }
+    }
+    const k = Math.min(1, dt * 14);
+    v.mountTilt = (v.mountTilt ?? 0) + (tilt - (v.mountTilt ?? 0)) * k;
+    v.mountLift = (v.mountLift ?? 0) + (lift - (v.mountLift ?? 0)) * k;
+    m.root.rotation.set(-v.mountTilt, v.yaw, 0);
+    v.root.position.x += dx;
+    v.root.position.y += v.mountLift;
+    v.root.position.z += dz;
+    return { dx, dy: v.mountLift, dz, ...seatNow(m, v.mountTilt) };
   }
 
-  private updatePlayer(v: EntView, e: EntSnap, x: number, y: number, z: number, boat: boolean, mount: boolean, swim: boolean, dead: boolean, now: number, dt: number) {
+  private updatePlayer(v: EntView, e: EntSnap, x: number, y: number, z: number, boat: boolean, swim: boolean, dead: boolean, now: number, dt: number) {
     const st = e.st ?? 0;
-    // vehicle
-    const underKey = boat ? 'boat' : mount ? 'mount_elk' : '';
-    if (underKey !== v.underKey) {
+    // in the saddle: this much higher than on foot
+    const rise = v.mount?.rise ?? 0;
+    if (boat !== !!v.under) {
       if (v.under) v.root.remove(v.under);
-      v.under = null;
-      v.underRig = null;
-      v.underKey = underKey;
-      if (underKey === 'boat') {
-        v.under = this.makeRowboat();
-        v.root.add(v.under);
-      } else if (underKey === 'mount_elk') {
-        const mv = this.makeCharacter('mount_elk', 1.3);
-        mv.root.remove(mv.shadow);
-        // the saddle lies a little behind the reindeer's middle: it comes under the rider
-        mv.body.position.z = SADDLE_AHEAD;
-        v.under = mv.root;
-        v.underRig = mv.rig;
-        v.root.add(v.under);
-      }
+      v.under = boat ? this.makeRowboat() : null;
+      if (v.under) v.root.add(v.under);
     }
-    if (v.under && underKey === 'mount_elk') {
-      // the elk faces where its rider does, and walks, trots or gallops under them as fast as they go
-      v.under.rotation.y = v.body.rotation.y;
-      if (v.underRig) {
-        const sp = (CREATURES.mount_elk?.speed ?? 170) / TILE;
-        animateRig(v.underRig, { speed: dead ? 0 : v.speed ?? 0, walk: sp * 0.45, run: sp, sprint: sp * 1.4, dead, t: now / 1000 }, dt);
-      }
-    }
-    if (v.under && underKey === 'boat') {
+    if (v.under) {
       v.under.rotation.y = v.body.rotation.y;
       // stroke: oars sweep back through the water while moving
       const rowing = (v.speed ?? 0) > 0.3;
@@ -3795,6 +3756,8 @@ export class World3D implements SceneApi {
           const bq = v.rig.b[7].getWorldQuaternion(this.tmpQ);
           const pq = v.body.getWorldQuaternion(this.tmpQ2).invert();
           v.gun.quaternion.copy(pq.multiply(bq)).multiply(toolGrip(v.strikeK, gripQ, false));
+          // (in the saddle the forearm is raised: the tool tips forward over it, clear of the face)
+          if (v.mount) v.gun.rotateX(0.6);
           if (SLASH_TOOLS.has(heldId) && v.strikeK !== undefined) {
             // a flat sweep from right to left in front of the chest, the hand on the handle
             const wgt = slashHold(v.rig, v.strikeK, heldId === 'machete' ? -1 : 1, v.body, this.tmpV2, this.tmpQ2);
@@ -3807,7 +3770,7 @@ export class World3D implements SceneApi {
           }
         } else this.poseGun(v, v.gun, v.rig, now);
       }
-      v.held.position.set(Math.cos(face) * 0.42, 0.62 + (mount ? 0.55 : 0), Math.sin(face) * 0.3 + 0.1);
+      v.held.position.set(Math.cos(face) * 0.42, 0.62 + rise, Math.sin(face) * 0.3 + 0.1);
       (v.held.material as THREE.SpriteMaterial).rotation = st & EntFlags.ATTACK ? -0.7 : 0;
     }
     // name
@@ -3817,7 +3780,7 @@ export class World3D implements SceneApi {
       this.labels.setHtml(v.label, name);
       v.label.el.classList.toggle('me', e.id === state.myId);
       v.label.el.classList.toggle('aggro', !!(st & EntFlags.AGGRO));
-      this.overHead(v.label, x, y + v.size + 0.22 + (mount ? 0.55 : 0), z);
+      this.overHead(v.label, x, y + v.size + 0.22 + rise, z);
     }
     // bubble: typing, emote, bite
     let bubble = '';
@@ -3829,8 +3792,8 @@ export class World3D implements SceneApi {
       this.labels.remove(v.bubble);
       v.bubble = bubble ? this.labels.add('bubble emoji', bubble) : null;
     }
-    if (v.bubble) this.overHead(v.bubble, x, y + v.size + 0.75 + (mount ? 0.55 : 0), z);
-    this.emoteFace(v, e, x, y + (mount ? 0.55 : 0), z, now);
+    if (v.bubble) this.overHead(v.bubble, x, y + v.size + 0.75 + rise, z);
+    this.emoteFace(v, e, x, y + rise, z, now);
     if (now >= v.sayUntil && v.bubbleKind === '__say') {
       this.labels.remove(v.bubble);
       v.bubble = null;
@@ -5049,7 +5012,6 @@ export class World3D implements SceneApi {
     this.guard('hpbars', () => this.updateHpBars(now));
     this.guard('tracers', () => this.updateTracers(dt));
     this.guard('ents', () => this.updateEnts(dt, now));
-    this.guard('pets', () => this.updatePets(dt, now));
     this.guard('anims', () => this.updateAnims(dt));
     const me = state.myEnt();
     if (this.editMode) {
@@ -6874,10 +6836,10 @@ const VANISH_MS = 350;
 /** Each animal's call (some share one, pitched up or down), and the ghosts' wail. */
 const CALLS: Record<string, string> = {
   bear: 'an_bear', boar: 'an_boar', wolf: 'an_wolf', fox: 'an_fox', lynx: 'an_lynx', wolverine: 'an_lynx',
-  reindeer: 'an_deer', snow_reindeer: 'an_deer', moose: 'an_deer', mount_elk: 'an_deer', goat: 'an_goat', hare: 'an_hare', duck: 'an_duck', seal: 'an_seal',
+  reindeer: 'an_deer', snow_reindeer: 'an_deer', moose: 'an_deer', goat: 'an_goat', hare: 'an_hare', duck: 'an_duck', seal: 'an_seal',
   capercaillie: 'an_grouse', hazel_hen: 'an_grouse', ptarmigan: 'an_grouse', chicken: 'an_grouse', peacock: 'an_peacock', seagull: 'an_peacock', ghost: 'ghost_wail', ghost_big: 'ghost_wail',
 };
-const CALL_RATE: Record<string, number> = { moose: 0.82, mount_elk: 0.92, snow_reindeer: 0.92, wolverine: 0.85, hazel_hen: 1.15, ptarmigan: 1.08, chicken: 1.25, capercaillie: 0.9, seagull: 1.35, ghost_big: 0.8 };
+const CALL_RATE: Record<string, number> = { moose: 0.82, snow_reindeer: 0.92, wolverine: 0.85, hazel_hen: 1.15, ptarmigan: 1.08, chicken: 1.25, capercaillie: 0.9, seagull: 1.35, ghost_big: 0.8 };
 
 /** How each gun shows a shot: flash size, tracer thickness/length/colour/speed, sound, camera shake, kick and shell colour. */
 interface GunFx { flash: number; core: number; len: number; color: number; speed: number; sound: string; shake: number; kick: number; shell: number }

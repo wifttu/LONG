@@ -3,7 +3,7 @@
 
 import { ARROW_MAX, BASE_SLOTS, CLAIM_RADIUS, SURFACE_H } from '../../shared/constants';
 import { CREATURES, isPerson } from '../../shared/data/creatures';
-import { PET_BY_ID, josa, petName } from '../../shared/data/pets';
+import { MOUNTS, MOUNT_KILLS, josa, mountName } from '../../shared/data/mounts';
 import { FISH, FISH_WHEN_HINT, ITEMS, PAINTABLE, compendiumItems, type CompendiumCat, type EquipSlot } from '../../shared/data/items';
 import { ACHIEVEMENTS, FAME_COST, QUESTS, type Objective } from '../../shared/data/progress';
 import { RECIPES, matchCooking, partsOf, storeWorth, type Recipe } from '../../shared/data/recipes';
@@ -14,7 +14,6 @@ import { taskLabel } from '../../shared/sim/daily';
 import { ripe } from '../../shared/sim/farm';
 import { POWER_USE } from '../../shared/sim/power';
 import type { ContestView } from '../../shared/sim/contest';
-import type { PetOffer } from '../../shared/sim/pets';
 import { fmtSize, fmtWeight } from '../../shared/sim/fishsize';
 import { requestFee, requestTotal, type BoardRow, type BoardView, type RequestKind } from '../../shared/sim/board';
 import { auctionFee, auctionable, type AuctionRow, type AuctionView } from '../../shared/sim/auction';
@@ -35,7 +34,7 @@ import { openBeds } from './beds';
 import { refreshSoon } from './live';
 import { powerLine, powerSummary, powerView } from './power';
 import { startSowing } from './sow';
-import { UPG_TEXT, housePic, matLine, skyPic, upgHead } from './upg';
+import { UPG_TEXT, beastPic, housePic, matLine, skyPic, upgHead } from './upg';
 
 const act = (a: string, extra: Record<string, unknown> = {}) => ctx.act(a, extra);
 
@@ -361,12 +360,43 @@ function pickForSlot(k: EquipSlot) {
   ));
 }
 
-/** The pet card on the status list: tap to choose which pet comes along. */
-function petChip(me: MeState): HTMLElement {
-  const c = statCard(me.pet ? PET_BY_ID[me.pet]?.icon ?? '🐾' : '🐾', '펫', me.pet ? petName(me.pet) : me.pets.length ? '쉬는 중' : '없음');
+/** The mount card on the status list: the animal I ride, tap for all of them. */
+function mountChip(me: MeState): HTMLElement {
+  const c = statCard('ui_mount', '탈것', me.mount ? mountName(me.mount) : '없음');
+  if (me.mount) c.querySelector('.stat-ic')!.replaceChildren(h('img', { class: 'beast-ic', src: `assets/animals/${me.mount}.webp`, alt: '' }));
   c.classList.add('tap');
-  c.onclick = petPicker;
+  c.onclick = mountWindow;
   return c;
+}
+
+/** Every animal there is to ride: how many of each I have hunted, and which of mine I ride. */
+function mountWindow() {
+  const me = state.me;
+  if (!me) return;
+  // the rule; or how many more it takes, once an animal not mine yet is tapped
+  const say = h('div', { class: 'muted' }, `한 동물을 ${MOUNT_KILLS}마리 잡으면 그 동물을 탈 수 있어요.`);
+  const tile = (id: string) => {
+    const mine = me.mounts.includes(id);
+    const on = me.mount === id;
+    const kills = Math.min(MOUNT_KILLS, me.stats['kill_' + id] ?? 0);
+    const tap = () => {
+      if (!mine) {
+        say.className = 'mount-more';
+        say.textContent = `${josa(mountName(id), '을', '를')} ${MOUNT_KILLS - kills}마리 더 잡으면 탈 수 있어요.`;
+        return;
+      }
+      closePopup();
+      if (!on) act('mount_pick', { id });
+    };
+    return h('button', { class: 'mount-tile' + (mine ? ' own' : '') + (on ? ' on' : ''), onclick: tap },
+      beastPic(id), h('b', null, mountName(id)),
+      mine ? h('span', { class: 'mount-tag' }, on ? '타는 탈것' : '고르기') : h('span', { class: 'mount-kills' }, prog((kills / MOUNT_KILLS) * 100), `${kills}/${MOUNT_KILLS}`));
+  };
+  popup(h('div', { class: 'mount-win' },
+    h('div', { class: 'mount-top' },
+      h('div', { class: 'gear-pick-title' }, '탈것'), say,
+      h('button', { class: 'x', onclick: closePopup, 'aria-label': '닫기' }, '✕')),
+    h('div', { class: 'mount-grid' }, ...MOUNTS.map(tile))));
 }
 
 function gearTab(me: MeState): HTMLElement {
@@ -396,7 +426,7 @@ function gearTab(me: MeState): HTMLElement {
       h('div', { class: 'gs-energy' }, h('span', { class: 'gs-k' }, '기력'), bolts, h('b', null, `${Math.round(e)}/100`)),
       h('div', { class: 'gs-chips' },
         statCard('star', '명성', '★'.repeat(me.fame) || '0'), statCard('ui_house', '집 슬롯', `${me.houseSlots}/${me.houseMax}`),
-        statCard('ui_mount', '탈것', me.hasMount ? '순록' : '없음'), petChip(me), statCard('ui_chat', '팀', me.team || '없음')),
+        mountChip(me), statCard('ui_chat', '팀', me.team || '없음')),
       h('div', { class: 'gs-lines' }, line('가방', `${me.inv.length}칸`), line('탄약', `${me.ammo}/${me.ammoMax}`), line('화살', `${me.arrows}/${ARROW_MAX}`)),
       // the two effect lists side by side, so both fit without scrolling
       h('div', { class: 'gs-fx2' },
@@ -699,7 +729,7 @@ export function showShop(data: Record<string, unknown>) {
   lastShop = data;
   if (isNew) {
     const sp = data.special as string;
-    shopTab = sp === 'board' ? 'board' : sp === 'auction' ? 'auc' : sp === 'contest' ? 'contest' : sp === 'dock' ? 'dock' : sp === 'plane' ? 'plane' : sp === 'lri' ? 'lri' : sp === 'pets' ? 'pets' : sp === 'quest_only' ? 'quest' : (data.sells as unknown[] | undefined)?.length ? 'buy' : (data.buys as unknown[] | undefined)?.length || data.buyAll ? 'sell' : (data.trades as unknown[]).length ? 'trade' : 'quest';
+    shopTab = sp === 'board' ? 'board' : sp === 'auction' ? 'auc' : sp === 'contest' ? 'contest' : sp === 'dock' ? 'dock' : sp === 'plane' ? 'plane' : sp === 'lri' ? 'lri' : sp === 'quest_only' ? 'quest' : (data.sells as unknown[] | undefined)?.length ? 'buy' : (data.buys as unknown[] | undefined)?.length || data.buyAll ? 'sell' : (data.trades as unknown[]).length ? 'trade' : 'quest';
   }
   renderShop();
 }
@@ -716,7 +746,6 @@ function renderShop() {
     ['dock', '항로', d.special === 'dock'],
     ['plane', '비행', d.special === 'plane'],
     ['lri', '서비스', d.special === 'lri'],
-    ['pets', '펫·탈것', d.special === 'pets'],
     ['contest', '대회', d.special === 'contest'],
     ['board', '의뢰 목록', d.special === 'board'],
     ['mine', boardWaitingAny(d.board as BoardView | undefined) ? '내 의뢰 •' : '내 의뢰', d.special === 'board'],
@@ -847,8 +876,6 @@ function renderShop() {
     body.append(h('div', { class: 'upg-cols' },
       h('div', { class: 'upg-col' }, h('div', { class: 'upg-group' }, h('div', { class: 'upg-tag' }, '집과 금고'), slot, vault)),
       h('div', { class: 'upg-col' }, h('div', { class: 'upg-group' }, h('div', { class: 'upg-tag' }, '명성'), fame))));
-  } else if (shopTab === 'pets') {
-    body.append(...petCards(d.pets as PetShopView, where));
   } else if (shopTab === 'contest') {
     body.append(...contestCards(d.contest as ContestView, where));
   } else if (d.special === 'board' && ['board', 'mine', 'post'].includes(shopTab)) {
@@ -858,66 +885,6 @@ function renderShop() {
   }
   if (list.childElementCount) body.insertBefore(list, body.children[1] ?? null);
   openSheet('shop:' + d.shop, String(d.name), body, { tabs, refresh: renderShop });
-}
-
-// ---------------------------------------------------------------- the mount-and-pet merchant
-type PetShopView = { need: number; pets: PetOffer[]; mount: PetOffer; out: string };
-
-/** The merchant's list: the riding reindeer, then every pet, with how many of each I have hunted. */
-function petCards(v: PetShopView, where: Record<string, unknown>): HTMLElement[] {
-  const me = state.me!;
-  const row = (o: PetOffer) => {
-    const ready = o.kills >= v.need;
-    const isMount = o.id === 'mount';
-    const out = v.out === o.id;
-    const sub = o.owned
-      ? isMount ? '보유 중 · 🦌 버튼으로 타고 내려요' : out ? '데리고 다니는 중' : '보유 중 · 집에서 쉬는 중'
-      : `사냥 ${Math.min(o.kills, v.need)}/${v.need}마리`;
-    const btn = o.owned
-      ? isMount ? null : h('button', { class: 'btn small' + (out ? ' ghost' : ''), onclick: () => act('pet', { ...where, op: out ? 'away' : 'out', id: o.id }) }, out ? '돌려보내기' : '데리고 다니기')
-      : h('button', { class: 'btn small' + (ready && me.mk >= o.price ? '' : ' disabled'), onclick: () => act('pet', { ...where, op: 'buy', id: o.id }) }, '구매');
-    return h('div', { class: 'prow' + (o.owned || ready ? '' : ' dim') },
-      h('div', { class: 'slot full pic' }, h('div', { class: 'icon' }, o.icon)),
-      h('div', { class: 'prow-main' },
-        h('div', { class: 'prow-name' }, isMount ? o.name : `${o.name} 펫`),
-        h('div', { class: 'prow-sub' }, sub),
-        o.owned ? null : prog((o.kills / v.need) * 100, ready ? 'gold' : '')),
-      o.owned ? null : priceTag(o.price),
-      h('div', { class: 'prow-btns' }, btn));
-  };
-  return [
-    h('div', { class: 'hint' }, `한 동물을 ${v.need}마리 사냥하면 그 동물의 펫을 살 수 있어요. 펫은 따라다니며 근처의 적을 먼저 알려 주고, 다치지 않아요.`),
-    h('div', { class: 'sub-title' }, '탈것'),
-    h('div', { class: 'plist' }, row(v.mount)),
-    h('div', { class: 'sub-title' }, '펫'),
-    h('div', { class: 'plist' }, ...v.pets.map(row)),
-  ];
-}
-
-/** The pets I own: take one along, or send the one out back home. */
-function petPicker() {
-  const me = state.me;
-  if (!me) return;
-  const close = h('div', { class: 'row end' }, h('button', { class: 'btn ghost', onclick: closePopup }, '닫기'));
-  if (!me.pets.length) {
-    popup(h('div', { class: 'gear-pick' },
-      h('div', { class: 'gear-pick-title' }, '펫'),
-      h('div', { class: 'muted' }, '본섬의 탈것·펫 상인에게서 살 수 있어요. 한 동물을 100마리 사냥하면 그 동물의 펫을 팔아요.'),
-      close));
-    return;
-  }
-  // three to a row, so even a dozen fit without scrolling
-  popup(h('div', { class: 'gear-pick' },
-    h('div', { class: 'gear-pick-title' }, '데리고 다닐 펫'),
-    h('div', { class: 'gear-pick-list pet-pick' }, ...me.pets.map((id) => {
-      const out = me.pet === id;
-      return h('button', { class: 'gear-pick-item' + (out ? ' on' : ''), onclick: () => { closePopup(); if (!out) act('pet', { op: 'out', id }); } },
-        h('div', { class: 'icon' }, PET_BY_ID[id]?.icon ?? '🐾'),
-        h('div', { class: 'gp-text' }, h('b', null, petName(id)), out ? h('small', null, '함께 다니는 중') : null));
-    })),
-    h('div', { class: 'row end' },
-      me.pet ? h('button', { class: 'btn ghost', onclick: () => { closePopup(); act('pet', { op: 'away' }); } }, '집으로 돌려보내기') : null,
-      h('button', { class: 'btn ghost', onclick: closePopup }, '닫기'))));
 }
 
 // ---------------------------------------------------------------- the players' request board

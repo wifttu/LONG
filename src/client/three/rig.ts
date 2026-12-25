@@ -521,13 +521,25 @@ function skinnedGeometry(key: string, kind: RigKind) {
   geo.scale(s, s, s);
   const pos = geo.attributes.position as THREE.BufferAttribute;
   const layout = kind === 'biped' || kind === 'float' ? bipedLayout(pos) : kind === 'bird' ? birdLayout(geo) : quadLayout(geo, kind);
+  bindSkin(geo, layout, (i) => i);
+  geo.computeBoundingSphere();
+  // animated limbs stay well inside a slightly larger sphere, so culling is safe
+  geo.boundingSphere!.radius *= 1.35;
+  const out = { geo, layout };
+  skinned.set(id, out);
+  return out;
+}
+
+/** Ties a shape's corners to the bones, and gives it the normals of its ink line. `own`: which corner of the model's own mesh each is (-1 none). */
+function bindSkin(geo: THREE.BufferGeometry, layout: Layout, own: (i: number) => number) {
+  const pos = geo.attributes.position as THREE.BufferAttribute;
   const n = pos.count;
   const skinIndex = new Uint16Array(n * 4);
   const skinWeight = new Float32Array(n * 4);
   const w = new Float32Array(8);
   for (let i = 0; i < n; i++) {
     w.fill(0);
-    layout.weights(pos.getX(i), pos.getY(i), pos.getZ(i), w, i);
+    layout.weights(pos.getX(i), pos.getY(i), pos.getZ(i), w, own(i));
     const order = [...w.keys()].sort((a, b) => w[b] - w[a]).slice(0, 4);
     let sum = 0;
     for (const k of order) sum += w[k];
@@ -540,12 +552,27 @@ function skinnedGeometry(key: string, kind: RigKind) {
   geo.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(skinIndex, 4));
   geo.setAttribute('skinWeight', new THREE.Float32BufferAttribute(skinWeight, 4));
   geo.setAttribute('olNormal', outlineNormals(geo));
-  geo.computeBoundingSphere();
-  // animated limbs stay well inside a slightly larger sphere, so culling is safe
-  geo.boundingSphere!.radius *= 1.35;
-  const out = { geo, layout };
-  skinned.set(id, out);
-  return out;
+}
+
+/**
+ * Something lying on an animal's skin (a saddle): shaped on the animal at rest (its own height as the unit, head
+ * to +z), it moves with the skin under it. The shape is tied to the bones once; the next rig of its kind reuses it.
+ */
+export function layOnSkin(r: Rig, geo: THREE.BufferGeometry, mat: THREE.Material) {
+  const sk = skinned.get(r.model + ':' + r.kind)!;
+  if (!geo.attributes.skinIndex) {
+    bindSkin(geo, sk.layout, () => -1);
+    geo.boundingSphere = sk.geo.boundingSphere!.clone();
+  }
+  const m = new THREE.SkinnedMesh(geo, mat);
+  m.bind(r.body.skeleton, r.body.bindMatrix);
+  m.castShadow = true;
+  r.root.add(m);
+  if (outline) {
+    const ol = new THREE.SkinnedMesh(geo, outline);
+    ol.bind(r.body.skeleton, r.body.bindMatrix);
+    r.root.add(ol);
+  }
 }
 
 const matCache = new Map<string, THREE.MeshToonMaterial>();
@@ -644,9 +671,17 @@ export interface AnimInput {
   attack?: boolean;
   swim?: boolean;
   sit?: boolean;
+  /** in the saddle: half the width of the animal's back there (units; the legs go down either side of it) */
+  ride?: number;
+  /** tipped forward as a whole (radians): as the animal under it is */
+  pitch?: number;
+  /** an animal ridden: its head held this much lower (radians), clear of its rider's face */
+  bow?: number;
   dead?: boolean;
   /** holding a gun: 1 one-handed, 2 two-handed */
   gun?: number;
+  /** holding something else in the right hand */
+  holds?: boolean;
   /** gun raised to shoot */
   aim?: boolean;
   /** rowing a boat: stroke phase (radians) */
@@ -834,13 +869,17 @@ export function animateRig(r: Rig, a: AnimInput, dt: number) {
   }
 }
 
+/** in the saddle: how far ahead the legs hang (radians) */
+const RIDE_LEG = 0.55;
+
 function animateBiped(r: Rig, a: AnimInput, dt: number) {
   const [, hips, spine, head, legL, legR, armL, armR] = r.b;
   const float = r.kind === 'float';
   const sp = a.speed;
   const runK = smooth(a.walk, a.run, sp);
   const sprintK = smooth(a.run, a.sprint, sp);
-  const moveK = smooth(0.15, a.walk * 0.5, sp) * (a.sit || a.dead ? 0 : 1);
+  const ride = a.ride !== undefined && !a.dead;
+  const moveK = smooth(0.15, a.walk * 0.5, sp) * (a.sit || ride || a.dead ? 0 : 1);
   r.phase += dt * ((sp / r.height) * 1.6 + (sp > 0.2 ? 2 : 0));
   const ph = r.phase;
   const air = a.air ? 1 : 0;
@@ -856,8 +895,13 @@ function animateBiped(r: Rig, a: AnimInput, dt: number) {
   armR.rotation.y = 0;
   armL.scale.y = 1;
   armR.scale.y = 1;
-  legL.rotation.x = damp(legL.rotation.x, Math.sin(ph) * legAmp - air * 0.75 - sit * 1.3, 18, dt);
-  legR.rotation.x = damp(legR.rotation.x, -Math.sin(ph) * legAmp + air * 0.35 - sit * 1.3, 18, dt);
+  legL.rotation.x = damp(legL.rotation.x, ride ? -RIDE_LEG : Math.sin(ph) * legAmp - air * 0.75 - sit * 1.3, 18, dt);
+  legR.rotation.x = damp(legR.rotation.x, ride ? -RIDE_LEG : -Math.sin(ph) * legAmp + air * 0.35 - sit * 1.3, 18, dt);
+  // astride: the legs go out round the animal's sides, as far as it is wide
+  const astride = ride ? Math.asin(Math.min(0.94, Math.max(0.2, (a.ride! / r.height + 0.052 - legL.position.x) / r.restY))) : 0;
+  legL.rotation.z = damp(legL.rotation.z, astride, 18, dt);
+  legR.rotation.z = damp(legR.rotation.z, -astride, 18, dt);
+  r.b[0].rotation.x = a.pitch ?? 0;
   r.swing = a.attack ? Math.min(1, r.swing + dt * 6) : Math.max(0, r.swing - dt * 4);
   const chop = a.attack ? Math.sin(t * 14) : 0;
   const armSwing = Math.sin(ph) * armAmp;
@@ -881,6 +925,12 @@ function animateBiped(r: Rig, a: AnimInput, dt: number) {
     armR.rotation.z = damp(armR.rotation.z, 0.18, 12, dt);
     armL.rotation.x = damp(armL.rotation.x, -0.7, 12, dt);
     armL.rotation.z = damp(armL.rotation.z, -0.42, 12, dt);
+  } else if (ride && !a.gun) {
+    // the hands on the saddle's horn (the right one a little higher, clear of the saddle, with something in it)
+    armL.rotation.x = damp(armL.rotation.x, -0.72, 14, dt);
+    armL.rotation.z = damp(armL.rotation.z, -0.42, 14, dt);
+    armR.rotation.x = damp(armR.rotation.x, a.holds ? -0.95 : -0.72, 14, dt);
+    armR.rotation.z = damp(armR.rotation.z, a.holds ? 0.1 : 0.42, 14, dt);
   } else if (a.gun && !a.swim && !a.dead) {
     // weapon poses: raised to the shoulder when shooting, else carried low at the right side
     // (a long gun a little out from the hip: its butt goes past the body, not into it)
@@ -970,7 +1020,7 @@ function animateBiped(r: Rig, a: AnimInput, dt: number) {
     strikeDip = dip;
   }
   const bob = Math.abs(Math.sin(ph)) * (0.016 + 0.03 * runK) * moveK * (1 - air);
-  hips.position.y = r.restY + bob + Math.sin(t * 2.1) * 0.004 * idle - sit * 0.08 + (float ? 0.05 + Math.sin(t * 2.4) * 0.04 : 0) - strikeDip * r.height * 0.4;
+  hips.position.y = r.restY + bob + Math.sin(t * 2.1) * 0.004 * idle - (sit || ride ? 0.08 : 0) + (float ? 0.05 + Math.sin(t * 2.4) * 0.04 : 0) - strikeDip * r.height * 0.4;
   r.lean = damp(r.lean, 0.08 * moveK + 0.16 * runK + 0.2 * sprintK - air * 0.1 + r.swing * 0.12, 8, dt);
   // aiming: lean into the gun a little; a shot rocks the body back
   spine.rotation.x = r.lean + strikeLean + aimLook * 0.08 - aimKick * 0.12;
@@ -1441,7 +1491,7 @@ function animateQuad(r: Rig, a: AnimInput, dt: number) {
     body.rotation.x = Math.sin(ph * 2) * 0.03 * moveK * (1 + runK * 2);
   }
   // head: nods with the stride, looks around when idle
-  head.rotation.x = damp(head.rotation.x, Math.sin(ph * 2) * 0.05 * moveK + Math.sin(t * 0.7) * 0.06 * idle, 10, dt);
+  head.rotation.x = damp(head.rotation.x, (a.bow ?? 0) + Math.sin(ph * 2) * 0.05 * moveK + Math.sin(t * 0.7) * 0.06 * idle, 10, dt);
   head.rotation.y = damp(head.rotation.y, Math.sin(t * 0.45) * 0.35 * idle, 3, dt);
   if (r.kind !== 'seal') tail.rotation.y = Math.sin(t * (moveK > 0.5 ? 9 : 2.5)) * (0.15 + 0.2 * moveK);
 }

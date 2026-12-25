@@ -171,7 +171,6 @@ export interface PlayerSave {
   vault: Slot[];
   pins: number[];       // houses whose PIN this player entered
   visited: string[];
-  hasMount: boolean;
   treasure: { x: number; y: number }[];
   team: string;
   unlocks: string[];
@@ -181,6 +180,11 @@ export interface PlayerSave {
   contestFish?: { week: string; fish: Record<string, number> };
   fishBest?: Record<string, FishSize>;
   friends?: { pid: string; name: string }[];
+  /** animals to ride (creature ids: a hundred of each were hunted) and the one ridden ('' none) */
+  mounts?: string[];
+  mount?: string;
+  /** older saves: the riding reindeer, and pets with the one that was out; all became mounts (see sim/mounts) */
+  hasMount?: boolean;
   pets?: string[];
   pet?: string;
   dead: boolean;
@@ -226,7 +230,7 @@ export interface EntSnap {
   vy?: number;
   tm?: string;  // team
   w?: string;   // worn: 'hat id|back id' (players)
-  pt?: string;  // the pet out with them (players)
+  mt?: string;  // the animal they ride (players)
 }
 
 export const EntFlags = {
@@ -276,7 +280,9 @@ export interface MeState {
   vaultUnlocked: boolean;
   vault: Slot[];
   pins: number[];
-  hasMount: boolean;
+  /** animals I can ride, the one I do ride ('' none), and whether I'm in the saddle */
+  mounts: string[];
+  mount: string;
   riding: boolean;
   inBoat: boolean;
   treasure: { x: number; y: number }[];
@@ -293,9 +299,6 @@ export interface MeState {
   inside: number;
   /** my biggest fish of each kind */
   fishBest: Record<string, FishSize>;
-  /** pets bought, and the one out with me ('' none) */
-  pets: string[];
-  pet: string;
 }
 
 export type GameEvent =
@@ -314,14 +317,14 @@ export type GameEvent =
   | { k: 'ui'; ui: string; data?: unknown }
   | { k: 'marker'; id: string; x: number; y: number; label: string; until: number }
   | { k: 'ach'; id: string }
+  /** an animal hunted for the hundredth time: mine to ride now */
+  | { k: 'mount'; id: string }
   /** a fish landed: its size, and whether it beat my record ('me') or the island's ('island') */
   | { k: 'catch'; fish: string; cm?: number; g?: number; best?: 'me' | 'island'; again?: boolean }
   /** a shipwreck washed up on a beach (null: it sank) */
   | { k: 'wreck'; wreck: WreckState | null }
   /** the island's biggest fish of a kind changed hands */
   | { k: 'fishrec'; fish: string; rec: FishRecord }
-  /** my pet noticed an enemy there */
-  | { k: 'petwarn'; foe: string; x: number; y: number }
   | { k: 'time'; time: number }
   | { k: 'weather'; w: Weather; until: number };
 

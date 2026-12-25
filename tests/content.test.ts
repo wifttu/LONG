@@ -1,11 +1,11 @@
 // Content added after the first release rounds: fish sizes and records,
-// the shipwreck event, friends and teams, pets, house shops, the auction
+// the shipwreck event, friends and teams, mounts, house shops, the auction
 // board and the regional ecosystems.
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_CONFIG } from '../src/shared/config';
 import { dayKey } from '../src/shared/sim/daily';
 import { createWorld } from '../src/shared/sim';
-import { SURFACE_H, TICK_DT, TILE } from '../src/shared/constants';
+import { MOUNT_SPEED, SURFACE_H, TICK_DT, TILE } from '../src/shared/constants';
 import { FISH, ITEMS, PAINTABLE } from '../src/shared/data/items';
 import { Rng } from '../src/shared/rng';
 import { FISH_SIZE, beats, fmtSize, fmtWeight, rollFishSize } from '../src/shared/sim/fishsize';
@@ -17,16 +17,16 @@ import { TALK } from '../src/shared/data/dialogue';
 import { isPerson } from '../src/shared/data/creatures';
 import { regionAt } from '../src/shared/world/places';
 import { Biome, T as TT, isWaterTile } from '../src/shared/world/mapgen';
-import { MOUNT_OFFER, PET_BY_ID, PET_KILLS, PET_SHOP, PETS, josa } from '../src/shared/data/pets';
+import { MOUNTS, MOUNT_KILLS, josa, mountName } from '../src/shared/data/mounts';
 import { MYSTERY_POOL, SHOPS, TRAVELER_POOL, sellTotal } from '../src/shared/data/shops';
 import { RECIPES, partsOf, storeWorth } from '../src/shared/data/recipes';
-import { compass, petWatch } from '../src/shared/sim/pets';
 import { shopCounterOf, vendMax } from '../src/shared/sim/actions';
 import { count } from '../src/shared/sim/inventory';
-import { damageStruct } from '../src/shared/sim/combat';
+import { damageCreature, damageStruct } from '../src/shared/sim/combat';
 import type { Struct } from '../src/shared/sim/types';
 import { standHeight } from '../src/shared/world/height';
 import { PAINT_AREA, paintCover } from '../src/client/three/paint';
+import seats from '../src/client/three/mounts.json';
 
 function setup() {
   const w = createWorld({ ...DEFAULT_CONFIG });
@@ -300,144 +300,259 @@ describe('teams of four and friends', () => {
   });
 });
 
-describe('pets and the mount merchant', () => {
+describe('animals to ride: a hundred of a kind hunted', () => {
   type W = ReturnType<typeof setup>['w'];
   type P = ReturnType<typeof setup>['p'];
-  const atMerchant = (w: W, p: P) => {
-    const n = w.map.npcs.find((s) => s.shop === PET_SHOP)!;
-    p.x = n.x + 20;
-    p.y = n.y;
-    return n;
+  const act = (w: W, p: P, a: string, m: Record<string, unknown> = {}) => w.handle(p.id, { t: 'act', a, ...m });
+  const said = (p: P, text: string) => p.events.some((e) => e.k === 'notice' && e.text === text);
+  const won = (p: P) => p.events.filter((e) => e.k === 'mount').map((e) => (e as { id: string }).id);
+  /** one animal of the kind beside me, killed by me */
+  const hunt = (w: W, p: P, type: string) => {
+    const c = w.spawnCreature(type, p.x + 30, p.y, -1);
+    damageCreature(w, c, 1e6, p);
+    expect(c.state).toBe('dead');
   };
-  const buy = (w: W, p: P, id: string) => {
-    const n = w.map.npcs.find((s) => s.shop === PET_SHOP)!;
-    w.handle(p.id, { t: 'act', a: 'pet', op: 'buy', id, shop: PET_SHOP, x: n.x, y: n.y });
+  /** dry, open ground to ride about on */
+  const meadow = (w: W, p: P) => {
+    const hq = w.map.towns.find((t) => t.id === 'hq')!;
+    p.x = hq.x + 220;
+    p.y = hq.y + 40;
   };
 
-  it('the merchant stands in the main town on dry land, apart from everyone else', () => {
+  it('are the thirteen four-legged animals of the islands, with a saddle and a seat for each', () => {
     const { w } = setup();
-    const here = w.map.npcs.filter((s) => s.shop === PET_SHOP);
-    expect(here.length).toBe(1);
-    const n = here[0];
-    expect(isWaterTile(w.map.tiles[Math.floor(n.y / TILE) * w.map.w + Math.floor(n.x / TILE)])).toBe(false);
-    for (const o of w.map.npcs) if (o !== n) expect(Math.hypot(o.x - n.x, o.y - n.y), o.shop).toBeGreaterThan(40);
-    expect(SHOPS[PET_SHOP].special).toBe('pets');
-    // every pet is a four-legged animal of the island
-    for (const d of PETS) expect(w.map.spawns.some((sp) => sp.creature === d.id), d.id).toBe(true);
+    expect(MOUNTS.length).toBe(13);
+    const drawnAs: Record<string, string> = { deer: 'reindeer', polar_bear: 'bear' };
+    for (const id of MOUNTS) {
+      expect(w.map.spawns.some((sp) => sp.creature === id), id).toBe(true);
+      const seat = (seats as Record<string, { tall: number; seat: number[]; half: number }>)[drawnAs[id] ?? id];
+      expect(seat, id).toBeTruthy();
+      // its rider sits on its back: high enough for their legs, no higher than it is tall
+      expect(seat.seat[0], id).toBeGreaterThan(0.5);
+      expect(seat.seat[0], id).toBeLessThan(seat.tall);
+    }
   });
 
-  it('sells a pet after 100 kills of its animal, for mk, only at the merchant', () => {
+  it('nobody sells them: the hundredth one brought down is mine to ride at once, without paying', () => {
     const { w, p } = setup();
-    p.mk = 100000;
-    p.stats.kill_fox = PET_KILLS;
-    // away from the merchant: nothing
-    w.handle(p.id, { t: 'act', a: 'pet', op: 'buy', id: 'fox' });
-    expect(p.pets).toEqual([]);
-    atMerchant(w, p);
-    p.stats.kill_fox = PET_KILLS - 1;
+    meadow(w, p);
+    p.mk = 777;
+    p.stats.kill_fox = MOUNT_KILLS - 2;
+    hunt(w, p, 'fox');
+    expect(p.stats.kill_fox).toBe(99);
+    expect(p.mounts).toEqual([]);
+    expect(won(p)).toEqual([]);
     p.events = [];
-    buy(w, p, 'fox');
-    expect(p.pets).toEqual([]);
-    expect(p.events.some((e) => e.k === 'notice' && e.text === '여우를 100마리 사냥해야 살 수 있어요. (지금 99마리)')).toBe(true);
-    p.stats.kill_fox = PET_KILLS;
+    act(w, p, 'mount');
+    expect(p.riding).toBe(false);
+    expect(said(p, '탈것이 없습니다. 한 동물을 100마리 잡으면 그 동물을 탈 수 있어요.')).toBe(true);
+    hunt(w, p, 'fox');
+    expect(p.mounts).toEqual(['fox']);
+    expect(p.mount).toBe('fox');
+    expect(won(p)).toEqual(['fox']);
+    expect(p.mk).toBe(777);
+    // only the once
     p.events = [];
-    buy(w, p, 'fox');
-    expect(p.pets).toEqual(['fox']);
-    expect(p.pet).toBe('fox');
-    expect(p.mk).toBe(100000 - PET_BY_ID.fox.price);
-    // the list comes again, the fox owned and out
-    const shop = p.events.find((e) => e.k === 'ui' && e.ui === 'shop') as { data: { pets: { pets: { id: string; owned: boolean; kills: number }[]; out: string } } } | undefined;
-    expect(shop?.data.pets.pets.find((o) => o.id === 'fox')).toMatchObject({ owned: true, kills: 100 });
-    expect(shop?.data.pets.out).toBe('fox');
-    // not twice, and not without the money
-    buy(w, p, 'fox');
-    expect(p.mk).toBe(100000 - PET_BY_ID.fox.price);
-    p.stats.kill_bear = 140;
-    p.mk = 10;
-    buy(w, p, 'bear');
-    expect(p.pets).toEqual(['fox']);
-    expect(p.mk).toBe(10);
+    hunt(w, p, 'fox');
+    expect(p.mounts).toEqual(['fox']);
+    expect(won(p)).toEqual([]);
+    act(w, p, 'mount');
+    expect(p.riding).toBe(true);
+    // each kind is counted for itself
+    act(w, p, 'mount');
+    hunt(w, p, 'wolf');
+    expect(p.stats.kill_wolf).toBe(1);
+    expect(p.mounts).toEqual(['fox']);
+    // no merchant and no price anywhere
+    expect(w.map.npcs.some((n) => /mount|pet/.test(n.shop))).toBe(false);
+    expect(Object.keys(SHOPS).some((id) => /mount|pet/.test(id))).toBe(false);
   });
 
-  it('sells the riding reindeer after 100 reindeer; no wild mounts roam and the saddle tames nothing', () => {
+  it('a hundred from nothing, summoned ones too, whatever brings them down', () => {
     const { w, p } = setup();
-    expect([...w.creatures.values()].some((c) => c.type === 'mount_elk')).toBe(false);
-    atMerchant(w, p);
-    p.mk = 5000;
-    p.stats.kill_reindeer = 37;
-    buy(w, p, 'mount');
-    expect(p.hasMount).toBe(false);
-    p.stats.kill_reindeer = 100;
-    buy(w, p, 'mount');
-    expect(p.hasMount).toBe(true);
-    expect(p.mk).toBe(5000 - MOUNT_OFFER.price);
-    // a reindeer pet is a separate purchase
-    expect(p.pets).toEqual([]);
+    meadow(w, p);
+    for (let k = 0; k < 100; k++) {
+      expect(p.mounts, `after ${k}`).toEqual([]);
+      hunt(w, p, 'hare');
+    }
+    expect(p.mounts).toEqual(['hare']);
+    // the count is told on the way: the first one, then every 25
+    const told = p.events.filter((e) => e.k === 'notice' && e.text.startsWith(mountName('hare'))).map((e) => (e as { text: string }).text);
+    expect(told.map((t) => t.slice(mountName('hare').length + 1).split(' ')[0])).toEqual(['1/100마리', '25/100마리', '50/100마리', '75/100마리']);
+    // someone else's hare, or one nobody hunted, is not mine
+    damageCreature(w, w.spawnCreature('hare', p.x + 30, p.y, -1), 1e6, null);
+    expect(p.stats.kill_hare).toBe(100);
+  });
+
+  it('what is not an animal to ride never becomes one', () => {
+    const { w, p } = setup();
+    meadow(w, p);
+    for (const type of ['crab', 'duck', 'capercaillie', 'seagull']) {
+      p.stats['kill_' + type] = 99;
+      hunt(w, p, type);
+      expect(p.stats['kill_' + type]).toBe(100);
+    }
+    expect(p.mounts).toEqual([]);
+    expect(p.events.some((e) => e.k === 'notice' && e.text.includes('탈것'))).toBe(false);
+  });
+
+  it('keeps every animal won and rides the one picked, changing over in the saddle too', () => {
+    const { w, p } = setup();
+    meadow(w, p);
+    p.stats.kill_reindeer = p.stats.kill_bear = 99;
+    hunt(w, p, 'reindeer');
+    hunt(w, p, 'bear');
+    expect(p.mounts).toEqual(['reindeer', 'bear']);
+    // the newest is the one to try
+    expect(p.mount).toBe('bear');
+    act(w, p, 'mount');
+    expect(p.riding).toBe(true);
+    act(w, p, 'mount_pick', { id: 'reindeer' });
+    expect(p.mount).toBe('reindeer');
+    expect(p.riding).toBe(true);
+    // not one I don't have
+    act(w, p, 'mount_pick', { id: 'wolf' });
+    act(w, p, 'mount_pick');
+    expect(p.mount).toBe('reindeer');
+    // won in the saddle (my turret got it): I stay on the one I ride
+    p.stats.kill_fox = 99;
+    p.riding = true;
+    hunt(w, p, 'fox');
+    expect(p.mounts).toEqual(['reindeer', 'bear', 'fox']);
+    expect(p.mount).toBe('reindeer');
+    act(w, p, 'mount');
+    expect(p.riding).toBe(false);
+    // no tame animals roam about, and the old saddle tames nothing
+    expect([...w.creatures.values()].some((q) => q.type === 'mount_elk')).toBe(false);
     expect(ITEMS.saddle.tool).toBeUndefined();
     expect(SHOPS.filo.sells?.some((l) => l.id === 'saddle') ?? false).toBe(false);
   });
 
-  it('takes a pet out or sends it home; the pets are saved, loaded and shown to others', () => {
+  it('others see which animal someone rides, and only while they ride it', () => {
     const { w, p } = setup();
-    p.pets = ['fox', 'wolf'];
-    w.handle(p.id, { t: 'act', a: 'pet', op: 'out', id: 'wolf' });
-    expect(p.pet).toBe('wolf');
-    w.handle(p.id, { t: 'act', a: 'pet', op: 'out', id: 'bear' });
-    expect(p.pet).toBe('wolf');
-    w.handle(p.id, { t: 'act', a: 'pet', op: 'away' });
-    expect(p.pet).toBe('');
-    w.handle(p.id, { t: 'act', a: 'pet', op: 'out', id: 'fox' });
+    meadow(w, p);
+    p.mounts = ['fox', 'wolf'];
+    p.mount = 'wolf';
     const other = w.addPlayer({ name: '이웃', skin: 'player_orange', pid: 'test-2' });
     other.x = p.x + 40;
     other.y = p.y;
-    expect(w.snapshotFor(other).ents.find((e) => e.id === p.id)?.pt).toBe('fox');
-    const save = w.savePlayer(p);
-    expect(save.pets).toEqual(['fox', 'wolf']);
-    expect(save.pet).toBe('fox');
-    // loaded elsewhere: unknown pets are dropped
-    const w2 = createWorld({ ...DEFAULT_CONFIG });
-    w2.saves.set('test-1', { ...save, pets: [...save.pets!, 'dragon'] });
-    const p2 = w2.addPlayer({ name: '테스터', skin: 'player_orange', pid: 'test-1' });
-    expect(p2.pets).toEqual(['fox', 'wolf']);
-    expect(p2.pet).toBe('fox');
+    const seen = () => w.snapshotFor(other).ents.find((e) => e.id === p.id)!;
+    expect(seen().mt).toBeUndefined();
+    act(w, p, 'mount');
+    expect(seen().mt).toBe('wolf');
+    act(w, p, 'mount_pick', { id: 'fox' });
+    expect(seen().mt).toBe('fox');
+    act(w, p, 'mount');
+    expect(seen().mt).toBeUndefined();
   });
 
-  it('a pet out warns of an enemy close by, which way and how far, once per enemy', () => {
+  it('every one of them is faster than running on foot, and costs no energy', () => {
+    const far = (mount: string) => {
+      const { w, p } = setup();
+      w.creatures.clear();
+      meadow(w, p);
+      p.mounts = [...MOUNTS];
+      if (mount) {
+        p.mount = mount;
+        p.riding = true;
+      }
+      const [x, e] = [p.x, p.energy];
+      for (let k = 0; k < 10; k++) {
+        p.input.mx = 1;
+        p.input.my = 0;
+        p.input.run = true;
+        w.step(TICK_DT);
+      }
+      return { gone: p.x - x, used: e - p.energy };
+    };
+    const foot = far('');
+    for (const id of MOUNTS) {
+      const ride = far(id);
+      expect(ride.gone, id).toBeGreaterThan(foot.gone * 1.2);
+      expect(ride.gone, id).toBeLessThanOrEqual(MOUNT_SPEED * TICK_DT * 10 + 0.01);
+      expect(ride.used, id).toBeLessThan(foot.used);
+    }
+  });
+
+  it('gets off at a door, in the water and on dying, and cannot get on there', () => {
     const { w, p } = setup();
     w.creatures.clear();
-    p.pets = ['fox'];
-    p.pet = 'fox';
-    const wolf = w.spawnCreature('wolf', p.x + 5 * TILE, p.y, -1);
-    w.spawnCreature('reindeer', p.x - 3 * TILE, p.y, -1);
-    p.events = [];
-    petWatch(w);
-    expect(p.events.filter((e) => e.k === 'petwarn')).toEqual([{ k: 'petwarn', foe: 'wolf', x: wolf.x, y: wolf.y }]);
-    expect(p.events.some((e) => e.k === 'notice' && e.text === '🦊 여우가 경계해요! 동쪽 5칸에 늑대')).toBe(true);
-    // the same wolf is not pointed out again for a while
-    p.events = [];
-    w.time += 10;
-    petWatch(w);
-    expect(p.events.some((e) => e.k === 'petwarn')).toBe(false);
-    w.time += 40;
-    petWatch(w);
-    expect(p.events.some((e) => e.k === 'petwarn')).toBe(true);
-    // no pet out, no warning; an enemy too far off goes unnoticed
-    p.events = [];
-    w.time += 60;
-    p.pet = '';
-    petWatch(w);
-    expect(p.events.length).toBe(0);
-    p.pet = 'fox';
-    wolf.x = p.x + 20 * TILE;
-    w.time += 60;
-    petWatch(w);
-    expect(p.events.length).toBe(0);
+    meadow(w, p);
+    p.mounts = ['bear'];
+    p.mount = 'bear';
+    act(w, p, 'mount');
+    expect(p.riding).toBe(true);
+    // into a sauna
+    const home = { x: p.x, y: p.y };
+    const sauna: Struct = { id: w.newId(), kind: 'sauna', x: p.x, y: p.y - 60, rot: 0, owner: p.pid, ownerName: p.name, team: p.team, hp: 500, maxHp: 500 };
+    w.addStruct(sauna);
+    p.y = sauna.y + 50;
+    act(w, p, 'enter', { id: sauna.id });
+    expect(p.inside).toBe(sauna.id);
+    expect(p.riding).toBe(false);
+    act(w, p, 'mount');
+    expect(p.riding).toBe(false);
+    act(w, p, 'exit');
+    act(w, p, 'mount');
+    expect(p.riding).toBe(true);
+    // into the sea
+    const t = w.map.tiles.findIndex((v) => v === TT.DEEP);
+    p.x = ((t % w.map.w) + 0.5) * TILE;
+    p.y = (Math.floor(t / w.map.w) + 0.5) * TILE;
+    w.step(TICK_DT);
+    expect(p.riding).toBe(false);
+    act(w, p, 'mount');
+    expect(p.riding).toBe(false);
+    // and the animal is still mine
+    p.x = home.x;
+    p.y = home.y;
+    w.step(TICK_DT);
+    act(w, p, 'mount');
+    expect(p.riding).toBe(true);
+    w.killPlayer(p, 'kill', null);
+    expect(p.riding).toBe(false);
+    act(w, p, 'mount');
+    expect(p.riding).toBe(false);
+    expect(p.mounts).toEqual(['bear']);
   });
 
-  it('names the way on the map and picks the right Korean particle', () => {
-    expect(compass(0, 0, 10, 0)).toBe('동쪽');
-    expect(compass(0, 0, 0, -10)).toBe('북쪽');
-    expect(compass(0, 0, -10, 10)).toBe('남서쪽');
+  it('the animals are saved; older saves keep theirs, and a hundred hunted before now count', () => {
+    const { w, p } = setup();
+    p.mounts = ['fox', 'wolf'];
+    p.mount = 'wolf';
+    const save = w.savePlayer(p);
+    expect(save.mounts).toEqual(['fox', 'wolf']);
+    expect(save.mount).toBe('wolf');
+    const load = (s: Partial<typeof save>) => {
+      const w2 = createWorld({ ...DEFAULT_CONFIG });
+      w2.saves.set('test-1', { ...save, mounts: undefined, mount: undefined, stats: {}, ...s });
+      const q = w2.addPlayer({ name: '테스터', skin: 'player_orange', pid: 'test-1' });
+      return [q.mounts, q.mount];
+    };
+    // (an animal it does not know is dropped)
+    expect(load({ mounts: ['fox', 'wolf', 'dragon'], mount: 'wolf' })).toEqual([['fox', 'wolf'], 'wolf']);
+    expect(load({ mounts: ['fox', 'wolf'], mount: 'dragon' })).toEqual([['fox', 'wolf'], 'fox']);
+    // older saves: the riding reindeer, and what was sold as a pet
+    expect(load({ hasMount: true })).toEqual([['reindeer'], 'reindeer']);
+    expect(load({ hasMount: true, pets: ['bear', 'reindeer'], pet: 'bear' })).toEqual([['reindeer', 'bear'], 'reindeer']);
+    expect(load({ pets: ['bear', 'hare'], pet: 'hare' })).toEqual([['bear', 'hare'], 'hare']);
+    expect(load({ pets: ['bear', 'hare'], pet: '' })).toEqual([['bear', 'hare'], 'bear']);
+    // hunted a hundred of before the rule was this one
+    expect(load({ stats: { kill_wolf: 140, kill_boar: 100, kill_fox: 99, kill_duck: 300 } })).toEqual([['boar', 'wolf'], 'boar']);
+    expect(load({ pets: ['bear'], pet: 'bear', stats: { kill_bear: 112, kill_wolf: 100 } })).toEqual([['bear', 'wolf'], 'bear']);
+    expect(load({})).toEqual([[], '']);
+  });
+
+  it('nothing in the game speaks of pets or of buying a mount', () => {
+    const words = [
+      ...Object.values(ITEMS).flatMap((i) => [i.name, i.desc ?? '']),
+      ...Object.values(SHOPS).flatMap((q) => [q.name, q.greet ?? '']),
+      ...Object.values(TALK).flat(),
+    ];
+    expect(words.filter((t) => t.includes('펫') || t.includes('탈것'))).toEqual([]);
+  });
+
+  it('picks the right Korean particle', () => {
     expect(josa('곰', '이', '가')).toBe('곰이');
     expect(josa('여우', '이', '가')).toBe('여우가');
     expect(josa('늑대', '을', '를')).toBe('늑대를');

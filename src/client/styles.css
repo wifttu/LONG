@@ -297,7 +297,6 @@ summary { cursor: pointer; padding: 6px 0; }
 .l3d.name.owner { font-size: 12px; color: #e8f4ff; opacity: .9; }
 .l3d.qmark { font-size: 24px; color: #ffd24a; text-shadow: 0 2px 0 #7a4a00, 0 0 6px rgba(0,0,0,.6); animation: qbob 1.2s ease-in-out infinite; }
 @keyframes qbob { 50% { margin-top: -5px; } }
-.l3d.petwarn { width: 26px; height: 26px; border-radius: 50%; background: #ff5b30; color: #fff; font-size: 18px; font-weight: 900; line-height: 26px; text-align: center; text-shadow: none; box-shadow: 0 0 0 2px #fff, 0 3px 0 2px #7a2410; animation: qbob .45s ease-in-out infinite; }
 .l3d.town { font-size: 17px; color: #fff; letter-spacing: 1px; opacity: .92; }
 .l3d.sign-text, .l3d.gate-text { font-size: 12px; background: rgba(40,28,16,.78); padding: 2px 7px; border-radius: 6px; max-width: 180px; white-space: normal; text-shadow: none; }
 .l3d.crate-label { font-size: 12px; background: rgba(10,16,22,.7); padding: 2px 8px; border-radius: 8px; text-shadow: none; }
@@ -1140,8 +1139,10 @@ button.greet { font: inherit; text-align: left; cursor: pointer; border: 0; }
 .gs-bolts i { flex: 1; height: 12px; border-radius: 4px; background: rgba(74, 54, 38, .15); }
 .gs-bolts i.on { background: #f2c94c; box-shadow: inset 0 -2px 0 rgba(0,0,0,.12); }
 .gs-bolts.low i.on { background: #eb6a4a; }
-.gs-chips { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 6px; margin-top: 8px; }
-.stat-card.tap { cursor: pointer; }
+.gs-chips { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; margin-top: 8px; }
+.stat-card.tap { position: relative; cursor: pointer; }
+/* opens a window of its own */
+.stat-card.tap::after { content: '›'; position: absolute; top: 1px; right: 8px; font-size: 19px; line-height: 1; color: var(--c-orange); }
 .stat-card.tap:active { box-shadow: inset 0 0 0 2px var(--c-orange); }
 .gear-pick-item.on { box-shadow: inset 0 0 0 2px var(--c-orange); }
 .gs-chips .stat-card { padding: 4px 3px 3px; }
@@ -1162,9 +1163,6 @@ button.greet { font: inherit; text-align: left; cursor: pointer; border: 0; }
 .gp-text { display: flex; flex-direction: column; min-width: 0; }
 .gp-text b { font-weight: normal; font-size: 14px; }
 .gp-text small { font-size: 12px; color: var(--c-ink2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.gear-pick-list.pet-pick { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
-.pet-pick .gear-pick-item { gap: 6px; padding: 5px 6px; }
-.pet-pick .icon { flex: none; }
 .ach-stats { grid-template-columns: repeat(auto-fill, minmax(84px, 1fr)); margin-bottom: 4px; }
 .ach-stats .stat-card { padding: 5px 4px 4px; }
 
@@ -1573,6 +1571,31 @@ body.editing #ui > *:not(.toasts):not(.pop-host):not(.sheet-host):not(.ed) { dis
 .q-daily { margin-top: 12px; margin-bottom: 8px; }
 .q-daily .q-goal .price b { font-size: 16px; }
 .upg-act { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
+
+/* ================================================================ animals to ride: the window with all of them, the ride button */
+.sky-pic.beast { width: 78px; height: 72px; }
+.sky-pic.beast img { width: 92%; height: 92%; object-fit: contain; }
+.popup:has(> .mount-win) { width: min(94vw, 720px); max-height: 92vh; padding: 12px 14px 14px; }
+.mount-top { display: flex; align-items: center; gap: 12px; margin-bottom: 8px; }
+.mount-top .gear-pick-title { margin: 0; }
+.mount-top .x { margin-left: auto; background: var(--c-paper); box-shadow: inset 0 0 0 2px var(--c-edge), 0 3px 0 var(--c-edge-d); }
+.mount-more { color: var(--c-orange-t); }
+.mount-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 7px; }
+.mount-tile { display: flex; flex-direction: column; align-items: center; min-width: 0; padding: 6px 4px 7px; border: 0; border-radius: 12px; background: var(--c-paper); box-shadow: inset 0 0 0 2px var(--c-edge); color: var(--c-ink); font: inherit; }
+.mount-tile:active { box-shadow: inset 0 0 0 2px var(--c-orange); }
+.mount-tile .sky-pic { max-width: 100%; }
+.mount-tile:not(.own) .sky-pic { filter: grayscale(.55); opacity: .75; }
+.mount-tile.own { background: #f2faec; box-shadow: inset 0 0 0 2px #a9d6b2; }
+.mount-tile.on { box-shadow: inset 0 0 0 3px var(--c-orange); }
+.mount-tile b { font-weight: normal; font-size: 14px; line-height: 1.3; margin-top: 3px; white-space: nowrap; }
+.mount-tag { font-size: 12px; line-height: 17px; padding: 0 9px; border-radius: 999px; background: #dcefdd; color: #235c33; white-space: nowrap; }
+.mount-tile.on .mount-tag { background: var(--c-orange-d, #c9781e); color: #fff; }
+.mount-kills { display: flex; align-items: center; gap: 5px; align-self: stretch; padding: 0 4px; font-size: 12px; line-height: 17px; color: var(--c-ink2); white-space: nowrap; }
+.mount-kills .prog { flex: 1; margin: 0; height: 6px; background: rgba(74, 54, 38, .12); }
+.mount-pop b { font-weight: normal; font-size: 19px; line-height: 1.35; }
+.beast-ic { display: block; width: 100%; height: 100%; object-fit: contain; }
+.stat-ic .beast-ic { width: 24px; height: 24px; }
+.round .beast-ic { width: 80%; height: 80%; }
 
 /* ================================================================ the greenhouse's beds and the house's power */
 .gh-head { display: flex; align-items: center; gap: 8px; flex: 1; justify-content: flex-end; min-width: 0; }

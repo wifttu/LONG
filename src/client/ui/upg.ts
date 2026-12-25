@@ -9,6 +9,11 @@ export function skyPic(content: Node, cls = ''): HTMLElement {
   return h('div', { class: 'sky-pic' + (cls ? ' ' + cls : '') }, content);
 }
 
+/** An animal's picture on the sky tile. */
+export function beastPic(id: string): HTMLElement {
+  return skyPic(h('img', { src: `assets/animals/${id}.webp`, alt: '' }), 'beast');
+}
+
 /** The house as it would look, drawn by the 3D view (the pictures of the upgrade window). */
 export function housePic(l: HouseLook, big = false): HTMLImageElement {
   const img = h('img', { class: 'upg-pic' + (big ? ' big' : ''), alt: '' }) as HTMLImageElement;

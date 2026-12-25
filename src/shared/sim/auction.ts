@@ -10,7 +10,7 @@
 // bids on their own sale, and nobody has more than 5 up at once.
 
 import { ITEMS } from '../data/items';
-import { josa } from '../data/pets';
+import { josa } from '../data/mounts';
 import { addItem, removeItem, room } from './inventory';
 import type { Slot } from './types';
 

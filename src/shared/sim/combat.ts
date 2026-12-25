@@ -9,6 +9,7 @@ import { hash2 } from '../rng';
 import { QUESTS } from '../data/progress';
 import { removeItem } from './inventory';
 import { pumps, tendCrops, tendGreenhouse } from './farm';
+import { countKill } from './mounts';
 import { POWER_USE, powerPlan, type PowerPlan } from './power';
 import { SHOT_Z, TURRET_Z, bodyCovers, feetZ, feetZIn, flightStop, roomStop, segRect, segRound, shotClear, structCovers, structSpan } from './los';
 import type { Struct } from './types';
@@ -405,7 +406,7 @@ export function killCreature(w: World, c: Creature, killer: Player | null) {
     if (w.rng.chance(d.p)) w.dropItem(c.x, c.y, { id: d.id, n: w.rng.int(d.min, d.max) });
   }
   if (killer) {
-    killer.stats['kill_' + c.type] = (killer.stats['kill_' + c.type] ?? 0) + 1;
+    countKill(w, killer, c.type);
     if (['hazel_hen', 'ptarmigan', 'peacock', 'capercaillie', 'duck', 'chicken', 'seagull'].includes(c.type)) w.unlockAch(killer, 'bird');
     for (const q of killer.quests) {
       QUESTS[q.id]?.objectives.forEach((o, i) => {

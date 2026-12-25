@@ -90,10 +90,6 @@
     "file": "moose.glb",
     "yaw": 3.141592653589793
   },
-  "mount_elk": {
-    "file": "mount_elk.glb",
-    "yaw": 3.141592653589793
-  },
   "npc_botanist": {
     "file": "npc_botanist.glb",
     "yaw": -1.5707963267948966

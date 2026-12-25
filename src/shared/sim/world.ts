@@ -34,8 +34,7 @@ import { newBoard, type BoardState } from './board';
 import { auctionExpire, auctionNews, newAuctions, type AuctionState } from './auction';
 import type { FishRecord, FishSize } from './fishsize';
 import { WRECK_LOCK, findWreckSpot, hitsWreck, makeWreck, type WreckState } from './wreck';
-import { petWatch } from './pets';
-import { PET_BY_ID } from '../data/pets';
+import { savedMounts } from './mounts';
 import { convertGreenhouse, growth } from './farm';
 import { isElectric } from './power';
 import { WALK_IN, benchHeight, fixtures, isWalkIn } from './walkin';
@@ -186,7 +185,6 @@ export class Player {
   /** where the boat last floated (it is moored there if its rower ends up off the water) */
   boatX = 0;
   boatY = 0;
-  hasMount = false;
   fishing: FishingState | null = null;
   cooking: CookJob | null = null;
   typing = false;
@@ -225,12 +223,9 @@ export class Player {
   fishBest: Record<string, FishSize> = {};
   /** people I'm friends with (by pid; the name as it was last seen) */
   friends: { pid: string; name: string }[] = [];
-  /** pets bought (animal ids) and the one out with me ('' none) */
-  pets: string[] = [];
-  pet = '';
-  /** pet warnings: not again before this; when each enemy was last pointed out */
-  petWarnAt = 0;
-  petSeen = new Map<number, number>();
+  /** animals to ride (creature ids: a hundred of each hunted) and the one I ride ('' none) */
+  mounts: string[] = [];
+  mount = '';
   /** the trade with another player I'm in (0: none) */
   ptrade = 0;
   lastAttack = -10;
@@ -525,8 +520,8 @@ export class World {
       pid: p.pid, name: p.name, skin: p.skin, x: p.x, y: p.y, energy: p.energy, mk, inv, equip: clone(p.equip),
       ammo: p.ammo, arrows: p.arrows, fuel: p.fuel, comp: clone(p.comp), quests: clone(p.quests), questsDone: [...p.questsDone],
       ach: [...p.ach], stats: { ...p.stats }, blueprints: [...p.blueprints], known: [...p.known], fame: p.fame, houseSlots: p.houseSlots,
-      vaultUnlocked: p.vaultUnlocked, vault: clone(p.vault), pins: [...p.pins], visited: [...p.visited], hasMount: p.hasMount,
-      treasure: clone(p.treasure), team: p.team, unlocks: [...p.unlocks], daily: p.daily ? clone(p.daily) : undefined, contestClaimed: p.contestClaimed || undefined, contestFish: p.contestFish ? clone(p.contestFish) : undefined, fishBest: { ...p.fishBest }, friends: p.friends.map((f) => ({ ...f })), pets: p.pets.length ? [...p.pets] : undefined, pet: p.pet || undefined, dead: p.dead, inside: p.inside, inBoat: p.inBoat || undefined,
+      vaultUnlocked: p.vaultUnlocked, vault: clone(p.vault), pins: [...p.pins], visited: [...p.visited],
+      treasure: clone(p.treasure), team: p.team, unlocks: [...p.unlocks], daily: p.daily ? clone(p.daily) : undefined, contestClaimed: p.contestClaimed || undefined, contestFish: p.contestFish ? clone(p.contestFish) : undefined, fishBest: { ...p.fishBest }, friends: p.friends.map((f) => ({ ...f })), mounts: [...p.mounts], mount: p.mount, dead: p.dead, inside: p.inside, inBoat: p.inBoat || undefined,
       boatPub: (p.inBoat && p.boatPub) || undefined,
     };
   }
@@ -563,7 +558,6 @@ export class World {
     p.vault = s.vault?.length ? s.vault.map(known) : emptySlots(VAULT_SLOTS);
     p.pins = s.pins;
     p.visited = s.visited;
-    p.hasMount = s.hasMount;
     p.treasure = s.treasure ?? [];
     p.team = s.team ?? '';
     p.unlocks = s.unlocks ?? [];
@@ -571,8 +565,7 @@ export class World {
     p.contestClaimed = s.contestClaimed ?? '';
     p.contestFish = s.contestFish ?? null;
     p.fishBest = s.fishBest ?? {};
-    p.pets = (s.pets ?? []).filter((id) => PET_BY_ID[id]);
-    p.pet = s.pet && p.pets.includes(s.pet) ? s.pet : '';
+    ({ mounts: p.mounts, mount: p.mount } = savedMounts(s));
     p.friends = Array.isArray(s.friends) ? s.friends : [];
     p.dead = s.dead;
     if (p.dead) p.deadAt = this.time;
@@ -1538,7 +1531,6 @@ export class World {
     const now = this.time;
     this.updateWeather();
     checkTrades(this);
-    petWatch(this);
     // auctions whose time is up: the seller and the winner hear about it wherever they are
     for (const a of auctionExpire(this.auction)) this.auctionTold(a);
     // drops expire
@@ -1856,7 +1848,7 @@ export class World {
         id: o.id, k: 'p', x: Math.round(o.x), y: Math.round(o.y), s: o.skin, nm: o.name, f: Math.round(o.face * 100),
         h: Math.round(o.energy), st, e: (o.emoteUntil > now ? `emote:${o.emote}:${o.emoteSeq}` : '') || (o.equip.hand?.id ?? ''),
         n: o.fame, tm: o.team || undefined, w: o.equip.hat || o.equip.back ? `${o.equip.hat?.id ?? ''}|${o.equip.back?.id ?? ''}` : undefined,
-        pt: o.pet || undefined,
+        mt: o.riding ? o.mount : undefined,
       });
     }
     for (const c of this.creatures.values()) {
@@ -1912,12 +1904,10 @@ export class World {
       cooking: p.cooking ? { until: p.cooking.until, out: p.cooking.out, left: p.cooking.left } : null,
       comp: p.comp, quests: p.quests, questsDone: p.questsDone, ach: p.ach, blueprints: p.blueprints, known: p.known, fame: p.fame,
       houseSlots: p.houseSlots, houseMax: this.houseMax(p), vaultUnlocked: p.vaultUnlocked, vault: p.vault, pins: p.pins,
-      hasMount: p.hasMount, riding: p.riding, inBoat: p.inBoat, treasure: p.treasure, team: p.team, dead: p.dead,
+      mounts: p.mounts, mount: p.mount, riding: p.riding, inBoat: p.inBoat, treasure: p.treasure, team: p.team, dead: p.dead,
       respawnOptions: p.dead ? this.respawnOptions(p) : [], aggro: p.aggroUntil > this.time ? Math.ceil(p.aggroUntil - this.time) : 0,
       admin: p.admin, inside: p.inside, climate: p.climate, region: p.region, stats: p.stats, unlocks: p.unlocks, daily: p.daily,
       fishBest: p.fishBest,
-      pets: p.pets,
-      pet: p.pet,
     };
   }
 

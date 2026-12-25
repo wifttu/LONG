@@ -1134,11 +1134,9 @@ export function buildWorld(seed: number): WorldMap {
   startOutposts.push('hq');
   // the players' request board, on the west side of the plaza where everyone passes
   npcs.push({ shop: 'request_board', x: px(hq.x - 7), y: px(hq.y), kind: 'board' });
-  // spots added after the map was laid out (the pet merchant, the auction board). They join the
-  // NPC list only after the props are placed, so the plaza's barrels and benches stay where they were.
+  // a spot added after the map was laid out (the auction board). It joins the NPC list only after
+  // the props are placed, so the plaza's barrels and benches stay where they were.
   const lateNpcs: NpcSpawn[] = [
-    // the mount-and-pet merchant across the plaza from the request board
-    { shop: 'pet_merchant', x: px(hq.x + 7), y: px(hq.y), kind: 'npc' },
     // the auction board beside the request board, facing the same way
     { shop: 'auction_board', x: px(hq.x - 9), y: px(hq.y), kind: 'board' },
   ];
