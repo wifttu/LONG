@@ -1,47 +1,28 @@
-// The character on the customize screen (on the title, before any game runs):
-// a WebGL canvas of its own that keeps drawing a slow idle, turns when dragged
-// and leans in to the face while face parts are being chosen; and small still
-// pictures of the choices (the same character with one part changed), made one
-// at a time between frames so the screen never stalls.
+// The character in the wardrobe (on the title, before any game runs): a WebGL
+// canvas of its own that keeps drawing a slow idle in a small wooden dressing
+// room, turns when dragged and leans in to the face while things for the head
+// are being chosen; and the small pictures of the choices (lookthumbs.ts).
 
 import * as THREE from 'three';
 import { isLookCode } from '../../shared/data/looks';
 import { chibiReady, makeChibiRig, warmChibi } from './chibi';
+import { inked, LookThumbs, type ThumbView } from './lookthumbs';
 import { loadOneModel } from './models';
 import { animateRig, makeRig, type Rig } from './rig';
-import { inkUniforms } from './toon';
+import { wear } from './wear';
 
-export type Focus = 'head' | 'body';
-/** the small pictures: the hair from a little behind the side, the face from the front, or the whole figure */
-export type ThumbView = 'hair' | 'face' | 'body';
+export type { ThumbView } from './lookthumbs';
+export type Focus = 'head' | 'chest' | 'body';
 
 const IDLE = { speed: 0, walk: 1.5, run: 3.5, sprint: 6 };
-/** camera height, distance and look-at height for the whole figure and the face */
-const FRAME: Record<Focus, [number, number, number]> = { body: [0.7, 2.6, 0.49], head: [0.8, 1.95, 0.69] };
-/** the same for the small pictures: field of view, camera height, distance, look-at height, and how far the figure is turned */
-const THUMB_FRAME: Record<ThumbView, [number, number, number, number, number]> = {
-  hair: [21, 0.8, 1.9, 0.7, 0.85],
-  face: [20, 0.74, 1.72, 0.68, 0.2],
-  body: [22, 0.6, 2.65, 0.48, 0.4],
-};
-
-/** finished pictures by look and view, kept between visits to the screen */
-const thumbs = new Map<string, string>();
-const THUMBS_KEPT = 160;
-
-interface Job {
-  key: string;
-  code: string;
-  view: ThumbView;
-  done: (url: string) => void;
-}
+/** camera height, distance and look-at height for the whole figure, the shoulders and the face */
+const FRAME: Record<Focus, [number, number, number]> = { body: [0.72, 2.7, 0.465], chest: [0.72, 2.05, 0.5], head: [0.84, 1.95, 0.67] };
 
 export class LookPreview {
   readonly canvas: HTMLCanvasElement;
   private r: THREE.WebGLRenderer;
   private scene = new THREE.Scene();
   private cam = new THREE.PerspectiveCamera(26, 1, 0.05, 20);
-  private thumbCam = new THREE.PerspectiveCamera(20, 1, 0.05, 20);
   private spot: THREE.Mesh;
   private rig: Rig | null = null;
   private skin = '';
@@ -58,8 +39,10 @@ export class LookPreview {
   private turnTo: number | null = null;
   private drag: { x: number; id: number } | null = null;
   private focus: Focus = 'body';
-  /** 0 = whole figure … 1 = face, eased */
-  private zoom = 0;
+  /** where the camera is now: height, distance, look-at height, eased to the frame wanted */
+  private at: [number, number, number] = [...FRAME.body];
+  /** how high the worn hat reaches over a bare head (the camera moves back for it) */
+  private tall = 0;
   private t = 0;
   private last = 0;
   private raf = 0;
@@ -68,10 +51,7 @@ export class LookPreview {
   private gone = 0;
   /** nothing is drawn while true (the store is open over it) */
   paused = false;
-  private jobs: Job[] = [];
-  private thumbSize: number;
-  private rt: THREE.WebGLRenderTarget | null = null;
-  private pix: { buf: Uint8Array; g: CanvasRenderingContext2D; img: ImageData } | null = null;
+  private thumbs: LookThumbs;
 
   /** Throws when the browser cannot draw 3D. */
   constructor() {
@@ -83,7 +63,7 @@ export class LookPreview {
     this.r.outputColorSpace = THREE.SRGBColorSpace;
     this.r.toneMapping = THREE.NoToneMapping;
     this.r.setClearColor(0x000000, 0);
-    this.thumbSize = Math.round(84 * Math.min(2, window.devicePixelRatio || 1));
+    this.thumbs = new LookThumbs(this.r);
     // the same light as the equipment window's figure
     this.scene.add(new THREE.HemisphereLight(0xffffff, 0x9a8a78, 2.4));
     const sun = new THREE.DirectionalLight(0xffffff, 1.5);
@@ -91,8 +71,8 @@ export class LookPreview {
     this.scene.add(sun);
     // a soft round shadow to stand on
     this.spot = new THREE.Mesh(new THREE.CircleGeometry(0.34, 32).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.16, depthWrite: false }));
-    this.spot.position.y = 0.002;
-    this.scene.add(this.spot);
+    this.spot.position.y = 0.006;
+    this.scene.add(this.spot, dressingRoom());
 
     // drag sideways to turn it; let go and it eases to a stop
     canvas.addEventListener('pointerdown', (e) => {
@@ -140,6 +120,9 @@ export class LookPreview {
       for (const m of this.rig.mats) m.dispose();
       this.pop = 0;
     }
+    // hats, glasses, scarves and backpacks picked in the wardrobe
+    const top = wear(rig, '|').top ?? 0;
+    this.tall = Math.max(0, top - 0.94);
     // settle into the idle pose before it first shows, so the swap does not jump
     for (let i = 0; i < 8; i++) animateRig(rig, { ...IDLE, t: this.t }, 1 / 30);
     rig.root.rotation.y = this.yaw;
@@ -158,17 +141,20 @@ export class LookPreview {
     }
   }
 
-  /** A picture of a look (its hair, its face, or all of it), when its turn comes; cached. */
+  /** Turn right round, to see the back or the front again. */
+  turnRound() {
+    this.turnTo = (this.turnTo ?? this.yaw) + Math.PI;
+    this.spin = 0;
+  }
+
+  /** A picture of a look or of one thing in it, when its turn comes; cached. */
   thumb(code: string, view: ThumbView, done: (url: string) => void) {
-    const key = view + code;
-    const hit = thumbs.get(key);
-    if (hit) return done(hit);
-    this.jobs.push({ key, code, view, done });
+    this.thumbs.want(code, view, done);
   }
 
   /** Forget the pictures still waiting (another tab was opened). */
   cancelThumbs() {
-    this.jobs.length = 0;
+    this.thumbs.cancel();
   }
 
   /** Make these looks ahead, one between frames, so picking one shows it at once. */
@@ -180,13 +166,17 @@ export class LookPreview {
     if (this.dead) return;
     this.dead = true;
     cancelAnimationFrame(this.raf);
-    this.jobs.length = 0;
+    this.thumbs.dispose();
     this.warm.length = 0;
     if (this.rig) for (const m of this.rig.mats) m.dispose();
     this.rig = null;
-    this.rt?.dispose();
     this.spot.geometry.dispose();
     (this.spot.material as THREE.Material).dispose();
+    this.scene.traverse((o) => {
+      const m = o as THREE.Mesh;
+      const mat = m.material as THREE.MeshBasicMaterial | undefined;
+      if (m.isMesh && mat?.map && (mat as THREE.Material).type === 'MeshBasicMaterial') mat.map.dispose();
+    });
     this.r.dispose();
     this.r.forceContextLoss();
   }
@@ -205,9 +195,7 @@ export class LookPreview {
       return;
     }
     // one picture of a choice a frame; when none is waiting, a look made ahead
-    const job = this.jobs.shift();
-    if (job) this.runJob(job);
-    else {
+    if (!this.thumbs.step()) {
       const code = this.warm.shift();
       if (code) {
         try {
@@ -255,102 +243,87 @@ export class LookPreview {
       const up = 1 + 0.07 * Math.sin(this.pop * Math.PI * 2) * (1 - this.pop);
       rig.root.scale.set(1 / Math.sqrt(up), up, 1 / Math.sqrt(up));
     } else rig.root.scale.setScalar(1);
-    this.zoom += ((this.focus === 'head' ? 1 : 0) - this.zoom) * Math.min(1, dt * 5);
-    const k = this.zoom * this.zoom * (3 - 2 * this.zoom);
-    const a = FRAME.body;
-    const b = FRAME.head;
     const cam = this.cam;
     cam.aspect = w / h;
-    // a narrow box moves back so the figure still fits across
-    const dist = a[1] * Math.max(1, 0.62 / cam.aspect) * (1 - k) + b[1] * Math.max(1, 0.75 / cam.aspect) * k;
-    cam.position.set(0, a[0] + (b[0] - a[0]) * k, dist);
-    cam.lookAt(0, a[2] + (b[2] - a[2]) * k, 0);
+    // a narrow box moves back so the figure still fits across; a tall hat moves it back and up
+    const [fh, fd, fl] = FRAME[this.focus];
+    const wide = this.focus === 'body' ? 0.68 : 0.78;
+    const want = [fh + this.tall * 0.5, (fd + this.tall * 1.9) * Math.max(1, wide / cam.aspect), fl + this.tall * 0.42];
+    const k = Math.min(1, dt * 5);
+    for (let i = 0; i < 3; i++) this.at[i] += (want[i] - this.at[i]) * k;
+    cam.position.set(0, this.at[0], this.at[1]);
+    cam.lookAt(0, this.at[2], 0);
     cam.updateProjectionMatrix();
     rig.root.updateMatrixWorld(true);
-    this.spot.visible = true;
-    this.inked(w, h, 1.5 * pr, () => {
+    inked(w, h, 1.5 * pr, () => {
       this.r.setRenderTarget(null);
       this.r.render(this.scene, cam);
     });
   }
+}
 
-  /** The character ink is sized for one screen at a time; set it for this picture and put it back after. */
-  private inked(w: number, h: number, px: number, fn: () => void) {
-    const res = inkUniforms.uInkRes.value.clone();
-    const old = inkUniforms.uInkPx.value;
-    inkUniforms.uInkRes.value.set(w, h);
-    inkUniforms.uInkPx.value = px;
-    try {
-      fn();
-    } finally {
-      inkUniforms.uInkRes.value.copy(res);
-      inkUniforms.uInkPx.value = old;
-    }
-  }
-
-  private runJob(job: Job) {
-    let url = thumbs.get(job.key) ?? '';
-    if (!url) {
-      try {
-        url = this.makeThumb(job.code, job.view);
-      } catch (err) {
-        console.warn('customize picture', err);
+/** The room the character stands in: a plank wall, a wooden floor and a round rug. */
+function dressingRoom(): THREE.Group {
+  const room = new THREE.Group();
+  const cloth = (w: number, h: number, paint: (g: CanvasRenderingContext2D) => void) => {
+    const c = document.createElement('canvas');
+    c.width = w;
+    c.height = h;
+    paint(c.getContext('2d')!);
+    const t = new THREE.CanvasTexture(c);
+    t.colorSpace = THREE.SRGBColorSpace;
+    t.anisotropy = 4;
+    return new THREE.MeshBasicMaterial({ map: t });
+  };
+  const WALL = 512;
+  const wall = new THREE.Mesh(
+    new THREE.PlaneGeometry(4, 4),
+    cloth(WALL, WALL, (g) => {
+      // pale upright planks, a little different from one another
+      const n = 16;
+      for (let i = 0; i < n; i++) {
+        g.fillStyle = ['#fbeccb', '#f8e6c0', '#fdf0d3', '#f9e9c6'][(i * 7) % 4];
+        g.fillRect((i * WALL) / n, 0, WALL / n + 1, WALL);
+        g.fillStyle = 'rgba(190, 146, 92, 0.42)';
+        g.fillRect((i * WALL) / n, 0, 2, WALL);
+        g.fillStyle = 'rgba(255, 255, 255, 0.5)';
+        g.fillRect((i * WALL) / n + 2, 0, 1.5, WALL);
       }
-      if (url) {
-        thumbs.set(job.key, url);
-        for (const k of thumbs.keys()) {
-          if (thumbs.size <= THUMBS_KEPT) break;
-          thumbs.delete(k);
-        }
+      // brighter behind the character
+      const l = g.createRadialGradient(256, 250, 20, 256, 250, 190);
+      l.addColorStop(0, 'rgba(255, 253, 245, 0.95)');
+      l.addColorStop(1, 'rgba(255, 253, 245, 0)');
+      g.fillStyle = l;
+      g.fillRect(0, 0, WALL, WALL);
+    }),
+  );
+  wall.position.set(0, 0.6, -0.95);
+  const board = new THREE.Mesh(new THREE.BoxGeometry(4, 0.11, 0.03), new THREE.MeshBasicMaterial({ color: '#d9ab6c' }));
+  board.position.set(0, 0.055, -0.93);
+  const lip = new THREE.Mesh(new THREE.BoxGeometry(4, 0.018, 0.04), new THREE.MeshBasicMaterial({ color: '#edc88e' }));
+  lip.position.set(0, 0.115, -0.93);
+  const floor = new THREE.Mesh(
+    new THREE.PlaneGeometry(4, 3).rotateX(-Math.PI / 2),
+    cloth(512, 384, (g) => {
+      const n = 13;
+      for (let j = 0; j < n; j++) {
+        g.fillStyle = ['#d8a565', '#cf9a5a', '#dcab6e'][(j * 5) % 3];
+        g.fillRect(0, (j * 384) / n, 512, 384 / n + 1);
+        g.fillStyle = 'rgba(120, 74, 36, 0.45)';
+        g.fillRect(0, (j * 384) / n, 512, 1.6);
+        for (let i = 0; i < 3; i++) g.fillRect(((i * 190 + j * 83) % 512), (j * 384) / n, 1.6, 384 / n);
       }
-    }
-    job.done(url);
-  }
-
-  private makeThumb(code: string, view: ThumbView): string {
-    const size = this.thumbSize;
-    if (!this.rt || !this.pix) {
-      this.rt = new THREE.WebGLRenderTarget(size, size, { samples: 4 });
-      this.rt.texture.colorSpace = THREE.SRGBColorSpace;
-      const cv = document.createElement('canvas');
-      cv.width = cv.height = size;
-      const g = cv.getContext('2d')!;
-      this.pix = { buf: new Uint8Array(size * size * 4), g, img: g.createImageData(size, size) };
-    }
-    const rig = makeChibiRig(code, 1, 'low');
-    for (let i = 0; i < 8; i++) animateRig(rig, { ...IDLE, t: 0 }, 1 / 30);
-    const [fov, cy, dist, ly, yaw] = THUMB_FRAME[view];
-    rig.root.rotation.y = yaw;
-    rig.root.updateMatrixWorld(true);
-    const cam = this.thumbCam;
-    cam.fov = fov;
-    cam.aspect = 1;
-    cam.position.set(0, cy, dist);
-    cam.lookAt(0, ly, 0);
-    cam.updateProjectionMatrix();
-    const main = this.rig?.root;
-    if (main) main.visible = false;
-    this.spot.visible = view === 'body';
-    this.scene.add(rig.root);
-    const { buf, g, img } = this.pix;
-    try {
-      this.inked(size, size, size / 110, () => {
-        this.r.setRenderTarget(this.rt);
-        this.r.clear();
-        this.r.render(this.scene, cam);
-        this.r.readRenderTargetPixels(this.rt!, 0, 0, size, size, buf);
-        this.r.setRenderTarget(null);
-      });
-    } finally {
-      this.scene.remove(rig.root);
-      if (main) main.visible = true;
-      this.spot.visible = true;
-      for (const m of rig.mats) m.dispose();
-    }
-    // the picture comes out upside down
-    const row = size * 4;
-    for (let y = 0; y < size; y++) img.data.set(buf.subarray((size - 1 - y) * row, (size - y) * row), y * row);
-    g.putImageData(img, 0, 0);
-    return g.canvas.toDataURL('image/png');
-  }
+    }),
+  );
+  floor.position.set(0, 0, 0.55);
+  room.add(wall, board, lip, floor);
+  const ring = (r0: number, r1: number, color: string, y: number) => {
+    const m = new THREE.Mesh(new THREE.RingGeometry(r0, r1, 56).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color }));
+    m.position.y = y;
+    room.add(m);
+  };
+  ring(0, 0.62, '#1f8f88', 0.002);
+  ring(0.5, 0.545, '#fbefd3', 0.003);
+  ring(0, 0.44, '#2aa39b', 0.0025);
+  return room;
 }

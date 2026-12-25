@@ -1,0 +1,42 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><link rel="stylesheet" href="/src/client/styles.css">
+<style>
+html,body{margin:0;height:auto;overflow:visible;background:#fbf0d8;font-family:Jua,sans-serif}
+#page{width:640px;padding:16px 18px 20px;box-sizing:border-box;position:static}
+h2{margin:6px 2px 10px;font-weight:normal;font-size:23px;color:#4a3626} h2 small{font-size:16px;color:#7a6248;margin-left:8px}
+.g{display:grid;grid-template-columns:repeat(5,1fr);gap:12px 10px;margin-bottom:18px}
+.c{display:flex;flex-direction:column;align-items:center;gap:4px}
+.p{position:relative;width:100%;aspect-ratio:1;border-radius:17px;--in:#fff;--out:#f7e8c8;--rim:#e2cfa0;background:radial-gradient(circle at 50% 42%,var(--in) 0%,var(--out) 100%);box-shadow:inset 0 0 0 2px var(--rim)}
+.p.r-rare{--in:#f6fbff;--out:#bfdcf7;--rim:#86b4e4}.p.r-epic{--in:#fcf7ff;--out:#dcc4f6;--rim:#b48be6}.p.r-legendary{--in:#fffbe9;--out:#f7d67c;--rim:#dda11c}
+.p img{position:absolute;inset:4%;width:92%;height:92%;object-fit:contain}
+.n{font-size:16px;color:#4a3626;white-space:nowrap}.k{font-size:14px;color:#7a6248}
+.k.r-rare{color:#1f5a9c}.k.r-epic{color:#7133ad}.k.r-legendary{color:#8a5d05}
+</style></head><body><div id="page"></div>
+<script type="module">
+// Everything in the wardrobe with its picture, name and price: ?sets=hat  or  outfit,pack  or  face,neck  &px=440
+import '/node_modules/@fontsource/jua/korean-400.css';
+import '/node_modules/@fontsource/jua/latin-400.css';
+import { loadOneModel } from '/src/client/three/models.ts';
+import { LookThumbs, paintedOn } from '/src/client/three/lookthumbs.ts';
+import { wearing } from '/src/client/store.ts';
+import { HATS, FACES, NECKS, PACKS, CLOTHES, rankOf } from '/src/shared/data/wardrobe.ts';
+import { OFFERED, OUTFITS } from '/src/shared/data/looks.ts';
+const q = new URLSearchParams(location.search);
+const L = { hat: ['모자', HATS.slice(1), 'hat'], face: ['얼굴 장식', FACES.slice(1), 'mask'], neck: ['목 장식', NECKS.slice(1), 'neck'], pack: ['가방', PACKS.slice(1), 'pack'], outfit: ['옷', OFFERED.outfit.map((i) => CLOTHES[OUTFITS[i]]), 'clothes'] };
+const RANK = { common: '무료', rare: '희귀 · 보석 300', epic: '에픽 · 보석 500', legendary: '전설 · 보석 1,000' };
+const t = new LookThumbs(); t.size = Number(q.get('px') ?? 440); const page = document.getElementById('page');
+let left = 0;
+for (const [slot, l] of [['hat', HATS], ['pack', PACKS]]) for (const d of l) if (d.model) await loadOneModel(`wear_${slot}_${d.id}`, '/assets/models/');
+for (const s of (q.get('sets') ?? 'hat').split(',')) {
+  const [title, list, view] = L[s], free = list.filter((d) => !d.price).length;
+  page.insertAdjacentHTML('beforeend', `<h2>${title} ${list.length}개<small>무료 ${free}개, 보석 ${list.length - free}개</small></h2><div class="g"></div>`);
+  for (const d of list) {
+    const c = document.createElement('div'); c.className = 'c'; const r = rankOf(d.price);
+    c.innerHTML = `<div class="p r-${r}"><img></div><div class="n">${d.name}</div><div class="k r-${r}">${RANK[r]}</div>`;
+    page.lastElementChild.append(c); left++;
+    t.want(wearing(s, d.id), s === 'face' && paintedOn(list.indexOf(d) + 1) ? 'cheek' : view, (u) => { left--; if (u) c.querySelector('img').src = u; else console.error('no picture', d.id); });
+  }
+}
+const go = () => { t.step(); if (left > 0) requestAnimationFrame(go); else document.fonts.ready.then(() => setTimeout(() => { document.title = 'done'; }, 400)); };
+await document.fonts.load('16px Jua', '모자'); go();
+</script></body></html>

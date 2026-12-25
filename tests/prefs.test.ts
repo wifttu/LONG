@@ -4,6 +4,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { DEFAULT_LOOK, DEFAULT_LOOK_CODE, encodeLook } from '../src/shared/data/looks';
 import { STORE_SKINS } from '../src/shared/data/skins';
+import { HATS } from '../src/shared/data/wardrobe';
 
 const mem = new Map<string, string>();
 Object.assign(globalThis, {
@@ -72,6 +73,15 @@ describe('customize prefs', () => {
     p.name = '연구원';
     savePrefs(p);
     expect(loadPrefs()).toMatchObject({ look: made, skin: made, name: '연구원' });
+  });
+
+  it('a wardrobe thing stays on only when it was bought on this device', () => {
+    const plain = { ...DEFAULT_LOOK, hair: 4, neck: 1 };
+    const dressed = encodeLook({ ...plain, hat: HATS.findIndex((h) => h.id === 'fox'), hatColor: 2 });
+    keep({ look: dressed, skin: dressed });
+    expect(loadPrefs()).toMatchObject({ look: encodeLook(plain), skin: encodeLook(plain) });
+    testPurchase('hat_fox');
+    expect(loadPrefs()).toMatchObject({ look: dressed, skin: dressed });
   });
 
   it('every store skin is for sale', () => {

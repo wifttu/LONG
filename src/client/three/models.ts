@@ -770,13 +770,15 @@ loader.setMeshoptDecoder(MeshoptDecoder);
 const models = new Map<string, Model>();
 /** file: a .glb next to the manifest; data: the same bytes inline as base64
  * (used where .glb files can't be hosted). asMade: its size and its origin are its
- * own (a gun's grip lies at the origin); others get their height and stand on y = 0. */
+ * own (a gun's grip lies at the origin); others get their height and stand on y = 0.
+ * later: not loaded with the rest but when it is first asked for (wardrobe things). */
 interface Entry {
   file?: string;
   data?: string;
   height?: number;
   yaw?: number;
   asMade?: boolean;
+  later?: boolean;
 }
 let manifest: Record<string, Entry> = {};
 
@@ -822,7 +824,7 @@ function loadEntry(key: string, base: string): Promise<void> {
 
 export async function loadModelManifest(base = 'assets/models/', onProgress?: (done: number, total: number) => void): Promise<void> {
   await fetchManifest(base);
-  const keys = Object.keys(manifest);
+  const keys = Object.keys(manifest).filter((k) => !manifest[k].later);
   let done = 0;
   onProgress?.(0, keys.length);
   await Promise.all(

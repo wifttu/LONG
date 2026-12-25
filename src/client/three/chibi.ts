@@ -7,6 +7,7 @@
 import * as THREE from 'three';
 import { mergeGeometries, mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { CLOTH_COLORS, DEFAULT_LOOK as DEFAULT_PARTS, EYE_STYLES, HAIR_COLORS, HAIR_STYLES, MOUTH_STYLES, OUTFITS, SKIN_TONES, decodeLook, type LookParts } from '../../shared/data/looks';
+import { FACES, HATS } from '../../shared/data/wardrobe';
 import type { Rig } from './rig';
 import { inkMat, toon } from './toon';
 
@@ -33,6 +34,15 @@ export interface Look {
   accent: string;
   pants: string;
   shoes: string;
+  /** worn from the wardrobe: places in its lists (0: nothing) and their colourings (dress.ts makes them) */
+  hat: number;
+  hatColor: number;
+  face: number;
+  faceColor: number;
+  neck: number;
+  neckColor: number;
+  pack: number;
+  packColor: number;
 }
 
 export function lookOf(p: LookParts): Look {
@@ -49,10 +59,22 @@ export function lookOf(p: LookParts): Look {
     accent: CLOTH_COLORS[p.accent],
     pants: CLOTH_COLORS[p.pants],
     shoes: CLOTH_COLORS[p.shoes],
+    hat: p.hat,
+    hatColor: p.hatColor,
+    face: p.face,
+    faceColor: p.faceColor,
+    neck: p.neck,
+    neckColor: p.neckColor,
+    pack: p.pack,
+    packColor: p.packColor,
   };
 }
 
 export const DEFAULT_LOOK: Look = lookOf(DEFAULT_PARTS);
+
+/** wardrobe hats that sit on the hair as it is; under the others it is pressed flat */
+const ON_HAIR = new Set(['wreath', 'phones', 'crown']);
+export const hatFlattens = (hat: number) => hat > 0 && !ON_HAIR.has(HATS[hat]?.id ?? '');
 
 // head: an ellipsoid sitting on the body (no neck, chibi proportions)
 const HY = 0.68;
@@ -108,7 +130,7 @@ type Quality = (typeof Q)['high'];
 interface Piece {
   geo: THREE.BufferGeometry;
   color: THREE.Color | null;
-  bone: number | 'torso';
+  bone: number | 'torso' | 'skirt';
   ink: boolean;
   face?: boolean;
 }
@@ -282,8 +304,42 @@ function paintFace(g: CanvasRenderingContext2D, look: Look, expr: Expression | n
     }
   };
 
+  const onFace = FACES[look.face]?.id;
+  if (onFace === 'freckles') {
+    g.fillStyle = FACES[look.face].colors[0][0];
+    g.globalAlpha = 0.75;
+    for (const s of [-1, 1]) for (const [x, y, r] of [[62, 312, 4.2], [80, 304, 4], [98, 312, 4.2], [72, 324, 3.6], [90, 326, 3.8], [108, 324, 3.2]]) {
+      g.beginPath();
+      g.arc(cx + s * x, y, r, 0, Math.PI * 2);
+      g.fill();
+    }
+    g.globalAlpha = 1;
+  } else if (onFace === 'plaster') {
+    // a sticking plaster across one cheek
+    const c = FACES[look.face].colors[look.faceColor]?.[0] ?? '#f0c08a';
+    g.save();
+    g.translate(cx + 98, 318);
+    g.rotate(-0.42);
+    g.fillStyle = c;
+    g.strokeStyle = 'rgba(70,40,30,0.55)';
+    g.lineWidth = 3;
+    g.beginPath();
+    g.roundRect(-31, -12, 62, 24, 11);
+    g.fill();
+    g.stroke();
+    g.fillStyle = 'rgba(255,255,255,0.5)';
+    g.fillRect(-11, -10, 22, 20);
+    g.fillStyle = 'rgba(70,40,30,0.4)';
+    for (const [x, y] of [[-5, -4], [5, -4], [-5, 4], [5, 4]]) {
+      g.beginPath();
+      g.arc(x, y, 1.7, 0, Math.PI * 2);
+      g.fill();
+    }
+    g.restore();
+  }
+
   if (!expr) {
-    if (look.blush) blush(0.55);
+    if (look.blush) blush(onFace === 'plaster' ? 0.35 : 0.55);
     for (const s of [-1, 1]) {
       const x = cx + s * dx;
       if (look.eyes === 'dot') dotEye(x, false);
@@ -407,7 +463,8 @@ function lru<V>(max: number, drop: (v: V) => void) {
 const faces = lru<THREE.CanvasTexture>(64, (t) => t.dispose());
 
 function faceTexture(look: Look, detail: Detail, expr: Expression | null = null, frame = 0): THREE.CanvasTexture {
-  const key = [look.skin, look.eyes, look.mouth, look.hairColor, look.eyeColor, look.blush, look.hair === 'buzz', detail, expr, frame].join('|');
+  const painted = FACES[look.face]?.id === 'freckles' || FACES[look.face]?.id === 'plaster' ? `${look.face}.${look.faceColor}` : '';
+  const key = [look.skin, look.eyes, look.mouth, look.hairColor, look.eyeColor, look.blush, look.hair === 'buzz', detail, expr, frame, painted].join('|');
   let t = faces.get(key);
   if (t) return t;
   const W = Q[detail].face;
@@ -882,6 +939,514 @@ function torsoFront(y: number): number {
   return 0.04;
 }
 
+// ---------------------------------------------------------------- clothes from the wardrobe
+/** the torso's radius at height y (before it is flattened front to back) */
+function torsoR(y: number, prof: [number, number][] = TORSO): number {
+  for (let i = 1; i < prof.length; i++) {
+    if (y <= prof[i][1] && prof[i][1] > prof[i - 1][1]) {
+      const t = Math.max(0, (y - prof[i - 1][1]) / (prof[i][1] - prof[i - 1][1]));
+      return prof[i - 1][0] + (prof[i][0] - prof[i - 1][0]) * t;
+    }
+  }
+  return prof[prof.length - 2][0];
+}
+const FLAT = 0.84;
+/** a point on the torso (or a profile over it) at a turn round it and a height, `out` off it */
+function onTorso(th: number, y: number, out = 0, prof?: [number, number][]): THREE.Vector3 {
+  const r = torsoR(y, prof) + out;
+  return new THREE.Vector3(Math.sin(th) * r, y, Math.cos(th) * r * FLAT);
+}
+
+/** One smooth surface over a grid: P(u, v) with u going to the character's left and v up, seen from outside. */
+export function surf(nu: number, nv: number, P: (u: number, v: number) => THREE.Vector3, wrapU = true): THREE.BufferGeometry {
+  const cols = wrapU ? nu : nu + 1;
+  const pos: number[] = [];
+  const idx: number[] = [];
+  for (let j = 0; j <= nv; j++) for (let i = 0; i < cols; i++) {
+    const p = P(i / nu, j / nv);
+    pos.push(p.x, p.y, p.z);
+  }
+  for (let j = 0; j < nv; j++) for (let i = 0; i < nu; i++) {
+    const a = j * cols + i;
+    const b = j * cols + (wrapU ? (i + 1) % nu : i + 1);
+    idx.push(a, b, b + cols, a, b + cols, a + cols);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setIndex(idx);
+  g.computeVertexNormals();
+  return g;
+}
+
+/** A flat picture (facing +z) with points inside it too, so that it follows a
+ * round surface when it is wrapped on one. The outline goes counter-clockwise and
+ * can be seen whole from its middle. */
+export function fan(pts: [number, number][], rings = 4): THREE.BufferGeometry {
+  const n = pts.length;
+  let cx = 0;
+  let cy = 0;
+  for (const [x, y] of pts) {
+    cx += x / n;
+    cy += y / n;
+  }
+  const pos: number[] = [cx, cy, 0];
+  const idx: number[] = [];
+  for (let r = 1; r <= rings; r++) for (const [x, y] of pts) pos.push(cx + ((x - cx) * r) / rings, cy + ((y - cy) * r) / rings, 0);
+  for (let i = 0; i < n; i++) {
+    const j = (i + 1) % n;
+    idx.push(0, 1 + i, 1 + j);
+    for (let r = 1; r < rings; r++) {
+      const a = 1 + (r - 1) * n;
+      idx.push(a + i, a + n + i, a + n + j, a + i, a + n + j, a + j);
+    }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setIndex(idx);
+  g.computeVertexNormals();
+  return g;
+}
+
+/** a flat outline (x round the body, y up it) wrapped on the torso at a turn and height */
+function patch(pts: [number, number][], th: number, y: number, lift: number, prof?: [number, number][], rings = 3): THREE.BufferGeometry {
+  const g = fan(pts, rings);
+  const p = g.attributes.position;
+  for (let i = 0; i < p.count; i++) {
+    const yy = y + p.getY(i);
+    const v = onTorso(th + p.getX(i) / Math.max(0.05, torsoR(yy, prof)), yy, lift, prof);
+    p.setXYZ(i, v.x, v.y, v.z);
+  }
+  g.computeVertexNormals();
+  return g;
+}
+
+const oval = (rx: number, ry: number, n = 20): [number, number][] => Array.from({ length: n }, (_, i) => [Math.cos((i / n) * Math.PI * 2) * rx, Math.sin((i / n) * Math.PI * 2) * ry]);
+const box = (w: number, h: number, r = 0.006): [number, number][] => {
+  const out: [number, number][] = [];
+  const more = Math.min(10, Math.floor(w / 0.012));
+  for (const [sx, sy, a0] of [[1, -1, -Math.PI / 2], [1, 1, 0], [-1, 1, Math.PI / 2], [-1, -1, Math.PI]]) {
+    for (let i = 0; i <= 3; i++) {
+      const a = a0 + (i / 3) * (Math.PI / 2);
+      out.push([sx * (w / 2 - r) + Math.cos(a) * r, sy * (h / 2 - r) + Math.sin(a) * r]);
+    }
+    // points along the top and the bottom, so a wide one bends round the body
+    if (sx === sy) for (let i = 1; i < more; i++) out.push([sx * (w / 2 - r) * (1 - (2 * i) / more), sy * (h / 2)]);
+  }
+  return out;
+};
+
+/** what the clothes have in common: arms with sleeves and hands, legs and shoes */
+class Tailor {
+  readonly hand = new THREE.Vector3();
+  constructor(readonly look: Look, readonly q: Quality, readonly list: Piece[]) {}
+  c(c: string, k = 1) {
+    const col = new THREE.Color(c);
+    return k <= 1 ? col.multiplyScalar(k) : col.lerp(new THREE.Color('#ffffff'), k - 1);
+  }
+  add(geo: THREE.BufferGeometry, color: string | THREE.Color, bone: Piece['bone'] = 'torso', ink = true) {
+    this.list.push({ geo, color: typeof color === 'string' ? new THREE.Color(color) : color, bone, ink });
+  }
+  /** a body turned from its profile */
+  body(prof: [number, number][], color: string | THREE.Color, bone: Piece['bone'] = 'torso') {
+    const g = new THREE.LatheGeometry(prof.map(([r, y]) => new THREE.Vector2(r, y)), Math.round(this.q.ring * 1.3));
+    g.scale(1, 1, FLAT);
+    this.add(g, color, bone);
+  }
+  /** a ring round the body at height y */
+  ring(y: number, thick: number, color: string | THREE.Color, prof?: [number, number][], out = 0, bone: Piece['bone'] = 'torso', ink = false, flat = 1) {
+    const g = new THREE.TorusGeometry(torsoR(y, prof) + out, thick, 8, Math.round(this.q.ring * 1.4));
+    g.rotateX(Math.PI / 2);
+    g.scale(1, flat, FLAT);
+    g.translate(0, y, 0);
+    this.add(g, color, bone, ink);
+  }
+  /** a line drawn on the body through [turn, height] points */
+  line(pts: [number, number][], thick: number, color: string | THREE.Color, out = 0.002, closed = false, prof?: [number, number][], bone: Piece['bone'] = 'torso') {
+    const c = new THREE.CatmullRomCurve3(pts.map(([th, y]) => onTorso(th, y, out, prof)), closed, 'catmullrom', 0.12);
+    this.add(new THREE.TubeGeometry(c, pts.length * (this.q.ring > 20 ? 5 : 2), thick, 5, closed), color, bone, false);
+  }
+  /** a round collar standing at the neck */
+  collar(r: number, thick: number, color: string | THREE.Color, y = 0.475) {
+    const g = new THREE.TorusGeometry(r, thick, 10, this.q.ring);
+    g.rotateX(Math.PI / 2);
+    g.scale(1, 1, 0.9);
+    g.translate(0, y, -0.012);
+    this.add(g, color, 2);
+  }
+  /** a hood lying on the back, `ears`: with an animal's ears on it */
+  hood(color: string | THREE.Color, inside: string | THREE.Color, ears?: string | THREE.Color) {
+    const q = this.q;
+    const n = Math.round(q.ring * 1.2);
+    // an open bag: its rim round the back of the neck, hanging down behind
+    this.add(surf(n, 10, (u, v) => {
+      const a = -u * Math.PI * 2;
+      const k = Math.sin(((1 - v) * 0.92 + 0.08) * Math.PI * 0.5);
+      const deep = 1 - v;
+      return new THREE.Vector3(Math.sin(a) * 0.108 * k, 0.472 - 0.085 * v ** 0.8 + (Math.cos(a) > 0 ? 0.012 : -0.012) * deep * Math.abs(Math.cos(a)), -0.092 - 0.05 * v ** 0.7 + Math.cos(a) * 0.058 * k);
+    }), color, 2);
+    const rim: THREE.Vector3[] = [];
+    for (let i = 0; i < 24; i++) {
+      const a = (i / 24) * Math.PI * 2;
+      rim.push(new THREE.Vector3(Math.sin(a) * 0.106, 0.474 + 0.012 * Math.cos(a), -0.092 + Math.cos(a) * 0.056));
+    }
+    this.add(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(rim, true), 48, 0.0145, 8, true), color, 2);
+    this.add(new THREE.CircleGeometry(1, 20).scale(0.1, 0.052, 1).rotateX(-Math.PI / 2).translate(0, 0.47, -0.092), inside, 2, false);
+    if (ears) for (const s of [-1, 1]) {
+      const e = new THREE.ConeGeometry(0.034, 0.062, 14).scale(1, 1, 0.55);
+      e.rotateX(-2.2).rotateY(s * 0.25).translate(s * 0.056, 0.426, -0.166);
+      this.add(e, ears, 2);
+    }
+  }
+  /** both arms: how thick the sleeve is, its colour, its cuff; bare: a short sleeve over a bare arm; more: extra parts (in the arm's own space, hanging down) */
+  arms(o: { sleeve: string | THREE.Color; r?: number; cuff?: string | THREE.Color; cuffR?: number; short?: boolean; puff?: number; more?: (put: (g: THREE.BufferGeometry, color: string | THREE.Color, ink?: boolean) => void, s: number) => void }) {
+    const q = this.q;
+    for (const s of [-1, 1]) {
+      const bone = s > 0 ? 6 : 7;
+      const m = new THREE.Matrix4().makeRotationZ(s * ARM_TILT).setPosition(s * ARM_X, SHOULDER, 0);
+      const put = (g: THREE.BufferGeometry, color: string | THREE.Color, ink = true) => this.add(g.applyMatrix4(m), color, bone, ink);
+      const r = o.r ?? 0.044;
+      const sleeve = new THREE.CapsuleGeometry(r, o.short ? 0.03 : 0.12 - (r - 0.044), 5, q.limb);
+      sleeve.translate(0, o.short ? -0.04 : -0.08, 0);
+      put(sleeve, o.sleeve);
+      if (o.puff) put(new THREE.SphereGeometry(o.puff, q.limb + 4, q.limb).scale(1, 0.95, 1).translate(0, -0.04, 0), o.sleeve);
+      if (o.short) put(new THREE.CapsuleGeometry(0.036, 0.09, 5, q.limb).translate(0, -0.11, 0), this.look.skin);
+      if (o.cuff) {
+        const cuff = new THREE.TorusGeometry(r - 0.003, o.cuffR ?? 0.012, 8, Math.round(q.ring * 0.7));
+        cuff.rotateX(Math.PI / 2);
+        cuff.translate(0, -0.15, 0);
+        put(cuff, o.cuff, (o.cuffR ?? 0) > 0.014);
+      }
+      o.more?.(put, s);
+      put(new THREE.SphereGeometry(0.046, q.limb, Math.round(q.limb * 0.75)).translate(0, -0.185, 0), this.look.skin);
+      if (s < 0) this.hand.set(0, -0.2, 0).applyMatrix4(m).sub(JOINTS[7]);
+    }
+  }
+  /** both legs: trousers, and shoes or tall boots */
+  legs(o: { leg: string | THREE.Color; shoe: string | THREE.Color; r?: number; boots?: number; sole?: string | THREE.Color; cuff?: string | THREE.Color; paws?: string | THREE.Color }) {
+    const q = this.q;
+    for (const s of [-1, 1]) {
+      const bone = s > 0 ? 4 : 5;
+      this.add(new THREE.CapsuleGeometry(o.r ?? 0.052, 0.09, 5, q.limb).translate(s * 0.064, 0.13, 0), o.leg, bone);
+      const k = o.boots ? 1.12 : o.paws ? 1.14 : 1;
+      const shoe = new THREE.SphereGeometry(1, q.limb + 4, Math.round(q.limb * 0.8));
+      shoe.scale(0.062 * k, 0.045 * k, 0.088 * k);
+      shoe.translate(s * 0.066, 0.04 * k, 0.018);
+      this.add(shoe, o.shoe, bone);
+      if (o.boots) {
+        const h = o.boots;
+        const shaft = new THREE.CylinderGeometry(0.0615, 0.058, h, q.limb + 6, 1);
+        shaft.translate(s * 0.065, 0.04 + h / 2, -0.004);
+        this.add(shaft, o.shoe, bone);
+        this.add(new THREE.TorusGeometry(0.0615, 0.0075, 8, Math.round(q.ring * 0.7)).rotateX(Math.PI / 2).translate(s * 0.065, 0.04 + h, -0.004), o.cuff ?? o.shoe, bone, !!o.cuff);
+        if (o.sole) this.add(new THREE.CylinderGeometry(1, 1, 0.017, q.limb + 6).scale(0.067, 1, 0.095).translate(s * 0.066, 0.0085, 0.018), o.sole, bone);
+      }
+      if (o.paws) for (const d of [-0.026, 0, 0.026]) this.add(new THREE.SphereGeometry(0.0135, 8, 6).translate(s * 0.066 + d, 0.03, 0.105 - Math.abs(d) * 0.35), o.paws, bone, false);
+    }
+  }
+}
+
+/** how each wardrobe outfit is made; returns the right hand's grip */
+const CLOTHES: Partial<Record<Outfit, (look: Look, q: Quality, list: Piece[]) => THREE.Vector3>> = {
+  sweater(look, q, list) {
+    // a thick knitted jumper: a patterned yoke, a roll neck, ribbed hem and cuffs
+    const t = new Tailor(look, q, list);
+    const P = Math.PI * 2;
+    const PROF: [number, number][] = [[0.001, 0.19], [0.13, 0.19], [0.15, 0.213], [0.155, 0.27], [0.147, 0.35], [0.133, 0.42], [0.104, 0.47], [0.058, 0.5], [0.001, 0.505]];
+    t.body(PROF, look.top);
+    const a = look.accent;
+    const zig = (y: number, h: number, n: number): [number, number][] => Array.from({ length: n * 2 }, (_, i) => [(i / (n * 2)) * P, y + (i % 2 ? h : -h)]);
+    const dots = (y: number, n: number, pts: [number, number][], turn = 0) => {
+      for (let i = 0; i < n; i++) t.add(patch(pts, ((i + turn) / n) * P, y, 0.0025, PROF), a, 'torso', false);
+    };
+    const dia: [number, number][] = [[0, -0.0125], [0.0095, 0], [0, 0.0125], [-0.0095, 0]];
+    t.ring(0.348, 0.0034, a, PROF, 0.001);
+    dots(0.365, 24, box(0.0115, 0.0115, 0.002));
+    t.line(zig(0.392, 0.0115, 15), 0.0042, a, 0.002, true, PROF);
+    dots(0.4235, 15, dia, 0.5);
+    t.ring(0.443, 0.0034, a, PROF, 0.001);
+    t.line(zig(0.249, 0.0085, 18), 0.0036, a, 0.002, true, PROF);
+    t.ring(0.2315, 0.003, a, PROF, 0.001);
+    // the ribbed hem and roll neck
+    const ribs = (r: number, y: number, thick: number, n: number, bone: Piece['bone'], z = 0) => surf(n * (q.ring > 20 ? 6 : 3), 8, (u, v) => {
+      const th = u * P;
+      const b = -Math.PI * 0.5 + v * Math.PI;
+      const rr = r + (thick + 0.0022 * Math.cos(th * n)) * Math.cos(b);
+      return new THREE.Vector3(Math.sin(th) * rr, y + Math.sin(b) * thick * 1.15, Math.cos(th) * rr * (bone === 2 ? 0.9 : FLAT) + z);
+    });
+    t.add(ribs(0.129, 0.2, 0.0215, 26, 'torso'), t.c(look.top, 0.9));
+    t.add(ribs(0.079, 0.477, 0.034, 20, 2, -0.012), t.c(look.top, 0.93), 2);
+    t.arms({
+      sleeve: look.top, r: 0.048, cuff: t.c(look.top, 0.9), cuffR: 0.0145,
+      more: (put) => {
+        for (const y of [-0.052, -0.087]) put(new THREE.TorusGeometry(0.0478, 0.003, 6, Math.round(q.ring * 0.8)).rotateX(Math.PI / 2).translate(0, y, 0), a, false);
+        const pts: THREE.Vector3[] = [];
+        for (let i = 0; i < 14; i++) pts.push(new THREE.Vector3(Math.sin((i / 14) * P) * 0.0485, -0.0695 + (i % 2 ? 0.008 : -0.008), Math.cos((i / 14) * P) * 0.0485));
+        put(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts, true, 'catmullrom', 0.12), 14 * (q.ring > 20 ? 4 : 2), 0.003, 5, true), a, false);
+      },
+    });
+    t.legs({ leg: look.pants, shoe: look.shoes });
+    return t.hand;
+  },
+  sailor(look, q, list) {
+    // a striped seaman's top with a square collar and a knotted neckerchief
+    const t = new Tailor(look, q, list);
+    t.body(TORSO, look.top);
+    const stripe = (y0: number, y1: number) => {
+      const n = 3;
+      const pr = Array.from({ length: n + 1 }, (_, i) => y0 + ((y1 - y0) * i) / n);
+      const g = new THREE.LatheGeometry(pr.map((y) => new THREE.Vector2(torsoR(y) + 0.0018, y)), Math.round(q.ring * 1.3));
+      g.scale(1, 1, FLAT);
+      t.add(g, look.accent, 'torso', false);
+    };
+    for (let y = 0.214; y < 0.4; y += 0.034) stripe(y, y + 0.0155);
+    // the collar: over the shoulders, a square flap behind, two points in front
+    const bump = (x: number) => (Math.abs(x) < 1 ? 0.5 + 0.5 * Math.cos(x * Math.PI) : 0);
+    /** the part of the collar between two shares of its length, from its edge (1) to the neck (0) */
+    const col = (rows: number, from: number, to: number, lift: number) => surf(Math.round(q.ring * 2.4), rows, (u, v) => {
+      const th = u * Math.PI * 2;
+      const c = Math.cos(th);
+      const s = Math.sin(th);
+      const side = Math.min(th, Math.PI * 2 - th);
+      const back = Math.max(0, -c);
+      // how far down it hangs from the neck: two round points in front with a notch between them, square behind
+      const len = 0.052 + 0.073 * Math.min(1, back * 1.7) ** 2 + 0.06 * bump((side - 0.4) / 0.52) - 0.03 * bump(side / 0.3);
+      const d = (from + (to - from) * v) * len;
+      const y = 0.486 - d;
+      const r = torsoR(Math.min(0.499, y)) + 0.0075 + lift + 0.004 * (d / len);
+      const sq = back > 0.1 ? Math.min(1.12, 1 / Math.max(Math.abs(s), Math.abs(c) ** 0.8)) ** 0.4 : 1;
+      return new THREE.Vector3(s * r * sq, y, c * r * FLAT * (back > 0 ? 1.04 : 1));
+    });
+    t.add(col(6, 1, 0, 0), look.accent, 2);
+    // the white line along its edge
+    t.add(col(2, 0.87, 0.76, 0.0016), look.top, 2, false);
+    const red = look.accent === '#e05a4f' ? '#f6cf55' : '#d9483f';
+    t.add(new THREE.SphereGeometry(0.0155, 12, 10).scale(1.15, 0.9, 0.8).translate(0, 0.418, 0.113), red, 'torso');
+    for (const s of [-1, 1]) {
+      const e = new THREE.Shape([[0.004, 0], [0.026, -0.03], [0.036, -0.074], [0.004, -0.058], [-0.004, -0.012]].map(([x, y]) => new THREE.Vector2(x, y)));
+      const g = new THREE.ExtrudeGeometry([e], { depth: 0.006, bevelEnabled: false });
+      if (s < 0) g.rotateY(Math.PI).translate(0, 0, 0.006);
+      t.add(g.rotateX(-0.13).translate(s * 0.003, 0.415, 0.1125), new THREE.Color(red).multiplyScalar(0.94), 'torso');
+    }
+    t.ring(0.2, 0.013, look.accent, undefined, 0.0, 'torso', true);
+    t.arms({
+      sleeve: look.top, cuff: look.accent, cuffR: 0.011,
+      more: (put) => {
+        for (const y of [-0.036, -0.068, -0.1]) put(new THREE.CylinderGeometry(0.0455, 0.0455, 0.0145, q.limb + 6, 1, true).translate(0, y, 0), look.accent, false);
+      },
+    });
+    t.legs({ leg: look.pants, shoe: look.shoes });
+    return t.hand;
+  },
+  raincoat(look, q, list) {
+    // a long rubber raincoat: buttons down the front, pocket flaps, its hood down behind, rubber boots
+    const t = new Tailor(look, q, list);
+    const PROF: [number, number][] = [[0.13, 0.126], [0.178, 0.122], [0.183, 0.132], [0.172, 0.2], [0.161, 0.27], [0.148, 0.35], [0.133, 0.42], [0.104, 0.47], [0.056, 0.502], [0.001, 0.507]];
+    t.body(PROF, look.top, 'skirt');
+    const dark = t.c(look.top, 0.8);
+    // the front edge, laid over to one side, and the seams
+    t.add(surf(3, 14, (u, v) => onTorso(-0.05 + u * 0.27, 0.133 + v * 0.325, 0.005, PROF), false), t.c(look.top, 0.94), 'skirt', false);
+    t.line(Array.from({ length: 12 }, (_, i) => [0.225, 0.133 + (i / 11) * 0.325]), 0.0028, dark, 0.004, false, PROF, 'skirt');
+    t.ring(0.139, 0.0028, dark, PROF, 0.001, 'skirt');
+    for (const y of [0.43, 0.36, 0.29, 0.22]) {
+      const p = onTorso(0.09, y, 0.009, PROF);
+      t.add(new THREE.CylinderGeometry(0.0125, 0.0125, 0.007, 14).rotateX(Math.PI / 2).rotateY(0.09).translate(p.x, p.y, p.z), look.accent, 'skirt', true);
+    }
+    for (const s of [-1, 1]) t.add(patch(box(0.064, 0.022, 0.006), s * 0.78, 0.255, 0.006, PROF), dark, 'skirt', false);
+    t.collar(0.09, 0.027, t.c(look.top, 0.94), 0.478);
+    t.hood(look.top, dark);
+    t.arms({ sleeve: look.top, r: 0.0495, cuff: dark, cuffR: 0.0125 });
+    t.legs({ leg: look.pants, shoe: look.shoes, boots: 0.092, sole: t.c(look.shoes, 0.62) });
+    return t.hand;
+  },
+  waders(look, q, list) {
+    // a fisherman's chest waders over a jumper: bib, braces with buckles, a pocket with a fish, big boots
+    const t = new Tailor(look, q, list);
+    t.body(TORSO, look.top);
+    t.collar(0.082, 0.024, t.c(look.top, 0.9), 0.478);
+    const PROF: [number, number][] = TORSO.map(([r, y]) => [r < 0.01 ? r : r + 0.0085, y]);
+    const top = (th: number) => 0.352 + 0.052 * smooth(0.95, 0.5, Math.abs(th)) - 0.006 * smooth(2, 3, Math.abs(th));
+    const n = Math.round(q.ring * 1.8);
+    t.add(surf(n, 14, (u, v) => {
+      const th = u * Math.PI * 2 > Math.PI ? u * Math.PI * 2 - Math.PI * 2 : u * Math.PI * 2;
+      return onTorso(th, 0.189 + v * (top(th) - 0.189), 0, PROF);
+    }), look.pants);
+    const edge: THREE.Vector3[] = [];
+    for (let i = 0; i < 40; i++) {
+      const th = (i / 40) * Math.PI * 2;
+      const a = th > Math.PI ? th - Math.PI * 2 : th;
+      edge.push(onTorso(a, top(a), -0.001, PROF));
+    }
+    t.add(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(edge, true), 100, 0.0062, 6, true), t.c(look.pants, 0.78), 'torso', false);
+    t.add(new THREE.SphereGeometry(1, 20, 12, 0, Math.PI * 2, Math.PI / 2, Math.PI / 2).scale(0.137, 0.022, 0.137 * FLAT).translate(0, 0.19, 0), look.pants);
+    // braces over the shoulders
+    for (const s of [-1, 1]) {
+      const pts = [onTorso(s * 0.42, 0.398, 0.01), onTorso(s * 0.5, 0.44, 0.0075), new THREE.Vector3(s * 0.07, 0.4985, 0.02), new THREE.Vector3(s * 0.066, 0.4965, -0.03), onTorso(Math.PI - s * 0.42, 0.44, 0.0075), onTorso(Math.PI - s * 0.25, 0.35, 0.012)];
+      const c = new THREE.CatmullRomCurve3(pts);
+      t.add(surf(2, 26, (u, v) => {
+        const p = c.getPoint(v);
+        p.x += (u * 2 - 1) * 0.0125;
+        return p.addScaledVector(new THREE.Vector3(p.x * 0.4, 0.3 * (p.y - 0.4), p.z).normalize(), 0.0035);
+      }, false), t.c(look.pants, 0.78), 2, false);
+      const b = onTorso(s * 0.43, 0.392, 0.0165);
+      t.add(new THREE.BoxGeometry(0.031, 0.021, 0.008).rotateY(s * 0.4).translate(b.x, b.y, b.z), '#e6b740', 'torso');
+    }
+    // the chest pocket with a little fish on it
+    t.add(patch(box(0.105, 0.066, 0.012), 0, 0.33, 0.012, TORSO), t.c(look.pants, 0.88), 'torso', false);
+    const fish: [number, number][] = [[0.026, 0], [0.012, 0.0115], [-0.008, 0.0085], [-0.017, 0.002], [-0.029, 0.0125], [-0.0265, 0], [-0.029, -0.0125], [-0.017, -0.002], [-0.008, -0.0085], [0.012, -0.0115]];
+    t.add(patch(fish, 0, 0.33, 0.0145, TORSO), look.accent, 'torso', false);
+    t.add(patch(oval(0.0022, 0.0022, 8), 0.115, 0.3325, 0.016, TORSO), '#2b2b30', 'torso', false);
+    t.arms({ sleeve: look.top, cuff: t.c(look.top, 0.9), cuffR: 0.013 });
+    t.legs({ leg: look.pants, shoe: look.shoes, r: 0.059, boots: 0.1, sole: t.c(look.shoes, 0.6), cuff: t.c(look.shoes, 0.75) });
+    return t.hand;
+  },
+  festive(look, q, list) {
+    // a winter-feast coat: soft fleece round every edge, a wide belt with a gold buckle, tall boots
+    const t = new Tailor(look, q, list);
+    const PROF: [number, number][] = [[0.13, 0.166], [0.166, 0.163], [0.171, 0.172], [0.163, 0.23], [0.157, 0.28], [0.148, 0.35], [0.133, 0.42], [0.104, 0.47], [0.056, 0.502], [0.001, 0.507]];
+    t.body(PROF, look.top, 'skirt');
+    const wool = (pts: THREE.Vector3[], r: number, closed: boolean, bone: Piece['bone']) => {
+      const g = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts, closed), Math.max(16, pts.length * (q.ring > 20 ? 5 : 3)), r, q.ring > 20 ? 10 : 7, closed);
+      const p = g.attributes.position;
+      const nn = g.attributes.normal;
+      const uv = g.attributes.uv;
+      const waves = Math.round(pts.length * 1.5);
+      for (let i = 0; i < p.count; i++) {
+        const k = r * 0.13 * Math.sin(uv.getX(i) * Math.PI * 2 * waves) * Math.sin(uv.getY(i) * Math.PI * 6);
+        p.setXYZ(i, p.getX(i) + nn.getX(i) * k, p.getY(i) + nn.getY(i) * k, p.getZ(i) + nn.getZ(i) * k);
+      }
+      g.computeVertexNormals();
+      t.add(g, look.accent, bone);
+    };
+    const round = (r: number, y: number, k: number, z = 0) => Array.from({ length: 24 }, (_, i) => new THREE.Vector3(Math.sin((i / 24) * Math.PI * 2) * r, y, Math.cos((i / 24) * Math.PI * 2) * r * k + z));
+    wool(round(0.164, 0.176, FLAT), 0.0225, true, 'skirt');
+    wool(round(0.088, 0.479, 0.9, -0.01), 0.034, true, 2);
+    wool(Array.from({ length: 12 }, (_, i) => onTorso(0, 0.19 + (i / 11) * 0.265, 0.003, PROF)), 0.0165, false, 'skirt');
+    // the belt
+    const by = 0.283;
+    t.add(surf(Math.round(q.ring * 1.4), 2, (u, v) => onTorso(u * Math.PI * 2, by - 0.0145 + v * 0.029, 0.0075 + (v === 0.5 ? 0.001 : 0), PROF)), '#2f2a2a', 'skirt');
+    const p = onTorso(0, by, 0.0285, PROF);
+    const o = new THREE.Shape([[-0.031, -0.0235], [0.031, -0.0235], [0.031, 0.0235], [-0.031, 0.0235]].map(([x, y]) => new THREE.Vector2(x, y)));
+    o.holes.push(new THREE.Path([[-0.0185, -0.012], [-0.0185, 0.012], [0.0185, 0.012], [0.0185, -0.012]].map(([x, y]) => new THREE.Vector2(x, y))));
+    t.add(new THREE.ExtrudeGeometry([o], { depth: 0.007, bevelEnabled: false }).translate(p.x, p.y, p.z - 0.005), '#e6b740', 'skirt');
+    t.add(new THREE.BoxGeometry(0.044, 0.03, 0.004).translate(p.x, p.y, p.z - 0.005), '#2f2a2a', 'skirt', false);
+    t.arms({
+      sleeve: look.top, r: 0.0485,
+      more: (put) => put(new THREE.TorusGeometry(0.041, 0.0195, 10, Math.round(q.ring * 0.8)).rotateX(Math.PI / 2).translate(0, -0.146, 0), look.accent),
+    });
+    t.legs({ leg: look.pants, shoe: look.shoes, r: 0.055, boots: 0.074, sole: t.c(look.shoes, 0.6), cuff: look.accent });
+    return t.hand;
+  },
+  vest(look, q, list) {
+    // a life vest over a jumper: puffed foam, two belts with clips, pale strips on the shoulders
+    const t = new Tailor(look, q, list);
+    t.body(TORSO, look.top);
+    t.collar(0.08, 0.022, t.c(look.top, 0.9), 0.48);
+    t.ring(0.2, 0.0135, t.c(look.top, 0.9), undefined, 0, 'torso', true);
+    const puff = (y: number) => 0.0155 + 0.0095 * Math.abs(Math.sin(((y - 0.226) / 0.0535) * Math.PI)) ** 0.6;
+    const PROF: [number, number][] = Array.from({ length: 31 }, (_, i) => {
+      const y = 0.226 + (i / 30) * 0.2425;
+      const end = Math.min(1, Math.min(i, 30 - i) / 2);
+      return [torsoR(y) + 0.003 + puff(y) * Math.sqrt(end), y] as [number, number];
+    });
+    const n = Math.round(q.ring * 2.2);
+    t.add(surf(n, q.ring > 20 ? 30 : 15, (u, v) => {
+      const th = u * Math.PI * 2;
+      const a = th > Math.PI ? th - Math.PI * 2 : th;
+      const y = 0.226 + v * 0.2425;
+      // open a little down the front
+      const gap = 0.012 * smooth(0.1, 0.02, Math.abs(a));
+      return onTorso(a, y, -gap, PROF);
+    }), look.accent);
+    t.line(Array.from({ length: 10 }, (_, i) => [0, 0.232 + (i / 9) * 0.225]), 0.0042, '#3b3b40', -0.008, false, PROF);
+    for (const y of [0.279, 0.386]) {
+      t.add(surf(Math.round(q.ring * 1.4), 2, (u, v) => onTorso(u * Math.PI * 2, y - 0.0085 + v * 0.017, 0.0065, PROF)), '#3b3b40', 'torso', false);
+      const p = onTorso(0, y, 0.0125, PROF);
+      t.add(new THREE.BoxGeometry(0.036, 0.025, 0.01).translate(p.x, p.y, p.z), '#f4f0e6', 'torso');
+      t.add(new THREE.BoxGeometry(0.017, 0.013, 0.006).translate(p.x, p.y, p.z + 0.006), '#3b3b40', 'torso', false);
+    }
+    for (const s of [-1, 1]) {
+      t.add(patch(box(0.036, 0.026, 0.004), s * 0.62, 0.425, 0.004, PROF), '#f7f4ea', 'torso', false);
+      t.add(patch(box(0.036, 0.026, 0.004), Math.PI + s * 0.62, 0.425, 0.004, PROF), '#f7f4ea', 'torso', false);
+    }
+    t.add(patch(box(0.13, 0.03, 0.004), Math.PI, 0.333, 0.0035, PROF), '#f7f4ea', 'torso', false);
+    t.arms({ sleeve: look.top, cuff: t.c(look.top, 0.9), cuffR: 0.0125 });
+    t.legs({ leg: look.pants, shoe: look.shoes });
+    return t.hand;
+  },
+  folk(look, q, list) {
+    // an island feast dress: a laced bodice, a white blouse with full sleeves, a pleated skirt with a patterned hem, an apron
+    const t = new Tailor(look, q, list);
+    const P = Math.PI * 2;
+    const cream = '#fbf4e6';
+    t.body(TORSO, look.top);
+    // the blouse at the neck
+    t.add(surf(Math.round(q.ring * 1.3), 5, (u, v) => onTorso(u * P, 0.428 + 0.03 * Math.max(0, -Math.cos(u * P)) - 0.018 * Math.max(0, Math.cos(u * P)) ** 4 + v * 0.066, 0.0035)), cream, 'torso', false);
+    t.collar(0.07, 0.026, cream, 0.486);
+    const pleats = 22;
+    const skirt = (u: number, y: number, out = 0) => {
+      const th = u * P;
+      const d = Math.max(0, 0.298 - y) / 0.2;
+      const r = 0.142 + 0.062 * d ** 0.85 + 0.006 * d * Math.cos(th * pleats) + out;
+      return new THREE.Vector3(Math.sin(th) * r, y, Math.cos(th) * r * (FLAT + 0.06 * d));
+    };
+    const n = pleats * (q.ring > 20 ? 6 : 4);
+    t.add(surf(n, 10, (u, v) => skirt(u, 0.098 + v * 0.2)), look.top, 'skirt');
+    t.add(surf(40, 2, (u, v) => skirt(-u, 0.1).multiply(new THREE.Vector3(1 - v * 0.55, 1, 1 - v * 0.55))), t.c(look.top, 0.6), 'skirt', false);
+    // the hem: a broad band, a line and a zigzag
+    t.add(surf(n, 2, (u, v) => skirt(u, 0.1 + v * 0.021, 0.0022)), look.accent, 'skirt', false);
+    const line = (y: number, r: number, zig = 0, k = 22) => {
+      const pts = Array.from({ length: k * 2 }, (_, i) => skirt(i / (k * 2), y + (i % 2 ? zig : -zig), 0.0045));
+      t.add(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts, true, 'catmullrom', 0.12), k * (q.ring > 20 ? 8 : 4), r, 5, true), look.accent, 'skirt', false);
+    };
+    line(0.1435, 0.0035, 0.0075);
+    line(0.131, 0.0024);
+    // the apron
+    t.add(surf(14, 10, (u, v) => skirt(((u * 2 - 1) * (0.105 - 0.012 * v)) , 0.128 + v * 0.17, 0.0075), false), cream, 'skirt');
+    for (const y of [0.146, 0.158]) t.add(surf(14, 1, (u, v) => skirt((u * 2 - 1) * 0.1, y + v * 0.0052, 0.0092), false), look.accent, 'skirt', false);
+    // the waistband and the lacing
+    t.ring(0.3, 0.0105, look.accent, undefined, 0.004, 'torso', true, 1.3);
+    for (let i = 0; i < 3; i++) {
+      const y = 0.332 + i * 0.027;
+      t.line([[-0.2, y], [0.2, y + 0.018]], 0.0028, look.accent, 0.003);
+      t.line([[0.2, y], [-0.2, y + 0.018]], 0.0028, look.accent, 0.003);
+    }
+    t.arms({ sleeve: cream, r: 0.043, puff: 0.06, cuff: look.accent, cuffR: 0.0095 });
+    t.legs({ leg: look.pants, shoe: look.shoes, r: 0.046 });
+    return t.hand;
+  },
+  onesie(look, q, list) {
+    // an animal's pyjamas: soft and round, a pale tummy, paws, a tail, and a hood with ears lying on the back
+    const t = new Tailor(look, q, list);
+    const PROF: [number, number][] = [[0.001, 0.172], [0.12, 0.174], [0.156, 0.2], [0.168, 0.25], [0.163, 0.32], [0.148, 0.39], [0.128, 0.44], [0.1, 0.475], [0.055, 0.503], [0.001, 0.508]];
+    t.body(PROF, look.top);
+    t.add(patch(oval(0.098, 0.106, 32), 0, 0.312, 0.0045, PROF, 8), look.accent, 'torso', false);
+    t.collar(0.088, 0.027, look.top, 0.477);
+    t.hood(look.top, t.c(look.top, 0.75), look.top);
+    for (const s of [-1, 1]) {
+      const e = new THREE.ConeGeometry(0.02, 0.038, 10).scale(1, 1, 0.4).rotateX(-2.2).rotateY(s * 0.25).translate(s * 0.057, 0.431, -0.178);
+      t.add(e, look.accent, 2, false);
+    }
+    // the tail: narrow, full, then a pale tip
+    const pts = [new THREE.Vector3(0, 0.235, -0.12), new THREE.Vector3(0, 0.215, -0.185), new THREE.Vector3(0.01, 0.235, -0.25), new THREE.Vector3(0.018, 0.3, -0.285), new THREE.Vector3(0.012, 0.36, -0.28)];
+    const c = new THREE.CatmullRomCurve3(pts);
+    const rad = (v: number) => 0.022 + 0.034 * Math.sin(Math.PI * Math.min(1, v * 0.94 + 0.02)) ** 1.1 - 0.021 * smooth(0.86, 1, v);
+    const tube = (v0: number, v1: number, grow: number) => surf(16, 14, (u, v) => {
+      const k = v0 + v * (v1 - v0);
+      const p = c.getPoint(k);
+      const T = c.getTangent(k);
+      const X = new THREE.Vector3(1, 0, 0).addScaledVector(T, -T.x).normalize();
+      const N = new THREE.Vector3().crossVectors(T, X);
+      const r = (rad(k) + grow) * (k > 0.97 ? Math.sqrt(Math.max(0, 1 - ((k - 0.97) / 0.03) ** 2)) : 1);
+      return p.addScaledVector(X, Math.cos(u * Math.PI * 2) * r).addScaledVector(N, Math.sin(u * Math.PI * 2) * r);
+    });
+    t.add(tube(0, 1, 0), look.top, 1);
+    t.add(tube(0.7, 1, 0.0015), look.accent, 1, false);
+    t.arms({ sleeve: look.top, r: 0.052, cuff: t.c(look.top, 0.88), cuffR: 0.0125 });
+    t.legs({ leg: look.pants, shoe: look.pants, r: 0.06, paws: look.shoes });
+    return t.hand;
+  },
+};
+
 function pieces(look: Look, hat: boolean, q: Quality): { list: Piece[]; hand: THREE.Vector3 } {
   const list: Piece[] = [];
   const C = (c: string, k = 1) => new THREE.Color(c).multiplyScalar(k);
@@ -907,6 +1472,8 @@ function pieces(look: Look, hat: boolean, q: Quality): { list: Piece[]; hand: TH
     list.push({ geo: ear, color: skin, bone: 3, ink: true });
   }
   hairPieces(look, hat, q, list);
+
+  if (CLOTHES[look.outfit]) return { list, hand: CLOTHES[look.outfit]!(look, q, list) };
 
   // body and clothes
   const torso = new THREE.LatheGeometry(TORSO.map(([r, y]) => new THREE.Vector2(r, y)), Math.round(q.ring * 1.1));
@@ -1004,6 +1571,13 @@ function pieces(look: Look, hat: boolean, q: Quality): { list: Piece[]; hand: TH
   return { list, hand };
 }
 
+/** The clothes of a look without the person in them, for their pictures in the wardrobe. */
+export function clothesPieces(lookIn: string | Look): { geo: THREE.BufferGeometry; color: THREE.Color; ink: boolean }[] {
+  const look = toLook(lookIn);
+  const skin = new THREE.Color(look.skin);
+  return pieces(look, false, Q.low).list.flatMap((p) => (p.bone === 3 || !p.color || p.color.equals(skin) ? [] : [{ geo: p.geo, color: p.color, ink: p.ink }]));
+}
+
 // ---------------------------------------------------------------- one skinned shape
 interface Built {
   /** everything, in two groups: clothes, skin and hair (vertex colours), then the head (face texture) */
@@ -1042,6 +1616,14 @@ function bake(list: Piece[]): Omit<Built, 'hand'> {
         sw[i * 4] = lower;
         si[i * 4 + 1] = 2;
         sw[i * 4 + 1] = 1 - lower;
+      } else if (pc.bone === 'skirt') {
+        // a skirt or a coat's tails: hangs from the hips, and below them each side goes along with its leg
+        const y = pos.getY(i);
+        const up = smooth(CROTCH + 0.05, CROTCH + 0.14, y);
+        const leg = 0.55 * smooth(CROTCH + 0.01, CROTCH - 0.08, y);
+        const left = smooth(-0.06, 0.06, pos.getX(i));
+        si.set([1, 2, 4, 5], i * 4);
+        sw.set([(1 - up) * (1 - leg), up * (1 - leg), leg * left, leg * (1 - left)], i * 4);
       } else {
         si[i * 4] = pc.bone;
         sw[i * 4] = 1;
@@ -1096,13 +1678,14 @@ export function toLook(look: string | Look): Look {
 
 /** Whether a look's shape is made already, so a rig of it comes at once (a 'high' one takes a while to make). */
 export function chibiReady(look: string | Look, detail: Detail): boolean {
-  return builtCache[detail].has(shapeKey(toLook(look), false, detail));
+  const l = toLook(look);
+  return builtCache[detail].has(shapeKey(l, hatFlattens(l.hat), detail));
 }
 
 /** Make a look's shape (and face) ahead of time, so a rig of it later comes at once. */
 export function warmChibi(lookIn: string | Look, detail: Detail) {
   const look = toLook(lookIn);
-  built(look, false, detail);
+  built(look, hatFlattens(look.hat), detail);
   faceTexture(look, detail);
 }
 
@@ -1113,7 +1696,8 @@ export function warmChibi(lookIn: string | Look, detail: Detail) {
  */
 export function makeChibiRig(lookIn: string | Look, height: number, detail: Detail = 'low'): Rig {
   const look = toLook(lookIn);
-  let hat = false;
+  const own = hatFlattens(look.hat);
+  let hat = own;
   const b0 = built(look, hat, detail);
   const bones = JOINTS.map(() => new THREE.Bone());
   JOINTS.forEach((j, i) => {
@@ -1149,9 +1733,11 @@ export function makeChibiRig(lookIn: string | Look, height: number, detail: Deta
     armLen: (SHOULDER - CROTCH) * 0.9,
     hand: b0.hand.clone(),
     chibi: {
-      hatHair(on: boolean) {
-        if (on === hat) return;
-        hat = on;
+      look,
+      hatHair(on: boolean, bare = false) {
+        const want = on || (own && !bare);
+        if (want === hat) return;
+        hat = want;
         const b = built(look, hat, detail);
         body.geometry = b.geo;
         ol.geometry = b.ink;

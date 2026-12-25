@@ -133,7 +133,7 @@ export function showTitle(host: HTMLElement, hooks: TitleHooks) {
         { class: 't-btns' },
         tbtn('play', icon('play'), '플레이', () => go('play')),
         tbtn('online', icon('globe'), '서버 접속', () => go('online')),
-        h('div', { class: 't-pair' }, tbtn('custom', icon('shirt'), '꾸미기', () => go('custom')), tbtn('gemshop', gem(), '상점', () => openStore())),
+        h('div', { class: 't-pair' }, tbtn('custom', icon('shirt'), '옷장', () => go('custom')), tbtn('gemshop', gem(), '상점', () => openStore())),
         tbtn('settings', icon('gear'), '설정', () => go('settings')),
       ),
     );

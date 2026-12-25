@@ -3209,10 +3209,10 @@ describe('player characters', () => {
 
   it('look codes round-trip and random looks are valid', async () => {
     const { LOOK_KEYS, LOOK_SIZES, OFFERED, DEFAULT_LOOK, decodeLook, encodeLook, randomLook } = await import('../src/shared/data/looks');
-    // only neat, swept and bob hair, the dot eyes, three mouths and two outfits
-    // (the parka and the tee) are offered; a saved look in a retired one gets the
-    // first offered choice
-    expect(OFFERED).toEqual({ hair: [0, 1, 4], eyes: [0], mouth: [0, 2, 3], outfit: [0, 2] });
+    // only neat, swept and bob hair, the dot eyes, three mouths and ten sets of
+    // clothes (all but the hoodie and the overalls) are offered; a saved look in a
+    // retired one gets the first offered choice
+    expect(OFFERED).toEqual({ hair: [0, 1, 4], eyes: [0], mouth: [0, 2, 3], outfit: [0, 2, 4, 5, 6, 7, 8, 9, 10, 11] });
     const old = decodeLook(encodeLook({ ...DEFAULT_LOOK, hair: 2, eyes: 3, mouth: 1, outfit: 2 }))!;
     expect([old.hair, old.eyes, old.mouth, old.outfit]).toEqual([0, 0, 0, 2]);
     expect([1, 3].map((outfit) => decodeLook(encodeLook({ ...DEFAULT_LOOK, outfit }))!.outfit)).toEqual([0, 0]); // hoodie, overalls

@@ -1,0 +1,43 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><style>html,body{margin:0;background:#f7ecd2}canvas{display:block}</style></head>
+<body><script type="module">
+// Dressed-up examples side by side: ?codes=c...,c...&names=a,b&cols=5&cw=230&ch=300&yaws=0.4|2.6&detail=high&bg=f7ecd2
+import * as THREE from 'three';
+import { makeChibiRig } from '/src/client/three/chibi.ts';
+import { decodeLook } from '/src/shared/data/looks.ts';
+import { HATS, PACKS } from '/src/shared/data/wardrobe.ts';
+import { animateRig } from '/src/client/three/rig.ts';
+import { inkUniforms } from '/src/client/three/toon.ts';
+import { wear } from '/src/client/three/wear.ts';
+import { loadOneModel } from '/src/client/three/models.ts';
+const q = new URLSearchParams(location.search);
+const codes = q.get('codes').split(','), names = (q.get('names') || '').split(',');
+const cols = Number(q.get('cols') || 5), CW = Number(q.get('cw') || 230), CH = Number(q.get('ch') || 300), S = Number(q.get('s') || 2);
+const yaws = (q.get('yaws') || '0.4').split('|').map(Number), detail = q.get('detail') || 'high', worn = q.get('worn') || '|';
+const speed = Number(q.get('speed') || 0), emote = q.get('emote') || undefined, emoteT = Number(q.get('t') || 1);
+const r = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true });
+r.setPixelRatio(1); r.outputColorSpace = THREE.SRGBColorSpace; r.setClearColor(0, 0);
+const K = 2; r.setSize(CW * K * S, CH * K * S, false);
+inkUniforms.uInkRes.value.set(CW * K * S, CH * K * S); inkUniforms.uInkPx.value = 1.5 * K * S;
+const scene = new THREE.Scene(); scene.add(new THREE.HemisphereLight(0xffffff, 0x9a8a78, 2.4));
+const sun = new THREE.DirectionalLight(0xffffff, 1.5); sun.position.set(1.5, 3, 2.5); scene.add(sun);
+const spot = new THREE.Mesh(new THREE.CircleGeometry(0.3, 40).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0x6b4a20, transparent: true, opacity: 0.16, depthWrite: false })); spot.position.y = 0.002; scene.add(spot);
+const cam = new THREE.PerspectiveCamera(22, CW / CH, 0.05, 50);
+const cell = codes.flatMap((c, i) => yaws.map((y) => [c, y, names[i] || '']));
+const rows = Math.ceil(cell.length / cols), cap = names[0] ? 30 : 0;
+const sheet = document.createElement('canvas'); sheet.width = cols * CW * S; sheet.height = rows * (CH + cap) * S; sheet.style.width = cols * CW + 'px'; document.body.append(sheet);
+const g = sheet.getContext('2d'); g.scale(S, S); g.fillStyle = '#' + (q.get('bg') || 'f7ecd2'); g.fillRect(0, 0, sheet.width, sheet.height);
+for (const c of codes) { const l = decodeLook(c); for (const [slot, d] of [['hat', HATS[l.hat]], ['pack', PACKS[l.pack]]]) if (d?.model) await loadOneModel(`wear_${slot}_${d.id}`, '/assets/models/'); }
+cell.forEach(([code, yaw, name], n) => {
+  const x = (n % cols) * CW, y = Math.floor(n / cols) * (CH + cap), rig = makeChibiRig(code, 1, detail);
+  wear(rig, worn);
+  for (let i = 0; i < 30; i++) animateRig(rig, { speed, walk: 1.5, run: 3.5, sprint: 6, t: emote ? emoteT : 0.4 + i / 30, emote, emoteT }, 1 / 30);
+  scene.add(rig.root); rig.root.rotation.y = yaw; rig.root.updateMatrixWorld(true);
+  const d = 3.45 * Math.max(1, 0.72 / (CW / CH));
+  cam.position.set(0, 0.86, d); cam.lookAt(0, 0.53, 0); r.render(scene, cam);
+  g.drawImage(r.domElement, x, y, CW, CH);
+  if (cap) { g.fillStyle = '#4a3a24'; g.font = '700 15px sans-serif'; g.textAlign = 'center'; g.fillText(name, x + CW / 2, y + CH + 17); }
+  scene.remove(rig.root);
+});
+document.title = 'done';
+</script></body></html>

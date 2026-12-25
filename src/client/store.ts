@@ -5,17 +5,31 @@
 // sent to the game (local or server) when they join.
 
 import { EMOTES, type EmoteDef } from '../shared/data/emotes';
+import { DEFAULT_LOOK, CLOTH_COLORS, OUTFITS, encodeLook, type LookParts } from '../shared/data/looks';
 import { STORE_SKINS } from '../shared/data/skins';
+import { CLOTHES, FACES, HATS, NECKS, PACKS, SOLD, rankOf, type WearRank, type WearSlot } from '../shared/data/wardrobe';
 
 const KEY = 'nordvik-store';
 
 export interface StoreItem {
   id: string;
-  kind: 'emote' | 'skin';
+  kind: 'emote' | 'skin' | 'wear';
   name: string;
   price: number;
-  grade: 'rare';
+  grade: 'rare' | WearRank;
   emote?: EmoteDef;
+  /** a thing for the wardrobe: where it is worn */
+  slot?: WearSlot;
+}
+
+const LISTS = { hat: HATS, face: FACES, neck: NECKS, pack: PACKS } as const;
+/** A look wearing just this thing from the wardrobe, in one of its colours (for its picture). */
+export function wearing(slot: WearSlot, id: string, color = 0, on: LookParts = DEFAULT_LOOK): string {
+  if (slot === 'outfit') {
+    const [top, accent, pants, shoes] = CLOTHES[id].sets[color].map((c) => CLOTH_COLORS.indexOf(c));
+    return encodeLook({ ...on, outfit: OUTFITS.indexOf(id as (typeof OUTFITS)[number]), top, accent, pants, shoes });
+  }
+  return encodeLook({ ...on, [slot]: LISTS[slot].findIndex((d) => d.id === id), [`${slot}Color`]: color });
 }
 
 /** The eight made-up characters from before, sold whole as skins. */
@@ -35,6 +49,7 @@ export const SKIN_PRICE = 500;
 export const STORE_ITEMS: StoreItem[] = [
   ...EMOTES.filter((e) => e.rare).map((e): StoreItem => ({ id: e.id, kind: 'emote', name: e.name, price: e.price ?? 0, grade: 'rare', emote: e })),
   ...STORE_SKINS.map((id): StoreItem => ({ id, kind: 'skin', name: SKIN_NAMES[id] ?? id, price: SKIN_PRICE, grade: 'rare' })),
+  ...[...SOLD].map(([id, d]): StoreItem => ({ id, kind: 'wear', name: d.name, price: d.price, grade: rankOf(d.price), slot: d.slot })),
 ];
 
 /** The picture of a store item. */

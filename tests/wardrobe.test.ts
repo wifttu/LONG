@@ -1,0 +1,196 @@
+// The wardrobe: hats, things on the face and the neck, backpacks and clothes
+// picked before a game. Looks only, some of them bought in the store.
+
+import { existsSync, readFileSync } from 'node:fs';
+import { describe, expect, it } from 'vitest';
+import { EMOTES } from '../src/shared/data/emotes';
+import {
+  CLOTH_COLORS, DEFAULT_LOOK, DEFAULT_LOOK_CODE, LOOK_SIZES, OFFERED, OUTFITS, decodeLook, encodeLook, ownedLook, randomLook, soldIn, type LookParts,
+} from '../src/shared/data/looks';
+import { STORE_SKINS, isStoreId } from '../src/shared/data/skins';
+import { CLOTHES, FACES, HATS, NECKS, PACKS, SOLD, rankOf, wearId } from '../src/shared/data/wardrobe';
+import { DEFAULT_CONFIG } from '../src/shared/config';
+import { createWorld } from '../src/shared/sim';
+
+// the pictures on some things are painted on a canvas; one that draws nothing is enough here
+const nothing: unknown = new Proxy(function () {}, { get: (_t, k) => (k === 'measureText' ? () => ({ width: 8 }) : nothing), apply: () => nothing, set: () => true });
+const canvas = (): object => {
+  const c: Record<string, unknown> = { width: 0, height: 0, style: {} };
+  const pixels = (_x: number, _y: number, w: number, h: number) => ({ data: new Uint8ClampedArray(w * h * 4) });
+  c.getContext = () => new Proxy({}, { get: (_t, k) => (k === 'canvas' ? c : k === 'getImageData' ? pixels : nothing), set: () => true });
+  return c;
+};
+Object.assign(globalThis, { document: { createElement: canvas } });
+
+const LISTS = { hat: HATS, face: FACES, neck: NECKS, pack: PACKS } as const;
+const SLOTS = Object.keys(LISTS) as (keyof typeof LISTS)[];
+const at = (slot: keyof typeof LISTS, id: string) => LISTS[slot].findIndex((d) => d.id === id);
+const outfit = (id: string) => OUTFITS.indexOf(id as (typeof OUTFITS)[number]);
+/** counts up, so that every choice turns up sooner or later */
+const dice = (seed: number) => () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+
+describe('the things in the wardrobe', () => {
+  it('each list starts with nothing, and a look code can hold every thing and colouring in it', () => {
+    for (const slot of SLOTS) {
+      const list = LISTS[slot];
+      expect(list[0].id).toBe('');
+      expect(list.length).toBeLessThanOrEqual(36);
+      expect(new Set(list.map((d) => d.id)).size).toBe(list.length);
+      expect(new Set(list.map((d) => d.name)).size).toBe(list.length);
+      for (const d of list) {
+        expect(d.colors.length).toBeGreaterThan(0);
+        expect(d.colors.length).toBeLessThanOrEqual(LOOK_SIZES[`${slot}Color`]);
+        // ('': in the colour of the hair)
+        for (const set of d.colors) for (const c of set) expect(c).toMatch(/^(#[0-9a-f]{6})?$/);
+      }
+    }
+  });
+
+  it('every set of clothes on offer has a name and ready-made colours a look code knows', () => {
+    for (const i of OFFERED.outfit) {
+      const d = CLOTHES[OUTFITS[i]];
+      expect(d.id).toBe(OUTFITS[i]);
+      expect(d.sets.length).toBe(4);
+      for (const c of d.sets.flat()) expect(CLOTH_COLORS).toContain(c);
+    }
+  });
+
+  it('a few things of each kind are free, and the store sells the rest at its three prices', async () => {
+    const { STORE_ITEMS } = await import('../src/client/store');
+    const all = [...SLOTS.flatMap((slot) => LISTS[slot].slice(1).map((d) => ({ slot: slot as string, ...d }))), ...OFFERED.outfit.map((i) => ({ slot: 'outfit', ...CLOTHES[OUTFITS[i]] }))];
+    for (const slot of [...SLOTS, 'outfit']) expect(all.filter((d) => d.slot === slot && !d.price).length).toBeGreaterThan(0);
+    for (const d of all) {
+      const id = `${d.slot}_${d.id}`;
+      const item = STORE_ITEMS.find((i) => i.id === id);
+      expect([0, 300, 500, 1000]).toContain(d.price);
+      expect(SOLD.has(id)).toBe(d.price > 0);
+      expect(item ? [item.kind, item.name, item.price, item.grade, item.slot] : null).toEqual(d.price ? ['wear', d.name, d.price, rankOf(d.price), d.slot] : null);
+    }
+    // no two things in the store share a name in what a player owns
+    expect(new Set(STORE_ITEMS.map((i) => i.id)).size).toBe(STORE_ITEMS.length);
+    expect(STORE_ITEMS.every((i) => isStoreId(i.id))).toBe(true);
+  });
+
+  it('a hat or backpack that is a model of its own has its file, loaded only when somebody wears it', () => {
+    const dir = 'public/assets/models/';
+    const manifest = JSON.parse(readFileSync(dir + 'manifest.json', 'utf8')) as Record<string, { file: string; asMade?: boolean; later?: boolean }>;
+    const own = (['hat', 'pack'] as const).flatMap((slot) => LISTS[slot].filter((d) => d.model).map((d) => `wear_${wearId(slot, d.id)}`));
+    expect(own.length).toBe(8);
+    for (const key of own) {
+      expect(manifest[key]).toMatchObject({ asMade: true, later: true });
+      expect(existsSync(dir + manifest[key].file)).toBe(true);
+    }
+    // nothing else waits to be asked for
+    expect(Object.keys(manifest).filter((k) => manifest[k].later).sort()).toEqual(own.sort());
+  });
+});
+
+describe('look codes with things from the wardrobe', () => {
+  it('a code from before the wardrobe still gives the same character, and a plain look still gives that code', () => {
+    const old = 'c4202307321';
+    const l = decodeLook(old)!;
+    expect([l.hat, l.hatColor, l.face, l.faceColor, l.neck, l.neckColor, l.pack, l.packColor]).toEqual([0, 0, 0, 0, 0, 0, 0, 0]);
+    expect(encodeLook(l)).toBe(old);
+    expect(DEFAULT_LOOK_CODE).toHaveLength(11);
+  });
+
+  it('what is worn goes there and back; a place past the end of a list is no look', () => {
+    for (const slot of SLOTS) for (let i = 1; i < LISTS[slot].length; i++) {
+      const l: LookParts = { ...DEFAULT_LOOK, [slot]: i, [`${slot}Color`]: LISTS[slot][i].colors.length - 1 };
+      expect(decodeLook(encodeLook(l))).toEqual(l);
+    }
+    const code = encodeLook({ ...DEFAULT_LOOK, hat: 1 });
+    expect(code).toHaveLength(19);
+    expect(decodeLook(code.slice(0, 11) + 'z' + code.slice(12))).toBeNull();
+    expect(decodeLook(code.slice(0, 15))).toBeNull();
+  });
+
+  it('only what was not bought comes off', () => {
+    const l: LookParts = { ...DEFAULT_LOOK, hair: 4, outfit: outfit('raincoat'), hat: at('hat', 'fox'), hatColor: 2, neck: at('neck', 'scarf'), neckColor: 1, pack: at('pack', 'chest'), packColor: 3 };
+    expect(soldIn(l)).toEqual(['hat_fox', 'pack_chest', 'outfit_raincoat']);
+    expect(ownedLook(l, ['hat_fox', 'pack_chest', 'outfit_raincoat'])).toEqual(l);
+    expect(ownedLook(l, ['hat_fox'])).toEqual({ ...l, outfit: 0, pack: 0, packColor: 0 });
+    expect(ownedLook(l, [])).toEqual({ ...l, outfit: 0, hat: 0, hatColor: 0, pack: 0, packColor: 0 });
+  });
+
+  it('a random look wears only what is free or owned', () => {
+    const rnd = dice(11);
+    const some = Array.from({ length: 400 }, () => decodeLook(randomLook(rnd))!);
+    expect(some.flatMap(soldIn)).toEqual([]);
+    // (but does dress up)
+    for (const slot of SLOTS) expect(new Set(some.map((l) => l[slot])).size).toBeGreaterThan(1);
+    const mine = ['hat_crown', 'outfit_onesie'];
+    const more = new Set(Array.from({ length: 400 }, () => decodeLook(randomLook(rnd, mine))!).flatMap(soldIn));
+    expect([...more].sort()).toEqual(mine);
+  });
+});
+
+describe('dressed players in the game', () => {
+  const world = () => createWorld({ ...DEFAULT_CONFIG });
+
+  it('a player is seen in what they own; the rest comes off when they join', () => {
+    const w = world();
+    const l: LookParts = { ...DEFAULT_LOOK, skin: 3, outfit: outfit('folk'), hat: at('hat', 'viking'), face: at('face', 'glasses'), pack: at('pack', 'satchel') };
+    const code = encodeLook(l);
+    expect(w.addPlayer({ name: 'a', skin: code, pid: 'wd-a', cos: ['hat_viking', 'outfit_folk'] }).skin).toBe(code);
+    expect(w.addPlayer({ name: 'b', skin: code, pid: 'wd-b', cos: ['hat_viking'] }).skin).toBe(encodeLook({ ...l, outfit: 0 }));
+    expect(w.addPlayer({ name: 'c', skin: code, pid: 'wd-c' }).skin).toBe(encodeLook({ ...l, outfit: 0, hat: 0 }));
+    // made-up names are not taken for purchases
+    expect(w.addPlayer({ name: 'd', skin: code, pid: 'wd-d', cos: ['hat_nothing', 7, null, 'outfit_parka'] }).cosmetics.size).toBe(0);
+  });
+
+  it('somebody who bought the whole store has all of it', () => {
+    const everything = [...EMOTES.filter((e) => e.rare).map((e) => e.id), ...STORE_SKINS, ...SOLD.keys()];
+    const p = world().addPlayer({ name: 'a', skin: 'player_grey', pid: 'wd-all', cos: [...everything, ...everything] });
+    expect([...p.cosmetics].sort()).toEqual([...everything].sort());
+    expect(p.skin).toBe('player_grey');
+  });
+});
+
+describe('the shapes of the wardrobe', async () => {
+  const THREE = await import('three');
+  const { clothesOf, faceOf, hatOf, neckOf, packOf } = await import('../src/client/three/dress');
+  type Obj = InstanceType<typeof THREE.Object3D>;
+  /** the room a thing takes up; no point of it may be broken */
+  const box = (g: Obj) => {
+    const b = new THREE.Box3();
+    g.traverse((o) => {
+      const m = o as InstanceType<typeof THREE.Mesh>;
+      if (!m.isMesh) return;
+      const p = m.geometry.attributes.position;
+      for (let i = 0; i < p.count * 3; i++) if (!Number.isFinite(p.array[i])) throw new Error(`broken point ${i}`);
+      b.union(new THREE.Box3().setFromBufferAttribute(p as InstanceType<typeof THREE.BufferAttribute>));
+    });
+    return b;
+  };
+
+  it('every hat, scarf, backpack and thing on the face is made in all its colours, and sits where it belongs', () => {
+    const make = { hat: (i: number, c: number) => hatOf(i, c), face: (i: number, c: number) => faceOf(i, c, '#5a3a24'), neck: (i: number, c: number) => neckOf(i, c), pack: (i: number, c: number) => packOf(i, c) };
+    for (const slot of SLOTS) for (let i = 1; i < LISTS[slot].length; i++) {
+      const d = LISTS[slot][i];
+      // (freckles and the plaster are painted on the skin; models have their own files)
+      if (d.model || d.id === 'freckles' || d.id === 'plaster') continue;
+      for (let c = 0; c < d.colors.length; c++) {
+        const g = make[slot](i, c);
+        expect(g, `${slot} ${d.id}`).not.toBeNull();
+        const b = box(g!);
+        const size = b.getSize(new THREE.Vector3());
+        expect(Math.max(size.x, size.y, size.z), `${slot} ${d.id}`).toBeGreaterThan(0.05);
+        expect(Math.max(size.x, size.y, size.z), `${slot} ${d.id}`).toBeLessThan(1.1);
+        // a hat reaches over the head, a backpack stands out behind the back, a thing on the face in front
+        if (slot === 'hat') expect(b.max.y, d.id).toBeGreaterThan(0.25);
+        if (slot === 'pack') expect(b.min.z, d.id).toBeLessThan(-0.17);
+        if (slot === 'face') expect(b.max.z, d.id).toBeGreaterThan(0.15);
+      }
+    }
+  });
+
+  it('every set of clothes is made in all its colours', () => {
+    for (const i of OFFERED.outfit) for (const s of CLOTHES[OUTFITS[i]].sets) {
+      const [top, accent, pants, shoes] = s.map((c) => CLOTH_COLORS.indexOf(c));
+      const b = box(clothesOf(encodeLook({ ...DEFAULT_LOOK, outfit: i, top, accent, pants, shoes })));
+      expect(b.min.y).toBeLessThan(0.05);
+      expect(b.max.y).toBeGreaterThan(0.4);
+    }
+  });
+});

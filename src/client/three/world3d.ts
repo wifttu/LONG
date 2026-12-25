@@ -38,6 +38,7 @@ import { STRIKE_HIT, animateRig, makeRig, reachFor, slashHold, toolGrip, type At
 import { fadeUniforms, inkUniforms, outlineMat, toon } from './toon';
 import { paintPiece } from './paint';
 import { Lift, type HeightAt, type View } from './camroom';
+import { comingFor } from './dress';
 import { wear, type Worn } from './wear';
 import { WeatherFx, type Fall } from './weather';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
@@ -46,7 +47,7 @@ import { footstep, updateSoundscape } from '../ambience';
 import { buzz, settings } from '../settings';
 import { hasGunModel, hasHeldModel, makeHeld } from './guns';
 import { EMOTE_BY_ID } from '../../shared/data/emotes';
-import { DEFAULT_LOOK_CODE, isLookCode } from '../../shared/data/looks';
+import { DEFAULT_LOOK_CODE, decodeLook, isLookCode } from '../../shared/data/looks';
 import { disposeFace, drawFace, makeFace, type Face } from './face';
 import { makeChibiRig, type Detail } from './chibi';
 import { makeModelHouse, type HouseLook } from './house';
@@ -871,7 +872,9 @@ export class World3D implements SceneApi {
   }
 
   async init(onProgress?: (done: number, total: number) => void) {
-    await Promise.all([loadModelManifest('assets/models/', onProgress), loadSaddles()]);
+    // (and the hat and backpack I put on in the wardrobe, if they are models of their own)
+    const mine = decodeLook(state.myEnt()?.snap.s);
+    await Promise.all([loadModelManifest('assets/models/', onProgress), loadSaddles(), mine && comingFor(mine)]);
     this.terrain = new Terrain(state.map);
     this.scene.add(this.terrain.group);
     this.grass = new GrassField(state.map, matchMedia('(pointer:coarse)').matches ? 20 : 30);
@@ -1800,6 +1803,7 @@ export class World3D implements SceneApi {
     const urls = new Map<string, string>();
     const rig = playerRig(skin, 1);
     if (!rig) return urls;
+    wear(rig, '');
     const scene = new THREE.Scene();
     scene.add(new THREE.HemisphereLight(0xffffff, 0x9a8a78, 2.4));
     const sun = new THREE.DirectionalLight(0xffffff, 1.5);
@@ -1866,7 +1870,8 @@ export class World3D implements SceneApi {
     rt.dispose();
     for (const m of rig.mats) m.dispose();
     if (face) disposeFace(face);
-    this.emotePics = { key, urls };
+    // (made again next time if a hat or backpack was still on its way)
+    this.emotePics = rig.chibi && comingFor(rig.chibi.look) ? null : { key, urls };
     return urls;
   }
 
@@ -1989,7 +1994,7 @@ export class World3D implements SceneApi {
     canvas.className = 'gear-canvas';
     const g: GearView = {
       skin, rig, scene, spot, canvas, ctx: canvas.getContext('2d')!, cam: new THREE.PerspectiveCamera(26, 0.75, 0.1, 20),
-      rt: null, img: null, buf: null, worn: { key: '', parts: [] }, yaw: 0.45, spin: 0, last: 0, gone: 0, raf: 0, drag: null,
+      rt: null, img: null, buf: null, worn: wear(rig, ''), yaw: 0.45, spin: 0, last: 0, gone: 0, raf: 0, drag: null,
     };
     // drag sideways to turn it; let go and it eases to a stop
     canvas.addEventListener('pointerdown', (e) => {
@@ -3470,8 +3475,8 @@ export class World3D implements SceneApi {
         }
         if (!(st & EntFlags.THROW_AIM)) v.aimSeen0 = undefined;
         else if (v.tossT0 !== undefined && now - v.tossT0 < 480) throwK = 1 + (now - v.tossT0) / 480;
-        // what they wear
-        if (e.k === 'p' && (v.worn?.key ?? '') !== (e.w ?? '')) v.worn = wear(v.rig, e.w ?? '', v.worn);
+        // what they wear (the first time too: the things from the wardrobe belong to the look)
+        if (e.k === 'p' && v.worn?.key !== (e.w ?? '')) v.worn = wear(v.rig, e.w ?? '', v.worn);
         // an emote: 'emote:<id>:<seq>' in place of the held item
         const em = (e.e ?? '').startsWith('emote:') ? (e.e as string).split(':') : null;
         if (em && v.emoteKey !== em[1] + ':' + em[2]) {

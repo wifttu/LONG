@@ -4,10 +4,12 @@
 // Everything here is free; the old made-up characters (player_orange …)
 // are store skins now (see skins.ts).
 
+import { CLOTHES, FACES, HATS, NECKS, PACKS, SOLD, wearId, type WearSlot } from './wardrobe';
+
 export const HAIR_STYLES = ['neat', 'swept', 'spiky', 'buzz', 'bob', 'ponytail', 'bun', 'curly'] as const;
 export const EYE_STYLES = ['dot', 'sparkle', 'happy', 'sleepy', 'wink'] as const;
 export const MOUTH_STYLES = ['smile', 'open', 'cat', 'flat'] as const;
-export const OUTFITS = ['parka', 'hoodie', 'tee', 'overalls'] as const;
+export const OUTFITS = ['parka', 'hoodie', 'tee', 'overalls', 'sweater', 'sailor', 'raincoat', 'waders', 'festive', 'vest', 'folk', 'onesie'] as const;
 
 /** The hair, eyes, mouths and clothes on offer (indices into the lists above).
  * The others are retired: a saved look that used one gets the first of these. */
@@ -15,7 +17,7 @@ export const OFFERED = {
   hair: [0, 1, 4], // neat, swept, bob
   eyes: [0], // dot
   mouth: [0, 2, 3], // smile, cat, flat
-  outfit: [0, 2], // the padded parka, the short-sleeved tee
+  outfit: [0, 2, 4, 5, 6, 7, 8, 9, 10, 11], // all but the hoodie and the overalls
 } as const satisfies Partial<Record<'hair' | 'eyes' | 'mouth' | 'outfit', readonly number[]>>;
 
 export const SKIN_TONES = ['#ffe3c8', '#f8d0aa', '#eab68a', '#cf9567', '#a06a45', '#704632'];
@@ -38,9 +40,20 @@ export interface LookParts {
   accent: number;
   pants: number;
   shoes: number;
+  /** from the wardrobe (wardrobe.ts): places in its lists (0: nothing), each with its colouring */
+  hat: number;
+  hatColor: number;
+  face: number;
+  faceColor: number;
+  neck: number;
+  neckColor: number;
+  pack: number;
+  packColor: number;
 }
 
-export const LOOK_KEYS: (keyof LookParts)[] = ['hair', 'hairColor', 'eyes', 'mouth', 'skin', 'outfit', 'top', 'accent', 'pants', 'shoes'];
+export const LOOK_KEYS: (keyof LookParts)[] = ['hair', 'hairColor', 'eyes', 'mouth', 'skin', 'outfit', 'top', 'accent', 'pants', 'shoes', 'hat', 'hatColor', 'face', 'faceColor', 'neck', 'neckColor', 'pack', 'packColor'];
+/** the codes from before the wardrobe had these many parts; a look that wears nothing from it still does */
+const PLAIN_KEYS = 10;
 
 /** how many choices each part has */
 export const LOOK_SIZES: Record<keyof LookParts, number> = {
@@ -54,22 +67,49 @@ export const LOOK_SIZES: Record<keyof LookParts, number> = {
   accent: CLOTH_COLORS.length,
   pants: CLOTH_COLORS.length,
   shoes: CLOTH_COLORS.length,
+  hat: HATS.length,
+  hatColor: 4,
+  face: FACES.length,
+  faceColor: 4,
+  neck: NECKS.length,
+  neckColor: 4,
+  pack: PACKS.length,
+  packColor: 4,
 };
 
 export function encodeLook(l: LookParts): string {
-  return 'c' + LOOK_KEYS.map((k) => Math.max(0, Math.min(LOOK_SIZES[k] - 1, Math.round(l[k]) || 0)).toString(36)).join('');
+  const code = 'c' + LOOK_KEYS.map((k) => Math.max(0, Math.min(LOOK_SIZES[k] - 1, Math.round(l[k]) || 0)).toString(36)).join('');
+  return /^0*$/.test(code.slice(PLAIN_KEYS + 1)) ? code.slice(0, PLAIN_KEYS + 1) : code;
 }
 
 /** The parts of a look code, or null if it is not one (or is broken). */
 export function decodeLook(code: unknown): LookParts | null {
-  if (typeof code !== 'string' || code.length !== LOOK_KEYS.length + 1 || code[0] !== 'c') return null;
+  if (typeof code !== 'string' || code[0] !== 'c' || (code.length !== LOOK_KEYS.length + 1 && code.length !== PLAIN_KEYS + 1)) return null;
   const out = {} as LookParts;
   for (let i = 0; i < LOOK_KEYS.length; i++) {
-    const v = parseInt(code[i + 1], 36);
+    const v = i + 1 < code.length ? parseInt(code[i + 1], 36) : 0;
     if (!(v >= 0 && v < LOOK_SIZES[LOOK_KEYS[i]])) return null;
     out[LOOK_KEYS[i]] = v;
   }
   for (const k of ['hair', 'eyes', 'mouth', 'outfit'] as const) if (!(OFFERED[k] as readonly number[]).includes(out[k])) out[k] = OFFERED[k][0];
+  return out;
+}
+
+/** The store names of the things a look wears that have to be bought. */
+export function soldIn(l: LookParts): string[] {
+  const at: [WearSlot, string | undefined][] = [['hat', HATS[l.hat]?.id], ['face', FACES[l.face]?.id], ['neck', NECKS[l.neck]?.id], ['pack', PACKS[l.pack]?.id], ['outfit', OUTFITS[l.outfit]]];
+  return at.flatMap(([slot, id]) => (id && SOLD.has(wearId(slot, id)) ? [wearId(slot, id)] : []));
+}
+
+/** The look without the things that are not in `owned` (clothes go back to the parka, the rest comes off). */
+export function ownedLook(l: LookParts, owned: readonly string[]): LookParts {
+  const out = { ...l };
+  for (const id of soldIn(l)) {
+    if (owned.includes(id)) continue;
+    const slot = SOLD.get(id)!.slot;
+    out[slot] = 0;
+    if (slot !== 'outfit') out[`${slot}Color`] = 0;
+  }
   return out;
 }
 
@@ -83,25 +123,34 @@ const ci = (hex: string) => CLOTH_COLORS.indexOf(hex);
 export const DEFAULT_LOOK: LookParts = {
   hair: 0, hairColor: 2, eyes: 0, mouth: 0, skin: 1, outfit: 0,
   top: ci('#f39c3d'), accent: ci('#2f6f9a'), pants: ci('#3d4a63'), shoes: ci('#5a3a26'),
+  hat: 0, hatColor: 0, face: 0, faceColor: 0, neck: 0, neckColor: 0, pack: 0, packColor: 0,
 };
 export const DEFAULT_LOOK_CODE = encodeLook(DEFAULT_LOOK);
 
-/** A believable random look (the customize screen's 무작위 button): mostly natural hair colours, darker trousers and shoes. */
-export function randomLook(rnd: () => number): string {
+/** A believable random look (the wardrobe's 무작위 button): mostly natural hair colours, a ready set of
+ * colours for the clothes, and now and then a hat, glasses, a scarf or a backpack out of what is owned. */
+export function randomLook(rnd: () => number, owned: readonly string[] = []): string {
   const pick = <T>(a: readonly T[]) => a[Math.floor(rnd() * a.length) % a.length];
-  const top = Math.floor(rnd() * 12);
-  let accent = Math.floor(rnd() * CLOTH_COLORS.length);
-  if (accent === top) accent = ci('#f4f0e6');
+  const have = (slot: WearSlot, id: string) => !SOLD.has(wearId(slot, id)) || owned.includes(wearId(slot, id));
+  const some = (slot: WearSlot, list: readonly { id: string; colors: readonly unknown[] }[], often: number): [number, number] => {
+    const mine = list.map((d, i) => [d, i] as const).filter(([d, i]) => i > 0 && have(slot, d.id));
+    if (!mine.length || rnd() >= often) return [0, 0];
+    const [d, i] = pick(mine);
+    return [i, Math.floor(rnd() * d.colors.length)];
+  };
+  const outfit = pick(OFFERED.outfit.filter((i) => have('outfit', OUTFITS[i])));
+  const [top, accent, pants, shoes] = pick(CLOTHES[OUTFITS[outfit]].sets).map(ci);
+  const [hat, hatColor] = some('hat', HATS, 0.6);
+  const [face, faceColor] = some('face', FACES, 0.35);
+  const [neck, neckColor] = some('neck', NECKS, 0.3);
+  const [pack, packColor] = some('pack', PACKS, 0.45);
   return encodeLook({
     hair: pick(OFFERED.hair),
     hairColor: rnd() < 0.85 ? Math.floor(rnd() * 8) : 8 + Math.floor(rnd() * (HAIR_COLORS.length - 8)),
     eyes: pick(OFFERED.eyes),
     mouth: pick(OFFERED.mouth),
     skin: Math.floor(rnd() * SKIN_TONES.length),
-    outfit: pick(OFFERED.outfit),
-    top,
-    accent,
-    pants: pick([ci('#3d4a63'), ci('#4a4060'), ci('#2f2a2a'), ci('#3f6fb5'), ci('#5a3a26'), ci('#9aa3ad')]),
-    shoes: pick([ci('#5a3a26'), ci('#2f2a2a'), ci('#6b3f4f'), ci('#a5683c'), ci('#f4f0e6')]),
+    outfit, top, accent, pants, shoes,
+    hat, hatColor, face, faceColor, neck, neckColor, pack, packColor,
   });
 }

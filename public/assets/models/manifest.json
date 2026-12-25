@@ -462,5 +462,45 @@
   "snow_reindeer": {
     "file": "snow_reindeer.glb",
     "yaw": 3.141592653589793
+  },
+  "wear_hat_octopus": {
+    "file": "wear_hat_octopus.glb",
+    "asMade": true,
+    "later": true
+  },
+  "wear_hat_salmon": {
+    "file": "wear_hat_salmon.glb",
+    "asMade": true,
+    "later": true
+  },
+  "wear_hat_reindeer": {
+    "file": "wear_hat_reindeer.glb",
+    "asMade": true,
+    "later": true
+  },
+  "wear_hat_lobster": {
+    "file": "wear_hat_lobster.glb",
+    "asMade": true,
+    "later": true
+  },
+  "wear_pack_camping": {
+    "file": "wear_pack_camping.glb",
+    "asMade": true,
+    "later": true
+  },
+  "wear_pack_whale": {
+    "file": "wear_pack_whale.glb",
+    "asMade": true,
+    "later": true
+  },
+  "wear_pack_chest": {
+    "file": "wear_pack_chest.glb",
+    "asMade": true,
+    "later": true
+  },
+  "wear_pack_cabin": {
+    "file": "wear_pack_cabin.glb",
+    "asMade": true,
+    "later": true
   }
 }

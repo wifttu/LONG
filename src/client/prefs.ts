@@ -2,7 +2,7 @@
 // character, the last server and the solo world options.
 
 import { DEFAULT_LOOK_CODE, isLookCode } from '../shared/data/looks';
-import { STORE_SKINS } from '../shared/data/skins';
+import { STORE_SKINS, playerSkin } from '../shared/data/skins';
 import { ownedItems } from './store';
 
 const PREF_KEY = 'nordvik-prefs';
@@ -11,7 +11,7 @@ export interface Prefs {
   name: string;
   /** what the player wears: their own character (the look below), or a store skin they own */
   skin: string;
-  /** the character they made from parts in the customize screen (a look code) */
+  /** the character they made and dressed in the wardrobe (a look code) */
   look: string;
   server: string;
   pvp: boolean;
@@ -34,7 +34,8 @@ export function loadPrefs(): Prefs {
     const saved = JSON.parse(localStorage.getItem(PREF_KEY) ?? '{}') as Partial<Prefs>;
     const p: Prefs = { ...def, ...saved };
     // kept from before there was a separate look: the character they made was their skin
-    p.look = isLookCode(saved.look) ? saved.look : isLookCode(saved.skin) ? saved.skin : DEFAULT_LOOK_CODE;
+    // (without wardrobe things that are not theirs on this device)
+    p.look = playerSkin(isLookCode(saved.look) ? saved.look : isLookCode(saved.skin) ? saved.skin : DEFAULT_LOOK_CODE, ownedItems());
     // a store skin that is not owned (the old free characters too) falls back to their own character
     if (!(STORE_SKINS.includes(p.skin) && ownedItems().includes(p.skin))) p.skin = p.look;
     return p;

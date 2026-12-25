@@ -1,7 +1,7 @@
 // The authoritative game simulation. Runs in the browser (offline mode) and
 // on the Node server (multiplayer) unchanged.
 
-import { STORE_SKINS, playerSkin } from '../data/skins';
+import { isStoreId, playerSkin } from '../data/skins';
 import {
   AMMO_MAX, ARROW_MAX, BASE_SLOTS, BOAT_SPEED, CLAIM_RADIUS, DROP_DESPAWN, ENERGY_DRAIN_COLD, ENERGY_DRAIN_IDLE,
   ENERGY_DRAIN_RUN, ENERGY_DRAIN_SWIM, ENERGY_DRAIN_SWIM_DEEP, ENERGY_FLOOR_NORMAL, ENERGY_HEAT_REGEN, FISH_SPOT_MAX, FISH_SPOT_REGEN,
@@ -14,7 +14,6 @@ import { ITEMS, compendiumItems, type CompendiumCat, POWER_TOOLS } from '../data
 import { LOOT, fameHouseBonus } from '../data/progress';
 import { MYSTERY_POOL, TRAVELER_POOL, VAULT_SLOTS } from '../data/shops';
 import { Rng } from '../rng';
-import { EMOTE_BY_ID } from '../data/emotes';
 import { Biome, DECK_EDGE, NODE_KINDS, NODE_REACH, T, fruitPicks, generateWorld, isSolidTile, isWaterTile, nodeGap, squareReach, type WorldMap } from '../world/mapgen';
 import { MAX_STEP, climbTooHigh, standHeight } from '../world/height';
 import { regionAt } from '../world/places';
@@ -458,13 +457,13 @@ export class World {
   // ---------------------------------------------------------------- players
   addPlayer(join: { name: string; skin: string; pid: string; cos?: unknown }, opts: { admin?: boolean } = {}): Player {
     // store purchases (test purchases for now; a real store would be checked by the server)
-    const cos = Array.isArray(join.cos) ? join.cos.filter((c): c is string => typeof c === 'string' && (!!EMOTE_BY_ID[c]?.rare || STORE_SKINS.includes(c))).slice(0, 64) : [];
+    const cos = Array.isArray(join.cos) ? [...new Set(join.cos.filter(isStoreId))] : [];
     const existing = [...this.players.values()].find((p) => p.pid === join.pid);
     if (existing) {
       existing.cosmetics = new Set(cos);
       return existing;
     }
-    // players wear their own character, or a store skin they own
+    // players wear their own character (with the wardrobe things they own), or a store skin they own
     const skin = playerSkin(join.skin, cos);
     const p = new Player(this.newId(), join.pid, sanitizeName(join.name), skin);
     p.cosmetics = new Set(cos);

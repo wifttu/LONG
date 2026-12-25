@@ -1,0 +1,85 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><style>html,body{margin:0;background:#e9f3ee}canvas{display:block}</style></head>
+<body><script type="module">
+// Everything in the wardrobe on the parts-made player.
+//   ?set=hat|face|neck|pack|outfit   &only=1,2,3 (places in the list)  &color=0  (or all: every colouring)
+//   &yaws=0.45,2.7  &cw=170&ch=190&cols=6  &frame=head|body|top  &hair=0,4
+import * as THREE from 'three';
+import { makeChibiRig } from '/src/client/three/chibi.ts';
+import { DEFAULT_LOOK, OFFERED, OUTFITS, CLOTH_COLORS, encodeLook } from '/src/shared/data/looks.ts';
+import { HATS, FACES, NECKS, PACKS, CLOTHES } from '/src/shared/data/wardrobe.ts';
+import { animateRig } from '/src/client/three/rig.ts';
+import { inkUniforms } from '/src/client/three/toon.ts';
+import { wear } from '/src/client/three/wear.ts';
+import { loadOneModel } from '/src/client/three/models.ts';
+const q = new URLSearchParams(location.search);
+const set = q.get('set') || 'hat';
+const yaws = (q.get('yaws') || '0.45,2.7').split(',').map(Number);
+const CW = Number(q.get('cw') || 170), CH = Number(q.get('ch') || 190), S = Number(q.get('s') || 1);
+const frame = q.get('frame') || (set === 'hat' || set === 'face' ? 'head' : 'body');
+const detail = q.get('detail') || 'high';
+const speed = Number(q.get('speed') || 0);
+const LIST = { hat: HATS, face: FACES, neck: NECKS, pack: PACKS }[set];
+const items = [];
+const hairs = (q.get('hair') || '0').split(',').map(Number);
+const base = { ...DEFAULT_LOOK };
+for (const [k, v] of q) if (k.startsWith('l_')) base[k.slice(2)] = Number(v);
+if (set === 'outfit') {
+  for (const i of OFFERED.outfit) {
+    const c = CLOTHES[OUTFITS[i]];
+    c.sets.forEach((s, j) => { if (q.get('color') !== 'all' && j !== Number(q.get('color') || 0)) return; items.push([c.name, { outfit: i, top: CLOTH_COLORS.indexOf(s[0]), accent: CLOTH_COLORS.indexOf(s[1]), pants: CLOTH_COLORS.indexOf(s[2]), shoes: CLOTH_COLORS.indexOf(s[3]) }, i]); });
+  }
+} else LIST.forEach((d, i) => { if (!i) return; d.colors.forEach((_, j) => { if (q.get('color') !== 'all' && j !== Number(q.get('color') || 0)) return; items.push([d.name, { [set]: i, [set + 'Color']: j }, i]); }); });
+const only = q.get('only') ? q.get('only').split(',').map(Number) : null;
+const show = items.filter((x) => !only || only.includes(x[2])).flatMap((x) => hairs.map((h) => [x[0], { ...x[1], hair: h }]));
+const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true });
+const K = 2;
+renderer.setPixelRatio(1);
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.setClearColor(0x000000, 0);
+renderer.setSize(CW * K * S, CH * K * S, false);
+inkUniforms.uInkRes.value.set(CW * K * S, CH * K * S);
+inkUniforms.uInkPx.value = 1.5 * K * S;
+const scene = new THREE.Scene();
+scene.add(new THREE.HemisphereLight(0xffffff, 0x9a8a78, 2.4));
+const sun = new THREE.DirectionalLight(0xffffff, 1.5);
+sun.position.set(1.5, 3, 2.5);
+scene.add(sun);
+const cam = new THREE.PerspectiveCamera(22, CW / CH, 0.05, 50);
+const F = { head: [0.9, 2.35, 0.75], body: [0.72, 2.75, 0.5], top: [1.5, 2.6, 0.5], face: [0.72, 1.62, 0.63], chest: [0.6, 1.5, 0.4], hat: [1.05, 2.1, 0.8], back: [0.5, 1.35, 0.38] }[frame];
+const cols = Number(q.get('cols') || 6);
+const rows = Math.ceil(show.length / cols);
+const W = CW * yaws.length + 8, H = CH + 22;
+const sheet = document.createElement('canvas');
+sheet.width = cols * W * S; sheet.height = rows * H * S;
+document.body.appendChild(sheet);
+const g = sheet.getContext('2d');
+g.scale(S, S);
+g.fillStyle = '#f7ecd2'; g.fillRect(0, 0, sheet.width, sheet.height);
+let tris = '';
+// the things that are models of their own come first
+for (const [, part] of show) { const l = { ...base, ...part }; for (const [slot, d] of [['hat', HATS[l.hat]], ['pack', PACKS[l.pack]]]) if (d.model) await loadOneModel(`wear_${slot}_${d.id}`, '/assets/models/'); }
+show.forEach(([name, part], n) => {
+  const x = (n % cols) * W, y = Math.floor(n / cols) * H;
+  const rig = makeChibiRig(encodeLook({ ...base, ...part }), 1, detail);
+  for (let i = 0; i < 12; i++) animateRig(rig, { speed, walk: 1.5, run: 3.5, sprint: 6, t: 0.4 + i / 30 }, 1 / 30);
+  wear(rig, q.get('worn') || '|');
+  scene.add(rig.root);
+  yaws.forEach((a, j) => {
+    rig.root.rotation.y = a;
+    rig.root.updateMatrixWorld(true);
+    cam.position.set(0, F[0], F[1] * (CW / CH < 0.85 ? 0.85 / (CW / CH) : 1));
+    cam.lookAt(0, F[2], 0);
+    renderer.render(scene, cam);
+    g.drawImage(renderer.domElement, x + j * CW, y, CW, CH);
+  });
+  let t = 0;
+  rig.root.traverse((o) => { if (o.isMesh) { t += (o.geometry.index ? o.geometry.index.count : o.geometry.attributes.position.count) / 3; const a = o.geometry.attributes.position.array; for (let i = 0; i < a.length; i++) if (Number.isNaN(a[i])) { console.error('NAN in', name, Math.floor(i / 3), 'of', a.length / 3); break; } } });
+  tris += `${name} ${Math.round(t)}\n`;
+  scene.remove(rig.root);
+  g.fillStyle = '#4a3a24'; g.font = '700 14px sans-serif'; g.textAlign = 'center';
+  g.fillText(name, x + W / 2, y + CH + 14);
+});
+console.log('TRIS', tris);
+document.title = 'done';
+</script></body></html>
