@@ -26,6 +26,12 @@ const SIDE_BY_BIOME: Record<number, string> = {
 /** The volcano's own tops: black sand on its beaches, dark basalt for its rocks. */
 const VOLCANO_TOP: Record<number, string> = { [T.SAND]: '#57514c', [T.ROCK]: '#7a726b' };
 
+/** The colour of the ground at tile i, seen from afar. */
+export function topColor(m: WorldMap, i: number): string {
+  const t = m.tiles[i];
+  return (m.biome[i] === Biome.VOLCANO ? VOLCANO_TOP[t] : undefined) ?? TOP[t] ?? TOP[T.GRASS];
+}
+
 /** Board stripes for man-made sides: piers, floors, walls. */
 function stripeTexture(): THREE.Texture {
   const c = document.createElement('canvas');

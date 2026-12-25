@@ -1,13 +1,15 @@
 // Attacks, projectiles, explosions, turrets and power.
 
-import { AGGRO_TIME, CLAIM_RADIUS, ENERGY_CHOP, ENERGY_SHOT, TICK_DT, TICK_RATE, TILE, TOWN_TURRET_RANGE, TURRET_DISABLE_TIME, TURRET_STUN_DMG } from '../constants';
+import { AGGRO_TIME, CLAIM_RADIUS, ENERGY_CHOP, ENERGY_SHOT, TICK_RATE, TILE, TOWN_TURRET_RANGE, TURRET_DISABLE_TIME, TURRET_STUN_DMG } from '../constants';
 import { CREATURES } from '../data/creatures';
 import { ITEMS, POWER_TOOLS, type WeaponDef } from '../data/items';
 import { NODE_KINDS, NODE_REACH, T, boxClosest, nodeGap } from '../world/mapgen';
 import { MAX_STEP, groundAt } from '../world/height';
 import { hash2 } from '../rng';
 import { QUESTS } from '../data/progress';
-import { addItem, removeItem } from './inventory';
+import { removeItem } from './inventory';
+import { rescaleGreenhouse } from './farm';
+import { POWER_USE, powerPlan, type PowerPlan } from './power';
 import { SHOT_Z, bodyCovers, feetZ, feetZIn, rayBlock, shotClear, structCovers, structSpan } from './los';
 import type { Struct } from './types';
 import { STRUCT_HP } from './structhp';
@@ -17,10 +19,6 @@ import { STRUCT_TOP, roomHome, roomRect, structShape, structTop, type Creature, 
 export const NODE_HP_UNIT = 25;
 
 export { STRUCT_HP } from './structhp';
-
-export const POWER_USE: Record<string, number> = {
-  lamp_post: 5, village_lamp: 10, marksman: 50, auto_defender: 20, sprinkler: 10, elec_well: 10, fountain: 5, greenhouse: 30, sauna: 20,
-};
 
 const TURRETS: Record<string, { dmg: number; rate: number; range: number; power: boolean }> = {
   mini_turret: { dmg: 6, rate: 2, range: 240, power: false },
@@ -931,49 +929,21 @@ function updatePlayerTurrets(w: World) {
 }
 
 // ---------------------------------------------------------------- power
-export function housePower(w: World, h: Struct): { supply: number; demand: number } {
-  const day = !w.isNight();
-  let supply = 0;
-  const hd = h.house!;
-  if (hd.transmitter) {
-    if (hd.solar && day) supply += 25;
-    if (hd.windmill) supply += 50;
-    if (hd.generator && hd.fuelUntil > w.time) supply += 110;
-  }
-  let demand = 0;
-  for (const id of w.gridQuery(w.structGrid, h.x, h.y, CLAIM_RADIUS + 10)) {
-    const s = w.structs.get(id);
-    if (!s || s.owner !== h.owner || Math.hypot(s.x - h.x, s.y - h.y) > CLAIM_RADIUS) continue;
-    if (s.kind === 'solar_panel' && day) supply += 15;
-    if (s.kind === 'portable_gen' && (s.fuelUntil ?? 0) > w.time) supply += 40;
-    demand += POWER_USE[s.kind] ?? 0;
-  }
-  return { supply, demand };
+/** What a house makes and uses right now, and which of its things run (see power.ts). */
+export function housePower(w: World, h: Struct): PowerPlan {
+  // its rooms reach further than its yard
+  const near = w.gridQuery(w.structGrid, h.x, h.y, CLAIM_RADIUS + 130).map((id) => w.structs.get(id)!).filter(Boolean);
+  return powerPlan(h, near, w.time, !w.isNight());
 }
 
-function updatePower(w: World) {
-  const houses = [...w.structs.values()].filter((s) => s.house);
-  const seen = new Set<number>();
-  for (const h of houses) {
-    const { supply, demand } = housePower(w, h);
-    const on = supply >= demand && supply > 0;
-    for (const id of w.gridQuery(w.structGrid, h.x, h.y, CLAIM_RADIUS + 10)) {
-      const s = w.structs.get(id);
-      if (!s || s.owner !== h.owner || !(s.kind in POWER_USE) || Math.hypot(s.x - h.x, s.y - h.y) > CLAIM_RADIUS) continue;
-      seen.add(s.id);
-      if (s.powered !== on) {
-        s.powered = on;
-        w.updateStruct(s);
-      }
-    }
-  }
+/** Switch every electric thing on or off by what its house makes. */
+export function updatePower(w: World) {
+  const on = new Set<number>();
+  for (const h of w.structs.values()) if (h.house) for (const t of housePower(w, h).things) if (t.on) on.add(t.s.id);
   for (const s of w.structs.values()) {
-    if (s.kind in POWER_USE && !seen.has(s.id) && s.powered) {
-      s.powered = false;
-      w.updateStruct(s);
-    }
+    if (!(s.kind in POWER_USE) || !!s.powered === on.has(s.id)) continue;
+    s.powered = on.has(s.id);
+    if (s.kind === 'greenhouse') rescaleGreenhouse(s, w.time);
+    w.updateStruct(s);
   }
-  void TILE;
-  void TICK_DT;
-  void addItem;
 }

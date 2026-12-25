@@ -11,7 +11,9 @@ import { SHOPS } from '../../shared/data/shops';
 import { EntFlags, type GameEvent, type Struct } from '../../shared/sim/types';
 import { fishBites, fishSky, isNightTime, spotToward } from '../../shared/sim/fishing';
 import { fmtSize } from '../../shared/sim/fishsize';
-import { doorOutside, roomHome, roomRect, structShape, COOK_STATIONS } from '../../shared/sim/world';
+import { doorOutside, hasRoom, powerBox, roomHome, roomRect, structShape, COOK_STATIONS } from '../../shared/sim/world';
+import { count } from '../../shared/sim/inventory';
+import { benchHeight, plotBox, plotSpot } from '../../shared/sim/walkin';
 import { Biome, FISH_TABLES, NODE_KINDS, isSolidTile, isWaterTile } from '../../shared/world/mapgen';
 import { controls } from '../controls';
 import { ctx } from '../ctx';
@@ -20,14 +22,16 @@ import { sfx } from '../sound';
 import { state } from '../state';
 import { achToast, amount, art, closePopup, closeSheet, currentSheet, drawArt, h, icon, iconArt, initPopups, initSheets, initToasts, coin, itemName, mk, openSheet, popup, rarityLabel, sheetOpen, toast } from './core';
 import { soundBoard } from './soundboard';
-import { houseSetupDialog, mapImage, openCook, openInventory, openMap, pinDialog, recipeBook, refreshOpenPanels, openPeople, showContainer, showPeople, showShop, showStruct, showTrade, showVend } from './panels';
+import { houseSetupDialog, mapImage, openCook, openInventory, openMap, pinDialog, recipeBook, refreshOpenPanels, openPeople, showContainer, showPeople, showShop, showStruct, showTrade, showVend, structChanged } from './panels';
+import { growth, openGreenhouse } from './greenhouse';
+import { BOLT_SVG, openPower } from './power';
 import { drawQuestPin, questTargets } from './questnav';
 
 const act = (a: string, extra: Record<string, unknown> = {}) => ctx.act(a, extra);
 
 interface Interactable {
   label: string;
-  /** picture from the icon atlas: an item id or a screen icon ('ui_door'...) */
+  /** picture from the icon atlas: an item id or a screen icon ('ui_door'...); 'bolt' is the power's lightning */
   icon: string;
   d: number;
   run: () => void;
@@ -77,10 +81,10 @@ function multiTouchButtons() {
     const b = downs.get(e.pointerId);
     downs.delete(e.pointerId);
     if (!b || e.pointerType !== 'touch' || !b.isConnected) return;
-    const under = btn(document.elementFromPoint(e.clientX, e.clientY));
-    if (under !== b) return;
+    // (a button held until a window opened under the finger: letting go must
+    // not press what is there now, so the browser's click is swallowed then too)
     fired = { at: performance.now(), x: e.clientX, y: e.clientY };
-    b.click();
+    if (btn(document.elementFromPoint(e.clientX, e.clientY)) === b) b.click();
   }, true);
   document.addEventListener('click', (e) => {
     if (!e.isTrusted || !fired) return;
@@ -248,6 +252,7 @@ export function initHud(root: HTMLElement) {
   const placeBar = h('div', { class: 'place-bar', id: 'place-bar' }, h('button', { class: 'btn ghost', onclick: () => { if (ctx.scene?.placing) ctx.scene.placing.rot = (ctx.scene.placing.rot + 1) % 4; } }, '↻ 회전'), h('button', { class: 'btn', id: 'place-ok', onclick: () => confirmPlace() }, '✔ 설치'), h('button', { class: 'btn ghost', onclick: () => stopPlacing() }, '✕ 취소'), h('button', { class: 'btn ghost hidden', id: 'place-flip', title: '다음 울타리를 반대쪽으로', onclick: () => ctx.scene?.flipChain() }, '⇄ 반대쪽'), h('div', { class: 'place-why', id: 'place-why' }));
   const death = h('div', { class: 'death', id: 'death' });
   const cookBar = h('div', { class: 'cookbar', id: 'cookbar' });
+  const bathBar = h('div', { class: 'cookbar bath', id: 'bathbar' }, art('hot_pack'), h('span', { class: 'v' }));
   root.append(
     top,
     chatDock,
@@ -264,6 +269,7 @@ export function initHud(root: HTMLElement) {
     fishing,
     placeBar,
     cookBar,
+    bathBar,
     death,
     h('div', { class: 'crosshair', id: 'crosshair' }),
     photoBar(),
@@ -296,6 +302,7 @@ export function initHud(root: HTMLElement) {
     death,
     quick,
     cookBar,
+    bathBar,
     mount: side.querySelector('#btn-mount') as HTMLElement,
   };
   (top.querySelector('#minimap') as HTMLElement).addEventListener('click', () => openMap());
@@ -328,6 +335,7 @@ export function initHud(root: HTMLElement) {
     updateQuickbar();
   });
   state.on('snap', () => updateStats());
+  state.on('struct', (s) => structChanged(s as Struct));
   state.on('chat', (ev) => addChat(ev as Extract<GameEvent, { k: 'chat' }>));
   state.on('notice', (ev) => {
     const e = ev as Extract<GameEvent, { k: 'notice' }>;
@@ -350,7 +358,6 @@ export function initHud(root: HTMLElement) {
 }
 
 const CH_LABEL = { local: '근처', global: '전체', team: '팀' };
-const BOLT_SVG = '<svg viewBox="0 0 12 20" aria-hidden="true"><path d="M7.6 0.6 1.2 11.4h4.5L4 19.4l6.8-11.2H6.3L8.2 0.6z"/></svg>';
 
 /** Chat lines over the world on or off. Speech bubbles show either way. */
 function setChatShown(on: boolean) {
@@ -814,10 +821,11 @@ function updateInteract() {
   if (current) {
     if (els.actIcon.dataset.k !== current.icon) {
       els.actIcon.dataset.k = current.icon;
-      els.actIcon.replaceChildren(art(current.icon));
+      els.actIcon.replaceChildren(current.icon === 'bolt' ? h('span', { class: 'act-bolt', html: BOLT_SVG }) : art(current.icon));
     }
     els.actLabel.textContent = current.label;
     if (current.hint) els.actLabel.append(h('span', { class: 'act-hint' }, current.hint));
+    els.actionBtn.classList.toggle('hinted', !!current.hint);
   }
 }
 
@@ -826,13 +834,17 @@ function findInteractables(x: number, y: number): Interactable[] {
   const out: Interactable[] = [];
   const dist = (ax: number, ay: number) => Math.hypot(ax - x, ay - y);
   if (me.inside) {
-    // inside a tent or house: the door, the house storage and the furniture in this room
-    const h = state.structs.get(roomHome(me.inside));
-    if (h) {
-      const R = roomRect(h);
+    // inside a tent, house, greenhouse or sauna: the door, what is built into the room, and the furniture in it
+    const home = state.structs.get(roomHome(me.inside));
+    if (home) {
+      const R = roomRect(home);
       const dd = dist(R.doorX, R.doorY + 10);
       // upstairs has no door out: the stairs are walked back down
       if (me.inside > 0 && dd < 56) out.push({ label: '밖으로 나가기', icon: 'ui_door', d: dd, pri: 0, x: R.doorX, y: R.doorY + 10, run: () => act('exit') });
+      const box = me.inside > 0 ? powerBox(home) : null;
+      if (box && dist(box.x, box.y) < 58) out.push({ label: '전력', icon: 'bolt', d: dist(box.x, box.y), pri: 2, x: box.x, y: box.y, run: () => openPower(home.id) });
+      if (home.kind === 'greenhouse') out.push(...plotButtons(home, x, y));
+      if (home.kind === 'sauna' && benchHeight(home, x, y) && !state.myEnt()?.snap.e?.startsWith('emote:')) out.push({ label: '앉기', icon: 'bench', d: 20, pri: 4, run: () => act('emote', { e: 'sit' }) });
     }
     for (const s of state.structs.values()) {
       if (s.room !== me.inside) continue;
@@ -876,8 +888,8 @@ function findInteractables(x: number, y: number): Interactable[] {
     const d = structDist(s, x, y);
     // (a boat lies a little way off the shore)
     if (d > (s.kind === 'boat' ? 88 : 70)) continue;
-    // a house is reached at its door
-    const at = s.house ? doorOutside(s, 0) : s;
+    // what one goes into is reached at its door
+    const at = hasRoom(s) ? doorOutside(s, 0) : s;
     out.push({ ...structInteract(s, d), x: at.x, y: at.y });
   }
   // map campfires: cooking
@@ -1035,8 +1047,8 @@ function boatMenu(s: Struct, mine: boolean) {
 
 function structDist(s: Struct, x: number, y: number): number {
   const sh = structShape(s);
-  if (s.house && sh) {
-    // measured from the entrance (which turns with the house)
+  if (hasRoom(s) && sh) {
+    // measured from the entrance (which turns with the building)
     const d = doorOutside(s, 0);
     return Math.max(0, Math.hypot(x - d.x, y - d.y) - 10);
   }
@@ -1062,13 +1074,37 @@ function structInteract(s: Struct, d: number): Interactable {
     if (s.pub && tipSeen('pubBoat')) return { label: '공용 보트 타기', icon: 'boat', d, pri: 2, run: () => act('board', { id: s.id }) };
     return { label: s.pub ? '공용 보트' : mine ? '내 보트' : `${s.ownerName}의 보트`, icon: 'boat', d, pri: 2, run: () => boatMenu(s, mine) };
   }
-  if (s.house) return { label: name + ' 들어가기', icon: s.house.stage === 'house' ? 'ui_house' : 'tent', d, pri: 2, run: () => act('enter', { id: s.id }) };
+  // tap: go in; hold: the owner's window (a house's upgrades and power; move or pick up the others)
+  const view = mine ? () => act('open', { kind: 'struct', id: s.id }) : undefined;
+  if (s.house) return { label: name + ' 들어가기', icon: s.house.stage === 'house' ? 'ui_house' : 'tent', d, pri: 2, run: () => act('enter', { id: s.id }), more: view, hint: !mine ? undefined : s.house.stage === 'house' ? '길게: 집 관리·전력' : '길게: 텐트 관리' };
+  if (hasRoom(s)) return { label: (mine ? name : `${s.ownerName}의 ${name}`) + ' 들어가기', icon: s.kind, d, pri: 2, run: () => act('enter', { id: s.id }), more: view, hint: mine ? '길게: 옮기기·회수' : undefined };
+  if (s.kind === 'elec_well') {
+    const n = count(me.inv, 'empty_bottle');
+    return { label: '물 채우기', icon: 'water_bottle', d, pri: 3, run: () => act('fill', { id: s.id }), more: view, hint: n ? `빈 병 ${n}개` : '빈 병 없음' };
+  }
   if (s.kind === 'gate' || s.kind === 'lock_door') {
     // tap: open or shut it; hold: the owner's panel (move, pick up)
     return { label: s.open ? '문 닫기' : '문 열기', icon: s.kind === 'lock_door' && !s.open ? 'ui_lock' : 'ui_door', d, pri: 2, run: () => act('gate', { id: s.id }), more: () => act('open', { kind: 'struct', id: s.id }), hint: mine ? '길게: 옮기기·회수' : undefined };
   }
   if (s.kind.startsWith('fence') || s.kind === 'stone_wall' || s.kind === 'shooting_plate') return { label: name, icon: s.kind, d: d + 20, pri: 7, run: () => act('open', { kind: 'struct', id: s.id }) };
   return { label, icon: ic, d, pri: 3, run: () => act('open', { kind: 'struct', id: s.id }) };
+}
+
+/** Standing at a greenhouse's beds: what can be done with each plot in reach (planting, picking, or how long it still takes). */
+function plotButtons(s: Struct, x: number, y: number): Interactable[] {
+  const out: Interactable[] = [];
+  (s.plots ?? []).forEach((pl, i) => {
+    const b = plotBox(s, i);
+    const d = Math.hypot(x - Math.max(b.x, Math.min(x, b.x + b.w)), y - Math.max(b.y, Math.min(y, b.y + b.h)));
+    if (d > 34) return;
+    const at = { ...plotSpot(s, i), d, pri: 3 };
+    const view = () => openGreenhouse(s.id, i);
+    if (!pl) return void out.push({ ...at, label: '씨앗 심기', icon: 'seed_carrot', run: view });
+    const g = growth(pl);
+    if (g.k >= 1) out.push({ ...at, pri: 2, label: '수확: ' + itemName(pl.seed), icon: pl.seed, run: () => act('harvest', { id: s.id, plot: i }), more: view, hint: '길게: 화단 보기' });
+    else out.push({ ...at, label: itemName(pl.seed), icon: pl.seed, run: view, hint: g.left >= 60 ? `${Math.ceil(g.left / 60)}분 남음` : `${Math.ceil(g.left)}초 남음` });
+  });
+  return out;
 }
 
 let nodeIndex: Map<string, { id: number; kind: string; x: number; y: number }[]> | null = null;
@@ -1128,6 +1164,15 @@ function updateOverlays() {
     els.cookBar.textContent = `🍳 ${itemName(me.cooking.out.id)} ${Math.max(0, left).toFixed(1)}초${me.cooking.left ? ` · 남은 ${me.cooking.left}` : ''}`;
     els.cookBar.classList.add('open');
   } else els.cookBar.classList.remove('open');
+  // in the sauna: how much good it has done so far
+  const bath = me.inside ? state.structs.get(roomHome(me.inside)) : undefined;
+  const bathing = bath?.kind === 'sauna' && !me.dead;
+  els.bathBar.classList.toggle('open', bathing);
+  if (bathing) {
+    const warm = Math.max(0, (me.buffs.find((b) => b.id === 'cold_resist_90')?.until ?? 0) - state.serverTime);
+    const t = warm >= 60 ? `${Math.floor(warm / 60)}분` : `${Math.floor(warm)}초`;
+    setText(els.bathBar, `${me.energy >= 99.5 ? '기력 가득' : '기력 회복 중'} · 나가도 ${t} 동안 따뜻해요${bath.powered ? ' · 전력 2배' : ''}`);
+  }
   // death screen (world name labels are hidden behind it)
   document.body.classList.toggle('dead', !!me.dead);
   if (me.dead) {

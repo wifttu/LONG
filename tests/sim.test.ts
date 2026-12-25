@@ -1473,11 +1473,15 @@ describe('placing things', () => {
       w.addStruct(s);
       return s.id;
     };
-    let id = put('greenhouse', { gh: { seed: 'carrot', stored: 7, next: 0, auto: false } });
+    // two carrots ripe on their plots and one still growing: what is ripe comes, and all three seeds
+    const beds = (list: [string, number][]) => ({ plots: Array.from({ length: 12 }, (_, i) => (list[i] ? { seed: list[i][0], plantedAt: w.time - list[i][1], grow: 360 } : null)) });
+    let id = put('greenhouse', beds([['carrot', 400], ['carrot', 400], ['carrot', 100]]));
     w.handle(p.id, { t: 'act', a: 'pickup', id });
     expect(w.structs.has(id)).toBe(false);
-    expect([n('greenhouse'), n('carrot'), n('seed_carrot')]).toEqual([1, 7, 1]);
-    id = put('greenhouse', { gh: { seed: 'potato', stored: 0, next: 0, auto: true } });
+    expect([n('greenhouse'), n('seed_carrot')]).toEqual([1, 3]);
+    expect(n('carrot')).toBeGreaterThanOrEqual(4);
+    expect(n('carrot')).toBeLessThanOrEqual(6);
+    id = put('greenhouse', beds([['potato', 10]]));
     w.handle(p.id, { t: 'act', a: 'move', id });
     expect([n('greenhouse'), n('potato'), n('seed_potato')]).toEqual([2, 0, 1]);
     // a lit match fire can be put out, but the spent matches do not come back

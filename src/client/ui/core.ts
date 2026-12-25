@@ -172,7 +172,10 @@ export function initSheets(root: HTMLElement) {
 }
 
 export function openSheet(id: string, title: string, body: HTMLElement, opts: { onClose?: () => void; refresh?: () => void; wide?: boolean; tabs?: HTMLElement; full?: boolean } = {}) {
+  // (another tab of the same window starts at its top)
+  const tab = (e?: Element | null) => e?.querySelector('.tab.on')?.textContent ?? '';
   const wasOpen = current?.id === id;
+  const keep = wasOpen && tab(current!.el) === tab(opts.tabs);
   const scroll = wasOpen ? (current!.el.querySelector('.sheet-body') as HTMLElement)?.scrollTop ?? 0 : 0;
   const paneScroll = wasOpen ? [...current!.el.querySelectorAll('.pane-body')].map((e) => e.scrollTop) : [];
   if (current && !wasOpen) current.onClose?.();
@@ -191,7 +194,7 @@ export function openSheet(id: string, title: string, body: HTMLElement, opts: { 
     if (n.scrollHeight > n.clientHeight + 1) n.classList.add('wrap-any');
   });
   current = { el, id, onClose: opts.onClose, refresh: opts.refresh };
-  if (wasOpen) {
+  if (keep) {
     (el.querySelector('.sheet-body') as HTMLElement).scrollTop = scroll;
     el.querySelectorAll('.pane-body').forEach((e, i) => (e.scrollTop = paneScroll[i] ?? 0));
   }
@@ -302,4 +305,8 @@ export function fmtTime(sec: number): string {
   if (hh) return `${hh}시간 ${m}분`;
   if (m) return `${m}분 ${s}초`;
   return `${s}초`;
+}
+/** A length of time in a sentence: 3분, 2분 30초, 1시간 20분, 2시간. */
+export function fmtSpan(sec: number): string {
+  return fmtTime(sec).replace(/(\S) 0[초분]$/, '$1');
 }

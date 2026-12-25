@@ -10,7 +10,10 @@ import { RECIPES, matchCooking, partsOf, recipe as getRecipe, storeWorth, type R
 import { LRI_HOUSE_SLOT_PRICES, LRI_VAULT_PRICE, SHOPS, sellTotal, type ShopDef } from '../data/shops';
 import { Biome, FISH_TABLES, NODE_KINDS, T, TABLE_LUCK, fruitPicks, isWaterTile } from '../world/mapgen';
 import { SUMMON_MAX, summonAnimals, summonedAnimals } from './ai';
-import { STRUCT_HP, throwAimed } from './combat';
+import { STRUCT_HP, throwAimed, updatePower } from './combat';
+import { greenhouseGrow, growTimeFor } from './farm';
+import { POWER_USE, choosePower, inYard, type PowerKind } from './power';
+import { benchHeight, emptyPlots, plotSpot } from './walkin';
 import { addItem, count, emptySlots, hasAll, moveSlot, removeItem, room, splitSlot } from './inventory';
 import { FIGHT, FISH_FIGHT, fishBites, fishSky } from './fishing';
 import { beats, fmtSize, rollFishSize, type FishSize } from './fishsize';
@@ -20,8 +23,8 @@ import { boardCancel, boardCollect, boardFill, boardPost, boardView, itemLabel }
 import { auctionBid, auctionCancel, auctionCollect, auctionPost, auctionView, stash, type AuctionResult } from './auction';
 import { petOp, petView } from './pets';
 import { PET_SHOP, josa } from '../data/pets';
-import type { ActionMsg, ClientMsg, Equip, Slot, Struct } from './types';
-import { COOK_STATIONS, HEAT_SOURCES, doorDir, doorOutside, roomHome, roomRect, structShape, type Player, type World, structTop } from './world';
+import type { ActionMsg, ClientMsg, Equip, HouseData, Plot, Slot, Struct } from './types';
+import { COOK_STATIONS, HEAT_SOURCES, doorDir, doorOutside, hasRoom, roomHome, roomRect, structShape, type Player, type World, structTop } from './world';
 import { INSIDE_HOUSE, NEAR_TENT, footprint, growProblem, placeProblem, stackOnto, type PlaceCtx } from './placement';
 
 const NEAR = INTERACT_RANGE + 30;
@@ -224,6 +227,13 @@ const ACTIONS: Record<string, Handler> = {
     w.updateStruct(s);
     w.emitNear(s.x, s.y, { k: 'fx', fx: 'gen_start', x: s.x, y: s.y });
   },
+  /** at an electric well: every empty bottle in the bag is filled */
+  fill: (w, p, m) => {
+    const s = w.structs.get(num(m.id));
+    if (!s || s.kind !== 'elec_well' || (s.room ?? 0) !== p.inside || !near(p, s.x, s.y)) return;
+    if (!fillBottles(w, p)) return w.notice(p, '빈 병이 없습니다. 키르스텐 장비점에서 팔아요.', 'bad');
+    w.emitNear(s.x, s.y, { k: 'fx', fx: 'pour', x: s.x, y: s.y, id: s.id });
+  },
   dig: (w, p) => {
     const i = p.treasure.findIndex((t) => near(p, t.x, t.y, 56));
     if (i < 0) return w.notice(p, '여기에는 보물이 없는 것 같습니다.', 'bad');
@@ -258,7 +268,7 @@ function useItem(w: World, p: Player, i: number) {
     return;
   }
   if (def.equip) return equipFromSlot(w, p, i);
-  if (def.seed) return plantGround(w, p, i);
+  if (def.seed) return p.inside ? plantInside(w, p, i) : plantGround(w, p, i);
   if (def.place) return w.emitTo(p, { k: 'ui', ui: 'place', data: { slot: i, kind: def.place } });
   if (def.blueprint) {
     if (p.blueprints.includes(def.blueprint)) return w.notice(p, '이미 배운 청사진입니다.', 'bad');
@@ -295,6 +305,9 @@ function useItem(w: World, p: Player, i: number) {
     case 'hot_pack': {
       // the volcano's sulfur pack keeps warm twice as long
       const mins = s.id === 'sulfur_pack' ? 10 : 5;
+      // never spent on less warmth than there is already (a sauna's lasts up to 10 minutes)
+      const warm = (p.buffs.find((b) => b.id === 'cold_resist_90')?.until ?? 0) - now;
+      if (warm > mins * 60 - 1) return w.notice(p, `이미 충분히 따뜻합니다. (${Math.ceil(warm / 60)}분 남음)`, 'bad');
       removeItem(p.inv, s.id, 1);
       p.buffs = p.buffs.filter((b) => b.id !== 'cold_resist_90');
       p.buffs.push({ id: 'cold_resist_90', until: now + mins * 60 });
@@ -332,15 +345,25 @@ function useItem(w: World, p: Player, i: number) {
   }
   if (s.id === 'empty_bottle') {
     const water = isWaterTile(w.tileAt(p.x + Math.cos(p.face) * 30, p.y + Math.sin(p.face) * 30)) || nearWater(w, p.x, p.y, 2);
-    const well = [...w.structs.values()].some((st) => st.kind === 'elec_well' && near(p, st.x, st.y));
-    if (!water && !well) return w.notice(p, '물가나 우물 근처에서 사용하세요.', 'bad');
-    const n = s.n;
-    p.inv[i] = null;
-    w.give(p, 'water_bottle', n);
-    p.dirty = true;
+    const well = [...w.structs.values()].find((st) => st.kind === 'elec_well' && (st.room ?? 0) === p.inside && near(p, st.x, st.y));
+    if ((!water || p.inside) && !well) return w.notice(p, '물가나 우물 근처에서 사용하세요.', 'bad');
+    fillBottles(w, p);
+    const at = well ?? p;
+    w.emitNear(at.x, at.y, { k: 'fx', fx: 'pour', x: at.x, y: at.y, id: well?.id });
     return;
   }
   w.notice(p, '사용할 수 없는 아이템입니다.', 'bad');
+}
+
+/** Water into every empty bottle in the bag; how many were filled. */
+function fillBottles(w: World, p: Player): number {
+  const n = count(p.inv, 'empty_bottle');
+  if (!n) return 0;
+  removeItem(p.inv, 'empty_bottle', n);
+  w.give(p, 'water_bottle', n);
+  w.notice(p, `빈 병 ${n}개에 물을 채웠습니다.`, 'good');
+  p.dirty = true;
+  return n;
 }
 
 function nearWater(w: World, x: number, y: number, tiles: number): boolean {
@@ -1024,7 +1047,7 @@ function place(w: World, p: Player, i: number, x: number, y: number, rot: number
   if (kind === 'matches') st.expires = w.time + CAMPFIRE_LIFETIME;
   if (kind === 'planter') st.plots = [null, null, null, null];
   if (kind === 'slab_planter') st.plots = [null, null];
-  if (kind === 'greenhouse') st.gh = { seed: '', stored: 0, next: 0, auto: true };
+  if (kind === 'greenhouse') st.plots = emptyPlots();
   if (kind === 'vending' || kind === 'shop_counter') st.vend = { sells: [], buys: [], escrow: 0 };
   if (kind === 'mini_turret' || kind === 'auto_defender' || kind === 'marksman') st.turret = { disabledUntil: 0, dmgTaken: 0, lastShot: 0 };
   if (kind === 'portable_gen') st.fuelUntil = 0;
@@ -1052,24 +1075,22 @@ function pickupStruct(w: World, p: Player, id: number) {
   if (s.owner !== p.pid) return w.notice(p, '내 물건만 회수할 수 있습니다.', 'bad');
   if (s.house?.stage === 'house') return w.notice(p, '집은 회수할 수 없습니다.', 'bad');
   for (const o of w.structs.values()) if (o.stackOn === s.id) return w.notice(p, '위에 쌓인 물건부터 치우세요.', 'bad');
-  if (s.house) {
-    // everything inside the tent's room comes along
+  if (hasRoom(s)) {
+    // everything set up inside a tent's room comes along
     for (const o of [...w.structs.values()]) if (o.room === s.id) pickupInto(w, p, o);
     for (const o of w.players.values()) if (o.inside === s.id) exitRoom(w, o);
   }
   if (s.inv) for (const it of s.inv) if (it) w.give(p, it.id, it.n);
   if (s.show) w.give(p, s.show.fish, 1);
-  if (s.gh?.seed) {
-    // what the greenhouse has grown, and its seed
-    if (s.gh.stored) w.give(p, s.gh.seed, s.gh.stored);
-    w.give(p, 'seed_' + s.gh.seed, 1);
-  }
   if (s.vend) {
     for (const v of s.vend.sells) w.dropItem(s.x, s.y, v.stack, s.room);
     // the order money held, and the takings not yet collected
     p.mk += s.vend.escrow + (s.earned ?? 0);
   }
-  if (s.plots) for (const pl of s.plots) if (pl) w.dropItem(s.x, s.y, { id: 'seed_' + pl.seed, n: 1 }, s.room);
+  if (s.kind === 'greenhouse') {
+    // what is ripe in it, and every plant's seed
+    for (const pl of s.plots ?? []) if (pl) uproot(w, p, pl);
+  } else if (s.plots) for (const pl of s.plots) if (pl) w.dropItem(s.x, s.y, { id: 'seed_' + pl.seed, n: 1 }, s.room);
   if (s.kind !== 'crop' && s.kind !== 'matches') w.give(p, s.kind, 1);
   if (s.house && s.house.woodIn) w.give(p, 'wood', s.house.woodIn);
   w.removeStruct(s.id);
@@ -1077,11 +1098,11 @@ function pickupStruct(w: World, p: Player, id: number) {
 }
 
 // ---------------------------------------------------------------- houses
-const UPGRADES: Record<string, { name: string; cost: { id: string; n: number }[]; needs?: string }> = {
+const UPGRADES: Record<string, { name: string; cost: { id: string; n: number }[]; power?: PowerKind }> = {
   transmitter: { name: '전력 송신기', cost: [{ id: 'battery', n: 2 }, { id: 'bulb', n: 1 }, { id: 'metal_parts', n: 15 }] },
-  solar: { name: '태양광 패널', cost: [{ id: 'solar_kit', n: 4 }, { id: 'metal_parts', n: 8 }, { id: 'bulb', n: 1 }], needs: 'sustainable' },
-  windmill: { name: '풍차', cost: [{ id: 'titanium_ingot', n: 3 }, { id: 'metal_parts', n: 12 }, { id: 'wood', n: 50 }], needs: 'sustainable' },
-  generator: { name: '대형 발전기', cost: [{ id: 'metal_parts', n: 20 }, { id: 'titanium_ingot', n: 5 }, { id: 'fuel', n: 2 }], needs: 'fuel' },
+  solar: { name: '태양광 패널', cost: [{ id: 'solar_kit', n: 4 }, { id: 'metal_parts', n: 8 }, { id: 'bulb', n: 1 }], power: 'sustainable' },
+  windmill: { name: '풍력 발전기', cost: [{ id: 'titanium_ingot', n: 3 }, { id: 'metal_parts', n: 12 }, { id: 'wood', n: 50 }], power: 'sustainable' },
+  generator: { name: '대형 발전기', cost: [{ id: 'metal_parts', n: 20 }, { id: 'titanium_ingot', n: 5 }, { id: 'fuel', n: 2 }], power: 'fuel' },
   dark: { name: '어두운 바닥 인테리어', cost: [{ id: 'wood', n: 90 }, { id: 'metal_sheet', n: 30 }] },
   floor2: { name: '2층 (1층 계단으로 올라가는 2층 방, 1층도 넓어짐)', cost: [{ id: 'plank', n: 70 }, { id: 'bulb', n: 10 }] },
   shop: { name: '상점 (집 앞 카운터에서 16칸 판매)', cost: [{ id: 'plank', n: 40 }, { id: 'metal_parts', n: 10 }, { id: 'bulb', n: 2 }] },
@@ -1094,10 +1115,13 @@ function houseOp(w: World, p: Player, id: number, op: string, m: ActionMsg) {
   const h = w.structs.get(id);
   if (!h?.house) return;
   if (!w.canAccess(p, h)) return;
-  // must be at a workbench in this claim, or at the house itself
+  // must be at a workbench in this claim, or at the house itself (or in it); its
+  // power is set up from anywhere in the yard, the greenhouse and sauna there included
   const bench = nearStruct(w, p, ['workbench', 'adv_workbench'], 120);
-  const atHouse = near(p, h.x, h.y, 140);
-  if (!atHouse && !(bench && Math.hypot(bench.x - h.x, bench.y - h.y) <= CLAIM_RADIUS)) return w.notice(p, '집 근처나 작업대에서 하세요.', 'bad');
+  const host = p.inside ? w.structs.get(roomHome(p.inside)) : undefined;
+  const atHouse = host?.id === h.id || (!p.inside && near(p, h.x, h.y, 140));
+  const power = op === 'power' || op === 'fuel' || op === 'switch' || (op === 'upgrade' && (m.what === 'transmitter' || !!UPGRADES[str(m.what)]?.power));
+  if (!atHouse && !(bench && inYard(h, bench)) && !(power && (host ? inYard(h, host) : near(p, h.x, h.y, CLAIM_RADIUS)))) return w.notice(p, '집 근처나 작업대에서 하세요.', 'bad');
   const hd = h.house;
   switch (op) {
     case 'deposit': {
@@ -1143,18 +1167,32 @@ function houseOp(w: World, p: Player, id: number, op: string, m: ActionMsg) {
       hd.shareTeam = !!m.on;
       break;
     case 'power': {
+      const kind = str(m.path);
+      if (kind !== 'sustainable' && kind !== 'fuel') return;
       if (!hd.transmitter) return w.notice(p, '전력 송신기를 먼저 설치하세요.', 'bad');
-      if (hd.power !== 'none') return w.notice(p, '전력 방식은 한 번 정하면 바꿀 수 없습니다.', 'bad');
-      const path = str(m.path);
-      if (path !== 'sustainable' && path !== 'fuel') return;
-      hd.power = path;
+      if (!makesPower(hd, kind)) return w.notice(p, kind === 'fuel' ? '대형 발전기를 먼저 지으세요.' : '태양광 패널이나 풍력 발전기를 먼저 지으세요.', 'bad');
+      choosePower(hd, kind, w.time);
+      updatePower(w);
+      break;
+    }
+    case 'switch': {
+      // one electric thing, or every one of a kind, in this house's yard and rooms
+      for (const s of w.structs.values()) {
+        if (s.owner !== h.owner || !(s.kind in POWER_USE) || !inYard(h, s)) continue;
+        if (m.sid !== undefined ? s.id !== num(m.sid) : s.kind !== str(m.kind)) continue;
+        if (!!s.off === !m.on) continue;
+        if (m.on) delete s.off;
+        else s.off = true;
+        w.updateStruct(s);
+      }
+      updatePower(w);
       break;
     }
     case 'upgrade': {
       const what = str(m.what);
       const u = UPGRADES[what];
       if (!u || hd.stage !== 'house') return;
-      if (u.needs && hd.power !== u.needs) return w.notice(p, u.needs === 'fuel' ? '연료 방식 전력을 선택해야 합니다.' : '지속가능 방식 전력을 선택해야 합니다.', 'bad');
+      if (u.power && !hd.transmitter) return w.notice(p, '전력 송신기를 먼저 설치하세요.', 'bad');
       const flags: Record<string, boolean> = { transmitter: hd.transmitter, solar: hd.solar, windmill: hd.windmill, generator: hd.generator, dark: hd.darkFloor, floor2: hd.floors === 2, shop: !!hd.shop };
       // a shop whose counter is lost (not set up, not in the bag) gets a new one free
       if (what === 'shop' && hd.shop && !shopCounterOf(w, h) && !count(p.inv, 'shop_counter')) {
@@ -1210,14 +1248,24 @@ function houseOp(w: World, p: Player, id: number, op: string, m: ActionMsg) {
         w.notice(p, '🏪 상점 완료! 상점 카운터를 집 앞(내 구역 안)에 놓으면 손님이 집에 들어오지 않고 카운터에서 물건을 사요.', 'good');
         break;
       }
-      w.notice(p, what === 'floor2' ? '2층 완료! 1층 왼쪽 계단으로 2층에 올라갈 수 있어요.' : `${u.name} 완료!`, 'good');
+      let more = what === 'floor2' ? ' 1층 왼쪽 계단으로 2층에 올라갈 수 있어요.' : '';
+      if (u.power) {
+        // the first thing that makes power is used at once; one of the other kind waits to be picked
+        if (hd.power === 'none' || !makesPower(hd, hd.power)) choosePower(hd, u.power, w.time);
+        if (hd.power !== u.power) more = ` 전력 창에서 ${u.power === 'fuel' ? '연료' : '친환경'}로 바꾸면 켜져요.`;
+      }
+      if (u.power || what === 'transmitter') updatePower(w);
+      w.notice(p, `${what === 'floor2' ? '2층' : u.name} 완료!${more}`, 'good');
       break;
     }
     case 'fuel': {
       if (!hd.generator) return;
       const n = Math.max(1, Math.min(count(p.inv, 'fuel'), num(m.n, 1)));
       if (!n || !removeItem(p.inv, 'fuel', n)) return w.notice(p, '연료가 없습니다.', 'bad');
-      hd.fuelUntil = Math.max(hd.fuelUntil, w.time) + n * 3 * 3600;
+      if (hd.power === 'fuel') hd.fuelUntil = Math.max(hd.fuelUntil, w.time) + n * GENERATOR_FUEL;
+      else hd.fuelLeft = (hd.fuelLeft ?? 0) + n * GENERATOR_FUEL; // kept until it runs
+      updatePower(w);
+      w.emitNear(h.x, h.y, { k: 'fx', fx: 'gen_start', x: h.x, y: h.y });
       break;
     }
     default:
@@ -1225,7 +1273,16 @@ function houseOp(w: World, p: Player, id: number, op: string, m: ActionMsg) {
   }
   p.dirty = true;
   w.updateStruct(h);
-  w.emitTo(p, { k: 'ui', ui: 'struct', data: structView(w, p, bench ?? h) });
+  // (the power window draws itself from what it sees of the house)
+  if (!m.self) w.emitTo(p, { k: 'ui', ui: 'struct', data: structView(w, p, bench ?? h) });
+}
+
+/** Seconds the big generator runs on one can of fuel. */
+export const GENERATOR_FUEL = 3 * 3600;
+
+/** Something is built that makes this kind of power. */
+function makesPower(hd: HouseData, kind: PowerKind): boolean {
+  return kind === 'fuel' ? hd.generator : hd.solar || hd.windmill;
 }
 
 /** The house shop's counter, set up in the house's claim. */
@@ -1275,16 +1332,16 @@ function toggleGate(w: World, p: Player, id: number) {
   w.emitNear(s.x, s.y, { k: 'fx', fx: 'door', x: s.x, y: s.y, id: s.id });
 }
 
-// ---------------------------------------------------------------- rooms (inside tents and houses)
+// ---------------------------------------------------------------- rooms (inside tents, houses, greenhouses and saunas)
 function enterRoom(w: World, p: Player, id: number) {
   const h = w.structs.get(id);
-  if (!h?.house || p.inside || p.inBoat || p.dead) return;
+  if (!h || !hasRoom(h) || p.inside || p.inBoat || p.dead) return;
   const sh = structShape(h);
-  const reach = sh?.type === 'house' ? Math.max(sh.w, sh.h) / 2 + 60 : 90;
+  const reach = sh && sh.type !== 'circle' ? Math.max(sh.w, sh.h) / 2 + 60 : 90;
   if (!near(p, h.x, h.y, reach)) return;
   if (!w.canAccess(p, h)) {
-    if (h.house.stage === 'house') return w.emitTo(p, { k: 'ui', ui: 'pin', data: { id: h.id, owner: h.ownerName } });
-    return w.notice(p, `${h.ownerName}의 텐트입니다.`, 'bad');
+    if (h.house?.stage === 'house') return w.emitTo(p, { k: 'ui', ui: 'pin', data: { id: h.id, owner: h.ownerName } });
+    return w.notice(p, `${h.ownerName}의 ${h.house ? '텐트' : ITEMS[h.kind].name}입니다.`, 'bad');
   }
   const R = roomRect(h);
   p.fishing = null;
@@ -1294,6 +1351,8 @@ function enterRoom(w: World, p: Player, id: number) {
   p.y = R.doorY - 8;
   p.face = -Math.PI / 2;
   p.dirty = true;
+  if (h.kind === 'sauna') w.notice(p, '따뜻한 김이 몸을 감쌉니다. 기력이 차고, 나가도 최대 10분 동안 따뜻해요.', 'good');
+  if (h.kind === 'greenhouse' && !h.plots?.some((x) => x)) w.notice(p, '화단에 다가가 씨앗을 심으세요. 한 번 심으면 수확해도 계속 다시 자랍니다.', 'good');
 }
 
 export function exitRoom(w: World, p: Player) {
@@ -1302,8 +1361,7 @@ export function exitRoom(w: World, p: Player) {
   p.dirty = true;
   if (!h) return;
   const out = doorOutside(h);
-  p.x = out.x;
-  p.y = out.y;
+  w.putOutside(p, out.x, out.y);
   const [dx, dy] = doorDir(h.rot);
   p.face = Math.atan2(dy, dx);
 }
@@ -1376,13 +1434,6 @@ function pickupInto(w: World, p: Player, s: Struct) {
 }
 
 // ---------------------------------------------------------------- farming
-export const GROW_TIME: Record<string, number> = { berry: 480, flower: 300, crop: 360 };
-
-function growTimeFor(seed: string): number {
-  const cat = ITEMS[seed]?.cat;
-  return cat === 'berry' ? GROW_TIME.berry : cat === 'flower' ? GROW_TIME.flower : GROW_TIME.crop;
-}
-
 function wateredAt(w: World, x: number, y: number): boolean {
   if (nearWater(w, x, y, 3)) return true;
   for (const id of w.gridQuery(w.structGrid, x, y, 140)) {
@@ -1420,50 +1471,84 @@ function plantGround(w: World, p: Player, i: number) {
   afterPlant(w, p);
 }
 
-function afterPlant(w: World, p: Player) {
-  p.stats.planted = (p.stats.planted ?? 0) + 1;
-  w.unlockAch(p, 'plant');
-  for (const q of p.quests) QUESTS[q.id]?.objectives.forEach((o, k) => o.type === 'plant' && (q.counters[k] = (q.counters[k] ?? 0) + 1));
+/** A seed used from the bag indoors: it goes into the greenhouse's nearest free plot. */
+function plantInside(w: World, p: Player, i: number) {
+  const s = w.structs.get(roomHome(p.inside));
+  if (s?.kind !== 'greenhouse' || !s.plots) return w.notice(p, '방 안에서는 화분에 심으세요.', 'bad');
+  const far = (k: number) => {
+    const c = plotSpot(s, k);
+    return Math.hypot(c.x - p.x, c.y - p.y);
+  };
+  const free = s.plots.map((_, k) => k).filter((k) => !s.plots![k]).sort((a, b) => far(a) - far(b));
+  if (!free.length) return w.notice(p, '빈 칸이 없습니다.', 'bad');
+  plantInPlanter(w, p, s.id, free[0], i);
+}
+
+/** Count what was planted (a plant pulled up again takes itself back off the count: n -1). */
+function afterPlant(w: World, p: Player, n = 1) {
+  p.stats.planted = Math.max(0, (p.stats.planted ?? 0) + n);
+  if (n > 0) w.unlockAch(p, 'plant');
+  for (const q of p.quests) QUESTS[q.id]?.objectives.forEach((o, k) => o.type === 'plant' && (q.counters[k] = Math.max(0, (q.counters[k] ?? 0) + n)));
   p.dirty = true;
+}
+
+/** At a planter, or anywhere inside the greenhouse. */
+function atPlots(p: Player, s: Struct): boolean {
+  return s.kind === 'greenhouse' ? p.inside === s.id : near(p, s.x, s.y, 110);
+}
+
+/** What comes off one ripe plant. */
+function cropOf(w: World, p: Player, pl: Plot): number {
+  const n = pl.n ?? w.rng.int(2, 3);
+  return w.rng.chance(p.hatFx('harvest', 0)) ? n * 2 : n;
+}
+
+/** Take a plant out of a greenhouse: what is ripe on it, and its seed back. */
+function uproot(w: World, p: Player, pl: Plot) {
+  if (w.time - pl.plantedAt >= pl.grow) w.give(p, pl.seed, cropOf(w, p, pl));
+  w.give(p, 'seed_' + pl.seed, 1);
+  afterPlant(w, p, -1);
 }
 
 function plantInPlanter(w: World, p: Player, id: number, plot: number, slot: number) {
   const s = w.structs.get(id);
   const it = p.inv[slot];
-  if (!s?.plots || !it || !near(p, s.x, s.y, 110) || !w.canAccess(p, s)) return;
+  if (!s?.plots || !it || !atPlots(p, s) || !w.canAccess(p, s)) return;
   const seed = ITEMS[it.id]?.seed;
   if (!seed) return w.notice(p, '씨앗이 아닙니다.', 'bad');
   if (plot < 0 || plot >= s.plots.length || s.plots[plot]) return;
   removeItem(p.inv, it.id, 1);
-  // planters near water grow twice as fast
-  const grow = growTimeFor(seed) * (wateredAt(w, s.x, s.y) ? 0.5 : 1);
+  // planters near water grow twice as fast; a greenhouse does with power
+  const house = s.kind === 'greenhouse';
+  const grow = house ? greenhouseGrow(seed, !!s.powered) : growTimeFor(seed) * (wateredAt(w, s.x, s.y) ? 0.5 : 1);
   s.plots[plot] = { seed, plantedAt: w.time, grow };
   w.updateStruct(s);
   afterPlant(w, p);
   w.emitNear(s.x, s.y, { k: 'fx', fx: 'plant', x: s.x, y: s.y });
-  w.emitTo(p, { k: 'ui', ui: 'struct', data: structView(w, p, s) });
+  if (!house) w.emitTo(p, { k: 'ui', ui: 'struct', data: structView(w, p, s) });
 }
 
 function harvest(w: World, p: Player, id: number, plot: number) {
   const s = w.structs.get(id);
-  if (!s?.plots || !near(p, s.x, s.y, 110)) return;
+  if (!s?.plots || !atPlots(p, s)) return;
   if (s.owner !== p.pid && !w.canAccess(p, s) && s.kind !== 'crop') return;
   const pl = s.plots[plot] ?? null;
   if (!pl) return;
   if (!plotReady(w, s, pl)) return w.notice(p, `아직 자라는 중입니다. (${Math.ceil(pl.grow - (w.time - pl.plantedAt))}초)`, 'bad');
-  let n = w.rng.int(2, 3);
-  if (w.rng.chance(p.hatFx('harvest', 0))) n *= 2;
-  w.give(p, pl.seed, n);
-  if (ITEMS[pl.seed].cat === 'berry') {
-    w.unlockAch(p, 'berry');
-    pl.plantedAt = w.time; // bushes regrow
+  w.give(p, pl.seed, cropOf(w, p, pl));
+  if (ITEMS[pl.seed].cat === 'berry') w.unlockAch(p, 'berry');
+  if (ITEMS[pl.seed].cat === 'berry' || s.kind === 'greenhouse') {
+    pl.plantedAt = w.time; // bushes, and everything in a greenhouse, grow again
+    pl.cut = true;
+    delete pl.n;
   } else {
     s.plots[plot] = null;
   }
   if (s.kind === 'crop' && s.plots.every((x) => !x)) w.removeStruct(s.id);
   else w.updateStruct(s);
   p.dirty = true;
-  if (s.kind !== 'crop' && w.structs.has(s.id)) w.emitTo(p, { k: 'ui', ui: 'struct', data: structView(w, p, s) });
+  if (s.kind === 'greenhouse') w.emitNear(p.x, p.y, { k: 'fx', fx: 'pick', x: p.x, y: p.y });
+  else if (s.kind !== 'crop' && w.structs.has(s.id)) w.emitTo(p, { k: 'ui', ui: 'struct', data: structView(w, p, s) });
 }
 
 /** The character acts out an emote (it stops when they move or use something). */
@@ -1471,6 +1556,8 @@ function startEmote(w: World, p: Player, id: string) {
   const def = EMOTE_BY_ID[id];
   if (!def || p.dead || p.inBoat || p.riding || p.swimming || p.fishing) return;
   if (def.rare && !p.cosmetics.has(def.id)) return w.notice(p, '상점에서 구매한 레어 모션만 쓸 수 있습니다.', 'bad');
+  // on a sauna's bench one sits with the back to the wall
+  if (def.id === 'sit' && benchHeight(w.saunaOf(p), p.x, p.y)) p.face = Math.PI / 2;
   p.emote = def.id;
   p.emoteSeq = (p.emoteSeq + 1) % 100;
   p.emoteUntil = w.time + (def.loop ? EMOTE_LOOP_MAX : def.dur);
@@ -1509,31 +1596,46 @@ function pickFruit(w: World, p: Player, id: number) {
   p.dirty = true;
 }
 
+/** In a greenhouse, over all its plots at once: sow the free ones, take what is ripe; or pull one plant up. */
 function greenhouseOp(w: World, p: Player, id: number, op: string, m: ActionMsg) {
   const s = w.structs.get(id);
-  if (!s?.gh || !near(p, s.x, s.y, 120) || !w.canAccess(p, s)) return;
-  if (op === 'seed') {
+  if (s?.kind !== 'greenhouse' || !s.plots || !atPlots(p, s) || !w.canAccess(p, s)) return;
+  if (op === 'plantAll') {
     const it = p.inv[num(m.slot, -1)];
-    if (!it || !ITEMS[it.id]?.seed) return;
-    if (s.gh.seed) return w.notice(p, '이미 씨앗이 들어 있습니다. 자동 재배를 끄고 꺼내세요.', 'bad');
-    removeItem(p.inv, it.id, 1);
-    s.gh.seed = ITEMS[it.id].seed!;
-    s.gh.next = w.time + 90;
-    s.gh.auto = true;
-  } else if (op === 'take') {
-    if (!s.gh.seed || !s.gh.stored) return;
-    w.give(p, s.gh.seed, s.gh.stored);
-    s.gh.stored = 0;
-  } else if (op === 'auto') {
-    s.gh.auto = !s.gh.auto;
-  } else if (op === 'remove') {
-    if (s.gh.auto) return w.notice(p, '자동 재배를 먼저 끄세요.', 'bad');
-    if (s.gh.seed) w.give(p, 'seed_' + s.gh.seed, 1);
-    s.gh.seed = '';
-  }
+    const seed = it && ITEMS[it.id]?.seed;
+    if (!it || !seed) return;
+    const bag = it.id;
+    let n = 0;
+    for (let i = 0; i < s.plots.length; i++) {
+      if (s.plots[i] || !removeItem(p.inv, bag, 1)) continue;
+      s.plots[i] = { seed, plantedAt: w.time, grow: greenhouseGrow(seed, !!s.powered) };
+      n++;
+    }
+    if (!n) return w.notice(p, '빈 칸이 없습니다.', 'bad');
+    afterPlant(w, p, n);
+    w.emitNear(p.x, p.y, { k: 'fx', fx: 'plant', x: p.x, y: p.y });
+  } else if (op === 'harvestAll') {
+    let n = 0;
+    for (const pl of s.plots) {
+      if (!pl || !plotReady(w, s, pl)) continue;
+      w.give(p, pl.seed, cropOf(w, p, pl));
+      if (ITEMS[pl.seed].cat === 'berry') w.unlockAch(p, 'berry');
+      pl.plantedAt = w.time;
+      pl.cut = true;
+      delete pl.n;
+      n++;
+    }
+    if (!n) return w.notice(p, '아직 수확할 것이 없습니다.', 'bad');
+    w.emitNear(p.x, p.y, { k: 'fx', fx: 'pick', x: p.x, y: p.y });
+  } else if (op === 'pull') {
+    const i = num(m.plot, -1);
+    const pl = s.plots[i];
+    if (!pl) return;
+    s.plots[i] = null;
+    uproot(w, p, pl);
+  } else return;
   p.dirty = true;
   w.updateStruct(s);
-  w.emitTo(p, { k: 'ui', ui: 'struct', data: structView(w, p, s) });
 }
 
 /** Fish tanks and mounts hold one caught fish each. */

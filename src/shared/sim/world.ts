@@ -5,7 +5,7 @@ import { STORE_SKINS, playerSkin } from '../data/skins';
 import {
   AMMO_MAX, ARROW_MAX, BASE_SLOTS, BOAT_SPEED, CLAIM_RADIUS, DROP_DESPAWN, ENERGY_DRAIN_COLD, ENERGY_DRAIN_IDLE,
   ENERGY_DRAIN_RUN, ENERGY_DRAIN_SWIM, ENERGY_DRAIN_SWIM_DEEP, ENERGY_FLOOR_NORMAL, ENERGY_HEAT_REGEN, FISH_SPOT_MAX, FISH_SPOT_REGEN,
-  HEAT_RANGE, MAX_ENERGY, MOUNT_SPEED, PICKUP_RANGE, PLAYER_RADIUS, RUN_SPEED, START_MK, SWIM_SPEED, TICK_DT,
+  HEAT_RANGE, MAX_ENERGY, MOUNT_SPEED, PICKUP_RANGE, PLAYER_RADIUS, RUN_SPEED, START_MK, SWIM_SPEED, TICK_DT, TICK_RATE,
   TILE, VIEW_RADIUS, WALK_SPEED, WORLD_H, WORLD_W, CAMPFIRE_LIFETIME, SURFACE_H, CAVE_TOP,
 } from '../constants';
 import type { ServerConfig } from '../config';
@@ -36,6 +36,8 @@ import type { FishRecord, FishSize } from './fishsize';
 import { WRECK_LOCK, findWreckSpot, hitsWreck, makeWreck, type WreckState } from './wreck';
 import { petWatch } from './pets';
 import { PET_BY_ID } from '../data/pets';
+import { convertGreenhouse } from './farm';
+import { WALK_IN, benchHeight, fixtures, isWalkIn } from './walkin';
 
 export interface Creature {
   id: number;
@@ -532,7 +534,7 @@ export class World {
     p.name = s.name;
     p.skin = s.skin;
     const home = s.inside ? this.structs.get(roomHome(s.inside)) : undefined;
-    p.inside = home?.house && (s.inside! > 0 || home.house.floors === 2) ? s.inside! : 0;
+    p.inside = home && hasRoom(home) && (s.inside! > 0 || home.house?.floors === 2) ? s.inside! : 0;
     p.inBoat = !!s.inBoat && isWaterTile(this.tileAt(s.x, s.y));
     p.boatPub = p.inBoat ? s.boatPub ?? 0 : 0;
     p.x = s.x;
@@ -620,7 +622,7 @@ export class World {
   /** Is the circle at (x,y) blocked for this mover? `from` enables the cliff check (terrace levels). */
   blocked(x: number, y: number, r: number, who: Player | null, boat = false, from?: { x: number; y: number }): boolean {
     if (who?.inside) {
-      // inside a tent or house: only the room walls and the furniture in it
+      // inside a tent, house, greenhouse or sauna: only the room walls and what stands in it
       const h = this.structs.get(roomHome(who.inside));
       if (h) {
         const R = roomRect(h);
@@ -628,6 +630,8 @@ export class World {
         if (x - r < R.x + wall || x + r > R.x + R.w - wall || y - r < R.y + wall || y + r > R.y + R.h - wall) return true;
         // the stairs' railings: they are gone up from their foot, and down from the landing upstairs
         for (const b of stairsRails(h, who.inside)) if (circleRect(x, y, r, b.x, b.y, b.w, b.h)) return true;
+        // a greenhouse's beds, a sauna's stove
+        for (const b of fixtures(h)) if (circleRect(x, y, r, b.x, b.y, b.w, b.h)) return true;
         for (const id of this.gridQuery(this.structGrid, x, y, r + 90)) {
           const s = this.structs.get(id);
           if (s && s.room === who.inside && this.structBlocks(s, x, y, r, who) && !this.stepsOut(s, x, y, r, who, from) && !this.overIt(s, who.inside, r, from)) return true;
@@ -782,9 +786,11 @@ export class World {
     return false;
   }
 
-  /** House or tent whose claim contains this structure. */
+  /** House or tent whose claim contains this structure (for a thing in one of its rooms, however far from the middle: that house). */
   houseOf(s: Struct): Struct | null {
     if (s.house) return s;
+    const host = s.room ? this.structs.get(roomHome(s.room)) : undefined;
+    if (host?.house) return host;
     for (const id of this.gridQuery(this.structGrid, s.x, s.y, CLAIM_RADIUS + 10)) {
       const h = this.structs.get(id);
       if (h?.house && h.owner === s.owner && Math.hypot(h.x - s.x, h.y - s.y) <= CLAIM_RADIUS) return h;
@@ -924,9 +930,18 @@ export class World {
   removeStruct(id: number) {
     const s = this.structs.get(id);
     if (!s) return;
-    if (s.house) {
-      for (const p of this.players.values()) if (p.inside && roomHome(p.inside) === id) { p.inside = 0; p.dirty = true; }
+    if (hasRoom(s)) {
+      // whoever is inside, and what lies on the floor, ends up at the door
+      const out = doorOutside(s);
+      const thrown = [...this.players.values()].filter((p) => p.inside && roomHome(p.inside) === id);
       for (const o of [...this.structs.values()]) if (o.room && roomHome(o.room) === id) this.removeStruct(o.id);
+      for (const d of this.drops.values()) {
+        if (!d.room || roomHome(d.room) !== id) continue;
+        delete d.room;
+        d.x = out.x + this.rng.range(-14, 14);
+        d.y = out.y + this.rng.range(-14, 14);
+      }
+      for (const p of thrown) this.putOutside(p, out.x, out.y);
     }
     this.structs.delete(id);
     // whatever was stacked on it comes down to the ground
@@ -940,6 +955,25 @@ export class World {
     const i = cell.indexOf(id);
     if (i >= 0) cell.splice(i, 1);
     this.emitAll({ k: 'unstruct', id });
+  }
+
+  /** Out of a room, to (x,y) in the open: the nearest free spot there, should something stand on it. */
+  putOutside(p: Player, x: number, y: number) {
+    p.inside = 0;
+    p.x = x;
+    p.y = y;
+    p.dirty = true;
+    for (let ring = 0; ring <= 8; ring++) {
+      const n = Math.max(1, ring * 8);
+      for (let a = 0; a < n; a++) {
+        const tx = x + Math.cos((a / n) * Math.PI * 2) * ring * 12;
+        const ty = y + Math.sin((a / n) * Math.PI * 2) * ring * 12;
+        if (this.blocked(tx, ty, p.radius, p) || (ring && this.inWater(tx, ty))) continue;
+        p.x = tx;
+        p.y = ty;
+        return;
+      }
+    }
   }
 
   /** How much room there is around a boat's middle at (x,y). */
@@ -1068,7 +1102,7 @@ export class World {
       cold *= Math.min(1 - resist, p.hatFx('cold', 1));
       drain += cold;
     }
-    const heat = this.nearHeat(p.x, p.y);
+    const heat = this.nearHeat(p.x, p.y, p.inside);
     let regen = 0;
     if (heat) regen += heat;
     regen += p.hatFx('regen', 0);
@@ -1077,6 +1111,9 @@ export class World {
     // In mild climate passive drain stops at the last segment.
     if (delta < 0 && climate !== Biome.COLD && !p.swimming && p.energy <= ENERGY_FLOOR_NORMAL) delta = 0;
     this.changeEnergy(p, delta, p.swimming ? 'drown' : climate === Biome.COLD ? 'cold' : 'drain');
+
+    // a sauna's heat soaks in, a second at a time
+    if (p.inside && this.tick % TICK_RATE === p.id % TICK_RATE) this.saunaWarmth(p);
 
     // fishing & cooking timers
     if (p.cooking && now >= p.cooking.until) this.finishCook(p);
@@ -1132,25 +1169,47 @@ export class World {
         const sh = structShape(s)!;
         if (Math.abs(p.x - s.x) < sh.w! / 2 && Math.abs(p.y - s.y) < sh.h! / 2) return true;
       }
-      if (s?.kind === 'sauna' && Math.hypot(s.x - p.x, s.y - p.y) < 40) return true;
     }
     return false;
   }
 
-  /** Energy per second gained from nearby heat sources (0 if none). */
-  nearHeat(x: number, y: number): number {
-    for (const c of this.map.campfires) if (Math.abs(c.x - x) < HEAT_RANGE && Math.abs(c.y - y) < HEAT_RANGE) return ENERGY_HEAT_REGEN;
-    // the volcano's lava warms like a campfire, a couple of tiles out from its edge
-    if (this.biomeAt(x, y) === Biome.VOLCANO) {
-      const tx = Math.floor(x / TILE);
-      const ty = Math.floor(y / TILE);
-      for (let oy = -LAVA_WARMTH; oy <= LAVA_WARMTH; oy++) {
-        for (let ox = -LAVA_WARMTH; ox <= LAVA_WARMTH; ox++) if (this.tileAt((tx + ox + 0.5) * TILE, (ty + oy + 0.5) * TILE) === T.LAVA) return ENERGY_HEAT_REGEN;
+  /** The sauna this player is in, if any. */
+  saunaOf(p: Player): Struct | null {
+    const s = p.inside ? this.structs.get(roomHome(p.inside)) : undefined;
+    return s?.kind === 'sauna' ? s : null;
+  }
+
+  /** A second in the sauna: the warmth of a hot pack builds up, to last a while after coming out. */
+  private saunaWarmth(p: Player) {
+    const s = this.saunaOf(p);
+    if (!s) return;
+    const have = Math.max(0, (p.buffs.find((b) => b.id === 'cold_resist_90')?.until ?? 0) - this.time);
+    const gain = SAUNA_MAX_WARMTH / SAUNA_SECONDS;
+    const warm = Math.min(Math.max(have, SAUNA_MAX_WARMTH), have + gain * (s.powered ? SAUNA_POWER : 1) + 1);
+    p.buffs = p.buffs.filter((b) => b.id !== 'cold_resist_90');
+    p.buffs.push({ id: 'cold_resist_90', until: this.time + warm });
+    p.dirty = true;
+  }
+
+  /** Energy per second gained from nearby heat sources (0 if none): out in the open, or in a room (its own fires only, on either floor). */
+  nearHeat(x: number, y: number, room = 0): number {
+    if (room) {
+      const h = this.structs.get(roomHome(room));
+      if (h?.kind === 'sauna') return SAUNA_HEAT * (h.powered ? SAUNA_POWER : 1);
+    } else {
+      for (const c of this.map.campfires) if (Math.abs(c.x - x) < HEAT_RANGE && Math.abs(c.y - y) < HEAT_RANGE) return ENERGY_HEAT_REGEN;
+      // the volcano's lava warms like a campfire, a couple of tiles out from its edge
+      if (this.biomeAt(x, y) === Biome.VOLCANO) {
+        const tx = Math.floor(x / TILE);
+        const ty = Math.floor(y / TILE);
+        for (let oy = -LAVA_WARMTH; oy <= LAVA_WARMTH; oy++) {
+          for (let ox = -LAVA_WARMTH; ox <= LAVA_WARMTH; ox++) if (this.tileAt((tx + ox + 0.5) * TILE, (ty + oy + 0.5) * TILE) === T.LAVA) return ENERGY_HEAT_REGEN;
+        }
       }
     }
     for (const id of this.gridQuery(this.structGrid, x, y, HEAT_RANGE + 10)) {
       const s = this.structs.get(id);
-      if (!s) continue;
+      if (!s || roomHome(s.room ?? 0) !== roomHome(room)) continue;
       const heat = HEAT_SOURCES[s.kind];
       if (heat && Math.hypot(s.x - x, s.y - y) < HEAT_RANGE) return heat;
     }
@@ -1586,10 +1645,6 @@ export class World {
         this.decayWarning(s, (h.wood - (this.misc.get(key) ?? 0)) * perWood);
       }
     }
-    if (s.gh && s.gh.auto && s.gh.seed && s.gh.stored < 33 && now >= s.gh.next) {
-      s.gh.stored++;
-      s.gh.next = now + 90;
-    }
   }
 
   /** Time left before a home vanishes, at which the owner is warned (seconds). */
@@ -1918,6 +1973,8 @@ export class World {
       if (st.vend) st.vend.sells = st.vend.sells.filter((x) => known(x.stack));
       // older saves: a boat could be left with its bow in a pier
       if (st.kind === 'boat' && !st.pub) this.floatClear(st);
+      // older saves: a greenhouse was a box one put a seed into, not a room with beds
+      if (st.kind === 'greenhouse' && (st.gh || !st.plots)) convertGreenhouse(st, this.time);
       this.structs.set(st.id, st);
       this.structGrid[this.cellOf(st.x, st.y)].push(st.id);
     }
@@ -1975,8 +2032,15 @@ export const HEAT_SOURCES: Record<string, number> = {
   fireplace: ENERGY_HEAT_REGEN * 1.4,
   garden_firepit: ENERGY_HEAT_REGEN * 1.4,
   obsidian_brazier: ENERGY_HEAT_REGEN * 1.4,
-  sauna: ENERGY_HEAT_REGEN * 3,
 };
+
+/** Energy per second inside a sauna: three campfires' worth. */
+export const SAUNA_HEAT = ENERGY_HEAT_REGEN * 3;
+/** With power a sauna is this many times as strong. */
+export const SAUNA_POWER = 2;
+/** The hot-pack warmth one takes along from a sauna (s), and how long it takes to soak it all up without power. */
+export const SAUNA_MAX_WARMTH = 600;
+export const SAUNA_SECONDS = 60;
 
 export const COOK_SPEED: Record<string, number> = {
   matches: 3.5,
@@ -1992,27 +2056,28 @@ export const COOK_STATIONS = Object.keys(COOK_SPEED);
 
 export type Shape = { type: 'circle'; r: number; w?: number; h?: number } | { type: 'rect'; w: number; h: number; r?: number } | { type: 'house'; w: number; h: number; r?: number };
 
-/**
- * The room inside a tent or house: a separate space overlaid on the house's
- * own spot. Players inside see and touch only the room and what is in it.
- */
-/** Which way a tent's or house's entrance faces for its quarter turn (unit x,y in sim space). */
+/** A tent, a house, a greenhouse or a sauna: something one goes into (see roomRect). */
+export function hasRoom(s: Struct | null | undefined): boolean {
+  return !!s && (!!s.house || isWalkIn(s));
+}
+
+/** Which way a tent's, house's, greenhouse's or sauna's entrance faces for its quarter turn (unit x,y in sim space). */
 export function doorDir(rot = 0): [number, number] {
   return ([[0, 1], [-1, 0], [0, -1], [1, 0]] as [number, number][])[((rot % 4) + 4) % 4];
 }
 
-/** The spot just outside a tent's or house's entrance. */
+/** The spot just outside such an entrance. */
 export function doorOutside(h: Struct, gap = 22): { x: number; y: number } {
   const [dx, dy] = doorDir(h.rot);
   const sh = structShape(h);
-  const ext = sh?.type === 'house' ? (dx ? sh.w / 2 : sh.h / 2) : sh?.type === 'circle' ? sh.r : 18;
+  const ext = !sh ? 18 : sh.type === 'circle' ? sh.r : dx ? sh.w / 2 : sh.h / 2;
   return { x: h.x + dx * (ext + gap), y: h.y + dy * (ext + gap) };
 }
 
 /** How thick a room's walls are (px): its floor starts this far in from its rectangle. */
 export const ROOM_WALL = 10;
 
-/** The tent or house a room belongs to: a two-floor house's upstairs room carries its id negated. */
+/** The building a room belongs to: a two-floor house's upstairs room carries its id negated. */
 export function roomHome(room: number): number {
   return Math.abs(room);
 }
@@ -2040,11 +2105,21 @@ export function stairsRect(h: Struct): { x0: number; y0: number; x1: number; y1:
   return { x0, y0, x1, y1, land: y0 + STAIRS_LANDING, footX: (x0 + x1) / 2, footY: y1 + 22, topX: x1 + 26, topY: y0 + 20 };
 }
 
-/** Height (tiles) above the ground floor of (x,y) on the stairs of a two-floor house; 0 off them. */
+/** Height (tiles) above the ground floor of (x,y) on the stairs of a two-floor house, or on a sauna's benches; 0 off them. */
 export function stairsHeight(h: Struct | undefined, x: number, y: number): number {
   const st = h && stairsRect(h);
-  if (!st || x < st.x0 || x > st.x1 || y < st.y0 || y > st.y1) return 0;
+  if (!st || x < st.x0 || x > st.x1 || y < st.y0 || y > st.y1) return benchHeight(h, x, y);
   return STAIRS_RISE * Math.max(0, Math.min(1, (st.y1 - y) / (st.y1 - st.land)));
+}
+
+/**
+ * The power box of a house: on the back wall of its ground floor, to the right.
+ * It is where the house's power is seen and set up from inside.
+ */
+export function powerBox(h: Struct | null | undefined): { x: number; y: number } | null {
+  if (h?.house?.stage !== 'house') return null;
+  const R = roomRect(h);
+  return { x: R.x + R.w - 74, y: R.y + ROOM_WALL };
 }
 
 /** The railings of the stairs on a floor, as thin boxes (px): along the steps downstairs; round the stairwell upstairs (open at the landing). */
@@ -2059,12 +2134,18 @@ export function stairsRails(h: Struct, room: number): { x: number; y: number; w:
   ];
 }
 
+/**
+ * The room inside a tent, house, greenhouse or sauna: a separate space overlaid
+ * on the building's own spot. Players inside see and touch only the room and
+ * what is in it.
+ */
 export function roomRect(h: Struct): { x: number; y: number; w: number; h: number; doorX: number; doorY: number } {
   const big = h.house?.stage === 'house';
   // the second floor opens the house up: a bigger room for more furniture
   const two = big && h.house?.floors === 2;
-  const w = two ? 480 : big ? 352 : 224;
-  const hh = two ? 352 : big ? 256 : 176;
+  const own = WALK_IN[h.kind];
+  const w = own ? own.w : two ? 480 : big ? 352 : 224;
+  const hh = own ? own.h : two ? 352 : big ? 256 : 176;
   return { x: h.x - w / 2, y: h.y - hh / 2, w, h: hh, doorX: h.x, doorY: h.y + hh / 2 - 26 };
 }
 
@@ -2194,7 +2275,7 @@ export function structShape(s: Struct): Shape | null {
       return { type: 'circle', r: 6 };
     case 'greenhouse':
     case 'sauna':
-      return { type: 'rect', w: 64, h: 48 };
+      return box(s, 64, 48);
     case 'shop_counter':
       return (s.rot ?? 0) % 2 ? { type: 'rect', w: 28, h: 64 } : { type: 'rect', w: 64, h: 28 };
     case 'planter':

@@ -11,11 +11,13 @@ import { SHOPS } from '../../shared/data/shops';
 import { EntFlags, type EntSnap, type GameEvent, type Struct } from '../../shared/sim/types';
 import type { WreckState } from '../../shared/sim/wreck';
 import { fmtSize } from '../../shared/sim/fishsize';
-import { ROOM_WALL, STAIRS_RISE, doorDir, roomHome, roomRect, stairsHeight, stairsRect, furnitureTopAt, structTop } from '../../shared/sim/world';
+import { ROOM_WALL, STAIRS_RISE, doorDir, powerBox, roomHome, roomRect, stairsHeight, stairsRect, furnitureTopAt, structTop } from '../../shared/sim/world';
+import { isWalkIn, stoveSpot } from '../../shared/sim/walkin';
+import { powerPlan } from '../../shared/sim/power';
 import { hullClear, hullGap, hullNodes } from '../../shared/sim/hull';
 import { ANYWHERE, WALLS, footprint, placeProblem, stackOnto, type PlaceCtx } from '../../shared/sim/placement';
 import { throwDistance, throwMinDistance } from '../../shared/sim/combat';
-import { spotToward } from '../../shared/sim/fishing';
+import { isNightTime, spotToward } from '../../shared/sim/fishing';
 import { Biome, DECK_EDGE, NODE_KINDS, T, TABLE_LUCK, fruitPicks, isWaterTile, nodeGap, onSquareTop, type WorldMap } from '../../shared/world/mapgen';
 import { MAX_STEP, WATER_Y, baseHeight, footLift, groundAt, standHeight, tileCorners } from '../../shared/world/height';
 import { benchFacing } from '../../shared/world/facing';
@@ -26,7 +28,8 @@ import { controls } from '../controls';
 import { FenceLine, gridSlot, type FenceView, type Piece } from '../fenceline';
 import { hasClip, playClip, sfx, startLoop, type ClipLoop } from '../sound';
 import { LabelLayer, type Label } from './labels';
-import { Terrain, WALL_H } from './terrain';
+import { Terrain, WALL_H, topColor } from './terrain';
+import { makePowerBox, makeWalkin, type RoomWall, type WalkinRoom, type Yard } from './walkin';
 import { GrassField, type Ground } from './grass';
 import { MUSHROOM_CAPS, getModel, hasAsset, loadModelManifest, type Model } from './models';
 import { FishSpots, SPOT_FISH, type SpotView } from './fishspots';
@@ -2765,27 +2768,25 @@ export class World3D implements SceneApi {
   // ---------------------------------------------------------------- rooms inside tents and houses
   /** my character jumped far this frame (respawn, ferry, teleport) */
   private jumped = false;
-  private interior: { id: number; key: string; group: THREE.Group; hidden: THREE.Object3D[]; floor: number; bg: THREE.Color | null; fog: [number, number]; stairs: ReturnType<typeof stairsRect> } | null = null;
+  private interior: { id: number; key: string; group: THREE.Group; hidden: THREE.Object3D[]; floor: number; bg: THREE.Color | null; fog: [number, number]; walkin: WalkinRoom | null } | null = null;
 
   /** Ground height for things at sim position (px,py): the room floor while inside. */
   private floorAt(px: number, py: number): number {
     return this.interior ? this.interior.floor : groundAt(state.map, px, py);
   }
 
-  /** In a room: the top of the stairs and their landing at (px, py) (downstairs in a two-floor house), else the floor. */
+  /** In a room: the top of the stairs and their landing at (px, py) (downstairs in a two-floor house) or of a sauna's benches, else the floor. */
   private roomTop(px: number, py: number): number {
     const it = this.interior!;
-    const s = it.stairs;
-    if (!s || px < s.x0 || px > s.x1 || py < s.y0 || py > s.y1) return it.floor;
-    return it.floor + (py <= s.land ? STAIRS_RISE : (STAIRS_RISE * (s.y1 - py)) / (s.y1 - s.land));
+    return it.floor + (it.id > 0 ? stairsHeight(state.structs.get(it.id), px, py) : 0);
   }
 
   private syncInterior() {
-    // the room: a tent's or house's ground floor (its id), or upstairs (minus its id)
+    // the room: a tent's, house's, greenhouse's or sauna's (its id), or a house's upstairs (minus its id)
     const room = state.me?.inside ?? 0;
     const h = room ? state.structs.get(roomHome(room)) : undefined;
     const hd = h?.house;
-    const key = h ? `${room}:${hd?.stage}:${hd?.color}:${hd?.floors}:${hd?.darkFloor ? 1 : 0}` : '';
+    const key = h ? `${room}:${h.color ?? ''}:${hd?.stage}:${hd?.color}:${hd?.floors}:${hd?.darkFloor ? 1 : 0}` : '';
     if ((this.interior?.key ?? '') === key) return;
     this.leaveInterior();
     if (h) this.enterInterior(h, room, key);
@@ -2795,6 +2796,7 @@ export class World3D implements SceneApi {
     const it = this.interior;
     if (!it) return;
     this.scene.remove(it.group);
+    it.walkin?.dispose();
     for (const o of it.hidden) o.visible = true;
     this.scene.background = it.bg;
     const fog = this.scene.fog as THREE.Fog;
@@ -2807,7 +2809,8 @@ export class World3D implements SceneApi {
 
   private enterInterior(h: Struct, room: number, key: string) {
     const floor = standHeight(state.map, h.x, h.y) + 0.03;
-    const group = this.buildRoom(h, floor, room < 0);
+    const walkin = isWalkIn(h) ? makeWalkin(h, floor, yardOf(h)) : null;
+    const group = walkin?.group ?? this.buildRoom(h, floor, room < 0);
     // hide the outside world: terrain, water, sky, trees, other buildings...
     const keep = new Set<THREE.Object3D>([this.hemi, this.sun, this.sun.target, group]);
     for (const v of this.ents.values()) keep.add(v.root);
@@ -2820,11 +2823,10 @@ export class World3D implements SceneApi {
     }
     this.scene.add(group);
     const fog = this.scene.fog as THREE.Fog;
-    this.interior = { id: room, key, group, hidden, floor, bg: (this.scene.background as THREE.Color | null) ?? null, fog: [fog.near, fog.far], stairs: room > 0 ? stairsRect(h) : null };
+    this.interior = { id: room, key, group, hidden, floor, bg: (this.scene.background as THREE.Color | null) ?? null, fog: [fog.near, fog.far], walkin };
     this.labels.indoor = true;
-    this.scene.background = new THREE.Color('#1a140f');
-    fog.near = 200;
-    fog.far = 400;
+    this.scene.background = walkin?.background ?? new THREE.Color('#1a140f');
+    [fog.near, fog.far] = walkin?.haze ?? [200, 400];
     for (const v of this.ents.values()) v.ry = undefined;
   }
 
@@ -2904,7 +2906,7 @@ export class World3D implements SceneApi {
     // Downstairs in a two-floor house they go on up past the top of the stairs, so
     // climbing them never shows the dark outside over the wall tops
     const wallH = st && !upstairs ? H + STAIRS_RISE : H;
-    const walls: { g: THREE.Group; axis: 'x' | 'z'; at: number; out: number; rim: number; lintel?: boolean }[] = [];
+    const walls: RoomWall[] = [];
     const wall = (w: number, d: number, x: number, z: number, axis: 'x' | 'z', out: number) => {
       const wg = new THREE.Group();
       wg.position.set(x, floorY, z);
@@ -2946,6 +2948,15 @@ export class World3D implements SceneApi {
       }
     }
     g.userData.walls = walls;
+    // the power box hangs on the back wall of a house's ground floor
+    const pb = upstairs ? null : powerBox(h);
+    if (pb) {
+      const box = makePowerBox();
+      box.obj.position.set(px2w(pb.x) - cx, 1.5, T / 2);
+      back.add(box.obj);
+      walls[0].hung = box.obj;
+      g.userData.power = box;
+    }
     if (st) this.buildStairs(g, st, R, floorY, H, upstairs, back, T);
     // warm light from above (no bulb to see)
     const lamp = new THREE.PointLight(0xffc98a, 2.2, Math.max(W, D) * 1.2, 1.2);
@@ -4042,7 +4053,7 @@ export class World3D implements SceneApi {
     v.strokeK = undefined;
     const k = Math.floor(r.phase / Math.PI);
     if (v.stepK !== undefined && k !== v.stepK && onFoot && (v.speed ?? 0) > 0.8 && gain > 0) {
-      footstep(this.interior ? 'wood' : this.onWoodProp(e.x, e.y) ? 'wood' : this.underfoot(e.x, e.y), vol);
+      footstep(this.interior ? this.interior.walkin?.underfoot(e.x, e.y) ?? 'wood' : this.onWoodProp(e.x, e.y) ? 'wood' : this.underfoot(e.x, e.y), vol);
     }
     v.stepK = k;
   }
@@ -4800,6 +4811,14 @@ export class World3D implements SceneApi {
           playClip(ev.fx, 1);
         } else playClip(ev.fx, vol);
         break;
+      case 'pour': {
+        // bottles filled: at the well's spout, or at the water by my feet
+        const well = ev.id ? state.structs.get(ev.id) : undefined;
+        for (let i = 0; i < 3; i++) setTimeout(() => this.burst(x, y + (well ? 0.75 : 0.35), z + (well ? 0.3 : 0), 0x9fd3ff, 5), i * 160);
+        if (playClip('water_in', vol * 0.8, { rate: 1.5 })) playClip('fish_plop', vol * 0.7, { rate: 1.25, delay: 0.28 });
+        else sfx('splash', vol * 0.7);
+        break;
+      }
       // things the sim only sounds: digging, cooking, planting, gear, dropping, a generator, a fish getting away
       case 'dig':
       case 'sizzle':
@@ -4846,6 +4865,11 @@ export class World3D implements SceneApi {
     for (const s of state.structs.values()) {
       if (FIRES.has(s.kind) && (s.room ?? 0) === room) best = Math.min(best, Math.hypot(s.x - px, s.y - py));
     }
+    const home = room ? state.structs.get(roomHome(room)) : undefined;
+    if (home?.kind === 'sauna') {
+      const st = stoveSpot(home);
+      best = Math.min(best, Math.hypot(st.x - px, st.y - py));
+    }
     const d = best / TILE;
     this.fireK = d >= 10 ? 0 : Math.min(1, (10 - d) / 8.5) ** 2;
     return this.fireK;
@@ -4869,6 +4893,10 @@ export class World3D implements SceneApi {
     return this.waterK;
   }
 
+  /** when the power box's lamp was last set */
+  private powerAt = 0;
+  /** how light the sky is: 0 at night, 1 in full daylight */
+  private dayK = 1;
   private updateLighting(now: number) {
     const me = state.me;
     const t = state.dayTime();
@@ -4878,6 +4906,7 @@ export class World3D implements SceneApi {
     if (t < 0.2 || t > 0.86) day = 0;
     else if (t < 0.25) day = (t - 0.2) / 0.05;
     else if (t > 0.79) day = (0.86 - t) / 0.07;
+    this.dayK = day;
     // (the map editor looking into the cave sees it as the cave, lit up and without its roof)
     const cave = this.editMode ? this.editCave : me?.climate === Biome.CAVE;
     const dim = cave && !this.editMode;
@@ -5028,7 +5057,7 @@ export class World3D implements SceneApi {
     this.guard('world', () => {
     if (this.interior) {
       const cam = this.camera.position;
-      for (const wl of this.interior.group.userData.walls as { g: THREE.Group; axis: 'x' | 'z'; at: number; out: number; rim: number; lintel?: boolean }[]) {
+      for (const wl of this.interior.group.userData.walls as RoomWall[]) {
         const c = wl.axis === 'x' ? cam.x : cam.z;
         // down as soon as the lens reaches the wall's inner face (no peeking through it)
         const low = (c - wl.at) * wl.out > -0.3;
@@ -5036,6 +5065,21 @@ export class World3D implements SceneApi {
         wl.g.scale.y += (k - wl.g.scale.y) * Math.min(1, dt * 10);
         // the piece over the door goes as the wall starts down (no bar left floating in the doorway)
         if (wl.lintel) wl.g.visible = wl.g.scale.y > 0.9;
+        // and what hangs on a wall goes before the lens is among it
+        if (wl.hung) wl.hung.visible = wl.g.scale.y > 0.9 && (c - wl.at) * wl.out < -1.5;
+      }
+      const wk = this.interior.walkin;
+      const home = state.structs.get(this.interior.id);
+      const box = this.interior.group.userData.power as ReturnType<typeof makePowerBox> | undefined;
+      if (box && home?.house && now - this.powerAt > 500) {
+        this.powerAt = now;
+        const p = powerPlan(home, state.structs.values(), state.serverTime, !isNightTime(state.dayTime()));
+        box.show(!p.supply ? 'none' : p.demand > p.supply ? 'short' : 'ok');
+      }
+      if (wk && home) {
+        // through a greenhouse's glass one sees out to the same hazy distance as outside
+        if (wk.haze) wk.background.copy((this.scene.fog as THREE.Fog).color);
+        wk.update(home, state.serverTime, dt, this.dayK);
       }
     }
     if (!this.interior) {
@@ -7174,7 +7218,8 @@ function groundUnder(s: Struct): Ground | null {
 }
 
 function structKey(s: Struct): string {
-  const plots = s.plots?.map((p) => (p ? p.seed + (ripe(p) ? 'R' : 'G') : '-')).join(',') ?? '';
+  // (a greenhouse's plants stand in its room: the house outside stays as it is)
+  const plots = s.kind === 'greenhouse' ? '' : s.plots?.map((p) => (p ? p.seed + (ripe(p) ? 'R' : 'G') : '-')).join(',') ?? '';
   const h = s.house;
   const goods = s.vend ? [...new Set(s.vend.sells.map((l) => l.stack.id))].join(',') : '';
   const show = s.show ? `${s.show.fish}:${s.show.cm ?? ''}:${s.show.g ?? ''}` : '';
@@ -7198,6 +7243,29 @@ const LEAF_REACH = TILE * 1.8;
 
 /** Low props one stands on that are wood: their footsteps knock like planks. */
 const WOOD_PROPS = new Set(['deco_pallet', 'deco_stump', 'deco_logbench']);
+
+/** Trees tall enough to be seen over a greenhouse's beds. */
+const YARD_TREES = new Set(['pine', 'cypress', 'oak', 'snowpine', 'autumntree', 'appletree', 'deadtree']);
+
+/** What one sees through a greenhouse's glass: the ground it stands on, and the kinds of trees that grow round about. */
+function yardOf(h: Struct): Yard {
+  const m = state.map;
+  const tx = Math.floor(h.x / TILE);
+  const ty = Math.floor(h.y / TILE);
+  const near = new Map<string, number>();
+  const cx = Math.floor(tx / NODE_CHUNK);
+  const cz = Math.floor(ty / NODE_CHUNK);
+  for (let dz = -5; dz <= 5; dz++) {
+    for (let dx = -5; dx <= 5; dx++) {
+      for (const id of nodesInChunk(cx + dx, cz + dz)) {
+        const k = m.nodes[id - 1].kind;
+        if (YARD_TREES.has(k)) near.set(k, (near.get(k) ?? 0) + 1);
+      }
+    }
+  }
+  const trees = [...near].sort((a, b) => b[1] - a[1]).slice(0, 2).map(([k]) => k);
+  return { ground: topColor(m, ty * m.w + tx), trees: trees.length ? trees : ['pine'] };
+}
 
 /** What's underfoot at a point (sim pixels), for footsteps. */
 function groundKind(px: number, py: number): string {

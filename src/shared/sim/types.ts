@@ -56,12 +56,15 @@ export interface HouseData {
   color: string;
   pin: string;
   shareTeam: boolean;
+  /** the kind of power the house runs on ('none' until something that makes it is built) */
   power: 'none' | 'sustainable' | 'fuel';
   transmitter: boolean;
   solar: boolean;
   windmill: boolean;
   generator: boolean;
   fuelUntil: number;
+  /** seconds of generator fuel kept while the house runs on the other kind of power */
+  fuelLeft?: number;
   darkFloor: boolean;
   floors: 1 | 2;
   /** the shop upgrade: its counter outside sells while the owner is away */
@@ -76,6 +79,10 @@ export interface Plot {
   seed: string;       // plant item id
   plantedAt: number;
   grow: number;       // seconds needed
+  /** exactly this many come off it (what an old greenhouse had stored) */
+  n?: number;
+  /** picked before: a bush keeps its size, only the fruit comes again */
+  cut?: boolean;
 }
 
 export interface Struct {
@@ -108,12 +115,13 @@ export interface Struct {
   turret?: { disabledUntil: number; dmgTaken: number; lastShot: number };
   vend?: { sells: { stack: Stack; price: number }[]; buys: { id: string; n: number; price: number }[]; escrow: number };
   text?: string;
-  gh?: { seed: string; stored: number; next: number; auto: boolean };
+  gh?: { seed: string; stored: number; next: number; auto: boolean }; // old saves only: greenhouses have plots now
   /** fish displays (tank, mount): the fish put in, and the record (cm, g) for it of whoever put it there */
   show?: { fish: string; pid: string; cm?: number; g?: number };
   fuelUntil?: number;
   open?: boolean;     // gates
   powered?: boolean;  // electric devices
+  off?: boolean;      // electric devices: switched off by hand
   earned?: number;    // player vending machine income
 }
 

@@ -29,6 +29,9 @@ import { state } from '../state';
 import { Biome, T } from '../../shared/world/mapgen';
 import { amountBox, art, cashNum, clear, coin, closePopup, closeSheet, compPct, confirmBox, currentSheet, drawArt, emojiIcon, fmtTime, h, icon, iconArt, itemName, mk, openSheet, popup, rarityLabel, refreshSheet, sheetOpen, toast } from './core';
 import { drawNpcPin, drawQuestPin, questTargets } from './questnav';
+import { refreshSoon } from './live';
+import { powerLine, powerSummary, powerView } from './power';
+import { UPG_TEXT, housePic, matLine, skyPic, upgHead } from './upg';
 
 const act = (a: string, extra: Record<string, unknown> = {}) => ctx.act(a, extra);
 
@@ -200,7 +203,7 @@ function itemButtons(i: number, after: () => void = () => {}): HTMLElement[] {
   const b = (label: string, f: () => void, cls = 'btn') => btns.push(h('button', { class: cls, onclick: () => { after(); f(); } }, label));
   if (d.food && !d.raw) b('먹기', () => act('use', { slot: i }));
   if (d.equip) b('장착', () => act('equip', { slot: i }));
-  if (d.seed) b('땅에 심기', () => act('use', { slot: i }));
+  if (d.seed) b(state.structs.get(me.inside)?.kind === 'greenhouse' ? '화단에 심기' : '땅에 심기', () => act('use', { slot: i }));
   if (d.place) b('설치하기', () => { closeSheet(); act('use', { slot: i }); });
   if (d.blueprint) b('공부하기', () => act('use', { slot: i }));
   if (d.tool && !d.equip && d.tool !== 'paint') {
@@ -438,30 +441,11 @@ function compTabView(me: MeState): HTMLElement {
 }
 
 // ---------------------------------------------------------------- pictures on the upgrade window's sky tile
-/** A small picture on the upgrade window's sky tile (wide: the size of the upgrade pictures). */
-function skyPic(content: Node, cls = ''): HTMLElement {
-  return h('div', { class: 'sky-pic' + (cls ? ' ' + cls : '') }, content);
-}
-
 /** A character's painted picture (an NPC or an animal), or an atlas picture when it has none. */
 function charPic(sprite: string, fallback: string): HTMLElement {
   const img = h('img', { src: `assets/chars/${sprite}.webp`, alt: '' }) as HTMLImageElement;
   img.onerror = () => img.replaceWith(art(fallback, fallback, 'ico'));
   return img;
-}
-
-/** The house as it would look, drawn by the 3D view (the pictures of the upgrade window). */
-function housePic(l: HouseLook, big = false): HTMLImageElement {
-  const img = h('img', { class: 'upg-pic' + (big ? ' big' : ''), alt: '' }) as HTMLImageElement;
-  ctx.scene?.housePicture(l, (url) => (img.src = url));
-  return img;
-}
-
-/** Name line of an upgrade-window item: a gold badge, and a green pill once done. */
-function upgHead(name: string, sub: string, badge?: string, done?: boolean | string): HTMLElement {
-  return h('div', { class: 'upg-title' },
-    h('div', { class: 'upg-name' }, name, badge ? h('span', { class: 'upg-badge' }, badge) : null, done ? h('span', { class: 'upg-done' }, done === true ? '완료' : done) : null),
-    h('div', { class: 'upg-sub' }, sub));
 }
 
 const COMP_PIC: Record<CompendiumCat, string> = { fish: 'cod', trophy: 'feather', plant: 'poppy', cooking: 'ui_cook', blueprint: 'crafting_book', mineral: 'stone' };
@@ -1414,7 +1398,7 @@ function ownerTools(s: Struct, isOwner: boolean): HTMLElement | null {
     { class: 'head-tools' },
     h('button', { class: 'btn small', onclick: () => { closeSheet(); act('move', { id: s.id }); } }, '↔ 옮기기'),
     PAINTABLE.has(s.kind) && paintsInBag().length ? h('button', { class: 'btn ghost small', onclick: () => paintPicker(s) }, '칠하기') : null,
-    take(`${josa(itemName(s.kind), '을', '를')} 회수할까요?${s.inv || s.plots || s.vend || s.show || s.gh ? ' 안에 든 물건도 가방으로 옵니다.' : ''}`, '회수'),
+    take(`${josa(itemName(s.kind), '을', '를')} 회수할까요?${s.kind === 'greenhouse' && s.plots?.some((x) => x) ? ' 다 자란 것과 씨앗은 가방으로 옵니다.' : s.inv || s.plots?.some((x) => x) || s.vend || s.show ? ' 안에 든 물건도 가방으로 옵니다.' : ''}`, '회수'),
   );
 }
 
@@ -1445,12 +1429,15 @@ function renderStruct() {
   const body = h('div');
   const tabs: [string, string][] = [];
   if (s.kind === 'workbench' || s.kind === 'adv_workbench') tabs.push(['craft', '제작'], ['house', '집 관리']);
-  if (s.house) tabs.push(['house', '집 관리']);
+  if (s.house) tabs.push(['house', s.house.stage === 'house' ? '집 관리' : '텐트 관리']);
+  const home = d.house ? state.structs.get(d.house.id as number) : undefined;
+  if (tabs.length && home?.house) tabs.push(['power', '전력']);
   if (tabs.length && !tabs.some((t) => t[0] === structTab)) structTab = tabs[0][0];
   const tabBar = tabs.length ? h('div', { class: 'tabs' }, ...tabs.map(([id, label]) => h('button', { class: 'tab' + (structTab === id ? ' on' : ''), onclick: () => { structTab = id; renderStruct(); } }, label))) : undefined;
 
   if (structTab === 'craft') body.append(craftView(s.kind === 'adv_workbench'));
-  else if (structTab === 'house') body.append(houseView(d.house));
+  else if (structTab === 'house') body.append(houseView(home?.house ? { ...d.house, ...home.house } : d.house));
+  else if (structTab === 'power' && home) body.append(powerView(home));
   else if (structTab === 'storage' || s.kind === 'container' || s.kind === 'cabinet') {
     const src = 'struct:' + s.id;
     const view = transferView(name, s.inv ?? [], me, (i) => act('take', { src, i }), (i) => act('put', { slot: i, dst: src }), null);
@@ -1458,6 +1445,28 @@ function renderStruct() {
     body.append(view);
   } else if (d.canCook) {
     return openCook(s.id, s.kind === 'matches' ? '모닥불' : name);
+  } else if (s.kind === 'greenhouse') {
+    const plots = s.plots ?? [];
+    const grown = plots.filter((x) => x && state.serverTime - x.plantedAt >= x.grow).length;
+    const used = plots.filter((x) => x).length;
+    body.append(
+      h('div', { class: 'card row' }, icon('greenhouse', undefined, { small: true }), h('div', { class: 'line-main' }, h('div', null, used ? `${plots.length}칸 중 ${used}칸에 심었어요` : '아직 심은 것이 없어요'), h('div', { class: 'muted' }, grown ? `지금 ${grown}칸을 딸 수 있어요` : '안에 들어가 화단에 씨앗을 심으세요. 따고 나면 다시 자라요.'))),
+      powerLine(s) ?? '',
+      h('div', { class: 'muted' }, '전력을 주면 식물이 2배 빨리 자라요.'),
+    );
+  } else if (s.kind === 'sauna') {
+    body.append(
+      powerLine(s) ?? '',
+      h('div', { class: 'muted' }, '안에 있으면 기력이 빨리 차고, 핫팩을 쓴 것처럼 몸이 데워져요. 1분을 채우면 나가서도 10분 동안 따뜻해요. 전력을 주면 두 가지 모두 2배 빨라요.'),
+    );
+  } else if (s.kind === 'elec_well') {
+    const n = count(me.inv, 'empty_bottle');
+    body.append(
+      h('div', { class: 'card row' }, icon('water_bottle', undefined, { small: true }), h('div', { class: 'line-main' }, h('div', null, '빈 병에 물 채우기'), h('div', { class: 'muted' }, n ? `가방에 빈 병 ${n}개` : '가방에 빈 병이 없어요. 키르스텐 장비점에서 팔아요.')),
+        h('button', { class: 'btn small' + (n ? '' : ' disabled'), onclick: () => n && act('fill', { id: s.id }) }, `${n || ''}${n ? '개 ' : ''}채우기`)),
+      powerLine(s) ?? '',
+      h('div', { class: 'muted' }, '전력을 주고 근처 화분에 심으면 2배 빨리 자라요. 물 채우기는 전력이 없어도 돼요.'),
+    );
   } else if (s.plots) {
     body.append(plotsView(s));
   } else if (s.vend) {
@@ -1465,13 +1474,6 @@ function renderStruct() {
   } else if (s.kind === 'sign') {
     const inp = h('input', { class: 'input', value: s.text ?? '', maxlength: '60', placeholder: '간판 문구' }) as HTMLInputElement;
     body.append(inp, h('button', { class: 'btn', onclick: () => act('sign', { id: s.id, text: inp.value }) }, '저장'));
-  } else if (s.gh) {
-    const gh = s.gh;
-    body.append(
-      h('div', { class: 'card' }, gh.seed ? `재배 중: ${itemName(gh.seed)} · 저장 ${gh.stored}/33 · 자동 재배 ${gh.auto ? '켜짐' : '꺼짐'}` : '씨앗을 넣으면 계속 자동으로 재배합니다 (90초마다 1개, 최대 33개).'),
-      h('div', { class: 'row wrap' }, gh.seed ? h('button', { class: 'btn', onclick: () => act('gh', { id: s.id, op: 'take' }) }, '수확물 꺼내기') : null, gh.seed ? h('button', { class: 'btn ghost', onclick: () => act('gh', { id: s.id, op: 'auto' }) }, gh.auto ? '자동 재배 끄기' : '자동 재배 켜기') : null, gh.seed && !gh.auto ? h('button', { class: 'btn ghost', onclick: () => act('gh', { id: s.id, op: 'remove' }) }, '씨앗 꺼내기') : null),
-      !gh.seed ? seedPicker((slot) => act('gh', { id: s.id, op: 'seed', slot })) : '',
-    );
   } else if (s.kind === 'fish_tank' || s.kind === 'fish_mount') {
     body.append(showView(s));
   } else if (s.kind === 'portable_gen') {
@@ -1490,9 +1492,9 @@ function renderStruct() {
     body.append(h('div', { class: 'muted' }, '분해할 물건을 고르세요. 만든 재료의 절반쯤을 돌려받습니다. 전구는 그대로 나옵니다. 흐린 칸은 분해할 수 없는 아이템입니다.'), grid);
   } else if (s.turret) {
     const off = s.turret.disabledUntil > state.serverTime;
-    body.append(h('div', { class: 'card' }, off ? `무력화됨 · ${fmtTime(s.turret.disabledUntil - state.serverTime)} 후 재가동` : s.kind !== 'mini_turret' && !s.powered ? '전력이 부족해 작동하지 않습니다. 집 전력 업그레이드가 필요합니다.' : '작동 중 · 내 구역에 들어온 침입자와 위험한 동물을 공격합니다.'));
-  } else if (['lamp_post', 'village_lamp', 'sprinkler', 'elec_well', 'fountain', 'sauna'].includes(s.kind)) {
-    body.append(h('div', { class: 'card' }, s.powered ? '전력 공급 중' : '전력이 없습니다. 집 전력 업그레이드(송신기 + 발전 방식)가 필요합니다.'));
+    body.append(h('div', { class: 'card' }, off ? `무력화됨 · ${fmtTime(s.turret.disabledUntil - state.serverTime)} 후 재가동` : s.kind !== 'mini_turret' && !s.powered ? '전력이 없어 멈춰 있습니다.' : '작동 중 · 내 구역에 들어온 침입자와 위험한 동물을 공격합니다.'), powerLine(s) ?? '');
+  } else if (powerLine(s)) {
+    body.append(powerLine(s)!, h('div', { class: 'muted' }, ITEMS[s.kind]?.desc ?? ''));
   } else {
     body.append(h('div', { class: 'muted' }, ITEMS[s.kind]?.desc ?? ''));
   }
@@ -1563,17 +1565,6 @@ function plotsView(s: Struct): HTMLElement {
   return wrap;
 }
 
-/** Short names and what each house upgrade gives, for the upgrade window. */
-const UPG_TEXT: Record<string, [string, string]> = {
-  transmitter: ['전력 송신기', '전기를 쓰려면 먼저 있어야 해요'],
-  floor2: ['2층', '계단으로 올라가는 2층 방 · 1층도 넓어져요'],
-  dark: ['어두운 바닥 인테리어', '방바닥이 짙은 나무로 바뀌어요'],
-  shop: ['상점', '집 앞 카운터에서 16칸 판매'],
-  solar: ['태양광 패널', '지붕에 패널 · 낮에만'],
-  windmill: ['풍력 발전기', '집 옆에 바람개비'],
-  generator: ['대형 발전기', '집 뒤에 발전기 · 연료가 들어요'],
-};
-
 /**
  * The house window at a workbench, laid out like a builder's board: my house
  * as it stands now, then the upgrades in groups, each with a picture of the
@@ -1593,16 +1584,7 @@ function houseView(house: Record<string, unknown> | null): HTMLElement {
     floors: house.floors === 2 ? 2 : 1, color, transmitter: !!house.transmitter, solar: !!house.solar, windmill: !!house.windmill, generator: !!house.generator, ...extra,
   });
   const pic = housePic;
-  /** one material: in / needed, what the bag has, and its own button */
-  const mat = (itemId: string, have: number, need: number, put: (() => void) | null, why = '') => {
-    const bag = count(me.inv, itemId);
-    if (have >= need) return h('div', { class: 'upg-mat done' }, icon(itemId, undefined, { small: true }), h('span', { class: 'upg-n' }, `${need}/${need}`), h('span', { class: 'upg-ok' }, '✓'));
-    return h('div', { class: 'upg-mat' },
-      icon(itemId, undefined, { small: true }),
-      h('span', { class: 'upg-n' }, `${have}/${need}`),
-      h('span', { class: 'upg-bag' + (bag ? '' : ' none') }, `가방 ${bag}`),
-      why ? h('span', { class: 'upg-why' }, why) : h('button', { class: 'btn small' + (bag && put ? '' : ' disabled'), onclick: () => bag && put?.() }, '넣기'));
-  };
+  const mat = (itemId: string, have: number, need: number, put: (() => void) | null, why = '') => matLine(itemId, have, need, count(me.inv, itemId), put, why);
   // wood goes in through a workbench near the player, as the sim asks
   const at = state.myEnt()?.snap;
   const bench = !!at && [...state.structs.values()].some((s) => (s.kind === 'workbench' || s.kind === 'adv_workbench') && Math.hypot(s.x - at.x, s.y - at.y) <= 120);
@@ -1643,7 +1625,7 @@ function houseView(house: Record<string, unknown> | null): HTMLElement {
   );
 
   const paidAll = (house.paid ?? {}) as Record<string, Record<string, number>>;
-  const flags: Record<string, boolean> = { transmitter: !!house.transmitter, solar: !!house.solar, windmill: !!house.windmill, generator: !!house.generator, dark: !!house.darkFloor, floor2: house.floors === 2, shop: !!house.shop };
+  const flags: Record<string, boolean> = { dark: !!house.darkFloor, floor2: house.floors === 2, shop: !!house.shop };
   /** an upgrade: the house wearing it, its name, and its materials (or why they can't go in yet) */
   const item = (what: string, shows: Partial<HouseLook> | null, badge?: string, locked?: string) => {
     const u = HOUSE_UPGRADES[what];
@@ -1681,23 +1663,11 @@ function houseView(house: Record<string, unknown> | null): HTMLElement {
   // the second floor widens the house: the sides of it must be clear first
   const hs = state.structs.get(id);
   const growWhy = hs && house.floors !== 2 ? growProblem(state.map, state.structs.values(), (nid) => !state.nodesDown.has(nid), hs) ?? undefined : undefined;
-  const common = group('공통 업그레이드', item('transmitter', { transmitter: true }), paint, item('floor2', { floors: 2 }, undefined, growWhy), item('dark', null), shop);
-
-  // power: eco or fuel, picked once after the transmitter
-  const power = house.power as string;
-  const pick = (path: 'sustainable' | 'fuel', label: string) => h('button', { class: 'btn small', onclick: () => confirmBox(`${label} 방식으로 정할까요? 한 번 고르면 바꿀 수 없습니다.`, () => act('house', { id, op: 'power', path }), '정하기') }, '이 방식으로 정하기');
-  const lockFor = (path: string) => (!house.transmitter ? '전력 송신기를 먼저 지으세요.' : power === 'none' ? '위에서 이 방식을 먼저 정하세요.' : power !== path ? '다른 전력 방식을 골랐어요.' : undefined);
-  const eco = group('친환경',
-    power === 'none' && house.transmitter ? pick('sustainable', '친환경') : null,
-    item('solar', { solar: true }, '전력 +25 · 낮', lockFor('sustainable')),
-    item('windmill', { windmill: true }, '전력 +50', lockFor('sustainable')));
-  const left = Number(house.fuelUntil) - now;
-  const gen = item('generator', { generator: true }, '전력 +110', lockFor('fuel'));
-  if (house.generator) gen.querySelector('.upg-body')?.append(h('div', { class: 'upg-mat' }, icon('fuel', undefined, { small: true }), h('span', { class: 'upg-n' }, left > 0 ? `연료 ${fmtTime(left)}` : '연료 없음'), h('span', { class: 'upg-bag' + (count(me.inv, 'fuel') ? '' : ' none') }, `가방 ${count(me.inv, 'fuel')}`), h('button', { class: 'btn small' + (count(me.inv, 'fuel') ? '' : ' disabled'), onclick: () => act('house', { id, op: 'fuel', n: 1 }) }, '1통 넣기')));
-  const fuel = group('연료', power === 'none' && house.transmitter ? pick('fuel', '연료') : null, gen);
-  if (power === 'fuel') eco.classList.add('is-off');
-  if (power === 'sustainable') fuel.classList.add('is-off');
-  wrap.append(h('div', { class: 'upg-cols' }, h('div', { class: 'upg-col' }, common), h('div', { class: 'upg-col' }, eco, fuel)));
+  // its power has a window of its own: here only how it stands, and the way there
+  const power = hs ? group('전력', powerSummary(hs), h('button', { class: 'btn', onclick: () => { structTab = 'power'; renderStruct(); } }, '전력 보기·설정')) : null;
+  wrap.append(h('div', { class: 'upg-cols' },
+    h('div', { class: 'upg-col' }, power, group('꾸미기', paint, item('dark', null))),
+    h('div', { class: 'upg-col' }, group('넓히기', item('floor2', { floors: 2 }, undefined, growWhy)), group('장사', shop))));
   return wrap;
 }
 
@@ -2310,6 +2280,17 @@ export function refreshOpenPanels() {
   const cur = currentSheet();
   if (!cur) return;
   if (cur === 'inv' || cur === 'cook' || cur.startsWith('struct:') || cur.startsWith('shop:') || cur.startsWith('cont:')) refreshSheet();
+  else if (cur.startsWith('gh:') || cur.startsWith('power:')) refreshSoon();
+}
+
+/** A placed thing changed: the windows that show it as it stands follow. */
+export function structChanged(s: Struct) {
+  const cur = currentSheet();
+  if (!cur) return;
+  if (cur === 'gh:' + s.id || cur.startsWith('power:')) return refreshSoon();
+  if (!cur.startsWith('struct:') || !lastStruct) return;
+  if (lastStruct.s.id === s.id) lastStruct.s = s;
+  if (lastStruct.s.id === s.id || lastStruct.house?.id === s.id || structTab === 'power') refreshSoon();
 }
 
 export { toast };

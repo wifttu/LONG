@@ -203,6 +203,26 @@ function lump(rx: number, ry: number, rz: number, color: THREE.ColorRepresentati
   return colorize(prep(g), color, 0.06);
 }
 
+/**
+ * A pointed leaf with a ridge down its middle: from `at`, `len` long and `wide`
+ * across, turned `yaw` about y and raised by `up` (radians) from lying flat.
+ * `belly` is where it is widest, from stem (0) to tip (1).
+ */
+function leaf(at: [number, number, number], len: number, wide: number, yaw: number, up: number, color: THREE.ColorRepresentation, belly = 0.45, thick = 0.02): Part {
+  const g = new THREE.OctahedronGeometry(1, 0);
+  const pos = g.attributes.position;
+  for (let i = 0; i < pos.count; i++) if (Math.abs(pos.getZ(i)) < 0.01) pos.setZ(i, belly * 2 - 1);
+  g.scale(wide / 2, thick, len / 2);
+  g.translate(0, 0, len / 2);
+  g.rotateX(-up);
+  g.rotateY(yaw);
+  g.translate(at[0], at[1], at[2]);
+  return colorize(prep(g), color, 0.09);
+}
+
+/** The same hand-made shapes for the rooms one walks into (walkin.ts, bedcrops.ts). */
+export const SHAPES = { box, boxAt, cyl, cone, blob, pole, lump, leaf, merge, limb: (...a: Parameters<typeof limb>) => limb(...a) };
+
 /** A small steady wobble for hand-made shapes (-0.5..0.5): the same every time. */
 const wob = (i: number, k: number) => Math.sin(i * 12.9898 + k * 78.233) * 0.5;
 
