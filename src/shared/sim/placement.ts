@@ -57,7 +57,7 @@ function overlaps(a: ReturnType<typeof footprint>, b: ReturnType<typeof footprin
 }
 
 /** Thin wall pieces that sit on the grid lines. */
-const WALLS = new Set(['fence', 'fence_mint', 'fence_blush', 'stone_wall', 'gate', 'lock_door', 'shooting_plate']);
+export const WALLS = new Set(['fence', 'fence_mint', 'fence_blush', 'stone_wall', 'gate', 'lock_door', 'shooting_plate']);
 
 /**
  * Two wall pieces at right angles may share their joint: an L corner or a T.

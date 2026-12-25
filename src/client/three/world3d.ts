@@ -13,7 +13,7 @@ import type { WreckState } from '../../shared/sim/wreck';
 import { fmtSize } from '../../shared/sim/fishsize';
 import { ROOM_WALL, STAIRS_RISE, doorDir, roomHome, roomRect, stairsHeight, stairsRect, furnitureTopAt, structTop } from '../../shared/sim/world';
 import { hullClear, hullGap, hullNodes } from '../../shared/sim/hull';
-import { ANYWHERE, footprint, placeProblem, stackOnto } from '../../shared/sim/placement';
+import { ANYWHERE, WALLS, footprint, placeProblem, stackOnto, type PlaceCtx } from '../../shared/sim/placement';
 import { throwDistance, throwMinDistance } from '../../shared/sim/combat';
 import { spotToward } from '../../shared/sim/fishing';
 import { Biome, DECK_EDGE, NODE_KINDS, T, TABLE_LUCK, fruitPicks, isWaterTile, nodeGap, onSquareTop, type WorldMap } from '../../shared/world/mapgen';
@@ -23,6 +23,7 @@ import { hash2 } from '../../shared/rng';
 import type { Connection } from '../net';
 import { state } from '../state';
 import { controls } from '../controls';
+import { FenceLine, gridSlot, type FenceView, type Piece } from '../fenceline';
 import { hasClip, playClip, sfx, startLoop, type ClipLoop } from '../sound';
 import { LabelLayer, type Label } from './labels';
 import { Terrain, WALL_H } from './terrain';
@@ -5371,6 +5372,8 @@ export class World3D implements SceneApi {
     return null;
   }
 
+  /** the way the stick points on the ground (0: let go) */
+  private walk = { x: 0, y: 0 };
   private sendInput() {
     const now = performance.now();
     const c = controls.read();
@@ -5380,6 +5383,7 @@ export class World3D implements SceneApi {
     const sn = Math.sin(this.camYaw);
     const mx = cs * c.mx + sn * c.my;
     const my = -sn * c.mx + cs * c.my;
+    this.walk = { x: mx, y: my };
     let ax = -sn;
     let ay = -cs;
     // guns, bows and throwables go exactly where the camera looks; melee and tools get a little help
@@ -5720,105 +5724,95 @@ export class World3D implements SceneApi {
   placeProblem: string | null = null;
   startPlacing(slot: number, kind: string) {
     this.placing = { slot, kind, rot: 0 };
-    this.chain = null;
+    this.fences.stop();
     this.showClaimRings(kind);
   }
   stopPlacing() {
     this.placing = null;
-    this.chain = null;
+    this.fences.stop();
     this.showClaimRings('');
     if (this.ghost) this.scene.remove(this.ghost);
     this.ghost = null;
     this.ghostKind = '';
   }
-  /**
-   * Fence chain: after a fence piece goes down, the next one waits at its end
-   * (turning the corner when rotated), so a long fence is just ✔ ✔ ✔ while
-   * walking beside it. `end` is the grid point at the open end, `dir` which
-   * way the line runs along `axis` (0: x, 1: y), `turn` which way a corner goes.
-   */
-  private chain: { kind: string; end: { x: number; y: number }; axis: number; dir: number; turn: number; placed: { x: number; y: number }; check: number } | null = null;
+  /** Where the next fence piece waits (see fenceline.ts), and the one just sent until it stands. */
+  private fences = new FenceLine();
+  private fenceSent: { kind: string; piece: Piece; until: number } | null = null;
   get chainActive() {
-    return !!this.chain && this.chain.kind === this.placing?.kind;
+    return !!this.placing && this.fences.active;
   }
   /** Called right after a fence piece is sent to be placed. */
   notePlaced(x: number, y: number, rot: number) {
     if (!this.placing || !CHAIN_KINDS.has(this.placing.kind)) return;
-    const axis = rot % 2;
-    const c = this.chain && this.chain.kind === this.placing.kind ? this.chain : null;
-    // which way the line runs: on from the last piece, else the way the camera looks along it
-    const dir = c && this.sameSpot(this.chainNext(c, rot), { x, y }) ? this.chainDir(c, axis) : this.lookDir(axis);
-    const end = axis === 0 ? { x: x + dir * 16, y } : { x, y: y + dir * 16 };
-    this.chain = { kind: this.placing.kind, end, axis, dir, turn: 0, placed: { x, y }, check: performance.now() + 1500 };
+    const piece = { x, y, rot };
+    this.fenceSent = { kind: this.placing.kind, piece, until: performance.now() + 1500 };
+    this.fences.placed(piece, this.fenceView());
   }
-  /** +1 or -1: the way the camera looks along an axis. */
-  private lookDir(axis: number) {
-    return (axis === 0 ? -Math.sin(this.camYaw) : -Math.cos(this.camYaw)) < 0 ? -1 : 1;
-  }
-  private chainDir(c: NonNullable<typeof this.chain>, axis: number) {
-    return axis === c.axis ? c.dir : c.turn || this.lookDir(axis);
-  }
-  /** Run the next piece the other way (from the other end of the last one, or the other way round a corner). */
+  /** Run the next piece the other way (from the other end of the line, or the other way round a corner). */
   flipChain() {
-    const c = this.chain;
-    if (!c || !this.placing) return;
-    if (this.placing.rot % 2 === c.axis) {
-      if (c.axis === 0) c.end.x -= c.dir * 32;
-      else c.end.y -= c.dir * 32;
-      c.dir = -c.dir;
-    } else c.turn = -this.chainDir(c, 1 - c.axis);
+    if (this.placing) this.fences.flip(this.fenceView());
   }
-  private chainNext(c: NonNullable<typeof this.chain>, rot: number) {
-    const axis = rot % 2;
-    const d = this.chainDir(c, axis);
-    return axis === 0 ? { x: c.end.x + d * 16, y: c.end.y } : { x: c.end.x, y: c.end.y + d * 16 };
-  }
-  private sameSpot(a: { x: number; y: number }, b: { x: number; y: number }) {
-    return Math.abs(a.x - b.x) < 1 && Math.abs(a.y - b.y) < 1;
-  }
-  private ghostPos(): { x: number; y: number } {
+  /** The point on the ground things are placed at: ahead of the player in the direction the camera looks, so it is in view. */
+  private placeAim(d: number) {
     const me = state.myEnt();
-    const c = this.chain;
-    if (c && this.placing && c.kind === this.placing.kind && me) {
-      // the last piece didn't go down (blocked, out of reach): back to free placing
-      if (c.check && performance.now() > c.check) {
-        let found = false;
-        for (const st of state.structs.values()) if (st.kind === c.kind && this.sameSpot(st, c.placed)) { found = true; break; }
-        if (found) c.check = 0;
-        else this.chain = null;
-      }
-      // walked off: back to free placing
-      if (this.chain && Math.hypot(me.rx - c.end.x, me.ry - c.end.y) > 256) this.chain = null;
-      if (this.chain) return this.chainNext(this.chain, this.placing.rot);
-    }
-    // ahead of the player in the direction the camera looks, so it is in view
-    const fx = -Math.sin(this.camYaw);
-    const fy = -Math.cos(this.camYaw);
-    const d = this.placing?.kind === 'tent' ? 96 : this.placing?.kind === 'boat' ? 72 : 56;
-    const bx = (me?.rx ?? 0) + fx * d;
-    const by = (me?.ry ?? 0) + fy * d;
-    const fenceLike = this.placing && ['fence', 'fence_mint', 'fence_blush', 'stone_wall', 'gate', 'lock_door', 'shooting_plate'].includes(this.placing.kind);
+    return { x: (me?.rx ?? 0) - Math.sin(this.camYaw) * d, y: (me?.ry ?? 0) - Math.cos(this.camYaw) * d };
+  }
+  /** What the waiting fence piece goes by: the look, the pieces around, the grid outside or in this room. */
+  private fenceView(): FenceView {
+    const me = state.myEnt();
+    const at = { x: me?.rx ?? 0, y: me?.ry ?? 0 };
     const room = state.me?.inside ?? 0;
     const home = room ? state.structs.get(Math.abs(room)) : undefined;
-    if (fenceLike && home?.house) {
-      // in a room the wall pieces line up with the room's own walls (counted from
-      // the nearer one), so a row of them stands flush against a wall
-      const R = roomRect(home);
-      const across = this.placing!.rot % 2;
-      const line = (v: number, lo: number, hi: number, half: boolean) => {
-        const a = lo + ROOM_WALL;
-        const b = hi - ROOM_WALL;
-        const off = half ? 16 : 0;
-        const at = v - a < b - v ? a + off + Math.round((v - a - off) / 32) * 32 : b - off - Math.round((b - off - v) / 32) * 32;
-        const m = half ? 16 : 6;
-        return Math.max(a + m, Math.min(b - m, at));
-      };
-      return { x: line(bx, R.x, R.x + R.w, !across), y: line(by, R.y, R.y + R.h, !!across) };
+    const walls: Piece[] = [];
+    for (const s of state.structs.values()) {
+      if (WALLS.has(s.kind) && (s.room ?? 0) === room && Math.abs(s.x - at.x) < 640 && Math.abs(s.y - at.y) < 640) walls.push({ x: s.x, y: s.y, rot: s.rot ?? 0 });
     }
-    if (fenceLike) {
-      const across = this.placing!.rot % 2;
-      return { x: Math.round(bx / 32) * 32 + (across ? 0 : 16), y: Math.round(by / 32) * 32 + (across ? 16 : 0) };
+    const sent = this.fenceSent;
+    if (sent) {
+      if (walls.some((w) => w.rot % 2 === sent.piece.rot % 2 && Math.hypot(w.x - sent.piece.x, w.y - sent.piece.y) < 1)) this.fenceSent = null;
+      else if (performance.now() < sent.until) walls.push(sent.piece);
+      else {
+        // it didn't go down (blocked, out of reach): the line ends there
+        this.fenceSent = null;
+        this.fences.stop();
+      }
     }
+    const kind = this.placing?.kind ?? 'fence';
+    const R = home?.house ? roomRect(home) : null;
+    // in a room the wall pieces line up with the room's own walls (counted from
+    // the nearer one), so a row of them stands flush against a wall
+    const line = (v: number, lo: number, hi: number, half: boolean) => {
+      const a = lo + ROOM_WALL;
+      const b = hi - ROOM_WALL;
+      const off = half ? 16 : 0;
+      const m = v - a < b - v ? a + off + Math.round((v - a - off) / 32) * 32 : b - off - Math.round((b - off - v) / 32) * 32;
+      const e = half ? 16 : 6;
+      return Math.max(a + e, Math.min(b - e, m));
+    };
+    const ctx = this.placeCtx();
+    return {
+      aim: this.placeAim(56), look: { x: -Math.sin(this.camYaw), y: -Math.cos(this.camYaw) }, walk: this.walk, me: at, rot: this.placing?.rot ?? 0, walls,
+      slot: R ? (x, y, rot) => ({ x: line(x, R.x, R.x + R.w, !(rot % 2)), y: line(y, R.y, R.y + R.h, !!(rot % 2)) }) : gridSlot,
+      inside: (p) => !R || (p.x > R.x + ROOM_WALL && p.x < R.x + R.w - ROOM_WALL && p.y > R.y + ROOM_WALL && p.y < R.y + R.h - ROOM_WALL),
+      fits: (p, rot) => !!ctx && !placeProblem(ctx, kind, p.x, p.y, rot),
+    };
+  }
+  /** What the placement rules need to know, seen from this player. */
+  private placeCtx(): PlaceCtx | null {
+    const me = state.me;
+    const my = state.myEnt();
+    if (!me || !my) return null;
+    return {
+      map: state.map, structs: [...state.structs.values()], pid: me.pid, team: me.team ?? '', inside: me.inside ?? 0, px: my.rx, py: my.ry,
+      townAt: (x, y) => state.map.towns.some((t) => Math.hypot(t.x - x, t.y - y) < t.r), nodeAlive: (id) => !state.nodesDown.has(id), getStruct: (id) => state.structs.get(id),
+    };
+  }
+  private ghostPos(): { x: number; y: number } {
+    const kind = this.placing?.kind ?? '';
+    if (WALLS.has(kind)) return this.fences.at(this.fenceView());
+    const { x: bx, y: by } = this.placeAim(kind === 'tent' ? 96 : kind === 'boat' ? 72 : 56);
+    const room = state.me?.inside ?? 0;
+    const home = room ? state.structs.get(Math.abs(room)) : undefined;
     let x = Math.round(bx);
     let y = Math.round(by);
     if (this.placing?.kind === 'boat') {
@@ -5941,7 +5935,7 @@ export class World3D implements SceneApi {
       fill.scale.set(rw, rh, 1);
       fill.position.y = 0.035;
       fill.name = 'ring';
-      if (fake.rot && !['fence', 'fence_mint', 'fence_blush', 'gate', 'lock_door', 'stone_wall', 'shooting_plate'].includes(fake.kind)) {
+      if (fake.rot && !WALLS.has(fake.kind)) {
         // the struct group is turned; keep the footprint ring axis-aligned
         ring.rotation.z = fill.rotation.z = -(fake.rot % 4) * (Math.PI / 2);
       }
@@ -5977,25 +5971,16 @@ export class World3D implements SceneApi {
       this.ghostKind = key;
     }
     const p = this.ghostPos();
-    const me = state.me;
-    const my = state.myEnt();
-    const problem = me && my
-      ? placeProblem({
-        map: state.map, structs: state.structs.values(), pid: me.pid, team: me.team ?? '', inside: me.inside ?? 0, px: my.rx, py: my.ry,
-        townAt: (x, y) => state.map.towns.some((t) => Math.hypot(t.x - x, t.y - y) < t.r), nodeAlive: (id) => !state.nodesDown.has(id), getStruct: (id) => state.structs.get(id),
-      }, this.placing.kind, p.x, p.y, this.placing.rot)
-      : null;
+    const ctx = this.placeCtx();
+    const problem = ctx ? placeProblem(ctx, this.placing.kind, p.x, p.y, this.placing.rot) : null;
     this.placeProblem = problem;
     const bad = !!problem;
     // stacking: the preview sits centred on top of the piece below
     let gx = p.x;
     let gz = p.y;
     let lift = 0;
-    if (!problem && me) {
-      const base = stackOnto({
-        map: state.map, structs: state.structs.values(), pid: me.pid, team: me.team ?? '', inside: me.inside ?? 0, px: 0, py: 0,
-        townAt: () => false, nodeAlive: () => true, getStruct: (id) => state.structs.get(id),
-      }, this.placing.kind, p.x, p.y);
+    if (!problem && ctx) {
+      const base = stackOnto(ctx, this.placing.kind, p.x, p.y);
       if (base && typeof base !== 'string') {
         gx = base.x;
         gz = base.y;
