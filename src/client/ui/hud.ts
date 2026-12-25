@@ -1376,7 +1376,8 @@ function mountPopup(id: string) {
   const el = h('div', { class: 'catch-pop r-legendary mount-pop' }, beastPic(id),
     h('div', null, h('div', { class: 'muted' }, `${MOUNT_KILLS}마리 사냥 · 새 탈것`), h('b', null, `${josa(mountName(id), '을', '를')} 탈 수 있어요!`),
       h('div', { class: 'muted' }, '화면 위쪽 버튼으로 타고 내려요.')));
-  document.getElementById('ui')!.append(el);
+  // beside the item gains (not in #ui, which lies under them): the meat of the kill flies to the bag behind the card
+  document.body.append(el);
   setTimeout(() => el.classList.add('out'), 4200);
   setTimeout(() => el.remove(), 4800);
 }
