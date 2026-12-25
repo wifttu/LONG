@@ -588,8 +588,6 @@ interface EntView {
   /** progress of that strike this frame (undefined when not swinging) */
   strikeK?: number;
   gunT?: number;
-  /** how far the gun's muzzle hangs down (radians; eases between carried and shouldered), before any recoil */
-  gunTilt?: number;
   label: Label | null;
   bubble: Label | null;
   bar: Label | null;
@@ -697,6 +695,7 @@ export class World3D implements SceneApi {
   private frustum = new THREE.Frustum();
   private tmpV = new THREE.Vector3();
   private tmpQ = new THREE.Quaternion();
+  private tmpE = new THREE.Euler();
   private tmpV2 = new THREE.Vector3();
   private tmpQ2 = new THREE.Quaternion();
   private projView = new THREE.Matrix4();
@@ -3849,30 +3848,40 @@ export class World3D implements SceneApi {
     return p.set(o.x + p.x * Math.sin(ang) + p.z * Math.cos(ang), o.y + v.body.position.y + p.y, o.z - p.x * Math.cos(ang) + p.z * Math.sin(ang));
   }
 
-  /** A gun lying in the right hand: carried low, or brought up to shoot with both hands on it. `rise`: how far
-   *  a burst can lift the muzzle (radians). */
+  /** A gun in someone's hands: carried (a long gun across the belly in both hands, a pistol up at the right side),
+   *  or brought up to shoot with both hands on it. `rise`: how far a burst can lift the muzzle (radians). */
   private poseGun(v: EntView, gun: THREE.Object3D, rig: Rig, now: number, rise = Infinity) {
     const aim = now < (v.aimUntil ?? 0);
     const long = !!gun.userData.long;
     // aiming: long guns come up to the shoulder (butt against it, cheek on the stock),
     // pistols are pushed out in front at eye level with both hands
-    v.aimBlend = (v.aimBlend ?? 0) + ((aim ? 1 : 0) - (v.aimBlend ?? 0)) * Math.min(1, (now - (v.aimT ?? now)) / 70);
+    v.aimBlend = (v.aimBlend ?? 0) + ((aim ? 1 : 0) - (v.aimBlend ?? 0)) * Math.min(1, (now - (v.aimT ?? now)) / (aim ? 70 : 130));
     v.aimT = now;
-    if (v.aimBlend > 0.01) gun.position.lerp(this.aimedGrip(v, gun, rig, this.tmpV2), v.aimBlend);
-    const low = long ? 0.22 : 0.3;
-    v.gunTilt ??= low;
-    v.gunTilt += ((aim ? 0 : low) - v.gunTilt) * Math.min(1, (now - (v.gunT ?? now)) / 60);
-    v.gunT = now;
+    if (!gun.visible) return; // the hands are busy with something else (swimming, rowing)
+    const up = v.aimBlend;
+    const k = v.size / 1.25;
+    // carried: it swings a little with the steps
+    const c = long ? CARRY.long : CARRY.pistol;
+    const go = Math.min(1.5, (v.speed ?? 0) / 3) * (1 - up);
+    const step = Math.sin(rig.phase) * go;
+    v.body.worldToLocal(rig.b[7].getWorldPosition(gun.position));
+    // (one with its grip far forward lies further to the left, so its butt doesn't stick out)
+    gun.position.x += (c.x + (long ? Math.max(0, gun.userData.butt - 0.3) * 0.6 : 0) + step * 0.012) * k;
+    gun.position.y += c.y * k;
+    gun.position.z += c.z * k;
+    gun.quaternion.setFromEuler(this.tmpE.set(c.pitch + Math.abs(step) * 0.05, c.yaw + step * 0.09, c.roll, 'YXZ'));
+    if (up > 0.01) {
+      gun.position.lerp(this.aimedGrip(v, gun, rig, this.tmpV2), up);
+      gun.quaternion.slerp(this.tmpQ.identity(), up);
+    }
     // recoil: the gun jumps back and the muzzle flips up, then returns
     const kick = aim && v.shotT0 !== undefined ? Math.max(0, 1 - (now - v.shotT0) / (110 + 60 * (v.kickAmp ?? 1))) * (v.kickAmp ?? 1) : 0;
     gun.position.z -= kick * (long ? 0.02 : 0.04);
-    gun.rotation.x = v.gunTilt - Math.min(rise, kick * 0.24);
-    if (v.aimBlend > 0.6) {
-      // both hands on the gun: grip and fore-end (pistols: both on the grip); arms this short stretch a little for it
-      gun.updateMatrixWorld(true);
-      reachFor(rig, 7, gun.localToWorld(this.tmpV.set(0, 0, 0)), 1.4);
-      reachFor(rig, 6, gun.localToWorld(this.tmpV.copy(gun.userData.fore)), 1.4);
-    }
+    gun.rotateX(-Math.min(rise, kick * 0.24));
+    // the hands on the gun: grip and fore-end (pistols: both on the grip to shoot, else the right one); arms this short stretch a little for it
+    gun.updateMatrixWorld(true);
+    reachFor(rig, 7, gun.localToWorld(this.tmpV.set(0, 0, 0)), 1.4);
+    if (long || up > 0.6) reachFor(rig, 6, gun.localToWorld(this.tmpV.copy(gun.userData.fore).multiplyScalar(long ? 0.85 + 0.15 * up : 1)), 1.5 - 0.1 * up);
   }
 
   /** An enemy's gun, in its hands as a player holds one. */
@@ -4609,7 +4618,6 @@ export class World3D implements SceneApi {
           shooter.aimUntil = performance.now() + 1400;
           // the shot is fired from the shoulder, however fast the gun came up
           shooter.aimBlend = 1;
-          shooter.gunTilt = 0;
         }
         const muzzle = this.onGun(shooter, ang, 'muzzle');
         // the shooter's feet: the sim sends the bullet's height (up on a bench, up the stairs)
@@ -6783,6 +6791,11 @@ const POWER_GRIPS: Record<string, { r: THREE.Vector3; l: THREE.Vector3 }> = {
 };
 /** Power tools held out in front with both hands (no overhead swing). */
 const FRONT_TOOLS = new Set(['chainsaw', 'e_pickaxe']);
+/** How a gun is carried while not shooting: its grip from the right shoulder, and how it is turned (yaw to the left, pitch down, its top leaning out). */
+const CARRY = {
+  long: { x: -0.01, y: -0.19, z: 0.2, yaw: 1.35, pitch: 0.3, roll: 0.3 },
+  pistol: { x: -0.15, y: -0.07, z: 0.1, yaw: -0.3, pitch: -0.55, roll: 0 },
+};
 /** A fallen body lies there this long (ms), then shrinks and fades away over VANISH_MS in its smoke. */
 const VANISH_AT = 150;
 const VANISH_MS = 350;
