@@ -355,11 +355,10 @@ function quadLayout(geo: THREE.BufferGeometry, kind: RigKind): Layout {
   // the back's highest line between the legs: antlers reach back over it, but belong to the head
   let back = 0;
   for (let i = 0; i < n; i++) if (Math.abs(pos.getX(i)) < legX * 0.8 && pos.getZ(i) > zB && pos.getZ(i) < zF) back = Math.max(back, pos.getY(i));
+  // a foot on either side, before and behind (a tail hanging down to the ground is behind the hind legs)
   const legs = crawls ? null : findLegs(geo, belly - 0.01, belly * 0.45, (l) => {
-    const pair = (p: typeof l) => p.sort((a, b) => b.x - a.x);
-    const front = pair(l.filter((p) => p.z > cut));
-    const hind = pair(l.filter((p) => p.z <= cut));
-    return front.length === 2 && hind.length === 2 ? [...front, ...hind] : null;
+    const foot = (front: boolean, side: number) => l.filter((p) => p.z > cut === front && (p.x - mid) * side > legX * 0.35).sort((a, b) => Math.abs(a.z - cut) - Math.abs(b.z - cut))[0];
+    return [foot(true, 1), foot(true, -1), foot(false, 1), foot(false, -1)];
   });
   const at = legs?.at ?? [[1, zF], [-1, zF], [1, zB], [-1, zB]].map(([k, z]) => ({ x: mid + legX * k, z, r: L * 0.08 }));
   // they turn at the shoulder and hip, a little way up inside the body

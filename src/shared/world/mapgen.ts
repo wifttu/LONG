@@ -2318,6 +2318,28 @@ export function buildWorld(seed: number): WorldMap {
   addSpawns('military', 'polar_bear', 3, 1, [T.SNOW]);
   addSpawns('hunt', 'deer', 5, 2, [T.AUTUMN]);
   addSpawns('fish', 'crab', 5, 3, [T.SAND]);
+  // chickens run loose on the farming island and round the main island's meadows, shaggy pale reindeer live in the
+  // snow, and gulls stand on the beaches by the water
+  addSpawns('farm', 'chicken', 5, 3, green);
+  addSpawns('main', 'chicken', 4, 3, green);
+  addSpawns('military', 'snow_reindeer', 3, 2, [T.SNOW]);
+  addSpawns('bunker', 'snow_reindeer', 1, 2, [T.SNOW]);
+  for (const [islandId, groups] of [['main', 5], ['fish', 4], ['farm', 2], ['contest', 2]] as const) {
+    const beach: [number, number][] = [];
+    for (let y = 2; y < SURFACE_H - 2; y++) {
+      for (let x = 2; x < MAP_W0; x++) {
+        if (get(x, y) !== T.SAND || islandOf(x, y) !== islandId || occupied[idx(x, y)] || reserveAt(x, y) || !byWater(x, y)) continue;
+        if (!towns.some((t) => Math.hypot(t.x - px(x), t.y - px(y)) < t.r + TILE * 6)) beach.push([x, y]);
+      }
+    }
+    // well apart, round the island
+    const at: [number, number][] = [];
+    for (let tries = 0; tries < 400 && at.length < groups && beach.length; tries++) {
+      const b = beach[rng.int(0, beach.length - 1)];
+      if (at.every((o) => Math.hypot(o[0] - b[0], o[1] - b[1]) > 35)) at.push(b);
+    }
+    for (const [x, y] of at) spawns.push({ creature: 'seagull', x: px(x), y: px(y), r: 4 * TILE, n: 3 });
+  }
 
   npcs.push(...lateNpcs);
   // what the map held before it grew east comes first, as it was (and numbered

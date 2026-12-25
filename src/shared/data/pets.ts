@@ -27,6 +27,7 @@ export const PETS: PetDef[] = [
   { id: 'goat', icon: '🐐', price: 2500 },
   { id: 'deer', icon: '🦌', price: 3000 },
   { id: 'reindeer', icon: '🦌', price: 3000 },
+  { id: 'snow_reindeer', icon: '🦌', price: 3500 },
   { id: 'boar', icon: '🐗', price: 3000 },
   { id: 'lynx', icon: '🐈', price: 4000 },
   { id: 'wolverine', icon: '🦡', price: 4000 },

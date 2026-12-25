@@ -454,5 +454,17 @@
   "gun_sniper": {
     "file": "gun_sniper.glb",
     "asMade": true
+  },
+  "chicken": {
+    "file": "chicken.glb",
+    "yaw": 3.141592653589793
+  },
+  "seagull": {
+    "file": "seagull.glb",
+    "yaw": 3.141592653589793
+  },
+  "snow_reindeer": {
+    "file": "snow_reindeer.glb",
+    "yaw": 3.141592653589793
   }
 }

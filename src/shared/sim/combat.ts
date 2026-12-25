@@ -408,7 +408,7 @@ export function killCreature(w: World, c: Creature, killer: Player | null) {
   }
   if (killer) {
     killer.stats['kill_' + c.type] = (killer.stats['kill_' + c.type] ?? 0) + 1;
-    if (['hazel_hen', 'ptarmigan', 'peacock', 'capercaillie', 'duck'].includes(c.type)) w.unlockAch(killer, 'bird');
+    if (['hazel_hen', 'ptarmigan', 'peacock', 'capercaillie', 'duck', 'chicken', 'seagull'].includes(c.type)) w.unlockAch(killer, 'bird');
     for (const q of killer.quests) {
       QUESTS[q.id]?.objectives.forEach((o, i) => {
         if (o.type === 'kill' && o.creature === c.type) {

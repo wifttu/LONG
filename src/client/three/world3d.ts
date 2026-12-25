@@ -218,8 +218,8 @@ function chainlinkTexture(): THREE.Texture {
 
 /** How each Higgsfield model is rigged and animated. */
 export const RIG_KIND: Record<string, RigKind> = {
-  bear: 'quad', boar: 'quad', fox: 'quad', goat: 'quad', lynx: 'quad', moose: 'quad', mount_elk: 'quad', reindeer: 'quad', wolf: 'quad', wolverine: 'quad',
-  hare: 'hop', seal: 'seal', duck: 'bird', capercaillie: 'bird', hazel_hen: 'bird', ptarmigan: 'bird', peacock: 'bird', ghost: 'float',
+  bear: 'quad', boar: 'quad', fox: 'quad', goat: 'quad', lynx: 'quad', moose: 'quad', mount_elk: 'quad', reindeer: 'quad', snow_reindeer: 'quad', wolf: 'quad', wolverine: 'quad',
+  hare: 'hop', seal: 'seal', duck: 'bird', chicken: 'bird', seagull: 'bird', capercaillie: 'bird', hazel_hen: 'bird', ptarmigan: 'bird', peacock: 'bird', ghost: 'float',
 };
 const HUMANOIDS = new Set(['soldier', 'soldier_boss', 'bunker_guard', 'casino_guard', 'commander', 'hermit', 'traveler']);
 export const MODEL_ALIAS: Record<string, string> = { ghost_big: 'ghost', polar_bear: 'bear', deer: 'reindeer' };
@@ -6805,10 +6805,10 @@ const VANISH_MS = 350;
 /** Each animal's call (some share one, pitched up or down), and the ghosts' wail. */
 const CALLS: Record<string, string> = {
   bear: 'an_bear', boar: 'an_boar', wolf: 'an_wolf', fox: 'an_fox', lynx: 'an_lynx', wolverine: 'an_lynx',
-  reindeer: 'an_deer', moose: 'an_deer', mount_elk: 'an_deer', goat: 'an_goat', hare: 'an_hare', duck: 'an_duck', seal: 'an_seal',
-  capercaillie: 'an_grouse', hazel_hen: 'an_grouse', ptarmigan: 'an_grouse', peacock: 'an_peacock', ghost: 'ghost_wail', ghost_big: 'ghost_wail',
+  reindeer: 'an_deer', snow_reindeer: 'an_deer', moose: 'an_deer', mount_elk: 'an_deer', goat: 'an_goat', hare: 'an_hare', duck: 'an_duck', seal: 'an_seal',
+  capercaillie: 'an_grouse', hazel_hen: 'an_grouse', ptarmigan: 'an_grouse', chicken: 'an_grouse', peacock: 'an_peacock', seagull: 'an_peacock', ghost: 'ghost_wail', ghost_big: 'ghost_wail',
 };
-const CALL_RATE: Record<string, number> = { moose: 0.82, mount_elk: 0.92, wolverine: 0.85, hazel_hen: 1.15, ptarmigan: 1.08, capercaillie: 0.9, ghost_big: 0.8 };
+const CALL_RATE: Record<string, number> = { moose: 0.82, mount_elk: 0.92, snow_reindeer: 0.92, wolverine: 0.85, hazel_hen: 1.15, ptarmigan: 1.08, chicken: 1.25, capercaillie: 0.9, seagull: 1.35, ghost_big: 0.8 };
 
 /** How each gun shows a shot: flash size, tracer thickness/length/colour/speed, sound, camera shake, kick and shell colour. */
 interface GunFx { flash: number; core: number; len: number; color: number; speed: number; sound: string; shake: number; kick: number; shell: number }

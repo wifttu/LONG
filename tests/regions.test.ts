@@ -261,8 +261,10 @@ describe('what only the regions make', () => {
       w.nodeDownUntil.delete(n.id);
       w.handle(p.id, { t: 'act', a: 'gather', id: n.id });
     }
-    const have = (id: string) => p.inv.reduce((s, q) => s + (q?.id === id ? q.n : 0), 0);
+    // in the bag, and at the feet once it is full
+    const have = (id: string) => [...p.inv, ...[...w.drops.values()].map((d) => d.stack)].reduce((s, q) => s + (q?.id === id ? q.n : 0), 0);
     expect(have('oyster')).toBeGreaterThanOrEqual(300);
+    expect(have('oyster')).toBeLessThanOrEqual(600);
     // one in about eight
     expect(have('pearl')).toBeGreaterThan(15);
     expect(have('pearl')).toBeLessThan(70);
