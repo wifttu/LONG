@@ -11,7 +11,7 @@ import { LRI_HOUSE_SLOT_PRICES, LRI_VAULT_PRICE, SHOPS, sellTotal, type ShopDef 
 import { Biome, FISH_TABLES, NODE_KINDS, T, TABLE_LUCK, fruitPicks, isWaterTile } from '../world/mapgen';
 import { SUMMON_MAX, summonAnimals, summonedAnimals } from './ai';
 import { STRUCT_HP, throwAimed, updatePower } from './combat';
-import { greenhouseGrow, growTimeFor } from './farm';
+import { greenhouseGrow, growth, nearWater, outdoorGrow, ripe } from './farm';
 import { POWER_USE, choosePower, inYard, type PowerKind } from './power';
 import { benchHeight, emptyPlots, plotSpot } from './walkin';
 import { addItem, count, emptySlots, hasAll, moveSlot, removeItem, room, splitSlot } from './inventory';
@@ -25,7 +25,7 @@ import { petOp, petView } from './pets';
 import { PET_SHOP, josa } from '../data/pets';
 import type { ActionMsg, ClientMsg, Equip, HouseData, Plot, Slot, Struct } from './types';
 import { COOK_STATIONS, HEAT_SOURCES, doorDir, doorOutside, hasRoom, roomHome, roomRect, structShape, type Player, type World, structTop } from './world';
-import { INSIDE_HOUSE, NEAR_TENT, footprint, growProblem, placeProblem, stackOnto, type PlaceCtx } from './placement';
+import { INSIDE_HOUSE, NEAR_TENT, footprint, growProblem, placeProblem, sowProblem, stackOnto, type PlaceCtx } from './placement';
 
 const NEAR = INTERACT_RANGE + 30;
 
@@ -60,6 +60,10 @@ type Handler = (w: World, p: Player, m: ActionMsg) => void;
 
 const ACTIONS: Record<string, Handler> = {
   use: (w, p, m) => useItem(w, p, num(m.slot, -1)),
+  /** a seed into the ground, at the place the preview showed */
+  sow: (w, p, m) => {
+    if (!p.inside) plantGround(w, p, num(m.slot, -1), { x: num(m.x), y: num(m.y) });
+  },
   equip: (w, p, m) => equipFromSlot(w, p, num(m.slot, -1)),
   unequip: (w, p, m) => unequip(w, p, str(m.slot) as EquipSlot),
   drop: (w, p, m) => {
@@ -191,7 +195,7 @@ const ACTIONS: Record<string, Handler> = {
     w.updateStruct(s);
     w.notice(p, `${josa(ITEMS[s.kind].name, '을', '를')} 칠했습니다.`, 'good');
   },
-  gh: (w, p, m) => greenhouseOp(w, p, num(m.id), str(m.op), m),
+  beds: (w, p, m) => bedsOp(w, p, num(m.id), str(m.op), m),
   show: (w, p, m) => showOp(w, p, num(m.id), str(m.op), m),
   disassemble: (w, p, m) => disassemble(w, p, num(m.slot, -1)),
   mount: (w, p) => {
@@ -225,12 +229,13 @@ const ACTIONS: Record<string, Handler> = {
     s.fuelUntil = Math.max(s.fuelUntil ?? 0, w.time) + 3600;
     p.dirty = true;
     w.updateStruct(s);
+    updatePower(w);
     w.emitNear(s.x, s.y, { k: 'fx', fx: 'gen_start', x: s.x, y: s.y });
   },
-  /** at an electric well: every empty bottle in the bag is filled */
+  /** at an electric well: every empty bottle in the bag is filled (its pump needs power) */
   fill: (w, p, m) => {
     const s = w.structs.get(num(m.id));
-    if (!s || s.kind !== 'elec_well' || (s.room ?? 0) !== p.inside || !near(p, s.x, s.y)) return;
+    if (!s || s.kind !== 'elec_well' || (s.room ?? 0) !== p.inside || !near(p, s.x, s.y) || standsStill(w, p, s)) return;
     if (!fillBottles(w, p)) return w.notice(p, '빈 병이 없습니다. 키르스텐 장비점에서 팔아요.', 'bad');
     w.emitNear(s.x, s.y, { k: 'fx', fx: 'pour', x: s.x, y: s.y, id: s.id });
   },
@@ -344,9 +349,14 @@ function useItem(w: World, p: Player, i: number) {
       return w.emitTo(p, { k: 'ui', ui: def.tool === 'book_craft' ? 'recipesCraft' : 'recipesCook' });
   }
   if (s.id === 'empty_bottle') {
-    const water = isWaterTile(w.tileAt(p.x + Math.cos(p.face) * 30, p.y + Math.sin(p.face) * 30)) || nearWater(w, p.x, p.y, 2);
-    const well = [...w.structs.values()].find((st) => st.kind === 'elec_well' && (st.room ?? 0) === p.inside && near(p, st.x, st.y));
-    if ((!water || p.inside) && !well) return w.notice(p, '물가나 우물 근처에서 사용하세요.', 'bad');
+    const water = isWaterTile(w.tileAt(p.x + Math.cos(p.face) * 30, p.y + Math.sin(p.face) * 30)) || nearWater((x, y) => w.tileAt(x, y), p.x, p.y, 2);
+    const wells = [...w.structs.values()].filter((st) => st.kind === 'elec_well' && (st.room ?? 0) === p.inside && near(p, st.x, st.y));
+    const well = wells.find((st) => st.powered);
+    if ((!water || p.inside) && !well) {
+      if (!wells.length) w.notice(p, '물가나 전기 우물 옆에서 사용하세요.', 'bad');
+      else standsStill(w, p, wells[0]);
+      return;
+    }
     fillBottles(w, p);
     const at = well ?? p;
     w.emitNear(at.x, at.y, { k: 'fx', fx: 'pour', x: at.x, y: at.y, id: well?.id });
@@ -366,9 +376,12 @@ function fillBottles(w: World, p: Player): number {
   return n;
 }
 
-function nearWater(w: World, x: number, y: number, tiles: number): boolean {
-  for (let dy = -tiles; dy <= tiles; dy++) for (let dx = -tiles; dx <= tiles; dx++) if (isWaterTile(w.tileAt(x + dx * TILE, y + dy * TILE))) return true;
-  return false;
+/** A greenhouse and an electric well work only with power: the player is told what is missing, if it is. */
+function standsStill(w: World, p: Player, s: Struct): boolean {
+  if (s.powered) return false;
+  const need = s.kind === 'greenhouse' ? '온실을 쓸 수 있습니다' : '우물에서 물이 나옵니다';
+  w.notice(p, s.off ? `${ITEMS[s.kind].name}의 전원이 꺼져 있습니다. 전력 창에서 켜세요.` : `전력 ${POWER_USE[s.kind]}이 들어와야 ${need}. 전력 창을 확인하세요.`, 'bad');
+  return true;
 }
 
 /** Step out of the boat onto nearby land (nearest first); the boat stays moored where it was. */
@@ -976,18 +989,9 @@ function ownClaim(w: World, p: Player, x: number, y: number): Struct | null {
   return null;
 }
 
-function foreignClaim(w: World, p: Player, x: number, y: number): Struct | null {
-  for (const s of w.structs.values()) {
-    if (!s.house || s.owner === p.pid) continue;
-    if (s.team && s.team === p.team) continue;
-    if (Math.hypot(s.x - x, s.y - y) <= CLAIM_RADIUS) return s;
-  }
-  return null;
-}
-
 export function placeCtx(w: World, p: Player): PlaceCtx {
   return {
-    map: w.map, structs: w.structs.values(), pid: p.pid, team: p.team, inside: p.inside, px: p.x, py: p.y,
+    map: w.map, structs: [...w.structs.values()], pid: p.pid, team: p.team, inside: p.inside, px: p.x, py: p.y,
     townAt: (x, y) => !!w.townAt(x, y), nodeAlive: (id) => w.nodeAlive(id), getStruct: (id) => w.structs.get(id),
   };
 }
@@ -1087,10 +1091,8 @@ function pickupStruct(w: World, p: Player, id: number) {
     // the order money held, and the takings not yet collected
     p.mk += s.vend.escrow + (s.earned ?? 0);
   }
-  if (s.kind === 'greenhouse') {
-    // what is ripe in it, and every plant's seed
-    for (const pl of s.plots ?? []) if (pl) uproot(w, p, pl);
-  } else if (s.plots) for (const pl of s.plots) if (pl) w.dropItem(s.x, s.y, { id: 'seed_' + pl.seed, n: 1 }, s.room);
+  // what is ripe in it, and the seeds of the rest
+  for (const pl of s.plots ?? []) if (pl) uproot(w, p, s, pl);
   if (s.kind !== 'crop' && s.kind !== 'matches') w.give(p, s.kind, 1);
   if (s.house && s.house.woodIn) w.give(p, 'wood', s.house.woodIn);
   w.removeStruct(s.id);
@@ -1428,46 +1430,25 @@ function placeInRoom(w: World, p: Player, i: number, x: number, y: number, rot: 
 function pickupInto(w: World, p: Player, s: Struct) {
   if (s.inv) for (const it of s.inv) if (it) w.give(p, it.id, it.n);
   if (s.show) w.give(p, s.show.fish, 1);
-  if (s.plots) for (const pl of s.plots) if (pl) w.give(p, 'seed_' + pl.seed, 1);
+  for (const pl of s.plots ?? []) if (pl) uproot(w, p, s, pl);
   if (s.kind !== 'crop') w.give(p, s.kind, 1);
   w.removeStruct(s.id);
 }
 
 // ---------------------------------------------------------------- farming
-function wateredAt(w: World, x: number, y: number): boolean {
-  if (nearWater(w, x, y, 3)) return true;
-  for (const id of w.gridQuery(w.structGrid, x, y, 140)) {
-    const s = w.structs.get(id);
-    if (s && (s.kind === 'sprinkler' || s.kind === 'elec_well') && s.powered && Math.hypot(s.x - x, s.y - y) < 130) return true;
-  }
-  return false;
-}
-
-export function plotReady(w: World, s: Struct, pl: { plantedAt: number; grow: number }): boolean {
-  return w.time - pl.plantedAt >= pl.grow;
-}
-
-function plantGround(w: World, p: Player, i: number) {
+/** A seed into the ground: where it was pointed at, or right ahead. */
+function plantGround(w: World, p: Player, i: number, at = { x: p.x + Math.cos(p.face) * 20, y: p.y + Math.sin(p.face) * 20 }) {
   const s = p.inv[i];
-  if (!s) return;
-  const plant = ITEMS[s.id].seed!;
-  const x = p.x + Math.cos(p.face) * 20;
-  const y = p.y + Math.sin(p.face) * 20;
-  const t = w.tileAt(x, y);
-  if (![T.GRASS, T.FOREST, T.AUTUMN, T.SAND, T.SWAMP, T.SNOW].includes(t)) return w.notice(p, '흙이 있는 곳에 심으세요.', 'bad');
-  if (w.biomeAt(x, y) === Biome.COLD) return w.notice(p, '추운 곳에서는 화분이나 온실이 필요합니다.', 'bad');
-  if (w.townAt(x, y)) return w.notice(p, '마을 안에는 심을 수 없습니다.', 'bad');
-  if (foreignClaim(w, p, x, y)) return w.notice(p, '다른 사람의 구역입니다.', 'bad');
-  for (const id of w.gridQuery(w.structGrid, x, y, 30)) {
-    const o = w.structs.get(id);
-    if (o && o.kind === 'crop' && Math.hypot(o.x - x, o.y - y) < 22) return w.notice(p, '너무 붙어 있습니다.', 'bad');
-  }
+  const seed = s && ITEMS[s.id].seed;
+  if (!seed) return;
+  const { x, y } = at;
+  const problem = sowProblem(placeCtx(w, p), x, y);
+  if (problem) return w.notice(p, problem, 'bad');
   removeItem(p.inv, s.id, 1);
-  const st: Struct = {
+  w.addStruct({
     id: w.newId(), kind: 'crop', x, y, rot: 0, owner: p.pid, ownerName: p.name, team: p.team, hp: 10, maxHp: 10,
-    plots: [{ seed: plant, plantedAt: w.time, grow: growTimeFor(plant) * (wateredAt(w, x, y) ? 0.75 : 1) }],
-  };
-  w.addStruct(st);
+    plots: [{ seed, plantedAt: w.time, grow: outdoorGrow(w, { kind: 'crop', x, y })(seed) }],
+  });
   afterPlant(w, p);
 }
 
@@ -1494,7 +1475,12 @@ function afterPlant(w: World, p: Player, n = 1) {
 
 /** At a planter, or anywhere inside the greenhouse. */
 function atPlots(p: Player, s: Struct): boolean {
-  return s.kind === 'greenhouse' ? p.inside === s.id : near(p, s.x, s.y, 110);
+  return s.kind === 'greenhouse' ? p.inside === s.id : (s.room ?? 0) === p.inside && near(p, s.x, s.y, 110);
+}
+
+/** Seconds a seed takes in these beds. */
+function growIn(w: World, s: Struct, seed: string): number {
+  return s.kind === 'greenhouse' ? greenhouseGrow(seed) : outdoorGrow(w, s)(seed);
 }
 
 /** What comes off one ripe plant. */
@@ -1503,9 +1489,14 @@ function cropOf(w: World, p: Player, pl: Plot): number {
   return w.rng.chance(p.hatFx('harvest', 0)) ? n * 2 : n;
 }
 
-/** Take a plant out of a greenhouse: what is ripe on it, and its seed back. */
-function uproot(w: World, p: Player, pl: Plot) {
-  if (w.time - pl.plantedAt >= pl.grow) w.give(p, pl.seed, cropOf(w, p, pl));
+/** Once picked it grows again where it stands: bushes, and everything in a greenhouse. */
+const bearsAgain = (s: Struct, pl: Plot): boolean => s.kind === 'greenhouse' || ITEMS[pl.seed].cat === 'berry';
+
+/** Take a plant out: what is ripe on it, and its seed back (not of one that picking would have used up: that is the harvest it was sown for). */
+function uproot(w: World, p: Player, s: Struct, pl: Plot) {
+  const grown = ripe(pl, w.time);
+  if (grown) w.give(p, pl.seed, cropOf(w, p, pl));
+  if (grown && !bearsAgain(s, pl)) return;
   w.give(p, 'seed_' + pl.seed, 1);
   afterPlant(w, p, -1);
 }
@@ -1514,18 +1505,15 @@ function plantInPlanter(w: World, p: Player, id: number, plot: number, slot: num
   const s = w.structs.get(id);
   const it = p.inv[slot];
   if (!s?.plots || !it || !atPlots(p, s) || !w.canAccess(p, s)) return;
+  if (s.kind === 'greenhouse' && standsStill(w, p, s)) return;
   const seed = ITEMS[it.id]?.seed;
   if (!seed) return w.notice(p, '씨앗이 아닙니다.', 'bad');
   if (plot < 0 || plot >= s.plots.length || s.plots[plot]) return;
   removeItem(p.inv, it.id, 1);
-  // planters near water grow twice as fast; a greenhouse does with power
-  const house = s.kind === 'greenhouse';
-  const grow = house ? greenhouseGrow(seed, !!s.powered) : growTimeFor(seed) * (wateredAt(w, s.x, s.y) ? 0.5 : 1);
-  s.plots[plot] = { seed, plantedAt: w.time, grow };
+  s.plots[plot] = { seed, plantedAt: w.time, grow: growIn(w, s, seed) };
   w.updateStruct(s);
   afterPlant(w, p);
   w.emitNear(s.x, s.y, { k: 'fx', fx: 'plant', x: s.x, y: s.y });
-  if (!house) w.emitTo(p, { k: 'ui', ui: 'struct', data: structView(w, p, s) });
 }
 
 function harvest(w: World, p: Player, id: number, plot: number) {
@@ -1533,22 +1521,30 @@ function harvest(w: World, p: Player, id: number, plot: number) {
   if (!s?.plots || !atPlots(p, s)) return;
   if (s.owner !== p.pid && !w.canAccess(p, s) && s.kind !== 'crop') return;
   const pl = s.plots[plot] ?? null;
-  if (!pl) return;
-  if (!plotReady(w, s, pl)) return w.notice(p, `아직 자라는 중입니다. (${Math.ceil(pl.grow - (w.time - pl.plantedAt))}초)`, 'bad');
+  if (!pl || (s.kind === 'greenhouse' && standsStill(w, p, s))) return;
+  if (!ripe(pl, w.time)) return w.notice(p, `아직 자라는 중입니다. (${Math.ceil(growth(pl, w.time).left)}초)`, 'bad');
+  pick(w, p, s, plot);
+  bedsChanged(w, s);
+  p.dirty = true;
+  w.emitNear(p.x, p.y, { k: 'fx', fx: 'pick', x: p.x, y: p.y });
+}
+
+/** Take what is ripe off one plot. */
+function pick(w: World, p: Player, s: Struct, plot: number) {
+  const pl = s.plots![plot]!;
   w.give(p, pl.seed, cropOf(w, p, pl));
   if (ITEMS[pl.seed].cat === 'berry') w.unlockAch(p, 'berry');
-  if (ITEMS[pl.seed].cat === 'berry' || s.kind === 'greenhouse') {
-    pl.plantedAt = w.time; // bushes, and everything in a greenhouse, grow again
+  if (bearsAgain(s, pl)) {
+    pl.plantedAt = w.time;
     pl.cut = true;
     delete pl.n;
-  } else {
-    s.plots[plot] = null;
-  }
-  if (s.kind === 'crop' && s.plots.every((x) => !x)) w.removeStruct(s.id);
+  } else s.plots![plot] = null;
+}
+
+/** (a plant in the ground is gone with what grew there) */
+function bedsChanged(w: World, s: Struct) {
+  if (s.kind === 'crop' && s.plots!.every((x) => !x)) w.removeStruct(s.id);
   else w.updateStruct(s);
-  p.dirty = true;
-  if (s.kind === 'greenhouse') w.emitNear(p.x, p.y, { k: 'fx', fx: 'pick', x: p.x, y: p.y });
-  else if (s.kind !== 'crop' && w.structs.has(s.id)) w.emitTo(p, { k: 'ui', ui: 'struct', data: structView(w, p, s) });
 }
 
 /** The character acts out an emote (it stops when they move or use something). */
@@ -1596,19 +1592,22 @@ function pickFruit(w: World, p: Player, id: number) {
   p.dirty = true;
 }
 
-/** In a greenhouse, over all its plots at once: sow the free ones, take what is ripe; or pull one plant up. */
-function greenhouseOp(w: World, p: Player, id: number, op: string, m: ActionMsg) {
+/** Beds (a greenhouse's, a planter's, a single plant in the ground), all plots at once: sow the free ones, take what is ripe; or pull one plant up. */
+function bedsOp(w: World, p: Player, id: number, op: string, m: ActionMsg) {
   const s = w.structs.get(id);
-  if (s?.kind !== 'greenhouse' || !s.plots || !atPlots(p, s) || !w.canAccess(p, s)) return;
+  if (!s?.plots || !atPlots(p, s)) return;
+  if (!w.canAccess(p, s)) return w.notice(p, `${s.ownerName}의 물건입니다.`, 'bad');
+  if (s.kind === 'greenhouse' && standsStill(w, p, s)) return;
   if (op === 'plantAll') {
     const it = p.inv[num(m.slot, -1)];
     const seed = it && ITEMS[it.id]?.seed;
     if (!it || !seed) return;
     const bag = it.id;
+    const grow = growIn(w, s, seed);
     let n = 0;
     for (let i = 0; i < s.plots.length; i++) {
       if (s.plots[i] || !removeItem(p.inv, bag, 1)) continue;
-      s.plots[i] = { seed, plantedAt: w.time, grow: greenhouseGrow(seed, !!s.powered) };
+      s.plots[i] = { seed, plantedAt: w.time, grow };
       n++;
     }
     if (!n) return w.notice(p, '빈 칸이 없습니다.', 'bad');
@@ -1616,15 +1615,11 @@ function greenhouseOp(w: World, p: Player, id: number, op: string, m: ActionMsg)
     w.emitNear(p.x, p.y, { k: 'fx', fx: 'plant', x: p.x, y: p.y });
   } else if (op === 'harvestAll') {
     let n = 0;
-    for (const pl of s.plots) {
-      if (!pl || !plotReady(w, s, pl)) continue;
-      w.give(p, pl.seed, cropOf(w, p, pl));
-      if (ITEMS[pl.seed].cat === 'berry') w.unlockAch(p, 'berry');
-      pl.plantedAt = w.time;
-      pl.cut = true;
-      delete pl.n;
+    s.plots.forEach((pl, i) => {
+      if (!pl || !ripe(pl, w.time)) return;
+      pick(w, p, s, i);
       n++;
-    }
+    });
     if (!n) return w.notice(p, '아직 수확할 것이 없습니다.', 'bad');
     w.emitNear(p.x, p.y, { k: 'fx', fx: 'pick', x: p.x, y: p.y });
   } else if (op === 'pull') {
@@ -1632,10 +1627,10 @@ function greenhouseOp(w: World, p: Player, id: number, op: string, m: ActionMsg)
     const pl = s.plots[i];
     if (!pl) return;
     s.plots[i] = null;
-    uproot(w, p, pl);
+    uproot(w, p, s, pl);
   } else return;
   p.dirty = true;
-  w.updateStruct(s);
+  bedsChanged(w, s);
 }
 
 /** Fish tanks and mounts hold one caught fish each. */

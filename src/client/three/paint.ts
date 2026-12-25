@@ -153,13 +153,13 @@ function coated(base: THREE.Material, kind: string, a: PaintArea, hex: string): 
   return m;
 }
 
-/** Puts a coat of paint on a piece as it was built. */
+/** Puts a coat of paint on a piece as it was built (not on what stands in it: `bare`). */
 export function paintPiece(piece: THREE.Object3D, kind: string, hex: string) {
   const a = PAINT_AREA[kind];
   if (!a) return;
   piece.traverse((o) => {
     const mesh = o as THREE.Mesh;
-    if (!mesh.isMesh) return;
+    if (!mesh.isMesh || mesh.userData.bare) return;
     mesh.material = Array.isArray(mesh.material) ? mesh.material.map((m) => coated(m, kind, a, hex)) : coated(mesh.material, kind, a, hex);
   });
 }

@@ -4,12 +4,12 @@
 
 import * as THREE from 'three';
 import { TILE } from '../../shared/constants';
-import { ITEMS } from '../../shared/data/items';
+import { growth } from '../../shared/sim/farm';
 import type { Plot, Struct } from '../../shared/sim/types';
 import { BENCH_HIGH, BENCH_LOW, WALK_IN, fixtures, plotSpot, stoveSpot } from '../../shared/sim/walkin';
 import { ROOM_WALL } from '../../shared/sim/world';
-import { bedCrop } from './bedcrops';
 import { SHAPES, getModel, hasAsset } from './models';
+import { glint, plantLook, plantModel, rnd } from './plots';
 import { toon } from './toon';
 
 const { box, boxAt, cyl, blob, pole, lump, merge } = SHAPES;
@@ -69,12 +69,6 @@ function drawn(size: number, draw: (g: CanvasRenderingContext2D, n: number) => v
   t.anisotropy = 4;
   return t;
 }
-
-/** A small steady random number (0..1). */
-const rnd = (i: number, k = 1) => {
-  const v = Math.sin(i * 127.1 + k * 311.7) * 43758.5453;
-  return v - Math.floor(v);
-};
 
 /** Flat ground from (x0, z0) to (x1, z1) at height y, its picture `per` tiles wide. */
 function sheet(x0: number, z0: number, x1: number, z1: number, y: number, per: number): THREE.BufferGeometry {
@@ -453,7 +447,7 @@ class GreenhouseRoom implements WalkinRoom {
   /** The plants in the beds, as big as they have grown. */
   private grow(s: Struct, time: number) {
     const plots = s.plots ?? [];
-    const done = (pl: Plot) => Math.max(0, Math.min(1, (time - pl.plantedAt) / pl.grow));
+    const done = (pl: Plot) => growth(pl, time).k;
     const key = plots.map((pl) => (pl ? `${pl.seed}${done(pl) >= 1 ? '!' : ''}` : '-')).join() + (hasAsset('bush') ? 1 : 0) + (hasAsset('bush_berry') ? 1 : 0);
     if (key === this.drawnKey && this.t - this.drawnAt < 0.6) return;
     const fresh = key !== this.drawnKey;
@@ -469,7 +463,7 @@ class GreenhouseRoom implements WalkinRoom {
       const z = (c.y - s.y) / TILE;
       const f = done(pl);
       const look = plantLook(pl, f);
-      look.spots.forEach(([dx, dz], n) => {
+      (look.alone ? ONE : FOUR).forEach(([dx, dz], n) => {
         const k = look.scale * (0.93 + rnd(i * 5 + n, 6) * 0.14);
         const m = new THREE.Matrix4().compose(new THREE.Vector3(x + dx, SOIL - 0.02, z + dz), new THREE.Quaternion().setFromAxisAngle(up, rnd(i * 5 + n, 8) * 6.28), new THREE.Vector3(k, k, k));
         want.set(look.key, [...(want.get(look.key) ?? []), m]);
@@ -485,7 +479,7 @@ class GreenhouseRoom implements WalkinRoom {
         m.dispose();
       }
       for (const [id, list] of want) {
-        const model = id.startsWith('bed:') ? bedCrop(id.slice(4).replace('!', ''), id.endsWith('!')) : getModel(id);
+        const model = plantModel(id);
         if (!model) continue;
         this.keep.add(model.geometry).add(model.material);
         const m = new THREE.InstancedMesh(model.geometry, model.material, list.length);
@@ -521,45 +515,9 @@ class GreenhouseRoom implements WalkinRoom {
   }
 }
 
+/** Where the plants of one plot stand: four of the small ones, one of the big ones. */
 const FOUR: [number, number][] = [[-0.3, -0.27], [0.31, -0.24], [-0.28, 0.27], [0.3, 0.3]];
 const ONE: [number, number][] = [[0, 0]];
-/** Bushes with the right berries on them, where there is a painted one. */
-const BERRIES: Record<string, string> = { blueberry: 'bush_berry_blueberry', blackberry: 'bush_berry_blackberry', cloudberry: 'bush_berry_cloudberry' };
-
-/** Which model stands in a plot, how big and how many, for how far along it is (0..1). */
-function plantLook(pl: Plot, f: number): { key: string; scale: number; spots: [number, number][] } {
-  const berry = ITEMS[pl.seed]?.cat === 'berry';
-  if (f < 0.12 && !(berry && pl.cut)) return { key: 'sprout', scale: 0.9 + f * 5, spots: FOUR };
-  if (berry) {
-    const ripe = f >= 1;
-    const bare = pl.cut ? 0.92 : 0.4 + 0.52 * f;
-    if (!ripe) return { key: hasAsset('bush') ? 'bush' : 'bush_empty', scale: bare, spots: ONE };
-    return { key: hasAsset('bush_berry') ? BERRIES[pl.seed] ?? 'bush_berry' : 'bush_' + pl.seed, scale: 1.02, spots: ONE };
-  }
-  // vegetables: green and smaller while they grow, with what there is to pick on them once ripe
-  const big = pl.seed === 'pumpkin';
-  if (bedCrop(pl.seed, false)) return { key: 'bed:' + pl.seed + (f >= 1 ? '!' : ''), scale: 1.15 * (f >= 1 ? 1 : 0.42 + 0.48 * f), spots: big ? ONE : FOUR };
-  return { key: 'plant_' + pl.seed, scale: 1.5 * (f >= 1 ? 1 : 0.38 + 0.42 * f), spots: FOUR };
-}
-
-let glintMat: THREE.SpriteMaterial | null = null;
-/** A little four-pointed star. */
-function glint(): THREE.SpriteMaterial {
-  if (!glintMat) {
-    const t = drawn(64, (c) => {
-      c.translate(32, 32);
-      c.fillStyle = '#fff6c9';
-      c.beginPath();
-      for (let i = 0; i < 8; i++) {
-        const r = i % 2 ? 6 : 30;
-        c.lineTo(Math.cos((i * Math.PI) / 4) * r, Math.sin((i * Math.PI) / 4) * r);
-      }
-      c.fill();
-    });
-    glintMat = new THREE.SpriteMaterial({ map: t, transparent: true, depthWrite: false });
-  }
-  return glintMat;
-}
 
 // ================================================================ the sauna
 class SaunaRoom implements WalkinRoom {

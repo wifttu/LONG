@@ -55,21 +55,21 @@ export function stoveSpot(s: { kind: string; x: number; y: number }): { x: numbe
   return { x: s.x - r.w / 2 + 188, y: s.y - r.h / 2 + 118 };
 }
 
-/** The solid things built into a walk-in building's room. */
-export function fixtures(s: { kind: string; x: number; y: number }): FloorBox[] {
+/** The solid things built into a walk-in building's room, and how high (tiles) each one's top is. */
+export function fixtures(s: { kind: string; x: number; y: number }): (FloorBox & { top: number })[] {
   if (s.kind === 'greenhouse') {
     return [
-      at(s, 10, 10, 300, 51), // the bed along the back
-      at(s, 10, 61, 53, 132), // and down both sides
-      at(s, 257, 61, 53, 132),
-      at(s, 14, 200, 26, 26), // the rain barrel
-      at(s, 272, 202, 36, 24), // the sacks of soil
+      { ...at(s, 10, 10, 300, 51), top: 0.44 }, // the bed along the back
+      { ...at(s, 10, 61, 53, 132), top: 0.44 }, // and down both sides
+      { ...at(s, 257, 61, 53, 132), top: 0.44 },
+      { ...at(s, 14, 200, 26, 26), top: 0.83 }, // the rain barrel
+      { ...at(s, 272, 202, 36, 24), top: 0.6 }, // the sacks of soil
     ];
   }
   if (s.kind === 'sauna') {
     return [
-      at(s, 168, 98, 40, 40), // the stove in its guard rail
-      at(s, 12, 124, 26, 36), // the firewood
+      { ...at(s, 168, 98, 40, 40), top: 0.95 }, // the stove in its guard rail
+      { ...at(s, 12, 124, 26, 36), top: 0.6 }, // the firewood
     ];
   }
   return [];

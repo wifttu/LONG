@@ -189,7 +189,7 @@ export function powerLine(s: Struct): HTMLElement | null {
   if (!use) return null;
   const home = powerHome(state.structs.values(), s);
   const mine = s.owner === state.me?.pid;
-  const text = s.off ? '꺼 둠' : s.powered ? '작동 중' : home ? '전력이 모자라 멈춤' : '내 집이나 텐트 마당에 있어야 전력을 받아요';
+  const text = s.off ? '꺼 둠' : s.powered ? '작동 중' : !home ? '내 집이나 텐트 마당에 있어야 전력을 받아요' : planOf(home).supply ? '전력이 모자라 멈춤' : '전력이 없어 멈춤';
   return h('div', { class: 'card pw-line ' + (s.off ? 'off' : s.powered ? 'ok' : 'short') },
     boltIcon(),
     h('div', { class: 'pw-row-t' }, h('div', null, `전력 ${use}`), h('small', null, text)),

@@ -3,7 +3,7 @@
 
 import { CLAIM_RADIUS, TILE } from '../constants';
 import { MAX_STEP, groundAt } from '../world/height';
-import { NODE_KINDS, T, isSolidTile, isWaterTile, nodeGap, type WorldMap } from '../world/mapgen';
+import { Biome, NODE_KINDS, T, isSolidTile, isWaterTile, nodeGap, type WorldMap } from '../world/mapgen';
 import { BOAT_HULL, hullGap, hullNodes } from './hull';
 import type { Struct } from './types';
 import { ROOM_WALL, STACKABLE, onStruct, roomHome, roomRect, stairsRect, structShape } from './world';
@@ -20,7 +20,8 @@ const FLOOR = new Set(['rug_grey', 'rug_blue', 'garden_tile', 'garden_tile2', 'c
 
 export interface PlaceCtx {
   map: WorldMap;
-  structs: Iterable<Struct>;
+  /** (a list: the rules walk it several times) */
+  structs: Struct[];
   pid: string;
   team: string;
   inside: number;
@@ -100,10 +101,77 @@ export function stackOnto(c: PlaceCtx, kind: string, x: number, y: number): Stru
   return under;
 }
 
+/** Earth a seed can go into. */
+const SOIL = new Set<number>([T.GRASS, T.FOREST, T.AUTUMN, T.SAND, T.SWAMP, T.SNOW]);
+/** Plants in the ground stand at least so far apart (px); set one after another they line up this far apart. */
+const SOW_GAP = 22;
+const SOW_ROW = 28;
+/** How far from where one stands a seed can be put (px). */
+const SOW_REACH = 66;
+
+/** Why a seed can't go into the ground here, or null when it can. */
+export function sowProblem(c: PlaceCtx, x: number, y: number): string | null {
+  if (Math.hypot(x - c.px, y - c.py) > SOW_REACH) return '너무 멉니다.';
+  const i = Math.floor(y / TILE) * c.map.w + Math.floor(x / TILE);
+  if (!SOIL.has(c.map.tiles[i])) return '흙이 있는 곳에 심으세요.';
+  if (c.map.biome[i] === Biome.COLD) return '추운 곳에서는 화분이나 온실이 필요합니다.';
+  if (c.townAt(x, y)) return '마을 안에는 심을 수 없습니다.';
+  if (claimOf(c, x, y, false)) return '다른 사람의 구역입니다.';
+  if (Math.abs(groundAt(c.map, x, y) - groundAt(c.map, c.px, c.py)) > 0.8) return '높이가 달라 심을 수 없습니다.';
+  for (const o of c.structs) {
+    if (o.room || Math.abs(o.x - x) > 200 || Math.abs(o.y - y) > 200) continue;
+    if (o.kind === 'crop') {
+      if (Math.hypot(o.x - x, o.y - y) < SOW_GAP) return '너무 붙어 있습니다.';
+      continue;
+    }
+    const f = footprint(o);
+    if (x > f.x0 - 9 && x < f.x1 + 9 && y > f.y0 - 9 && y < f.y1 + 9) return '다른 물건과 겹칩니다.';
+  }
+  for (const n of c.map.nodes) {
+    if (Math.abs(n.x - x) > 110 || Math.abs(n.y - y) > 110 || !c.nodeAlive(n.id) || !NODE_KINDS[n.kind].radius) continue;
+    if (nodeGap(n, x, y) < 6) return '나무나 바위와 겹칩니다.';
+  }
+  return null;
+}
+
+/**
+ * Where the next seed goes: right ahead of whoever sows (looking along `dir`),
+ * or, beside plants already there, into the nearest free place of their rows.
+ * So one seed after another fills a tidy patch without a step in between.
+ * `sent` are places just sown that the world has not answered yet.
+ */
+export function sowSpot(c: PlaceCtx, dir: { x: number; y: number }, sent: { x: number; y: number }[] = []): { x: number; y: number; problem: string | null } {
+  // only what is near: many places are looked at
+  const near = (o: { x: number; y: number }, d: number) => Math.abs(o.x - c.px) < d && Math.abs(o.y - c.py) < d;
+  c = { ...c, structs: c.structs.filter((s) => near(s, 700)), map: { ...c.map, nodes: c.map.nodes.filter((n) => near(n, 180)) } };
+  const x = c.px + dir.x * 24;
+  const y = c.py + dir.y * 24;
+  const plants = [...c.structs.filter((s) => s.kind === 'crop' && !s.room), ...sent].filter((s) => Math.hypot(s.x - x, s.y - y) < SOW_REACH + SOW_ROW);
+  const problemAt = (px: number, py: number) => (sent.some((q) => Math.hypot(q.x - px, q.y - py) < SOW_GAP) ? '너무 붙어 있습니다.' : sowProblem(c, px, py));
+  const ahead = { x: Math.round(x), y: Math.round(y) };
+  const first = { ...ahead, problem: problemAt(ahead.x, ahead.y) };
+  if (!plants.length) return first;
+  // the rows of the plant nearest to it: how far each of their places is from right ahead (going along a row rather than away, never underfoot if it can be helped)
+  const by = plants.reduce((a, b) => (Math.hypot(a.x - x, a.y - y) <= Math.hypot(b.x - x, b.y - y) ? a : b));
+  const spots: { x: number; y: number; far: number }[] = [];
+  const i0 = Math.round((x - by.x) / SOW_ROW), j0 = Math.round((y - by.y) / SOW_ROW);
+  for (let i = i0 - 3; i <= i0 + 3; i++) {
+    for (let j = j0 - 3; j <= j0 + 3; j++) {
+      const sx = by.x + i * SOW_ROW, sy = by.y + j * SOW_ROW;
+      const on = Math.hypot(sx - c.px, sy - c.py);
+      if (on > SOW_REACH) continue;
+      const fx = sx - x, fy = sy - y;
+      const along = Math.abs(fx * dir.x + fy * dir.y);
+      spots.push({ x: sx, y: sy, far: Math.hypot(fx, fy) + along * 0.25 + (on < 14 ? 40 : 0) });
+    }
+  }
+  spots.sort((a, b) => a.far - b.far);
+  for (const s of spots) if (!problemAt(s.x, s.y)) return { x: s.x, y: s.y, problem: null };
+  return plants.some((q) => Math.hypot(q.x - ahead.x, q.y - ahead.y) < SOW_GAP) ? { ...ahead, problem: '이 둘레는 다 찼어요. 몇 걸음 옮겨 서세요.' } : first;
+}
+
 /** Why this thing can't go here, or null when it can. */
 export function placeProblem(c: PlaceCtx, kind: string, x: number, y: number, rot: number): string | null {
-  // the structs are walked several times: take a list, not a one-shot iterator
-  c = { ...c, structs: [...c.structs] };
   // stacking: onto the middle of the piece below
   const base = stackOnto(c, kind, x, y);
   if (typeof base === 'string') return base;

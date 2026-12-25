@@ -15,7 +15,7 @@ import { ROOM_WALL, STAIRS_RISE, doorDir, powerBox, roomHome, roomRect, stairsHe
 import { isWalkIn, stoveSpot } from '../../shared/sim/walkin';
 import { powerPlan } from '../../shared/sim/power';
 import { hullClear, hullGap, hullNodes } from '../../shared/sim/hull';
-import { ANYWHERE, WALLS, footprint, placeProblem, stackOnto, type PlaceCtx } from '../../shared/sim/placement';
+import { ANYWHERE, WALLS, footprint, placeProblem, sowSpot, stackOnto, type PlaceCtx } from '../../shared/sim/placement';
 import { throwDistance, throwMinDistance } from '../../shared/sim/combat';
 import { isNightTime, spotToward } from '../../shared/sim/fishing';
 import { Biome, DECK_EDGE, NODE_KINDS, T, TABLE_LUCK, fruitPicks, isWaterTile, nodeGap, onSquareTop, type WorldMap } from '../../shared/world/mapgen';
@@ -29,6 +29,7 @@ import { FenceLine, gridSlot, type FenceView, type Piece } from '../fenceline';
 import { hasClip, playClip, sfx, startLoop, type ClipLoop } from '../sound';
 import { LabelLayer, type Label } from './labels';
 import { Terrain, WALL_H, topColor } from './terrain';
+import { BED_SIZE, plotsKey, yardPlants } from './plots';
 import { makePowerBox, makeWalkin, type RoomWall, type WalkinRoom, type Yard } from './walkin';
 import { GrassField, type Ground } from './grass';
 import { MUSHROOM_CAPS, getModel, hasAsset, loadModelManifest, type Model } from './models';
@@ -652,8 +653,9 @@ export interface SceneApi {
   quality: 'high' | 'low';
   setQuality(q: 'high' | 'low'): void;
   setZoomMul(m: number): void;
-  placing: { slot: number; kind: string; rot: number } | null;
-  startPlacing(slot: number, kind: string): void;
+  /** what is being placed; a seed for the ground is a 'crop' of its plant */
+  placing: { slot: number; kind: string; rot: number; seed?: string } | null;
+  startPlacing(slot: number, kind: string, seed?: string): void;
   stopPlacing(): void;
   ghostTarget(): { x: number; y: number };
   /** Photo mode: the camera may go closer, further and higher; touching the view never attacks. */
@@ -664,6 +666,8 @@ export interface SceneApi {
   /** fence chains: the next piece waits at the end of the last one */
   readonly chainActive: boolean;
   notePlaced(x: number, y: number, rot: number): void;
+  /** a seed was just sent there: the next one goes beside it */
+  noteSown(x: number, y: number): void;
   flipChain(): void;
   /** Aiming a throwable: show where it lands while held; on release (thrown=true) play the throw. */
   setThrowAim(on: boolean, thrown?: boolean): void;
@@ -709,7 +713,7 @@ export class World3D implements SceneApi {
   sun: THREE.DirectionalLight;
   zoomMul = 1;
   quality: 'high' | 'low' = 'high';
-  placing: { slot: number; kind: string; rot: number } | null = null;
+  placing: { slot: number; kind: string; rot: number; seed?: string } | null = null;
   private ghost: THREE.Object3D | null = null;
   private ghostKind = '';
   private inst = new Map<string, Instancer>();
@@ -2410,8 +2414,15 @@ export class World3D implements SceneApi {
     this.wrecks.push({ id: wr.id, g, sinkAt: 0 });
   }
 
-  /** Fish swim about in their tanks, and sprinklers turn and spray, when they are on show near the camera. */
+  /** Fish swim about in their tanks, and sprinklers turn and spray, when they are on show near the camera; plants outside grow. */
   private updateAnims(dt: number) {
+    if ((this.growT += dt) > 1) {
+      this.growT = 0;
+      for (const id of this.structs.keys()) {
+        const s = state.structs.get(id);
+        if (s?.plots) this.upsertStruct(s);
+      }
+    }
     for (const v of this.anims) {
       if (!v.obj.visible) continue;
       const p = v.obj.position;
@@ -2419,6 +2430,8 @@ export class World3D implements SceneApi {
       v.anim!.update(dt);
     }
   }
+
+  private growT = 0;
 
   /** A sunk wreck slides under the water over four seconds, then is gone. */
   private sinkWrecks(dt: number, now: number) {
@@ -2530,7 +2543,7 @@ export class World3D implements SceneApi {
         }
         view.light = { x, y: gy + 1.2, z, r: 6, when: 'night' };
       } else {
-        add('tent', 0, undefined, 0, 0.6);
+        add('tent'); // (on its own spot: it blocks where it stands)
       }
       if (!ghost) {
         view.label = this.labels.add('name owner', `${escapeHtml(s.ownerName)}의 ${s.house.stage === 'house' ? '집' : '텐트'}`);
@@ -2567,21 +2580,10 @@ export class World3D implements SceneApi {
       if (sp.running) view.anim = sp;
     } else if (hasAsset(k) && FURNITURE_3D.has(k)) {
       add(k);
-    } else if (k === 'planter' || k === 'slab_planter') {
-      const pm = add('planter');
-      if (pm && k === 'slab_planter') pm.scale.set(0.55, 1, 1.6); // the group's quarter turn lays it either way
-      const n = s.plots?.length ?? 0;
-      s.plots?.forEach((pl, i) => {
-        if (!pl) return;
-        const dx = k === 'planter' ? ((i % 2) - 0.5) * 0.85 : 0;
-        const dz = k === 'planter' ? (Math.floor(i / 2) - 0.5) * 0.85 : (i - (n - 1) / 2) * 0.85;
-        const pk = ripe(pl) ? plantKey(pl.seed) : 'sprout';
-        const mesh = add(pk, 0, undefined, dx, dz);
-        if (mesh) mesh.position.y = 0.3;
-      });
-    } else if (k === 'crop') {
-      const pl = s.plots?.[0];
-      if (pl) add(ripe(pl) ? plantKey(pl.seed) : 'sprout');
+    } else if (k === 'planter' || k === 'slab_planter' || k === 'crop') {
+      const y = yardPlants(s, state.serverTime, ghost);
+      g.add(y.group);
+      view.anim = y.anim;
     } else if (k === 'garden_firepit') {
       // round stone-walled pit with greenery, a small fire inside (as on its icon)
       g.add(makeFirepit());
@@ -4469,6 +4471,18 @@ export class World3D implements SceneApi {
     }
     const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.holeTex, transparent: true, depthWrite: false }));
     sp.position.set(x, y, z);
+    // the outline that stops a bullet is a plain box: on a tent's round side the mark goes in to the cloth
+    const thing = sid === undefined ? undefined : this.structs.get(sid)?.obj;
+    if (thing) {
+      const to = new THREE.Vector3(thing.position.x - x, 0, thing.position.z - z);
+      const far = to.length();
+      if (far > 0.05) {
+        to.divideScalar(far);
+        const ray = new THREE.Raycaster(sp.position.clone().addScaledVector(to, -0.2), to, 0, Math.min(far, 0.6) + 0.2);
+        const hit = ray.intersectObject(thing, true).find((h) => ((h.object as THREE.Mesh).material as THREE.Material)?.side !== THREE.BackSide);
+        if (hit) sp.position.copy(hit.point).addScaledVector(to, -0.02);
+      }
+    }
     sp.scale.setScalar(0.22);
     this.scene.add(sp);
     this.holes.push({ obj: sp, t: 20, sid });
@@ -4784,7 +4798,7 @@ export class World3D implements SceneApi {
         if (ev.hole) {
           const hy = (ev.v ?? 75) / 100;
           this.stopTracers(ev.x, ev.y);
-          this.bulletHole(x, hy, z, ev.sid);
+          if (ev.hole === 1) this.bulletHole(x, hy, z, ev.sid);
           this.burst(x, hy, z, 0xd7ccc8, 4);
           playClip('ricochet', vol * 0.8);
         } else this.burst(x, y + 0.6, z, 0xfff176, 3);
@@ -5774,8 +5788,8 @@ export class World3D implements SceneApi {
 
   // ---------------------------------------------------------------- placement ghost
   placeProblem: string | null = null;
-  startPlacing(slot: number, kind: string) {
-    this.placing = { slot, kind, rot: 0 };
+  startPlacing(slot: number, kind: string, seed?: string) {
+    this.placing = { slot, kind, rot: 0, seed };
     this.fences.stop();
     this.showClaimRings(kind);
   }
@@ -5803,6 +5817,18 @@ export class World3D implements SceneApi {
   /** Run the next piece the other way (from the other end of the line, or the other way round a corner). */
   flipChain() {
     if (this.placing) this.fences.flip(this.fenceView());
+  }
+  /** Places just sown that no plant stands on yet. */
+  private sown: { x: number; y: number; until: number }[] = [];
+  noteSown(x: number, y: number) {
+    this.sown.push({ x, y, until: performance.now() + 900 });
+  }
+  /** Where the next seed goes: ahead of the player, in line with the plants there. */
+  private sowAt(): { x: number; y: number; problem: string | null } {
+    const c = this.placeCtx();
+    if (!c) return { x: 0, y: 0, problem: null };
+    this.sown = this.sown.filter((q) => q.until > performance.now());
+    return sowSpot(c, { x: -Math.sin(this.camYaw), y: -Math.cos(this.camYaw) }, this.sown);
   }
   /** The point on the ground things are placed at: ahead of the player in the direction the camera looks, so it is in view. */
   private placeAim(d: number) {
@@ -5859,9 +5885,10 @@ export class World3D implements SceneApi {
       townAt: (x, y) => state.map.towns.some((t) => Math.hypot(t.x - x, t.y - y) < t.r), nodeAlive: (id) => !state.nodesDown.has(id), getStruct: (id) => state.structs.get(id),
     };
   }
-  private ghostPos(): { x: number; y: number } {
+  private ghostPos(): { x: number; y: number; problem?: string | null } {
     const kind = this.placing?.kind ?? '';
     if (WALLS.has(kind)) return this.fences.at(this.fenceView());
+    if (kind === 'crop') return this.sowAt();
     const { x: bx, y: by } = this.placeAim(kind === 'tent' ? 96 : kind === 'boat' ? 72 : 56);
     const room = state.me?.inside ?? 0;
     const home = room ? state.structs.get(Math.abs(room)) : undefined;
@@ -5903,7 +5930,7 @@ export class World3D implements SceneApi {
     this.claimRings = [];
     const me = state.me;
     const my = state.myEnt();
-    if (!kind || !me || !my || me.inside || kind === 'boat') return;
+    if (!kind || !me || !my || me.inside || kind === 'boat' || kind === 'crop') return;
     const tent = kind === 'tent';
     if (!tent && ANYWHERE.has(kind)) return;
     for (const s of state.structs.values()) {
@@ -5946,12 +5973,12 @@ export class World3D implements SceneApi {
 
   private updateGhost() {
     if (!this.placing) return;
-    const key = this.placing.kind + ':' + this.placing.rot;
+    const key = this.placing.kind + ':' + this.placing.rot + ':' + (this.placing.seed ?? '');
     if (key !== this.ghostKind) {
       if (this.ghost) this.scene.remove(this.ghost);
       const fake: Struct = { id: -1, kind: this.placing.kind, x: 0, y: 0, rot: this.placing.rot, owner: '', ownerName: '', team: '', hp: 1, maxHp: 1 };
       if (this.placing.kind === 'tent') fake.house = { stage: 'tent', placedAt: 0, woodIn: 0, wood: 0, color: '', pin: '', shareTeam: false, power: 'none', transmitter: false, solar: false, windmill: false, generator: false, fuelUntil: 0, darkFloor: false, floors: 1 };
-      if (this.placing.kind === 'planter' || this.placing.kind === 'slab_planter') fake.plots = [];
+      if (this.placing.seed) fake.plots = [{ seed: this.placing.seed, plantedAt: state.serverTime, grow: 1e9 }];
       const v = this.buildStruct(fake, true);
       // plain see-through copies: never dithered away like things between the camera and the player
       v.obj.traverse((o) => {
@@ -6024,14 +6051,14 @@ export class World3D implements SceneApi {
     }
     const p = this.ghostPos();
     const ctx = this.placeCtx();
-    const problem = ctx ? placeProblem(ctx, this.placing.kind, p.x, p.y, this.placing.rot) : null;
+    const problem = p.problem !== undefined ? p.problem : ctx ? placeProblem(ctx, this.placing.kind, p.x, p.y, this.placing.rot) : null;
     this.placeProblem = problem;
     const bad = !!problem;
     // stacking: the preview sits centred on top of the piece below
     let gx = p.x;
     let gz = p.y;
     let lift = 0;
-    if (!problem && ctx) {
+    if (!problem && ctx && this.placing.kind !== 'crop') {
       const base = stackOnto(ctx, this.placing.kind, p.x, p.y);
       if (base && typeof base !== 'string') {
         gx = base.x;
@@ -7176,10 +7203,6 @@ function plantKey(seed: string): string {
   return ITEMS[seed]?.cat === 'berry' ? 'bush_' + seed : 'plant_' + seed;
 }
 
-function ripe(pl: { plantedAt: number; grow: number }): boolean {
-  return state.serverTime - pl.plantedAt >= pl.grow;
-}
-
 /** Things that lie flat on the ground, and how big they are (tiles, unturned). */
 const FLAT_SIZE: Record<string, [number, number]> = { rug_grey: [2.1, 1.5], rug_blue: [2.1, 1.5], garden_tile: [1, 1], garden_tile2: [2, 2] };
 
@@ -7205,7 +7228,7 @@ function floorOf(geometry: THREE.BufferGeometry): Ground {
 /** The ground a placed thing covers with its own floor, where no grass may grow through (null: it covers none). */
 function groundUnder(s: Struct): Ground | null {
   if (s.room || s.lift) return null;
-  const flat = FLAT_SIZE[s.kind];
+  const flat = FLAT_SIZE[s.kind] ?? BED_SIZE[s.kind];
   const model = s.kind === 'sauna' || s.kind === 'greenhouse' ? getModel(s.kind) : null;
   if (!flat && !model) return null;
   const f = flat ? { x0: -flat[0] / 2, z0: -flat[1] / 2, x1: flat[0] / 2, z1: flat[1] / 2 } : floorOf(model!.geometry);
@@ -7219,7 +7242,7 @@ function groundUnder(s: Struct): Ground | null {
 
 function structKey(s: Struct): string {
   // (a greenhouse's plants stand in its room: the house outside stays as it is)
-  const plots = s.kind === 'greenhouse' ? '' : s.plots?.map((p) => (p ? p.seed + (ripe(p) ? 'R' : 'G') : '-')).join(',') ?? '';
+  const plots = s.kind === 'greenhouse' ? '' : plotsKey(s, state.serverTime);
   const h = s.house;
   const goods = s.vend ? [...new Set(s.vend.sells.map((l) => l.stack.id))].join(',') : '';
   const show = s.show ? `${s.show.fish}:${s.show.cm ?? ''}:${s.show.g ?? ''}` : '';

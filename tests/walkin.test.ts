@@ -2,54 +2,23 @@ import { describe, expect, it } from 'vitest';
 import { DEFAULT_CONFIG } from '../src/shared/config';
 import { TICK_DT } from '../src/shared/constants';
 import { createWorld } from '../src/shared/sim';
-import { dayKey } from '../src/shared/sim/daily';
-import { GH_POWER_SPEED, greenhouseGrow } from '../src/shared/sim/farm';
+import { greenhouseGrow, growTimeFor, growth } from '../src/shared/sim/farm';
 import { count } from '../src/shared/sim/inventory';
 import { POWER_MAKE, POWER_USE, powerPlan } from '../src/shared/sim/power';
 import type { HouseData, Struct } from '../src/shared/sim/types';
 import { GH_PLOTS, plotBox, plotSpot } from '../src/shared/sim/walkin';
+import { isWaterTile } from '../src/shared/world/mapgen';
 import { SAUNA_MAX_WARMTH, SAUNA_SECONDS, doorOutside, powerBox, roomRect } from '../src/shared/sim/world';
+import { setup } from './yard';
 
-const HOUSE: HouseData = { stage: 'house', placedAt: 0, woodIn: 0, wood: 600, color: '', pin: '', shareTeam: true, power: 'none', transmitter: false, solar: false, windmill: false, generator: false, fuelUntil: 0, darkFloor: false, floors: 1 };
-
-/** A player on open grass, a house of theirs, and helpers to set things up round it. */
-function setup(house: Partial<HouseData> = {}) {
-  const w = createWorld({ ...DEFAULT_CONFIG });
-  const p = w.addPlayer({ name: '테스터', skin: 'player_orange', pid: 'test-1' });
-  p.daily = { day: dayKey(), tasks: [] };
-  w.creatures.clear();
-  // a meadow with room for a yard
-  let at = { x: 0, y: 0 };
-  for (const n of w.map.nodes) {
-    if (n.kind !== 'oak') continue;
-    const x = n.x + 200, y = n.y;
-    const offs = [[0, 0], [150, 0], [-150, 0], [0, 130], [0, -130], [150, 110], [-150, 110]];
-    if (!w.townAt(x, y) && w.map.towns.every((t) => Math.hypot(t.x - x, t.y - y) > t.r + 300) && offs.every(([dx, dy]) => w.tileAt(x + dx, y + dy) === 3 && !w.blocked(x + dx, y + dy, 30, p))) { at = { x, y }; break; }
-  }
-  expect(at.x).toBeGreaterThan(0);
-  const put = (kind: string, dx: number, dy: number, more: Partial<Struct> = {}): Struct => {
-    const s = { id: w.newId(), kind, x: at.x + dx, y: at.y + dy, rot: 0, owner: p.pid, ownerName: p.name, team: '', hp: 100, maxHp: 100, ...more } as Struct;
-    w.addStruct(s);
-    return s;
-  };
-  const home = put('tent', 0, 0, { house: { ...HOUSE, placedAt: w.time, ...house } });
-  p.x = at.x;
-  p.y = at.y + 100;
-  const act = (a: string, extra: Record<string, unknown> = {}) => w.handle(p.id, { t: 'act', a, ...extra } as never);
-  const slot = (id: string) => p.inv.findIndex((s) => s?.id === id);
-  const said = () => w.drainEvents(p).filter((e) => e.k === 'notice').map((e) => String((e as { text: string }).text));
-  const run = (sec: number) => { for (let t = 0; t < sec / TICK_DT; t++) w.step(TICK_DT); };
-  const beds = () => ({ plots: Array.from({ length: GH_PLOTS }, () => null) as Struct['plots'] });
-  /** noon, or the middle of the night */
-  const clock = (t: number) => { const len = w.cfg.DayLengthMinutes * 60; w.time += (((t - w.dayTime()) % 1) + 1) % 1 * len; };
-  const enter = (s: Struct) => { const d = doorOutside(s); p.x = d.x; p.y = d.y; act('enter', { id: s.id }); };
-  return { w, p, at, put, home, act, slot, said, run, beds, clock, enter };
-}
+/** a house with a windmill: 50 power, day and night */
+const WIND: Partial<HouseData> = { transmitter: true, windmill: true, power: 'sustainable' };
 
 describe('the greenhouse is walked into', () => {
   it('plants a seed in a plot, grows it, and grows it again after every harvest', () => {
-    const { w, p, put, act, slot, beds, enter } = setup();
+    const { w, p, put, act, slot, beds, enter, run } = setup(WIND);
     const g = put('greenhouse', 150, 0, beds());
+    run(0.1);
     w.give(p, 'seed_carrot', 1);
     // not from outside
     act('plant', { id: g.id, plot: 0, slot: slot('seed_carrot') });
@@ -63,7 +32,7 @@ describe('the greenhouse is walked into', () => {
     expect(count(p.inv, 'carrot')).toBe(0); // not ripe yet
     let had = 0;
     for (let round = 0; round < 3; round++) {
-      w.time += greenhouseGrow('carrot', false) + 1;
+      w.time += greenhouseGrow('carrot') + 1;
       act('harvest', { id: g.id, plot: 0 });
       const got = count(p.inv, 'carrot') - had;
       expect(got).toBeGreaterThanOrEqual(2);
@@ -76,30 +45,32 @@ describe('the greenhouse is walked into', () => {
   });
 
   it('sows every free plot and takes every ripe one at once; a pulled plant gives its seed back', () => {
-    const { w, p, put, act, slot, beds, enter } = setup();
+    const { w, p, put, act, slot, beds, enter, run } = setup(WIND);
     const g = put('greenhouse', 150, 0, beds());
+    run(0.1);
     w.give(p, 'seed_potato', 5);
     w.give(p, 'seed_carrot', 20);
     enter(g);
-    act('gh', { id: g.id, op: 'plantAll', slot: slot('seed_potato') });
+    act('beds', { id: g.id, op: 'plantAll', slot: slot('seed_potato') });
     expect(g.plots!.filter((x) => x?.seed === 'potato').length).toBe(5);
-    act('gh', { id: g.id, op: 'plantAll', slot: slot('seed_carrot') });
+    act('beds', { id: g.id, op: 'plantAll', slot: slot('seed_carrot') });
     expect(g.plots!.filter((x) => x?.seed === 'carrot').length).toBe(GH_PLOTS - 5);
     expect(count(p.inv, 'seed_carrot')).toBe(20 - (GH_PLOTS - 5));
-    w.time += Math.max(greenhouseGrow('potato', false), greenhouseGrow('carrot', false)) + 1;
-    act('gh', { id: g.id, op: 'harvestAll' });
+    w.time += Math.max(greenhouseGrow('potato'), greenhouseGrow('carrot')) + 1;
+    act('beds', { id: g.id, op: 'harvestAll' });
     expect(count(p.inv, 'potato')).toBeGreaterThanOrEqual(10);
     expect(count(p.inv, 'carrot')).toBeGreaterThanOrEqual((GH_PLOTS - 5) * 2);
     expect(g.plots!.every((x) => x)).toBe(true);
     const seeds = count(p.inv, 'seed_potato');
-    act('gh', { id: g.id, op: 'pull', plot: 0 });
+    act('beds', { id: g.id, op: 'pull', plot: 0 });
     expect(g.plots![0]).toBeNull();
     expect(count(p.inv, 'seed_potato')).toBe(seeds + 1);
   });
 
   it('a seed used from the bag inside goes into the nearest free plot', () => {
-    const { w, p, put, act, slot, beds, enter } = setup();
+    const { w, p, put, act, slot, beds, enter, run } = setup(WIND);
     const g = put('greenhouse', 150, 0, beds());
+    run(0.1);
     w.give(p, 'seed_carrot', 1);
     enter(g);
     const c = plotSpot(g, 9);
@@ -109,30 +80,86 @@ describe('the greenhouse is walked into', () => {
     expect(g.plots!.findIndex((x) => x)).toBe(9);
   });
 
-  it('power doubles the growth, and switching it keeps how far along everything is', () => {
-    const { w, p, home, put, act, slot, beds, run, enter } = setup({ transmitter: true, windmill: true, power: 'sustainable' });
+  it('works only with power: without it nothing is planted, picked or pulled, and the plants wait as far along as they are', () => {
+    const { w, p, home, put, act, slot, beds, run, enter, said } = setup(WIND);
     const g = put('greenhouse', 150, 0, beds());
-    run(3);
-    expect(g.powered).toBe(true);
-    w.give(p, 'seed_carrot', 1);
+    run(0.1);
+    expect(g.powered).toBe(true); // at once, not after a while
+    w.give(p, 'seed_carrot', 3);
     enter(g);
     act('plant', { id: g.id, plot: 0, slot: slot('seed_carrot') });
-    const fast = greenhouseGrow('carrot', false) / GH_POWER_SPEED;
-    expect(g.plots![0]!.grow).toBeCloseTo(fast, 3);
-    w.time += fast / 2;
+    const grow = greenhouseGrow('carrot');
+    expect(grow).toBeCloseTo(growTimeFor('carrot') / 2, 3); // twice as fast as out in the open
+    expect(g.plots![0]!.grow).toBeCloseTo(grow, 3);
+    w.time += grow / 2;
     act('house', { id: home.id, op: 'switch', sid: g.id, on: false, self: true });
-    const pl = g.plots![0]!;
     expect(g.powered).toBeFalsy();
-    expect(pl.grow).toBeCloseTo(fast * GH_POWER_SPEED, 3);
-    expect((w.time - pl.plantedAt) / pl.grow).toBeCloseTo(0.5, 2);
+    expect(growth(g.plots![0]!, w.time).k).toBeCloseTo(0.5, 2);
+    w.time += grow * 10;
+    run(3);
+    expect(growth(g.plots![0]!, w.time).k).toBeCloseTo(0.5, 2); // it stood still
+    said();
+    act('plant', { id: g.id, plot: 1, slot: slot('seed_carrot') });
+    act('beds', { id: g.id, op: 'plantAll', slot: slot('seed_carrot') });
+    act('beds', { id: g.id, op: 'harvestAll' });
+    act('beds', { id: g.id, op: 'pull', plot: 0 });
+    act('use', { slot: slot('seed_carrot') });
+    const told = said();
+    expect(told.length).toBe(5);
+    expect(told.every((t) => t.includes('전원이 꺼져'))).toBe(true);
+    expect(g.plots!.filter((x) => x).length).toBe(1);
+    expect(count(p.inv, 'seed_carrot')).toBe(2);
+    // the power is back: it goes on from there
+    act('house', { id: home.id, op: 'switch', sid: g.id, on: true, self: true });
+    expect(growth(g.plots![0]!, w.time).left).toBeCloseTo(grow / 2, 0);
+    w.time += grow / 2 + 1;
+    act('harvest', { id: g.id, plot: 0 });
+    expect(count(p.inv, 'carrot')).toBeGreaterThanOrEqual(2);
+  });
+
+  it('a solar panel alone is not enough for it; what was ripe when the power went stays ripe', () => {
+    const { w, p, home, put, act, beds, run, enter, said, clock } = setup({ transmitter: true, windmill: true, solar: true, power: 'sustainable' });
+    clock(0.45);
+    const g = put('greenhouse', 150, 0, beds());
+    run(0.1);
+    g.plots![0] = { seed: 'carrot', plantedAt: w.time - 1000, grow: greenhouseGrow('carrot') };
+    home.house!.windmill = false; // 25 left, and it needs 30
+    run(3);
+    expect(g.powered).toBeFalsy();
+    expect(growth(g.plots![0]!, w.time).k).toBe(1);
+    enter(g);
+    said();
+    act('harvest', { id: g.id, plot: 0 });
+    expect(said().some((t) => t.includes('전력 30이 들어와야'))).toBe(true);
+    expect(count(p.inv, 'carrot')).toBe(0);
+    put('solar_panel', -120, 60); // 15 more by day
+    run(0.1);
+    expect(g.powered).toBe(true);
+    act('harvest', { id: g.id, plot: 0 });
+    expect(count(p.inv, 'carrot')).toBeGreaterThanOrEqual(2);
+  });
+
+  it('picked up without power it still gives everything back', () => {
+    const { w, p, put, act, run, beds } = setup();
+    const g = put('greenhouse', 150, 0, beds());
+    g.plots![0] = { seed: 'carrot', plantedAt: w.time - 1000, grow: greenhouseGrow('carrot') };
+    g.plots![1] = { seed: 'potato', plantedAt: w.time - 10, grow: greenhouseGrow('potato') };
+    run(0.1);
+    expect(g.powered).toBeFalsy();
+    p.x = g.x;
+    p.y = g.y + 60;
+    act('pickup', { id: g.id });
+    expect(w.structs.has(g.id)).toBe(false);
+    expect([count(p.inv, 'greenhouse'), count(p.inv, 'seed_carrot'), count(p.inv, 'seed_potato'), count(p.inv, 'potato')]).toEqual([1, 1, 1, 0]);
+    expect(count(p.inv, 'carrot')).toBeGreaterThanOrEqual(2);
   });
 
   it('plants that sell for more take longer', () => {
-    expect(greenhouseGrow('black_lotus', false)).toBeGreaterThan(greenhouseGrow('carrot', false) * 2);
+    expect(greenhouseGrow('black_lotus')).toBeGreaterThan(greenhouseGrow('carrot') * 2);
   });
 
   it('a greenhouse saved the old way comes back with the same plant in every plot and what it had grown', () => {
-    const { w, p, put } = setup();
+    const { w, p, put } = setup(WIND);
     const g = put('greenhouse', 150, 0, { gh: { seed: 'carrot', stored: 7, next: 0, auto: true } as Struct['gh'] });
     const empty = put('greenhouse', -150, 0, { gh: { seed: '', stored: 0, next: 0, auto: true } as Struct['gh'] });
     const save = JSON.parse(JSON.stringify(w.serialize()));
@@ -146,7 +173,10 @@ describe('the greenhouse is walked into', () => {
     const q = w2.addPlayer({ name: '테스터', skin: 'player_orange', pid: p.pid });
     const had = count(q.inv, 'carrot');
     q.inside = g2.id;
-    w2.handle(q.id, { t: 'act', a: 'gh', id: g2.id, op: 'harvestAll' } as never);
+    w2.step(TICK_DT);
+    w2.step(TICK_DT);
+    expect(g2.powered).toBe(true);
+    w2.handle(q.id, { t: 'act', a: 'beds', id: g2.id, op: 'harvestAll' } as never);
     expect(count(q.inv, 'carrot') - had).toBe(7);
   });
 
@@ -304,15 +334,15 @@ describe('house power', () => {
     const sauna = put('sauna', 150, 110);
     const gh = put('greenhouse', 150, -60, beds());
     run(3);
-    // 50 made: greenhouse 30 + sauna 20; the well and the lamp get nothing
-    expect([gh, sauna, well, lamp].map((s) => !!s.powered)).toEqual([true, true, false, false]);
-    act('house', { id: home.id, op: 'switch', kind: 'sauna', on: false, self: true });
+    // 50 made: first the greenhouse (30) and the well (10), which do nothing without it; the sauna (20), warm without power too, has to wait; the lamp (5) still fits
     expect([gh, sauna, well, lamp].map((s) => !!s.powered)).toEqual([true, false, true, true]);
-    act('house', { id: home.id, op: 'switch', kind: 'sauna', on: true, self: true });
-    expect([gh, sauna, well, lamp].map((s) => !!s.powered)).toEqual([true, true, false, false]);
+    act('house', { id: home.id, op: 'switch', kind: 'greenhouse', on: false, self: true });
+    expect([gh, sauna, well, lamp].map((s) => !!s.powered)).toEqual([false, true, true, true]);
+    act('house', { id: home.id, op: 'switch', kind: 'greenhouse', on: true, self: true });
+    expect([gh, sauna, well, lamp].map((s) => !!s.powered)).toEqual([true, false, true, true]);
     const p = plan(w, home);
     expect(p.demand).toBe(POWER_USE.greenhouse + POWER_USE.sauna + POWER_USE.elec_well + POWER_USE.lamp_post);
-    expect(p.used).toBe(50);
+    expect(p.used).toBe(45);
   });
 
   it('solar panels rest at night, the windmill does not; panels in the yard count too', () => {
@@ -335,9 +365,10 @@ describe('house power', () => {
 });
 
 describe('the electric well', () => {
-  it('fills every empty bottle when it is used, with or without power', () => {
-    const { w, p, put, act, said } = setup();
+  it('fills every empty bottle when it is used, while it has power', () => {
+    const { w, p, home, put, act, said, run, slot } = setup(WIND);
     const s = put('elec_well', 0, 130);
+    run(0.1);
     w.give(p, 'empty_bottle', 7);
     p.x = s.x + 300;
     p.y = s.y;
@@ -350,5 +381,150 @@ describe('the electric well', () => {
     said();
     act('fill', { id: s.id });
     expect(said().some((t) => t.includes('빈 병이 없습니다'))).toBe(true);
+    // switched off no water comes, neither from the well nor by using a bottle beside it
+    act('house', { id: home.id, op: 'switch', sid: s.id, on: false, self: true });
+    w.give(p, 'empty_bottle', 2);
+    said();
+    act('fill', { id: s.id });
+    act('use', { slot: slot('empty_bottle') });
+    expect(said().filter((t) => t.includes('전원이 꺼져')).length).toBe(2);
+    expect(count(p.inv, 'empty_bottle')).toBe(2);
+    act('house', { id: home.id, op: 'switch', sid: s.id, on: true, self: true });
+    act('use', { slot: slot('empty_bottle') });
+    expect(count(p.inv, 'empty_bottle')).toBe(0);
+  });
+
+  it('gives no water in a yard without power, but the sea does', () => {
+    const { w, p, put, act, said, run, slot } = setup();
+    const s = put('elec_well', 0, 130);
+    run(0.1);
+    w.give(p, 'empty_bottle', 3);
+    p.x = s.x;
+    p.y = s.y + 40;
+    said();
+    act('fill', { id: s.id });
+    expect(said().some((t) => t.includes('전력 10이 들어와야'))).toBe(true);
+    expect(count(p.inv, 'water_bottle')).toBe(0);
+    // at the shore
+    const m = w.map;
+    const i = m.tiles.findIndex((t, k) => t === 3 && isWaterTile(m.tiles[k + 1]) && !w.blocked((k % m.w) * 32 + 16, Math.floor(k / m.w) * 32 + 16, 10, p));
+    expect(i).toBeGreaterThan(0);
+    p.x = (i % m.w) * 32 + 16;
+    p.y = Math.floor(i / m.w) * 32 + 16;
+    act('use', { slot: slot('empty_bottle') });
+    expect(count(p.inv, 'water_bottle')).toBe(3);
+  });
+});
+
+describe('plants outside', () => {
+  const half = growTimeFor('carrot') / 2;
+  const plot = (w: ReturnType<typeof setup>['w'], seed = 'carrot', age = 0) => ({ seed, plantedAt: w.time - age, grow: growTimeFor(seed) });
+
+  it('grow twice as fast while a sprinkler or a well runs near them, as far along as they were', () => {
+    for (const kind of ['sprinkler', 'elec_well']) {
+      const { w, home, put, act, run } = setup(WIND);
+      const near = put('crop', 60, 120, { plots: [plot(w, 'carrot', 90)] });
+      const box = put('planter', 120, 100, { plots: [plot(w, 'carrot', 90), null, null, null] });
+      const far = put('crop', -140, -100, { plots: [plot(w, 'carrot', 90)] });
+      run(0.1);
+      expect(near.plots![0]!.grow).toBe(growTimeFor('carrot'));
+      const s = put(kind, 90, 130);
+      run(0.1);
+      expect(s.powered).toBe(true);
+      for (const c of [near, box]) {
+        expect(c.plots![0]!.grow).toBeCloseTo(half, 3);
+        expect(growth(c.plots![0]!, w.time).k).toBeCloseTo(0.25, 2);
+      }
+      expect(far.plots![0]!.grow).toBe(growTimeFor('carrot'));
+      // switched off: back to the usual pace
+      act('house', { id: home.id, op: 'switch', sid: s.id, on: false, self: true });
+      expect(near.plots![0]!.grow).toBe(growTimeFor('carrot'));
+      expect(growth(near.plots![0]!, w.time).k).toBeCloseTo(0.25, 2);
+      act('house', { id: home.id, op: 'switch', sid: s.id, on: true, self: true });
+      expect(near.plots![0]!.grow).toBeCloseTo(half, 3);
+      // and taken away
+      w.removeStruct(s.id);
+      run(0.1);
+      expect(near.plots![0]!.grow).toBe(growTimeFor('carrot'));
+    }
+  });
+
+  it('a seed put in the ground beside a running sprinkler is as fast from the start', () => {
+    const { w, p, at, put, act, run, slot } = setup(WIND);
+    put('sprinkler', 90, 130);
+    run(0.1);
+    w.give(p, 'seed_carrot', 1);
+    p.x = at.x + 40;
+    p.y = at.y + 130;
+    p.face = Math.PI / 2;
+    act('use', { slot: slot('seed_carrot') });
+    const c = [...w.structs.values()].find((s) => s.kind === 'crop')!;
+    expect(c.plots![0]!.grow).toBeCloseTo(half, 3);
+  });
+
+  it('planters: every free plot sown, every ripe one picked; berries stay, the rest leaves its plot empty', () => {
+    const { w, p, put, act, slot } = setup();
+    const s = put('planter', 0, 140, { plots: [null, plot(w, 'blueberry', 9999), null, null] });
+    w.give(p, 'seed_carrot', 9);
+    act('beds', { id: s.id, op: 'plantAll', slot: slot('seed_carrot') });
+    expect(s.plots!.map((x) => x?.seed)).toEqual(['carrot', 'blueberry', 'carrot', 'carrot']);
+    expect(count(p.inv, 'seed_carrot')).toBe(6);
+    w.time += growTimeFor('carrot') + 1;
+    act('beds', { id: s.id, op: 'harvestAll' });
+    expect(s.plots!.map((x) => x?.seed)).toEqual([undefined, 'blueberry', undefined, undefined]);
+    expect(count(p.inv, 'carrot')).toBeGreaterThanOrEqual(6);
+    expect(count(p.inv, 'blueberry')).toBeGreaterThanOrEqual(2);
+    expect(growth(s.plots![1]!, w.time).k).toBe(0); // it bears again after a while
+    act('beds', { id: s.id, op: 'pull', plot: 1 });
+    expect(s.plots!.every((x) => !x)).toBe(true);
+    expect(count(p.inv, 'seed_blueberry')).toBe(1);
+  });
+
+  it('a planter picked up brings what is ripe, and the seeds of the rest, into the bag', () => {
+    const { w, p, put, act } = setup();
+    const s = put('planter', 0, 140, { plots: [plot(w, 'carrot', 9999), plot(w, 'potato', 5), plot(w, 'blueberry', 9999), null] });
+    act('pickup', { id: s.id });
+    const seeds = ['carrot', 'potato', 'blueberry'].map((x) => count(p.inv, 'seed_' + x));
+    // the ripe carrot is harvested, which uses it up; a bush would have borne again, so its seed comes too
+    expect([count(p.inv, 'planter'), ...seeds, count(p.inv, 'potato')]).toEqual([1, 0, 1, 1, 0]);
+    expect(count(p.inv, 'carrot')).toBeGreaterThanOrEqual(2);
+    expect(count(p.inv, 'blueberry')).toBeGreaterThanOrEqual(2);
+    expect(w.drops.size).toBe(0);
+  });
+
+  it('pulling a ripe plant up makes no seeds out of nothing: it gives what picking it gives', () => {
+    const { w, p, put, act } = setup();
+    const c = put('crop', 0, 130, { plots: [plot(w, 'carrot', 9999)] });
+    act('beds', { id: c.id, op: 'pull', plot: 0 });
+    expect(w.structs.has(c.id)).toBe(false);
+    expect(count(p.inv, 'carrot')).toBeGreaterThanOrEqual(2);
+    expect(count(p.inv, 'seed_carrot')).toBe(0);
+  });
+
+  it('a plant pulled out of the ground leaves nothing there and gives its seed back; nobody else can', () => {
+    const { w, p, at, put, act } = setup();
+    const c = put('crop', 0, 130, { plots: [plot(w, 'carrot', 30)] });
+    const other = w.addPlayer({ name: '손님', skin: 'player_orange', pid: 'test-3' });
+    other.x = at.x + 20;
+    other.y = at.y + 110;
+    w.handle(other.id, { t: 'act', a: 'beds', id: c.id, op: 'pull', plot: 0 } as never);
+    expect(w.structs.has(c.id)).toBe(true);
+    act('beds', { id: c.id, op: 'pull', plot: 0 });
+    expect(w.structs.has(c.id)).toBe(false);
+    expect(count(p.inv, 'seed_carrot')).toBe(1);
+  });
+
+  it('rain helps what grows outside, not what grows in a greenhouse', () => {
+    const { w, put, run, beds } = setup(WIND);
+    const c = put('crop', 0, 130, { plots: [plot(w, 'carrot', 30)] });
+    const g = put('greenhouse', 150, 0, beds());
+    run(0.1);
+    g.plots![0] = { seed: 'carrot', plantedAt: w.time, grow: greenhouseGrow('carrot') };
+    const left = () => [c, g].map((s) => growth(s.plots![0]!, w.time).left);
+    const [c0, g0] = left();
+    w.rainOnCrops(300);
+    const [c1, g1] = left();
+    expect(c0 - c1).toBeCloseTo(100, 1);
+    expect(g1).toBe(g0);
   });
 });

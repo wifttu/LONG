@@ -16,8 +16,11 @@ export const POWER_USE: Record<string, number> = {
 /** What each source makes: a house's own (behind its transmitter), then the ones set up in the yard. */
 export const POWER_MAKE = { solar: 25, windmill: 50, generator: 110, solar_panel: 15, portable_gen: 40 } as const;
 
-/** Who is served first when there isn't enough: what guards the place, what works, then what only shines. */
-const ORDER = ['auto_defender', 'marksman', 'greenhouse', 'sauna', 'elec_well', 'sprinkler', 'fountain', 'lamp_post', 'village_lamp'];
+/** Things that use power or make it. */
+export const isElectric = (kind: string): boolean => kind in POWER_USE || kind === 'solar_panel' || kind === 'portable_gen';
+
+/** Who is served first when there isn't enough: what guards the place, what does nothing without power, the sauna (warm without it too), then what only shines. */
+const ORDER = ['auto_defender', 'marksman', 'greenhouse', 'elec_well', 'sprinkler', 'sauna', 'fountain', 'lamp_post', 'village_lamp'];
 
 export interface PowerPlan {
   /** made right now, and what everything switched on asks for */
@@ -70,7 +73,7 @@ export function powerPlan(h: Struct, structs: Iterable<Struct>, time: number, da
   const own = kinds[hd.power as PowerKind]?.now ?? 0; // no kind picked: none of its own
   const plan: PowerPlan = { supply: own, demand: 0, used: 0, own, kinds, yard: [], things: [] };
   for (const s of structs) {
-    if (s.owner !== h.owner || !(s.kind in POWER_USE || s.kind === 'solar_panel' || s.kind === 'portable_gen') || !inYard(h, s)) continue;
+    if (s.owner !== h.owner || !isElectric(s.kind) || !inYard(h, s)) continue;
     const use = POWER_USE[s.kind];
     if (use) {
       plan.things.push({ s, use, on: false });

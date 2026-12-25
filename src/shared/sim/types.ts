@@ -79,6 +79,8 @@ export interface Plot {
   seed: string;       // plant item id
   plantedAt: number;
   grow: number;       // seconds needed
+  /** it stands still, this far along (0..1): a greenhouse without power */
+  held?: number;
   /** exactly this many come off it (what an old greenhouse had stored) */
   n?: number;
   /** picked before: a bush keeps its size, only the fruit comes again */
@@ -301,7 +303,7 @@ export type GameEvent =
   /** tag 'region': the place-name notice on entering a region (the client skips it while a panel is open) */
   | { k: 'notice'; text: string; kind?: 'info' | 'good' | 'bad' | 'event'; tag?: 'region' }
   /** room: which space it happens in (0 outdoors, else the tent/house id) when that matters; others only hear it */
-  | { k: 'fx'; fx: string; x: number; y: number; x2?: number; y2?: number; v?: number; id?: number; h?: number; mx?: number; on?: 'node' | 'struct'; hole?: number; /** the placed thing a bullet hole is on (it goes when the thing goes) */ sid?: number; sp?: number; rg?: number; it?: string; a?: number[]; room?: number; /** a creature's attack: whom it goes for, and on a hit the creature that struck */ to?: number; by?: number }
+  | { k: 'fx'; fx: string; x: number; y: number; x2?: number; y2?: number; v?: number; id?: number; h?: number; mx?: number; on?: 'node' | 'struct'; /** a bullet stopped here: 1 leaves its mark, 2 leaves none (a room's wall) */ hole?: number; /** the placed thing a bullet hole is on (it goes when the thing goes) */ sid?: number; sp?: number; rg?: number; it?: string; a?: number[]; room?: number; /** a creature's attack: whom it goes for, and on a hit the creature that struck */ to?: number; by?: number }
   | { k: 'struct'; s: Struct }
   | { k: 'unstruct'; id: number }
   | { k: 'node'; id: number; up: boolean; hp?: number }

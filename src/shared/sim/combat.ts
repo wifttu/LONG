@@ -8,9 +8,9 @@ import { MAX_STEP, groundAt } from '../world/height';
 import { hash2 } from '../rng';
 import { QUESTS } from '../data/progress';
 import { removeItem } from './inventory';
-import { rescaleGreenhouse } from './farm';
+import { pumps, tendCrops, tendGreenhouse } from './farm';
 import { POWER_USE, powerPlan, type PowerPlan } from './power';
-import { SHOT_Z, bodyCovers, feetZ, feetZIn, rayBlock, shotClear, structCovers, structSpan } from './los';
+import { SHOT_Z, TURRET_Z, bodyCovers, feetZ, feetZIn, flightStop, roomStop, segRect, segRound, shotClear, structCovers, structSpan } from './los';
 import type { Struct } from './types';
 import { STRUCT_HP } from './structhp';
 import { STRUCT_TOP, roomHome, roomRect, structShape, structTop, type Creature, type Drop, type Player, type Proj, type World } from './world';
@@ -535,7 +535,7 @@ export function updateCombat(w: World, dt: number) {
     updateTownTurrets(w);
     updatePlayerTurrets(w);
   }
-  if (w.tick % 40 === 0) updatePower(w);
+  if (w.powerDue || w.tick % 40 === 0) updatePower(w);
 }
 
 function segCircle(x1: number, y1: number, x2: number, y2: number, cx: number, cy: number, r: number): boolean {
@@ -731,56 +731,44 @@ function stepProj(w: World, b: Proj, dt: number) {
   const y2 = b.y + b.vy * dt;
   const dist = Math.hypot(x2 - b.sx, y2 - b.sy);
   const owner = w.players.get(b.owner) ?? null;
-  // walls
+  // what stands in its way first, and how far along this step (0..1) it gets
+  let end = 1;
+  let wall = false;
+  let struck: Struct | null = null;
   if (!b.pierce) {
-    // terrain rising above the bullet, wall tiles, trunks, rocks and house walls
-    const hitAt = b.room ? null : rayBlock(w, x1, y1, b.z + SHOT_Z, x2, y2, b.z + SHOT_Z);
-    if (hitAt) {
-      w.emitNear(hitAt.x, hitAt.y, { k: 'fx', fx: 'spark', x: hitAt.x, y: hitAt.y, v: Math.round((b.z + SHOT_Z) * 100), hole: 1 });
-      w.projs.delete(b.id);
-      return;
+    // terrain rising above the bullet, wall tiles, trunks, rocks and house walls; in a room its walls
+    const h = b.z + SHOT_Z;
+    const t = b.room ? roomStop(w, b.room, x1, y1, x2, y2, h) : flightStop(w, x1, y1, h, x2, y2, h);
+    if (t >= 0) {
+      end = t;
+      wall = true;
     }
-    // solid structures stop bullets; turrets take damage
-    for (const id of w.gridQuery(w.structGrid, x2, y2, 100)) {
+    // placed things: at their real outline, corners and ends too
+    const up = TURRETS[b.item] ? TURRET_Z : SHOT_Z;
+    for (const id of w.gridQuery(w.structGrid, (x1 + x2) / 2, (y1 + y2) / 2, Math.hypot(x2 - x1, y2 - y1) / 2 + 70)) {
       const s = w.structs.get(id);
       if (!s || (s.room ?? 0) !== (b.room ?? 0)) continue;
       const sh = structShape(s);
-      if (!sh) continue;
-      const r = sh.type === 'circle' ? sh.r : Math.min(sh.w ?? 20, sh.h ?? 20) / 2 + 4;
-      if (sh.type === 'house') {
-        // bullets do not pass house walls
-        const inside1 = Math.abs(x1 - s.x) < sh.w / 2 && Math.abs(y1 - s.y) < sh.h / 2;
-        const inside2 = Math.abs(x2 - s.x) < sh.w / 2 && Math.abs(y2 - s.y) < sh.h / 2;
-        if (inside1 !== inside2) {
-          w.projs.delete(b.id);
-          return;
-        }
-        continue;
-      }
+      // (house walls are done above; through an open gate or door it flies on)
+      if (!sh || sh.type === 'house' || ((s.kind === 'gate' || s.kind === 'lock_door') && s.open)) continue;
       // a level bullet flies over things below its height (the floor seen from up the stairs)
-      if (!structCovers(w, s, b.z)) continue;
-      if (segCircle(x1, y1, x2, y2, s.x, s.y, r)) {
-        if (s.turret && !b.fromCreature) damageStruct(w, s, b.dmg, owner);
-        else if (owner && !b.fromCreature && b.structDmg > 0 && s.kind !== 'shooting_plate') {
-          // a player's bullets wear things down too (guns carry a reduced damage vs structures)
-          const dmg = b.dmg * falloffAt(b, Math.hypot(x2 - b.sx, y2 - b.sy)) * b.structDmg;
-          if (isOwnKnockable(s, owner)) knockOwn(w, s, dmg);
-          else damageStruct(w, s, dmg, owner);
-        }
-        w.emitNear(x2, y2, { k: 'fx', fx: 'spark', x: x2, y: y2, v: Math.round((b.z + SHOT_Z) * 100), hole: 1, sid: s.id });
-        w.projs.delete(b.id);
-        return;
-      }
+      if (!structCovers(w, s, b.z, up)) continue;
+      const at = sh.type === 'circle' ? segRound(x1, y1, x2, y2, s.x, s.y, sh.r) : segRect(x1, y1, x2, y2, s.x, s.y, sh.w / 2 + 1, sh.h / 2 + 1);
+      if (at < 0 || at > end || (struck && at === end)) continue;
+      end = at;
+      struck = s;
     }
   }
+  const ex = x1 + (x2 - x1) * end;
+  const ey = y1 + (y2 - y1) * end;
   const falloff = falloffAt(b, dist);
-  // players
+  // players on the way there
   for (const p of w.players.values()) {
     if (p.dead || p.id === b.owner) continue;
     if (Math.abs(p.x - x2) > 60 || Math.abs(p.y - y2) > 60) continue;
     if ((b.room ?? 0) !== p.inside) continue;
     if (!b.pierce && !bodyCovers(w, p.x, p.y, b.z, p.inside)) continue;
-    if (segCircle(x1, y1, x2, y2, p.x, p.y, p.radius + 3)) {
+    if (segCircle(x1, y1, ex, ey, p.x, p.y, p.radius + 3)) {
       if (b.fromCreature) damagePlayer(w, p, b.dmg * falloff, null, { gun: true, creature: true });
       else if (b.owner === 0) damagePlayer(w, p, b.dmg, null, { gun: true, turret: true });
       else damagePlayer(w, p, b.dmg * falloff, owner, { gun: true });
@@ -795,12 +783,33 @@ function stepProj(w: World, b: Proj, dt: number) {
       if (Math.abs(c.x - x2) > 70 || Math.abs(c.y - y2) > 70) continue;
       const def = CREATURES[c.type];
       if (!b.pierce && !bodyCovers(w, c.x, c.y, b.z)) continue;
-      if (segCircle(x1, y1, x2, y2, c.x, c.y, def.radius + 3)) {
+      if (segCircle(x1, y1, ex, ey, c.x, c.y, def.radius + 3)) {
         damageCreature(w, c, b.dmg * falloff, owner);
         w.projs.delete(b.id);
         return;
       }
     }
+  }
+  if (struck) {
+    const s = struck;
+    // the mark goes where the bullet met it (on a low thing, on its top edge)
+    const v = Math.round(Math.min(b.z + SHOT_Z, structSpan(w, s)[1] - 0.1) * 100);
+    if (s.turret && !b.fromCreature) damageStruct(w, s, b.dmg, owner);
+    else if (owner && !b.fromCreature && b.structDmg > 0 && s.kind !== 'shooting_plate') {
+      // a player's bullets wear things down too (guns carry a reduced damage vs structures)
+      const dmg = b.dmg * falloff * b.structDmg;
+      if (isOwnKnockable(s, owner)) knockOwn(w, s, dmg);
+      else damageStruct(w, s, dmg, owner);
+    }
+    w.emitNear(ex, ey, { k: 'fx', fx: 'spark', x: ex, y: ey, v, hole: 1, sid: s.id, room: b.room ?? 0 });
+    w.projs.delete(b.id);
+    return;
+  }
+  if (wall) {
+    // (a room's walls drop out of the way of the camera: a mark would hang in the air there)
+    w.emitNear(ex, ey, { k: 'fx', fx: 'spark', x: ex, y: ey, v: Math.round((b.z + SHOT_Z) * 100), hole: b.room ? 2 : 1, room: b.room ?? 0 });
+    w.projs.delete(b.id);
+    return;
   }
   b.x = x2;
   b.y = y2;
@@ -938,12 +947,19 @@ export function housePower(w: World, h: Struct): PowerPlan {
 
 /** Switch every electric thing on or off by what its house makes. */
 export function updatePower(w: World) {
+  w.powerDue = false;
   const on = new Set<number>();
   for (const h of w.structs.values()) if (h.house) for (const t of housePower(w, h).things) if (t.on) on.add(t.s.id);
+  let water = '';
   for (const s of w.structs.values()) {
-    if (!(s.kind in POWER_USE) || !!s.powered === on.has(s.id)) continue;
+    if (!(s.kind in POWER_USE)) continue;
+    let changed = !!s.powered !== on.has(s.id);
     s.powered = on.has(s.id);
-    if (s.kind === 'greenhouse') rescaleGreenhouse(s, w.time);
-    w.updateStruct(s);
+    if (s.kind === 'greenhouse' && tendGreenhouse(s, w.time)) changed = true;
+    if (changed) w.updateStruct(s);
+    if (pumps(s)) water += `${s.id}:${s.x},${s.y} `;
   }
+  if (water === w.waterers) return;
+  w.waterers = water;
+  tendCrops(w);
 }

@@ -8,7 +8,8 @@ import { ANIMALS, CREATURES, type Behavior } from '../../shared/data/creatures';
 import { FISH, ITEMS } from '../../shared/data/items';
 import { ACHIEVEMENTS } from '../../shared/data/progress';
 import { SHOPS } from '../../shared/data/shops';
-import { EntFlags, type GameEvent, type Struct } from '../../shared/sim/types';
+import { EntFlags, type GameEvent, type Plot, type Struct } from '../../shared/sim/types';
+import { growth, ripe } from '../../shared/sim/farm';
 import { fishBites, fishSky, isNightTime, spotToward } from '../../shared/sim/fishing';
 import { fmtSize } from '../../shared/sim/fishsize';
 import { doorOutside, hasRoom, powerBox, roomHome, roomRect, structShape, COOK_STATIONS } from '../../shared/sim/world';
@@ -22,16 +23,17 @@ import { sfx } from '../sound';
 import { state } from '../state';
 import { achToast, amount, art, closePopup, closeSheet, currentSheet, drawArt, h, icon, iconArt, initPopups, initSheets, initToasts, coin, itemName, mk, openSheet, popup, rarityLabel, sheetOpen, toast } from './core';
 import { soundBoard } from './soundboard';
-import { houseSetupDialog, mapImage, openCook, openInventory, openMap, pinDialog, recipeBook, refreshOpenPanels, openPeople, showContainer, showPeople, showShop, showStruct, showTrade, showVend, structChanged } from './panels';
-import { growth, openGreenhouse } from './greenhouse';
+import { houseSetupDialog, mapImage, openCook, openInventory, openMap, pinDialog, recipeBook, refreshOpenPanels, openPeople, showContainer, showPeople, showShop, showStruct, showTrade, showVend, structChanged, structGone } from './panels';
+import { openBeds } from './beds';
 import { BOLT_SVG, openPower } from './power';
 import { drawQuestPin, questTargets } from './questnav';
+import { isSowing, makeSowBar, stopSowing, updateSowBar } from './sow';
 
 const act = (a: string, extra: Record<string, unknown> = {}) => ctx.act(a, extra);
 
 interface Interactable {
   label: string;
-  /** picture from the icon atlas: an item id or a screen icon ('ui_door'...); 'bolt' is the power's lightning */
+  /** picture from the icon atlas: an item id or a screen icon ('ui_door'...); 'bolt' is the power's lightning, 'bolt-off' none of it */
   icon: string;
   d: number;
   run: () => void;
@@ -251,8 +253,10 @@ export function initHud(root: HTMLElement) {
   const fishing = h('div', { class: 'fishing', id: 'fishing' }, h('div', { class: 'fish-title' }, ''), h('div', { class: 'bar big' }, h('div', { class: 'fill' })), h('button', { class: 'reel-btn', onclick: () => reel() }, '릴 감기!'), h('button', { class: 'btn small ghost', onclick: () => act('fishStop') }, '그만두기'));
   const placeBar = h('div', { class: 'place-bar', id: 'place-bar' }, h('button', { class: 'btn ghost', onclick: () => { if (ctx.scene?.placing) ctx.scene.placing.rot = (ctx.scene.placing.rot + 1) % 4; } }, '↻ 회전'), h('button', { class: 'btn', id: 'place-ok', onclick: () => confirmPlace() }, '✔ 설치'), h('button', { class: 'btn ghost', onclick: () => stopPlacing() }, '✕ 취소'), h('button', { class: 'btn ghost hidden', id: 'place-flip', title: '다음 울타리를 반대쪽으로', onclick: () => ctx.scene?.flipChain() }, '⇄ 반대쪽'), h('div', { class: 'place-why', id: 'place-why' }));
   const death = h('div', { class: 'death', id: 'death' });
-  const cookBar = h('div', { class: 'cookbar', id: 'cookbar' });
-  const bathBar = h('div', { class: 'cookbar bath', id: 'bathbar' }, art('hot_pack'), h('span', { class: 'v' }));
+  // what goes on over time, at the foot of the screen: the dish on the fire, the sauna's warmth, a greenhouse without power
+  const cookBar = h('div', { class: 'cookbar', id: 'cookbar' }, h('span', { class: 'i' }), h('span', { class: 'v' }));
+  const bathBar = h('div', { class: 'cookbar', id: 'bathbar' }, art('hot_pack'), h('span', { class: 'v' }));
+  const darkBar = h('div', { class: 'cookbar', id: 'darkbar' }, h('span', { class: 'pw-bolt', html: BOLT_SVG }), '전력이 없어 온실이 멈췄어요');
   root.append(
     top,
     chatDock,
@@ -268,8 +272,8 @@ export function initHud(root: HTMLElement) {
     throwCancel,
     fishing,
     placeBar,
-    cookBar,
-    bathBar,
+    makeSowBar(),
+    h('div', { class: 'pills' }, cookBar, bathBar, darkBar),
     death,
     h('div', { class: 'crosshair', id: 'crosshair' }),
     photoBar(),
@@ -303,6 +307,7 @@ export function initHud(root: HTMLElement) {
     quick,
     cookBar,
     bathBar,
+    darkBar,
     mount: side.querySelector('#btn-mount') as HTMLElement,
   };
   (top.querySelector('#minimap') as HTMLElement).addEventListener('click', () => openMap());
@@ -318,6 +323,7 @@ export function initHud(root: HTMLElement) {
       closePopup();
       closeSheet();
       if (placing) stopPlacing();
+      stopSowing();
       if (ctx.scene?.photo) photoMode(false);
     }
     if (code === 'Space' || (code === 'KeyF' && state.me?.fishing)) reel();
@@ -336,6 +342,7 @@ export function initHud(root: HTMLElement) {
   });
   state.on('snap', () => updateStats());
   state.on('struct', (s) => structChanged(s as Struct));
+  state.on('unstruct', (id) => structGone(id as number));
   state.on('chat', (ev) => addChat(ev as Extract<GameEvent, { k: 'chat' }>));
   state.on('notice', (ev) => {
     const e = ev as Extract<GameEvent, { k: 'notice' }>;
@@ -590,7 +597,7 @@ function photoBar(): HTMLElement {
 }
 
 function photoMode(on: boolean) {
-  if (on && (placing || state.me?.fishing || state.me?.dead)) return toast('지금은 사진 모드를 열 수 없어요.', 'bad');
+  if (on && (placing || isSowing() || state.me?.fishing || state.me?.dead)) return toast('지금은 사진 모드를 열 수 없어요.', 'bad');
   ctx.scene?.setPhotoMode(on);
   document.body.classList.toggle('photo-mode', on);
   document.body.classList.toggle('photo-names', on && photoNames);
@@ -817,11 +824,11 @@ function updateInteract() {
     list.sort((a, b) => score(a) - score(b));
     current = list[0] ?? null;
   }
-  els.actionBtn.classList.toggle('hidden', !current || !!me.fishing || placing);
+  els.actionBtn.classList.toggle('hidden', !current || !!me.fishing || placing || isSowing());
   if (current) {
     if (els.actIcon.dataset.k !== current.icon) {
       els.actIcon.dataset.k = current.icon;
-      els.actIcon.replaceChildren(current.icon === 'bolt' ? h('span', { class: 'act-bolt', html: BOLT_SVG }) : art(current.icon));
+      els.actIcon.replaceChildren(current.icon.startsWith('bolt') ? h('span', { class: 'act-bolt' + (current.icon === 'bolt-off' ? ' off' : ''), html: BOLT_SVG }) : art(current.icon));
     }
     els.actLabel.textContent = current.label;
     if (current.hint) els.actLabel.append(h('span', { class: 'act-hint' }, current.hint));
@@ -1064,10 +1071,20 @@ function structInteract(s: Struct, d: number): Interactable {
   let ic: string = s.kind;
   if (s.kind === 'crop') {
     const pl = s.plots?.[0];
-    const ready = pl && state.serverTime - pl.plantedAt >= pl.grow;
-    label = ready ? '수확: ' + itemName(pl!.seed) : `${itemName(pl?.seed ?? '')} 자라는 중`;
-    ic = pl?.seed ?? 'ui_tools';
-    return { label, icon: ic, d, pri: 3, run: () => (ready ? act('harvest', { id: s.id, plot: 0 }) : act('open', { kind: 'struct', id: s.id })) };
+    if (!pl) return { label, icon: 'ui_tools', d, pri: 3, run: () => {} };
+    const see = () => act('open', { kind: 'struct', id: s.id });
+    if (ripe(pl, state.serverTime)) return { label: '수확: ' + itemName(pl.seed), icon: pl.seed, d, pri: 3, run: () => act('harvest', { id: s.id, plot: 0 }) };
+    return { label: itemName(pl.seed), icon: pl.seed, d, pri: 3, run: see, hint: leftText(pl) };
+  }
+  if (s.kind === 'planter' || s.kind === 'slab_planter') {
+    // tap: everything ripe at once; hold (or nothing ripe): its plots
+    const plots = s.plots ?? [];
+    const see = () => act('open', { kind: 'struct', id: s.id });
+    const done = plots.filter((pl) => pl && ripe(pl, state.serverTime)) as Plot[];
+    const free = plots.filter((pl) => !pl).length;
+    if (done.length) return { label: done.length > 1 ? `모두 수확 ${done.length}` : '수확: ' + itemName(done[0].seed), icon: done[0].seed, d, pri: 3, run: () => act('beds', { id: s.id, op: 'harvestAll' }), more: see, hint: '길게: 화분 보기' };
+    const next = (plots.filter(Boolean) as Plot[]).sort((a, b) => growth(a, state.serverTime).left - growth(b, state.serverTime).left)[0];
+    return { label: free ? '씨앗 심기' : name, icon: free ? 'seed_carrot' : s.kind, d, pri: 3, run: see, hint: free ? `빈 칸 ${free}개` : leftText(next) };
   }
   if (COOK_STATIONS.includes(s.kind)) return { label: '요리하기', icon: 'ui_cook', d, pri: 3, run: () => openCook(s.id, s.kind === 'matches' ? '모닥불' : name) };
   if (s.kind === 'boat') {
@@ -1080,6 +1097,8 @@ function structInteract(s: Struct, d: number): Interactable {
   if (hasRoom(s)) return { label: (mine ? name : `${s.ownerName}의 ${name}`) + ' 들어가기', icon: s.kind, d, pri: 2, run: () => act('enter', { id: s.id }), more: view, hint: mine ? '길게: 옮기기·회수' : undefined };
   if (s.kind === 'elec_well') {
     const n = count(me.inv, 'empty_bottle');
+    // (its pump runs on power: without it the window tells why, and the way to the switch)
+    if (!s.powered) return { label: name, icon: s.kind, d, pri: 3, run: view ?? (() => act('fill', { id: s.id })), hint: s.off ? '전원 꺼짐' : '전력 없음' };
     return { label: '물 채우기', icon: 'water_bottle', d, pri: 3, run: () => act('fill', { id: s.id }), more: view, hint: n ? `빈 병 ${n}개` : '빈 병 없음' };
   }
   if (s.kind === 'gate' || s.kind === 'lock_door') {
@@ -1098,13 +1117,20 @@ function plotButtons(s: Struct, x: number, y: number): Interactable[] {
     const d = Math.hypot(x - Math.max(b.x, Math.min(x, b.x + b.w)), y - Math.max(b.y, Math.min(y, b.y + b.h)));
     if (d > 34) return;
     const at = { ...plotSpot(s, i), d, pri: 3 };
-    const view = () => openGreenhouse(s.id, i);
+    const view = () => openBeds(s.id, i);
+    // (it works only with power)
+    if (!s.powered) return void out.push({ ...at, label: pl ? itemName(pl.seed) : '빈 칸', icon: 'bolt-off', run: view, hint: '전력이 없어 멈춤' });
     if (!pl) return void out.push({ ...at, label: '씨앗 심기', icon: 'seed_carrot', run: view });
-    const g = growth(pl);
-    if (g.k >= 1) out.push({ ...at, pri: 2, label: '수확: ' + itemName(pl.seed), icon: pl.seed, run: () => act('harvest', { id: s.id, plot: i }), more: view, hint: '길게: 화단 보기' });
-    else out.push({ ...at, label: itemName(pl.seed), icon: pl.seed, run: view, hint: g.left >= 60 ? `${Math.ceil(g.left / 60)}분 남음` : `${Math.ceil(g.left)}초 남음` });
+    if (ripe(pl, state.serverTime)) out.push({ ...at, pri: 2, label: '수확: ' + itemName(pl.seed), icon: pl.seed, run: () => act('harvest', { id: s.id, plot: i }), more: view, hint: '길게: 화단 보기' });
+    else out.push({ ...at, label: itemName(pl.seed), icon: pl.seed, run: view, hint: leftText(pl) });
   });
   return out;
+}
+
+/** How long a plant still takes, for the action button. */
+function leftText(pl: Plot): string {
+  const { left } = growth(pl, state.serverTime);
+  return left >= 60 ? `${Math.ceil(left / 60)}분 남음` : `${Math.ceil(left)}초 남음`;
 }
 
 let nodeIndex: Map<string, { id: number; kind: string; x: number; y: number }[]> | null = null;
@@ -1161,14 +1187,17 @@ function updateOverlays() {
   // cooking progress
   if (me.cooking) {
     const left = me.cooking.until - state.serverTime;
-    els.cookBar.textContent = `🍳 ${itemName(me.cooking.out.id)} ${Math.max(0, left).toFixed(1)}초${me.cooking.left ? ` · 남은 ${me.cooking.left}` : ''}`;
+    setIcon(els.cookBar, me.cooking.out.id);
+    setText(els.cookBar, `${itemName(me.cooking.out.id)} ${Math.max(0, left).toFixed(1)}초${me.cooking.left ? ` · ${me.cooking.left}개 더` : ''}`);
     els.cookBar.classList.add('open');
   } else els.cookBar.classList.remove('open');
-  // in the sauna: how much good it has done so far
-  const bath = me.inside ? state.structs.get(roomHome(me.inside)) : undefined;
-  const bathing = bath?.kind === 'sauna' && !me.dead;
-  els.bathBar.classList.toggle('open', bathing);
-  if (bathing) {
+  // in the sauna: how much good it has done so far; in a greenhouse without power: why nothing grows
+  const host = me.inside && !me.dead ? state.structs.get(roomHome(me.inside)) : undefined;
+  const bath = host?.kind === 'sauna' ? host : undefined;
+  const dark = host?.kind === 'greenhouse' && !host.powered;
+  els.bathBar.classList.toggle('open', !!bath);
+  els.darkBar.classList.toggle('open', dark);
+  if (bath) {
     const warm = Math.max(0, (me.buffs.find((b) => b.id === 'cold_resist_90')?.until ?? 0) - state.serverTime);
     const t = warm >= 60 ? `${Math.floor(warm / 60)}분` : `${Math.floor(warm)}초`;
     setText(els.bathBar, `${me.energy >= 99.5 ? '기력 가득' : '기력 회복 중'} · 나가도 ${t} 동안 따뜻해요${bath.powered ? ' · 전력 2배' : ''}`);
@@ -1190,10 +1219,13 @@ function updateOverlays() {
   // placement bar
   els.placeBar.classList.toggle('open', placing);
   document.getElementById('place-flip')?.classList.toggle('hidden', !placing || !ctx.scene?.chainActive);
+  if (isSowing()) placing = false;
+  updateSowBar();
 }
 
 // ---------------------------------------------------------------- placement
 function startPlacing(slot: number, kind: string) {
+  stopSowing();
   placing = true;
   ctx.scene?.startPlacing(slot, kind);
   closeSheet();

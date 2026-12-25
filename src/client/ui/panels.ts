@@ -11,6 +11,8 @@ import { SHOPS, sellTotal } from '../../shared/data/shops';
 import { STORE_SKINS } from '../../shared/data/skins';
 import { talkLine } from '../../shared/data/dialogue';
 import { taskLabel } from '../../shared/sim/daily';
+import { ripe } from '../../shared/sim/farm';
+import { POWER_USE } from '../../shared/sim/power';
 import type { ContestView } from '../../shared/sim/contest';
 import type { PetOffer } from '../../shared/sim/pets';
 import { fmtSize, fmtWeight } from '../../shared/sim/fishsize';
@@ -29,8 +31,10 @@ import { state } from '../state';
 import { Biome, T } from '../../shared/world/mapgen';
 import { amountBox, art, cashNum, clear, coin, closePopup, closeSheet, compPct, confirmBox, currentSheet, drawArt, emojiIcon, fmtTime, h, icon, iconArt, itemName, mk, openSheet, popup, rarityLabel, refreshSheet, sheetOpen, toast } from './core';
 import { drawNpcPin, drawQuestPin, questTargets } from './questnav';
+import { openBeds } from './beds';
 import { refreshSoon } from './live';
 import { powerLine, powerSummary, powerView } from './power';
+import { startSowing } from './sow';
 import { UPG_TEXT, housePic, matLine, skyPic, upgHead } from './upg';
 
 const act = (a: string, extra: Record<string, unknown> = {}) => ctx.act(a, extra);
@@ -203,7 +207,7 @@ function itemButtons(i: number, after: () => void = () => {}): HTMLElement[] {
   const b = (label: string, f: () => void, cls = 'btn') => btns.push(h('button', { class: cls, onclick: () => { after(); f(); } }, label));
   if (d.food && !d.raw) b('먹기', () => act('use', { slot: i }));
   if (d.equip) b('장착', () => act('equip', { slot: i }));
-  if (d.seed) b(state.structs.get(me.inside)?.kind === 'greenhouse' ? '화단에 심기' : '땅에 심기', () => act('use', { slot: i }));
+  if (d.seed) b(state.structs.get(me.inside)?.kind === 'greenhouse' ? '화단에 심기' : '땅에 심기', () => (me.inside ? act('use', { slot: i }) : startSowing(s.id)));
   if (d.place) b('설치하기', () => { closeSheet(); act('use', { slot: i }); });
   if (d.blueprint) b('공부하기', () => act('use', { slot: i }));
   if (d.tool && !d.equip && d.tool !== 'paint') {
@@ -1388,7 +1392,7 @@ export function showStruct(data: typeof lastStruct) {
 }
 
 /** Move or pick up your own placed thing (not houses or crops). */
-function ownerTools(s: Struct, isOwner: boolean): HTMLElement | null {
+export function ownerTools(s: Struct, isOwner: boolean): HTMLElement | null {
   if (!isOwner || s.house || s.kind === 'crop') return null;
   const take = (ask: string, label: string) => h('button', { class: 'btn ghost small', onclick: () => confirmBox(ask, () => { closeSheet(); act('pickup', { id: s.id }); }, label) }, label);
   // the matches are spent once the fire is lit: it can only be put out
@@ -1398,7 +1402,7 @@ function ownerTools(s: Struct, isOwner: boolean): HTMLElement | null {
     { class: 'head-tools' },
     h('button', { class: 'btn small', onclick: () => { closeSheet(); act('move', { id: s.id }); } }, '↔ 옮기기'),
     PAINTABLE.has(s.kind) && paintsInBag().length ? h('button', { class: 'btn ghost small', onclick: () => paintPicker(s) }, '칠하기') : null,
-    take(`${josa(itemName(s.kind), '을', '를')} 회수할까요?${s.kind === 'greenhouse' && s.plots?.some((x) => x) ? ' 다 자란 것과 씨앗은 가방으로 옵니다.' : s.inv || s.plots?.some((x) => x) || s.vend || s.show ? ' 안에 든 물건도 가방으로 옵니다.' : ''}`, '회수'),
+    take(`${josa(itemName(s.kind), '을', '를')} 회수할까요?${s.plots?.some((x) => x) ? ' 다 자란 것과 씨앗은 가방으로 옵니다.' : s.inv || s.vend || s.show ? ' 안에 든 물건도 가방으로 옵니다.' : ''}`, '회수'),
   );
 }
 
@@ -1424,6 +1428,7 @@ function paintPicker(s: Struct) {
 function renderStruct() {
   const d = lastStruct!;
   const s = d.s;
+  if (s.plots && s.kind !== 'greenhouse') return openBeds(s.id);
   const me = state.me!;
   const name = s.house ? (s.house.stage === 'house' ? `${s.ownerName}의 집` : `${s.ownerName}의 텐트`) : s.kind === 'crop' ? '작물' : ITEMS[s.kind]?.name ?? s.kind;
   const body = h('div');
@@ -1447,12 +1452,12 @@ function renderStruct() {
     return openCook(s.id, s.kind === 'matches' ? '모닥불' : name);
   } else if (s.kind === 'greenhouse') {
     const plots = s.plots ?? [];
-    const grown = plots.filter((x) => x && state.serverTime - x.plantedAt >= x.grow).length;
+    const grown = plots.filter((x) => x && ripe(x, state.serverTime)).length;
     const used = plots.filter((x) => x).length;
     body.append(
       h('div', { class: 'card row' }, icon('greenhouse', undefined, { small: true }), h('div', { class: 'line-main' }, h('div', null, used ? `${plots.length}칸 중 ${used}칸에 심었어요` : '아직 심은 것이 없어요'), h('div', { class: 'muted' }, grown ? `지금 ${grown}칸을 딸 수 있어요` : '안에 들어가 화단에 씨앗을 심으세요. 따고 나면 다시 자라요.'))),
       powerLine(s) ?? '',
-      h('div', { class: 'muted' }, '전력을 주면 식물이 2배 빨리 자라요.'),
+      h('div', { class: 'muted' }, '전력이 들어오는 동안만 심고 기르고 딸 수 있어요. 끊기면 식물은 자라던 만큼 멈춰 있다가 이어서 자라요.'),
     );
   } else if (s.kind === 'sauna') {
     body.append(
@@ -1461,14 +1466,13 @@ function renderStruct() {
     );
   } else if (s.kind === 'elec_well') {
     const n = count(me.inv, 'empty_bottle');
+    const on = !!s.powered && n > 0;
     body.append(
-      h('div', { class: 'card row' }, icon('water_bottle', undefined, { small: true }), h('div', { class: 'line-main' }, h('div', null, '빈 병에 물 채우기'), h('div', { class: 'muted' }, n ? `가방에 빈 병 ${n}개` : '가방에 빈 병이 없어요. 키르스텐 장비점에서 팔아요.')),
-        h('button', { class: 'btn small' + (n ? '' : ' disabled'), onclick: () => n && act('fill', { id: s.id }) }, `${n || ''}${n ? '개 ' : ''}채우기`)),
+      h('div', { class: 'card row' }, icon('water_bottle', undefined, { small: true }), h('div', { class: 'line-main' }, h('div', null, '빈 병에 물 채우기'), h('div', { class: 'muted' }, !s.powered ? '전력이 들어와야 물이 나와요' : n ? `가방에 빈 병 ${n}개` : '가방에 빈 병이 없어요. 키르스텐 장비점에서 팔아요.')),
+        h('button', { class: 'btn small' + (on ? '' : ' disabled'), onclick: () => on && act('fill', { id: s.id }) }, `${n || ''}${n ? '개 ' : ''}채우기`)),
       powerLine(s) ?? '',
-      h('div', { class: 'muted' }, '전력을 주고 근처 화분에 심으면 2배 빨리 자라요. 물 채우기는 전력이 없어도 돼요.'),
+      h('div', { class: 'muted' }, '전력이 들어오는 동안 근처의 화분과 땅에 심은 식물도 2배 빨리 자라요.'),
     );
-  } else if (s.plots) {
-    body.append(plotsView(s));
   } else if (s.vend) {
     body.append(vendOwnerView(s));
   } else if (s.kind === 'sign') {
@@ -1508,13 +1512,6 @@ function renderStruct() {
   openSheet('struct:' + s.id, name, body.childElementCount === 1 && body.firstElementChild?.classList.contains('dual') ? (body.firstElementChild as HTMLElement) : body, { tabs: head, refresh: renderStruct, full: structTab === 'storage' });
 }
 
-function seedPicker(onPick: (slot: number) => void): HTMLElement {
-  const me = state.me!;
-  const seeds = me.inv.map((s, i) => ({ s, i })).filter((x) => x.s && ITEMS[x.s.id]?.seed);
-  if (!seeds.length) return h('div', { class: 'muted' }, '가방에 씨앗이 없습니다. 작업대에서 수확물 4개로 씨앗을 만들 수 있습니다.');
-  return h('div', { class: 'row wrap' }, ...seeds.map(({ s, i }) => h('button', { class: 'pick', onclick: () => onPick(i) }, icon(s!.id, s!.n, { small: true }), itemName(s!.id))));
-}
-
 const FISH_IDS = new Set(FISH.map((f) => f.id));
 
 /** A fish tank or mount: the fish on show and its record, or the bag's fish to put in. */
@@ -1538,31 +1535,6 @@ function showView(s: Struct): HTMLElement {
       ? h('div', { class: 'row wrap' }, ...fish.map(({ x, i }) => h('button', { class: 'pick', onclick: () => act('show', { id: s.id, op: 'put', slot: i }) }, icon(x!.id, x!.n, { small: true }), itemName(x!.id))))
       : h('div', { class: 'muted' }, '가방에 물고기가 없습니다.'),
   );
-}
-
-function plotsView(s: Struct): HTMLElement {
-  const wrap = h('div');
-  const now = state.serverTime;
-  wrap.append(h('div', { class: 'muted' }, '물가나 스프링클러 근처 화분은 2배 빨리 자랍니다. 베리 덤불은 수확 후 다시 열매를 맺습니다.'));
-  s.plots!.forEach((pl, i) => {
-    if (!pl) {
-      if (s.kind === 'crop') return;
-      wrap.append(h('div', { class: 'card' }, h('div', { class: 'card-title' }, `${i + 1}번 칸 · 비어 있음`), seedPicker((slot) => act('plant', { id: s.id, plot: i, slot }))));
-      return;
-    }
-    const left = pl.grow - (now - pl.plantedAt);
-    const pct = Math.min(100, Math.floor(((now - pl.plantedAt) / pl.grow) * 100));
-    wrap.append(
-      h(
-        'div',
-        { class: 'card row' },
-        icon(pl.seed),
-        h('div', { class: 'line-main' }, h('div', null, itemName(pl.seed)), h('div', { class: 'bar' }, h('div', { class: 'fill', style: `width:${pct}%` })), h('div', { class: 'muted' }, left > 0 ? `${fmtTime(left)} 남음` : '수확 가능!')),
-        left <= 0 ? h('button', { class: 'btn small', onclick: () => act('harvest', { id: s.id, plot: i }) }, '수확') : null,
-      ),
-    );
-  });
-  return wrap;
 }
 
 /**
@@ -2280,17 +2252,22 @@ export function refreshOpenPanels() {
   const cur = currentSheet();
   if (!cur) return;
   if (cur === 'inv' || cur === 'cook' || cur.startsWith('struct:') || cur.startsWith('shop:') || cur.startsWith('cont:')) refreshSheet();
-  else if (cur.startsWith('gh:') || cur.startsWith('power:')) refreshSoon();
+  else if (cur.startsWith('beds:') || cur.startsWith('power:')) refreshSoon();
 }
 
 /** A placed thing changed: the windows that show it as it stands follow. */
 export function structChanged(s: Struct) {
   const cur = currentSheet();
   if (!cur) return;
-  if (cur === 'gh:' + s.id || cur.startsWith('power:')) return refreshSoon();
+  if (cur === 'beds:' + s.id || (cur.startsWith('beds:') && s.kind in POWER_USE) || cur.startsWith('power:')) return refreshSoon();
   if (!cur.startsWith('struct:') || !lastStruct) return;
   if (lastStruct.s.id === s.id) lastStruct.s = s;
   if (lastStruct.s.id === s.id || lastStruct.house?.id === s.id || structTab === 'power') refreshSoon();
+}
+
+/** A thing is gone (a plant pulled, a planter picked up): its window goes with it. */
+export function structGone(id: number) {
+  if (currentSheet() === 'beds:' + id) closeSheet();
 }
 
 export { toast };

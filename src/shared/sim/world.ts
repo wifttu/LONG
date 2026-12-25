@@ -36,7 +36,8 @@ import type { FishRecord, FishSize } from './fishsize';
 import { WRECK_LOCK, findWreckSpot, hitsWreck, makeWreck, type WreckState } from './wreck';
 import { petWatch } from './pets';
 import { PET_BY_ID } from '../data/pets';
-import { convertGreenhouse } from './farm';
+import { convertGreenhouse, growth } from './farm';
+import { isElectric } from './power';
 import { WALK_IN, benchHeight, fixtures, isWalkIn } from './walkin';
 
 export interface Creature {
@@ -894,6 +895,7 @@ export class World {
   addStruct(s: Struct) {
     this.structs.set(s.id, s);
     this.structGrid[this.cellOf(s.x, s.y)].push(s.id);
+    if (s.house || isElectric(s.kind)) this.powerDue = true;
     this.emitAll({ k: 'struct', s });
   }
   updateStruct(s: Struct) {
@@ -944,6 +946,7 @@ export class World {
       for (const p of thrown) this.putOutside(p, out.x, out.y);
     }
     this.structs.delete(id);
+    if (s.house || isElectric(s.kind)) this.powerDue = true;
     // whatever was stacked on it comes down to the ground
     for (const o of this.structs.values()) {
       if (o.stackOn !== id) continue;
@@ -1508,21 +1511,25 @@ export class World {
     this.emitAll({ k: 'weather', w: next, until: this.weatherUntil });
   }
 
-  /** Rain waters every outdoor planter and field: crops still growing gain a third of the shower's length. */
+  /** Rain waters every outdoor planter and field (not through a greenhouse's roof): crops still growing gain a third of the shower's length. */
   rainOnCrops(span: number) {
     for (const s of this.structs.values()) {
-      if (!s.plots || s.room || this.biomeAt(s.x, s.y) === Biome.CAVE) continue;
+      if (!s.plots || s.room || s.kind === 'greenhouse' || this.biomeAt(s.x, s.y) === Biome.CAVE) continue;
       let changed = false;
       for (const pl of s.plots) {
-        if (!pl) continue;
-        const left = pl.grow - (this.time - pl.plantedAt);
-        if (left <= 0) continue;
+        const { left } = pl ? growth(pl, this.time) : { left: 0 };
+        if (!pl || !left) continue;
         pl.plantedAt -= Math.min(left, span / 3);
         changed = true;
       }
       if (changed) this.updateStruct(s);
     }
   }
+
+  /** the sprinklers and wells that run (see updatePower): the crops round them are timed anew when this changes */
+  waterers = '-';
+  /** who has power is worked out at the next tick: something that makes or uses it was set up or taken away, or the world just came up */
+  powerDue = true;
 
   /** trades between players in progress */
   ptrades = new Map<number, PTrade>();
@@ -2200,7 +2207,7 @@ function box(s: Struct, w: number, h: number): Shape {
 
 export function structShape(s: Struct): Shape | null {
   if (s.house) {
-    if (s.house.stage !== 'house') return { type: 'circle', r: 22 };
+    if (s.house.stage !== 'house') return box(s, 66, 40); // the whole tent, as it is drawn
     // 4 tiles wide and 3 deep with one floor (as deep as the house model is); the second floor widens its front to 5
     const front = s.house.floors === 2 ? 160 : 128;
     return (s.rot ?? 0) % 2 ? { type: 'house', w: 96, h: front } : { type: 'house', w: front, h: 96 };
@@ -2273,9 +2280,11 @@ export function structShape(s: Struct): Shape | null {
       return { type: 'circle', r: 7 };
     case 'sign':
       return { type: 'circle', r: 6 };
+    // the two buildings one walks into: their real walls, corners and all
     case 'greenhouse':
+      return box(s, 72, 80);
     case 'sauna':
-      return box(s, 64, 48);
+      return box(s, 60, 54);
     case 'shop_counter':
       return (s.rot ?? 0) % 2 ? { type: 'rect', w: 28, h: 64 } : { type: 'rect', w: 64, h: 28 };
     case 'planter':
