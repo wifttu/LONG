@@ -2,9 +2,9 @@
 //
 //   node tools/remake_animals.mjs <boar|lynx|moose|hazel_hen|ptarmigan> <original.glb> <out.glb>
 //
-// What an original gets on the way (see ANIMALS): every foot reaches the ground, lumps and
-// ragged ends go, and its blurred painted eyes become shining beads like the other animals'.
-// The colours are its own. It is thinned out to the other animals' size, with flat faces
+// What an original gets on the way (see ANIMALS): lumps and ragged ends go, and its blurred
+// painted eyes become shining beads like the other animals'. The colours are its own but for
+// the few places named there. It is thinned out to the other animals' size, with flat faces
 // like theirs.
 
 import { readFileSync, writeFileSync } from 'node:fs';
@@ -16,16 +16,17 @@ import sharp from 'sharp';
 
 /**
  * Each animal in its original's measures: the original is one unit long, head +z, up +y.
- * eyes: [the side (or in front) it is looked at from, height, and depth (or x), its size];
- * legs: [the knee's height, the depth between front and hind legs (none: two legs)]: below the
- * knee each leg grows until its foot stands as low as the lowest; fix: what else it needs, before that.
+ * back: it came with its head to -z and is turned round first; pale: its colours came out
+ * darker than its picture's and are lifted back; eyes: [the side (or in front) it is looked at
+ * from, height, depth (or x), its size, how deep it sits in that]; combs: a grouse's red brow over each eye;
+ * fix: what else it needs, before the eyes go in.
  */
 const ANIMALS = {
   boar: { eyes: [['right', 0.091, 0.3235, 0.026], ['left', 0.095, 0.3225, 0.026]], fix: boar },
-  lynx: { eyes: [['front', 0.124, -0.0575, 0.024], ['front', 0.124, 0.0545, 0.024]], legs: [-0.17, 0], fix: lynx },
-  moose: { eyes: [['right', 0.122, 0.334, 0.0145], ['left', 0.121, 0.329, 0.0145]], legs: [-0.2, -0.1] },
-  hazel_hen: { eyes: [['right', 0.263, 0.363, 0.0225], ['left', 0.264, 0.363, 0.0225]], legs: [-0.33], fix: hazelHen },
-  ptarmigan: { eyes: [['right', 0.319, 0.36, 0.0185], ['left', 0.319, 0.365, 0.0185]], legs: [-0.33] },
+  lynx: { pale: true, eyes: [['front', 0.106, -0.096, 0.04, 0.34], ['front', 0.106, 0.096, 0.04, 0.34]], fix: lynx },
+  moose: { pale: true, back: true, eyes: [['right', 0.038, 0.207, 0.03], ['left', 0.038, 0.207, 0.03]], fix: () => oldEyes(([x, y, z]) => Math.abs(x) > 0.04 && Math.hypot(y - 0.037, z - 0.207) < 0.045) },
+  hazel_hen: { pale: true, eyes: [['front', 0.29, -0.094, 0.042], ['front', 0.29, 0.094, 0.042]], combs: true, fix: hazelHen },
+  ptarmigan: { pale: true, eyes: [['front', 0.31, -0.106, 0.042], ['front', 0.31, 0.106, 0.042]], combs: true, fix: ptarmigan },
 };
 const [name, src, out] = process.argv.slice(2);
 const animal = ANIMALS[name];
@@ -33,7 +34,7 @@ if (!animal || !src || !out) {
   console.error(`usage: node tools/remake_animals.mjs <${Object.keys(ANIMALS).join('|')}> <original.glb> <out.glb>`);
   process.exit(1);
 }
-/** triangles in all, the picture's side, and its rows kept free at the bottom for the eyes' two colours */
+/** triangles in all, the picture's side, and its rows kept free at the bottom for the colours of the beads and combs */
 const TRIANGLES = 5000,
   SIDE = 1024,
   SPARE = 48;
@@ -49,8 +50,10 @@ const pos = Float32Array.from(prim.getAttribute('POSITION').getArray()),
   idx = Uint32Array.from(prim.getIndices().getArray());
 const n = pos.length / 3,
   F = idx.length / 3;
+if (animal.back) for (let v = 0; v < n * 3; v += 3) [pos[v], pos[v + 2]] = [-pos[v], -pos[v + 2]];
 const { data: tex, info } = await sharp(Buffer.from(prim.getMaterial().getBaseColorTexture().getImage())).removeAlpha().raw().toBuffer({ resolveWithObject: true });
 const [TW, TH] = [info.width, info.height];
+if (animal.pale) for (let i = 0; i < tex.length; i++) tex[i] = Math.min(255, 275 * (tex[i] / 255) ** 0.7);
 const at = (v) => [pos[v * 3], pos[v * 3 + 1], pos[v * 3 + 2]];
 const dot = (u, v) => (Math.min(TH - 1, Math.max(0, Math.floor(v * TH))) * TW + Math.min(TW - 1, Math.max(0, Math.floor(u * TW)))) * 3;
 
@@ -98,26 +101,14 @@ function grow(pick, rings) {
   for (let r = 0; r < rings; r++) for (const p of [...pick]) for (const q of round[p]) pick.add(q);
   return pick;
 }
-/** Takes a lump off: its places go down to a smooth skin through the ones round it, and so do its colours. */
-function takeOff(pick, what) {
-  // a place's colour, from its corners in the picture
-  const tone = Array.from({ length: N }, () => [0, 0, 0, 0]);
-  for (let v = 0; v < n; v++) {
-    const d = dot(uv[v * 2], uv[v * 2 + 1]);
-    for (let k = 0; k < 3; k++) tone[P[v]][k] += tex[d + k];
-    tone[P[v]][3]++;
-  }
-  const color = tone.map((c) => [c[0] / c[3], c[1] / c[3], c[2] / c[3]]);
-  sheet(pick, spot);
-  sheet(pick, color);
+/** Every dot of the picture on the faces that touch a picked place, and two dots round them: `f(its three corners, b, e, where in the picture)`. */
+function dots(pick, f) {
   let faces = 0;
   for (let t = 0; t < idx.length; t += 3) {
     const v = [idx[t], idx[t + 1], idx[t + 2]];
     if (!v.some((x) => pick.has(P[x]))) continue;
     faces++;
-    // its spot in the picture, two dots wider all round
     const q = v.map((x) => [uv[x * 2] * TW, uv[x * 2 + 1] * TH]),
-      c = v.map((x) => color[P[x]]),
       D = (q[1][0] - q[0][0]) * (q[2][1] - q[0][1]) - (q[2][0] - q[0][0]) * (q[1][1] - q[0][1]);
     if (Math.abs(D) < 1e-6) continue;
     const m = 2 / Math.sqrt(Math.abs(D)),
@@ -128,11 +119,103 @@ function takeOff(pick, what) {
         const b = ((x + 0.5 - q[0][0]) * (q[2][1] - q[0][1]) - (q[2][0] - q[0][0]) * (y + 0.5 - q[0][1])) / D,
           e = ((q[1][0] - q[0][0]) * (y + 0.5 - q[0][1]) - (x + 0.5 - q[0][0]) * (q[1][1] - q[0][1])) / D;
         if (b < -m || e < -m || b + e > 1 + m) continue;
-        for (let k = 0; k < 3; k++) tex[(y * TW + x) * 3 + k] = Math.min(255, Math.max(0, c[0][k] + b * (c[1][k] - c[0][k]) + e * (c[2][k] - c[0][k])));
+        f(v, b, e, (y * TW + x) * 3);
       }
   }
+  return faces;
+}
+const put = (d, c) => {
+  for (let k = 0; k < 3; k++) tex[d + k] = Math.min(255, Math.max(0, c[k]));
+};
+/**
+ * Takes a lump off: its places go down to a smooth skin through the ones round it, and so do its colours.
+ * keep: the skin stays, only the colours go; as: places that lend their neighbours this colour, not their own;
+ * then: `f(where on the animal, the smooth colour, the colour there)` for a last word on each dot.
+ */
+function takeOff(pick, what, { keep = false, as = [], then = (_, c) => c } = {}) {
+  // a place's colour, from its corners in the picture
+  const tone = Array.from({ length: N }, () => [0, 0, 0, 0]);
+  for (let v = 0; v < n; v++) {
+    const d = dot(uv[v * 2], uv[v * 2 + 1]);
+    for (let k = 0; k < 3; k++) tone[P[v]][k] += tex[d + k];
+    tone[P[v]][3]++;
+  }
+  const color = tone.map((c) => [c[0] / c[3], c[1] / c[3], c[2] / c[3]]);
+  for (const [places, c] of as) for (const p of places) color[p] = c;
+  if (!keep) sheet(pick, spot);
+  sheet(pick, color);
+  const was = Uint8Array.from(tex),
+    between = (list, [i, j, l], b, e) => [0, 1, 2].map((k) => list[i][k] + b * (list[j][k] - list[i][k]) + e * (list[l][k] - list[i][k]));
+  const faces = dots(pick, (v, b, e, d) => {
+    const at3 = v.map((x) => P[x]);
+    put(d, then(between(spot, at3, b, e), between(color, at3, b, e), [was[d], was[d + 1], was[d + 2]]));
+  });
   console.log(`${what}: ${pick.size} places, ${faces} faces`);
 }
+/** Repaints the picked places dot by dot: `f(where on the animal, the colour there)` gives the new colour, or nothing. */
+function tint(pick, f) {
+  const was = Uint8Array.from(tex);
+  dots(pick, (v, b, e, d) => {
+    const [i, j, l] = v.map((x) => spot[P[x]]),
+      c = f([0, 1, 2].map((k) => i[k] + b * (j[k] - i[k]) + e * (l[k] - i[k])), [was[d], was[d + 1], was[d + 2]]);
+    if (c) put(d, c);
+  });
+}
+/** The picture between the pieces of the skin takes the colours at their edges: a thinned-out face may reach over an edge, and must not find an old colour there. */
+function spread() {
+  const on = new Uint8Array(TW * TH);
+  for (let t = 0; t < idx.length; t += 3) {
+    const q = [0, 1, 2].map((k) => [uv[idx[t + k] * 2] * TW, uv[idx[t + k] * 2 + 1] * TH]),
+      D = (q[1][0] - q[0][0]) * (q[2][1] - q[0][1]) - (q[2][0] - q[0][0]) * (q[1][1] - q[0][1]);
+    if (Math.abs(D) < 1e-6) continue;
+    const [xs, ys] = [0, 1].map((k) => q.map((p) => p[k]));
+    for (let y = Math.max(0, Math.floor(Math.min(...ys))); y <= Math.min(TH - 1, Math.max(...ys)); y++)
+      for (let x = Math.max(0, Math.floor(Math.min(...xs))); x <= Math.min(TW - 1, Math.max(...xs)); x++) {
+        const b = ((x + 0.5 - q[0][0]) * (q[2][1] - q[0][1]) - (q[2][0] - q[0][0]) * (y + 0.5 - q[0][1])) / D,
+          e = ((q[1][0] - q[0][0]) * (y + 0.5 - q[0][1]) - (x + 0.5 - q[0][0]) * (q[1][1] - q[0][1])) / D;
+        if (b >= 0 && e >= 0 && b + e <= 1) on[y * TW + x] = 1;
+      }
+  }
+  for (let ring = 0; ring < 24; ring++) {
+    const next = [];
+    for (let i = 0; i < on.length; i++) {
+      if (on[i]) continue;
+      const x = i % TW,
+        near = [x ? i - 1 : -1, x < TW - 1 ? i + 1 : -1, i - TW, i + TW].filter((j) => j >= 0 && j < on.length && on[j]);
+      if (near.length) next.push([i, near]);
+    }
+    for (const [i, near] of next) put(i * 3, [0, 1, 2].map((k) => near.reduce((c, j) => c + tex[j * 3 + k], 0) / near.length));
+    for (const [i] of next) on[i] = 1;
+  }
+}
+/** 0 at a, 1 at b, softly in between */
+const ease = (a, b, x) => {
+  const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
+  return t * t * (3 - 2 * t);
+};
+/** How far inside a shape's edge (less than none: outside), seen from the front and the same on both sides: [x out, y] from its top to its bottom. */
+function inside(edge, x, y) {
+  const s = Math.abs(x);
+  let best = 9,
+    over = false;
+  for (let i = 0; i + 1 < edge.length; i++) {
+    const [[ax, ay], [bx, by]] = [edge[i], edge[i + 1]],
+      t = Math.min(1, Math.max(0, ((s - ax) * (bx - ax) + (y - ay) * (by - ay)) / ((bx - ax) ** 2 + (by - ay) ** 2)));
+    best = Math.min(best, Math.hypot(s - ax - t * (bx - ax), y - ay - t * (by - ay)));
+    if (y > ay !== y > by && s < ax + ((y - ay) / (by - ay)) * (bx - ax)) over = !over;
+  }
+  return over ? best : -best;
+}
+const blend = (a, b, t) => a.map((x, k) => x + (b[k] - x) * t);
+/** The places whose colour in the picture is like that. */
+const toned = (f) => {
+  const pick = new Set();
+  for (let v = 0; v < n; v++) {
+    const d = dot(uv[v * 2], uv[v * 2 + 1]);
+    if (f([tex[d], tex[d + 1], tex[d + 2]], at(v))) pick.add(P[v]);
+  }
+  return pick;
+};
 
 const where = (f) => new Set(spot.flatMap((p, i) => (f(...p) ? [i] : [])));
 
@@ -157,66 +240,75 @@ function boar() {
   console.log(`front legs ${((longer - 1) * 100).toFixed(0)}% longer`);
 }
 
-/** The tufts on its ears were a hook and a stump: both become points. Two thorns behind the front legs go. */
+const dark = ([r, g, b]) => r + g + b < 230 && r - b < 40,
+  red = ([r, g, b]) => r > 105 && g < r * 0.45 && b < r * 0.45;
+
+/** The fur on its cheeks hung white from the white muzzle like a moustache: it is sandy like the coat, and shorter. Two crooked knobs over its eyes go. */
 function lynx() {
-  for (const side of [-1, 1]) {
-    const foot = 0.303,
-      tuft = [...where((x, y) => x * side > 0.1 && y > foot)].map((p) => spot[p]),
-      ring = spot.filter(([x, y]) => x * side > 0.1 && Math.abs(y - foot) < 0.008),
-      from = [0, 1, 2].map((k) => ring.reduce((s, p) => s + p[k], 0) / ring.length),
-      far = Math.max(...tuft.map((p) => Math.hypot(...sub(p, from)))),
-      up = unit([side * 0.28, 1, -0.05]);
-    // where along the tuft each spot is (0 foot .. 1 end), and the tuft's middle there
-    const along = tuft.map((p) => Math.hypot(...sub(p, from)) / far),
-      middle = (f) => {
-        const s = [0, 0, 0, 0];
-        tuft.forEach((p, i) => {
-          const w = Math.max(0, 1 - Math.abs(along[i] - f) / 0.25);
-          for (let k = 0; k < 3; k++) s[k] += p[k] * w;
-          s[3] += w;
-        });
-        return [0, 1, 2].map((k) => s[k] / s[3]);
-      },
-      middles = along.map(middle);
-    tuft.forEach((p, i) => {
-      const f = along[i],
-        o = sub(p, middles[i]),
-        thin = Math.min(1, (0.0125 * (1 - f) + 0.0012) / (Math.hypot(...o) || 1));
-      const to = add(add(from, up, 0.058 * f), o, thin);
-      for (let k = 0; k < 3; k++) p[k] = to[k];
-    });
+  const cheek = where((x, y, z) => Math.abs(x) > 0.15 && y < 0.03 && y > -0.15 && z > 0.16 && z < 0.34);
+  tint(cheek, ([x, y], c) => {
+    const sum = c[0] + c[1] + c[2],
+      far = ease(0.155, 0.2, Math.abs(x)) * ease(0.03, -0.01, y);
+    // the dark bar between muzzle and tuft stays
+    return blend(c, [226, 187, 128].map((k) => (k * sum) / 600), far * 0.8 * ease(210, 420, sum));
+  });
+  for (const p of cheek) {
+    const [x, y, z] = spot[p],
+      far = ease(0.17, 0.24, Math.abs(x));
+    // towards its root
+    spot[p] = add([x, y, z], sub([Math.sign(x) * 0.17, -0.04, 0.27], [x, y, z]), 0.24 * far);
   }
-  for (const side of [-1, 1]) {
-    const thorn = grow(where((x, y, z) => x * side > 0.125 && y > -0.125 && y < -0.075 && z > 0.09 && z < 0.135), 1);
-    sheet(thorn, spot);
-    console.log(`thorn: ${thorn.size} places`);
-  }
+  oldEyes(([x, y, z]) => z > 0.28 && Math.hypot(Math.abs(x) - 0.095, y - 0.105) < 0.05);
+  const over = where((x, y, z) => Math.abs(x) > 0.06 && y > 0.14 && y < 0.2 && z > 0.28);
+  takeOff(new Set([...grow(toned((c, [x, y, z]) => c[0] + c[1] + c[2] < 430 && Math.abs(x) > 0.07 && Math.abs(x) < 0.135 && y > 0.14 && y < 0.18 && z > 0.3), 3)].filter((p) => over.has(p))), 'knobs');
 }
 
-/** Its toes pointed up: they lie flat. */
+/** Painted eyes go, and the bumps they were on: beads take their place. */
+const oldEyes = (near) => takeOff(grow(toned((c, p) => dark(c) && near(p)), 2), 'eyes');
+
+/**
+ * The brows over a grouse's painted eyes looked cross, and go with the eyes: beads and combs take their place.
+ * bill: the places of its beak, which stays; head: the head's colour, also for what is still redder than `most` round the eyes.
+ */
+function plainFace(eye, bill, head, most) {
+  const near = ([x, y, z]) => z > 0.24 && Math.hypot(Math.abs(x) - eye[0], y - eye[1]) < 0.095 && Math.abs(x) > 0.045,
+    lumps = grow(toned((c, p) => near(p) && (red(c) || (dark(c) && Math.hypot(Math.abs(p[0]) - eye[0], p[1] - eye[1]) < 0.06))), 2);
+  takeOff(new Set([...lumps].filter((p) => !bill.has(p))), 'eyes and brows', { as: [[bill, head]] });
+  tint(where((x, y, z) => y > 0.22 && y < 0.36 && z > 0.2), (_, c) => (c[0] > c[1] * most ? head.map((k) => (k * (c[1] + c[2])) / (head[1] + head[2])) : null));
+}
+
+/** The dark bib in its white rim looked like a mouth wide open: the head's own feathers take its place, a little paler at the throat. Its crest, a finger from the front, tapers. */
 function hazelHen() {
-  for (const p of spot) if (p[1] < -0.33) p[1] -= 0.115 * (p[2] - 0.04) * Math.min(1, (-0.33 - p[1]) / 0.03);
+  const head = [155, 133, 110],
+    beak = [[0, 0.3165], [0.02, 0.3145], [0.035, 0.302], [0.05, 0.286], [0.061, 0.27], [0.057, 0.259], [0.04, 0.25], [0.02, 0.2435], [0, 0.2415]],
+    rim = [[0, 0.33], [0.04, 0.3], [0.064, 0.272], [0.088, 0.257], [0.099, 0.236], [0.104, 0.21], [0.109, 0.18], [0.109, 0.152], [0.08, 0.129], [0.052, 0.108], [0.026, 0.096], [0, 0.0905]];
+  const bill = where((x, y, z) => z > 0.34 && inside(beak, x, y) > -0.003);
+  plainFace([0.094, 0.3], bill, head, 1.32);
+  const bib = where((x, y, z) => z > 0.25 && y > 0.08 && y < 0.3 && inside(rim, x, y) > -0.004);
+  takeOff(new Set([...bib].filter((p) => !bill.has(p) || inside(beak, ...spot[p]) < 0.002)), 'bib', {
+    keep: true,
+    as: [[bill, head]],
+    then([x, y, z], c, was) {
+      if (z > 0.335 && inside(beak, x, y) > 0) return was[0] + was[1] + was[2] < 330 && was[0] - was[2] < 26 ? was : [70, 67, 67];
+      return blend(c, [232, 216, 192], 0.55 * ease(1.25, 0.25, Math.hypot(x / 0.092, (y - 0.185) / 0.085)));
+    },
+  });
+  for (const p of where((x, y, z) => y > 0.365 && z > 0.05)) {
+    const [x, y, z] = spot[p],
+      t = Math.max(0, (y - 0.385) / 0.115);
+    spot[p] = [x * (1 + ease(0.365, 0.395, y) * (0.5 - 0.95 * t)), y > 0.39 ? 0.39 + (y - 0.39) * 0.88 : y, z];
+  }
 }
 
-/** Below the knee every leg grows until its foot stands as low as the lowest one. */
-function level(knee, between) {
-  const legs = new Map();
-  for (const p of spot) {
-    if (p[1] >= knee) continue;
-    const leg = (p[0] > 0 ? 'right' : 'left') + (between === undefined ? '' : p[2] > between ? ' front' : ' hind');
-    legs.set(leg, [...(legs.get(leg) ?? []), p]);
-  }
-  const low = (leg) => Math.min(...leg.map((p) => p[1])),
-    ground = Math.min(...[...legs.values()].map(low));
-  for (const [which, leg] of legs) {
-    const longer = (ground - knee) / (low(leg) - knee);
-    for (const p of leg) p[1] = knee + (p[1] - knee) * longer;
-    console.log(`${which} leg ${((longer - 1) * 100).toFixed(1)}% longer`);
-  }
+function ptarmigan() {
+  const beak = [[0, 0.324], [0.02, 0.32], [0.04, 0.302], [0.056, 0.276], [0.051, 0.261], [0.03, 0.248], [0, 0.242]];
+  plainFace([0.106, 0.32], where((x, y, z) => z > 0.41 && inside(beak, x, y) > -0.003), [238, 236, 234], 1.06);
 }
 
-animal.fix?.();
-if (animal.legs) level(...animal.legs);
+if (animal.fix) {
+  animal.fix();
+  spread();
+}
 for (let v = 0; v < n; v++) pos.set(spot[P[v]], v * 3);
 
 // ---------------------------------------------------------------- fewer triangles
@@ -224,8 +316,12 @@ for (let v = 0; v < n; v++) pos.set(spot[P[v]], v * 3);
 const ROUND = 10,
   UP = 3,
   GLINT = 6,
-  EYES = 2 * (ROUND * (2 * UP - 1) + GLINT);
-const [thin, off] = MeshoptSimplifier.simplifyWithAttributes(idx, pos, 3, uv, 2, [0.4, 0.4], null, (TRIANGLES - EYES) * 3, 0.05, []);
+  EYES = 2 * (ROUND * (2 * UP - 1) + GLINT),
+  /** a comb: steps along it and corners round it; it runs out to a point at both ends */
+  ALONG = 9,
+  CORD = 6,
+  COMBS = animal.combs ? 2 * 2 * CORD * (ALONG - 1) : 0;
+const [thin, off] = MeshoptSimplifier.simplifyWithAttributes(idx, pos, 3, uv, 2, [0.4, 0.4], null, (TRIANGLES - EYES - COMBS) * 3, 0.05, []);
 console.log(`${F} -> ${thin.length / 3} triangles, off by ${(off * 100).toFixed(2)}%`);
 const xyz = [],
   st = [];
@@ -237,8 +333,11 @@ for (const v of thin) {
 
 // ---------------------------------------------------------------- the eyes: shining beads
 const DARK = [28, 22, 21],
-  WHITE = [250, 250, 246];
-const low = 1 - SPARE / SIDE / 2; // the middle of the spare rows: dark on the left, white on the right
+  WHITE = [250, 250, 246],
+  RED = [214, 58, 44];
+/** the spare rows' colours, side by side */
+const INKS = [DARK, WHITE, RED];
+const low = 1 - SPARE / SIDE / 2; // the middle of the spare rows
 /**
  * Where a line from outside meets the head, and which way the skin looks round there. The line runs
  * along x (from the right: 1, or the left: -1) at height y and depth `at2`, or along z from the front at x = `at2`.
@@ -268,25 +367,26 @@ function skin(from, y, at2, wide) {
 }
 const face = (a, b, c, color) => {
   xyz.push(a, b, c);
-  for (let k = 0; k < 3; k++) st.push([color === DARK ? 0.25 : 0.75, low]);
+  for (let k = 0; k < 3; k++) st.push([(INKS.indexOf(color) + 0.5) / INKS.length, low]);
 };
-for (const [from, y, at2, SIZE] of animal.eyes) {
+for (const [from, y, at2, SIZE, deep = from === 'front' ? 0.6 : 0.3] of animal.eyes) {
   const flat = from === 'front',
     { on, look: out } = skin(from, y, at2, 0.035),
-    // on a flat face both look ahead, set deeper, their glints to the same side; on the sides of a head the glints lie ahead
-    look = flat ? unit([out[0], Math.min(out[1], 0.1), out[2]]) : out,
-    way = flat ? [1, 0, 0] : [0, 0, 1],
+    // on a face both look more ahead than its skin; the glints lie to its middle, on the sides of a head ahead
+    look = flat ? unit([out[0] * 0.6, Math.min(out[1], 0.1), out[2]]) : out,
+    way = flat ? [-Math.sign(at2), 0, 0] : [0, 0, 1],
     ahead = unit(sub(way, look.map((x) => x * dot3(way, look)))),
     side = Math.sign(cross(ahead, look)[1]),
     up = unit(cross(ahead, look).map((x) => x * side)),
-    middle = add(on, look, -SIZE * (flat ? 0.6 : 0.3));
+    middle = add(on, look, -SIZE * deep);
   /** a spot on the bead: `r` from its middle (0) to its rim (1), `a` round it */
   const bead = (r, a, big = 1) => {
     const h = Math.cos(r * 1.75),
       w = Math.sin(r * 1.75);
     return add(add(add(middle, look, SIZE * big * h), ahead, SIZE * big * w * Math.cos(a)), up, SIZE * big * w * Math.sin(a));
   };
-  const turn = (a, b, c, color) => (side > 0 ? face(a, b, c, color) : face(a, c, b, color));
+  // each face looks out from the bead
+  const turn = (a, b, c, color) => (dot3(cross(sub(b, a), sub(c, a)), sub(a, middle)) > 0 ? face(a, b, c, color) : face(a, c, b, color));
   for (let i = 0; i < ROUND; i++) {
     const [a, b] = [i, i + 1].map((k) => (k / ROUND) * Math.PI * 2);
     for (let r = 0; r < UP; r++) {
@@ -302,11 +402,60 @@ for (const [from, y, at2, SIZE] of animal.eyes) {
     gy = cross(gn, gx);
   const rim = (k) => add(add(g, gx, SIZE * 0.19 * Math.cos((k / GLINT) * Math.PI * 2)), gy, SIZE * 0.19 * Math.sin((k / GLINT) * Math.PI * 2));
   for (let k = 0; k < GLINT; k++) face(g, rim(k), rim(k + 1), WHITE);
+  if (animal.combs) comb(on, look, up, ahead.map((x) => -x), SIZE * 1.42);
+}
+
+/** Where a line against `look` comes down on the head near `p`. */
+function land(p, look) {
+  let best = null;
+  for (let t = 0; t < idx.length; t += 3) {
+    const [a, b, c] = [at(idx[t]), at(idx[t + 1]), at(idx[t + 2])],
+      e = sub(b, a),
+      g = sub(c, a),
+      h = cross(look, g),
+      D = dot3(e, h);
+    if (Math.abs(D) < 1e-12) continue;
+    const o = sub(p, a),
+      u = dot3(o, h) / D,
+      q = cross(o, e),
+      w = dot3(look, q) / D,
+      far = dot3(g, q) / D;
+    if (u < 0 || w < 0 || u + w > 1 || Math.abs(far) > 0.06 || (best !== null && far < best)) continue;
+    best = far;
+  }
+  return add(p, look, best ?? 0);
+}
+/** A grouse's red comb: a cord bowed over the eye, on the skin, its outer end hanging lower (a cross look comes from the inner one). */
+function comb(eye, look, up, out2, far) {
+  const rings = [];
+  for (let i = 0; i <= ALONG; i++) {
+    const f = i / ALONG,
+      turn = -0.6 + 1.7 * f,
+      p = add(add(eye, up, far * Math.cos(turn)), out2, far * Math.sin(turn)),
+      thick = 0.0095 * Math.sqrt(Math.max(0, Math.sin(Math.PI * f ** 0.9))),
+      on = land(p, look),
+      along = unit(add(out2.map((x) => x * Math.cos(turn)), up, -Math.sin(turn))),
+      over = unit(cross(along, look));
+    const mid = add(on, look, thick * 0.35);
+    rings.push(i === 0 || i === ALONG ? [mid] : Array.from({ length: CORD }, (_, k) => add(add(mid, look, thick * Math.cos((k / CORD) * Math.PI * 2)), over, thick * Math.sin((k / CORD) * Math.PI * 2))));
+  }
+  const middle = (r) => [0, 1, 2].map((k) => r.reduce((s, p) => s + p[k], 0) / r.length);
+  for (let i = 0; i < ALONG; i++) {
+    const [a, b] = [rings[i], rings[i + 1]],
+      m = middle([middle(a), middle(b)]);
+    // looking out from the cord's middle
+    const push = (x, y, z) => (dot3(cross(sub(y, x), sub(z, x)), sub(middle([x, y, z]), m)) > 0 ? face(x, y, z, RED) : face(x, z, y, RED));
+    for (let k = 0; k < CORD; k++) {
+      const j = (k + 1) % CORD;
+      if (a.length > 1) push(a[k], a[j], b[k % b.length]);
+      if (b.length > 1) push(a[j % a.length], b[j], b[k]);
+    }
+  }
 }
 
 // ---------------------------------------------------------------- the picture, and the file: the head to -z like the other animals
 const eyes = Buffer.alloc(SIDE * SPARE * 3);
-for (let i = 0; i < SIDE * SPARE; i++) eyes.set(i % SIDE < SIDE / 2 ? DARK : WHITE, i * 3);
+for (let i = 0; i < SIDE * SPARE; i++) eyes.set(INKS[Math.floor(((i % SIDE) * INKS.length) / SIDE)], i * 3);
 const picture = await sharp({ create: { width: SIDE, height: SIDE, channels: 3, background: { r: 0, g: 0, b: 0 } } })
   .composite([
     { input: await sharp(tex, { raw: { width: TW, height: TH, channels: 3 } }).resize(SIDE, SIDE - SPARE, { fit: 'fill' }).png().toBuffer(), left: 0, top: 0 },

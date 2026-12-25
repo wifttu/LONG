@@ -47,7 +47,7 @@ function def(d: CreatureDef) {
   CREATURES[d.id] = d;
 }
 
-def({ id: 'hazel_hen', name: '들꿩', sprite: 'hazel_hen', hp: 8, speed: 150, radius: 9, size: 34, behavior: 'flee', facesLeft: true, sight: 150,
+def({ id: 'hazel_hen', name: '들꿩', sprite: 'hazel_hen', hp: 8, speed: 150, radius: 9, size: 38, behavior: 'flee', facesLeft: true, sight: 150,
   drops: [{ id: 'hazel_feather', min: 1, max: 1, p: 0.9 }, { id: 'bird_meat', min: 1, max: 1, p: 1 }], pristine: { id: 'hazel_feather_p', p: 0.08 }, respawn: 240 });
 def({ id: 'ptarmigan', name: '뇌조', sprite: 'ptarmigan', hp: 8, speed: 155, radius: 9, size: 34, behavior: 'flee', facesLeft: true, sight: 160,
   drops: [{ id: 'ptarmigan_feather', min: 1, max: 1, p: 0.9 }, { id: 'bird_meat', min: 1, max: 1, p: 1 }], pristine: { id: 'ptarmigan_feather_p', p: 0.08 }, respawn: 240 });
@@ -75,11 +75,11 @@ def({ id: 'bear', name: '곰', sprite: 'bear', hp: 130, speed: 142, radius: 18, 
   drops: [{ id: 'bear_pelt', min: 1, max: 1, p: 0.9 }, { id: 'meat', min: 2, max: 4, p: 1 }], respawn: 600 });
 def({ id: 'wolverine', name: '울버린', sprite: 'wolverine', hp: 50, speed: 150, radius: 12, size: 40, behavior: 'aggressive', facesLeft: false, dmg: 10, attackRange: 28, attackRate: 1.3, attack: { style: 'claw', hit: 0.24, dur: 0.66 }, sight: 190,
   drops: [{ id: 'wolverine_pelt', min: 1, max: 1, p: 0.9 }, { id: 'meat', min: 1, max: 1, p: 0.8 }], respawn: 420 });
-def({ id: 'moose', name: '무스', sprite: 'moose', hp: 95, speed: 150, radius: 18, size: 64, behavior: 'defensive', facesLeft: false, dmg: 16, attackRange: 38, attackRate: 0.8, attack: { style: 'antler', hit: 0.46, dur: 1.05 }, sight: 160,
+def({ id: 'moose', name: '무스', sprite: 'moose', hp: 95, speed: 150, radius: 18, size: 78, behavior: 'defensive', facesLeft: false, dmg: 16, attackRange: 38, attackRate: 0.8, attack: { style: 'antler', hit: 0.46, dur: 1.05 }, sight: 160,
   drops: [{ id: 'moose_antler', min: 1, max: 1, p: 0.8 }, { id: 'meat', min: 2, max: 4, p: 1 }], respawn: 600 });
 def({ id: 'boar', name: '멧돼지', sprite: 'boar', hp: 45, speed: 160, radius: 14, size: 46, behavior: 'defensive', facesLeft: false, dmg: 9, attackRange: 30, attackRate: 1.1, attack: { style: 'tusk', hit: 0.34, dur: 0.82 }, sight: 160,
   drops: [{ id: 'boar_tusk', min: 1, max: 2, p: 0.8 }, { id: 'meat', min: 1, max: 3, p: 1 }], respawn: 420 });
-def({ id: 'lynx', name: '스라소니', sprite: 'lynx', hp: 40, speed: 172, radius: 12, size: 46, behavior: 'aggressive', facesLeft: false, dmg: 9, attackRange: 30, attackRate: 1.2, attack: { style: 'pounce', hit: 0.36, dur: 0.78 }, sight: 210,
+def({ id: 'lynx', name: '스라소니', sprite: 'lynx', hp: 40, speed: 172, radius: 12, size: 54, behavior: 'aggressive', facesLeft: false, dmg: 9, attackRange: 30, attackRate: 1.2, attack: { style: 'pounce', hit: 0.36, dur: 0.78 }, sight: 210,
   drops: [{ id: 'lynx_pelt', min: 1, max: 1, p: 0.9 }, { id: 'meat', min: 1, max: 1, p: 0.8 }], respawn: 420 });
 def({ id: 'hare', name: '북극토끼', sprite: 'hare', hp: 6, speed: 185, radius: 8, size: 32, behavior: 'flee', facesLeft: true, sight: 170,
   drops: [{ id: 'meat', min: 1, max: 1, p: 1 }, { id: 'hare_pelt', min: 1, max: 1, p: 0.7 }], respawn: 240 });
