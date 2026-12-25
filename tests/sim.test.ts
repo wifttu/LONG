@@ -2050,7 +2050,7 @@ describe('cheats', () => {
     // open grass south of the start town
     p.x = 521 * 32;
     p.y = 556 * 32;
-    expect(ANIMALS.length).toBe(22);
+    expect(ANIMALS.length).toBe(21);
     for (const id of ANIMALS) {
       // to the west
       w.handle(p.id, { t: 'act', a: 'cheat', op: 'animal', id, n: 1, x: p.x - 320, y: p.y });

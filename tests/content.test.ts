@@ -18,6 +18,7 @@ import { isPerson } from '../src/shared/data/creatures';
 import { regionAt } from '../src/shared/world/places';
 import { Biome, T as TT, isWaterTile } from '../src/shared/world/mapgen';
 import { MOUNTS, MOUNT_KILLS, josa, mountName } from '../src/shared/data/mounts';
+import { CREATURES } from '../src/shared/data/creatures';
 import { MYSTERY_POOL, SHOPS, TRAVELER_POOL, sellTotal } from '../src/shared/data/shops';
 import { RECIPES, partsOf, storeWorth } from '../src/shared/data/recipes';
 import { shopCounterOf, vendMax } from '../src/shared/sim/actions';
@@ -319,9 +320,9 @@ describe('animals to ride: a hundred of a kind hunted', () => {
     p.y = hq.y + 40;
   };
 
-  it('are the thirteen four-legged animals of the islands, with a saddle and a seat for each', () => {
+  it('are the twelve four-legged animals of the islands, with a saddle and a seat for each', () => {
     const { w } = setup();
-    expect(MOUNTS.length).toBe(13);
+    expect(MOUNTS.length).toBe(12);
     const drawnAs: Record<string, string> = { deer: 'reindeer', polar_bear: 'bear' };
     for (const id of MOUNTS) {
       expect(w.map.spawns.some((sp) => sp.creature === id), id).toBe(true);
@@ -396,30 +397,41 @@ describe('animals to ride: a hundred of a kind hunted', () => {
     expect(p.events.some((e) => e.k === 'notice' && e.text.includes('탈것'))).toBe(false);
   });
 
+  it('has no reindeer but the snow reindeer', () => {
+    const { w } = setup();
+    expect(CREATURES.reindeer).toBeUndefined();
+    expect(w.map.spawns.some((sp) => sp.creature === 'reindeer')).toBe(false);
+    expect(w.map.spawns.filter((sp) => sp.creature === 'snow_reindeer').length).toBeGreaterThan(4);
+    w.addPlayer({ name: '사냥꾼', skin: 'player_orange', pid: 'old-1' });
+    w.saves.set('old-2', { ...w.savePlayer([...w.players.values()].at(-1)!), stats: { kill_reindeer: 30, kill_snow_reindeer: 5, kill_fox: 2 } });
+    const q = w.addPlayer({ name: '사냥꾼2', skin: 'player_orange', pid: 'old-2' });
+    expect(q.stats).toEqual({ kill_snow_reindeer: 35, kill_fox: 2 });
+  });
+
   it('keeps every animal won and rides the one picked, changing over in the saddle too', () => {
     const { w, p } = setup();
     meadow(w, p);
-    p.stats.kill_reindeer = p.stats.kill_bear = 99;
-    hunt(w, p, 'reindeer');
+    p.stats.kill_snow_reindeer = p.stats.kill_bear = 99;
+    hunt(w, p, 'snow_reindeer');
     hunt(w, p, 'bear');
-    expect(p.mounts).toEqual(['reindeer', 'bear']);
+    expect(p.mounts).toEqual(['snow_reindeer', 'bear']);
     // the newest is the one to try
     expect(p.mount).toBe('bear');
     act(w, p, 'mount');
     expect(p.riding).toBe(true);
-    act(w, p, 'mount_pick', { id: 'reindeer' });
-    expect(p.mount).toBe('reindeer');
+    act(w, p, 'mount_pick', { id: 'snow_reindeer' });
+    expect(p.mount).toBe('snow_reindeer');
     expect(p.riding).toBe(true);
     // not one I don't have
     act(w, p, 'mount_pick', { id: 'wolf' });
     act(w, p, 'mount_pick');
-    expect(p.mount).toBe('reindeer');
+    expect(p.mount).toBe('snow_reindeer');
     // won in the saddle (my turret got it): I stay on the one I ride
     p.stats.kill_fox = 99;
     p.riding = true;
     hunt(w, p, 'fox');
-    expect(p.mounts).toEqual(['reindeer', 'bear', 'fox']);
-    expect(p.mount).toBe('reindeer');
+    expect(p.mounts).toEqual(['snow_reindeer', 'bear', 'fox']);
+    expect(p.mount).toBe('snow_reindeer');
     act(w, p, 'mount');
     expect(p.riding).toBe(false);
     // no tame animals roam about, and the old saddle tames nothing
@@ -533,13 +545,17 @@ describe('animals to ride: a hundred of a kind hunted', () => {
     expect(load({ mounts: ['fox', 'wolf', 'dragon'], mount: 'wolf' })).toEqual([['fox', 'wolf'], 'wolf']);
     expect(load({ mounts: ['fox', 'wolf'], mount: 'dragon' })).toEqual([['fox', 'wolf'], 'fox']);
     // older saves: the riding reindeer, and what was sold as a pet
-    expect(load({ hasMount: true })).toEqual([['reindeer'], 'reindeer']);
-    expect(load({ hasMount: true, pets: ['bear', 'reindeer'], pet: 'bear' })).toEqual([['reindeer', 'bear'], 'reindeer']);
+    expect(load({ hasMount: true })).toEqual([['snow_reindeer'], 'snow_reindeer']);
+    expect(load({ hasMount: true, pets: ['bear', 'reindeer'], pet: 'bear' })).toEqual([['snow_reindeer', 'bear'], 'snow_reindeer']);
     expect(load({ pets: ['bear', 'hare'], pet: 'hare' })).toEqual([['bear', 'hare'], 'hare']);
     expect(load({ pets: ['bear', 'hare'], pet: '' })).toEqual([['bear', 'hare'], 'bear']);
     // hunted a hundred of before the rule was this one
     expect(load({ stats: { kill_wolf: 140, kill_boar: 100, kill_fox: 99, kill_duck: 300 } })).toEqual([['boar', 'wolf'], 'boar']);
     expect(load({ pets: ['bear'], pet: 'bear', stats: { kill_bear: 112, kill_wolf: 100 } })).toEqual([['bear', 'wolf'], 'bear']);
+    // the plain reindeer is gone: won or hunted, it is a snow reindeer
+    expect(load({ mounts: ['fox', 'reindeer'], mount: 'reindeer' })).toEqual([['fox', 'snow_reindeer'], 'snow_reindeer']);
+    expect(load({ mounts: ['reindeer', 'snow_reindeer'], mount: 'reindeer' })).toEqual([['snow_reindeer'], 'snow_reindeer']);
+    expect(load({ stats: { kill_reindeer: 60, kill_snow_reindeer: 40 } })).toEqual([['snow_reindeer'], 'snow_reindeer']);
     expect(load({})).toEqual([[], '']);
   });
 

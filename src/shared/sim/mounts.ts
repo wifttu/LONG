@@ -41,14 +41,22 @@ export function toggleRide(w: World, p: Player) {
   p.dirty = true;
 }
 
+/** Kills of an older save: the plain reindeer is gone, those hunted count as snow reindeer. */
+export function savedStats(stats: Record<string, number> = {}): Record<string, number> {
+  const { kill_reindeer: old, ...rest } = stats;
+  return old ? { ...rest, kill_snow_reindeer: (rest.kill_snow_reindeer ?? 0) + old } : rest;
+}
+
 /**
  * The animals of a save, and the one ridden: whatever was hunted a hundred times, and what an older save
- * holds (one riding reindeer, and pets: all of them are mounts now).
+ * holds (one riding reindeer, and pets: all of them are mounts now; a plain reindeer is a snow reindeer).
  */
 export function savedMounts(s: Partial<PlayerSave>): { mounts: string[]; mount: string } {
+  const now = (id: string) => (id === 'reindeer' ? 'snow_reindeer' : id);
+  const stats = savedStats(s.stats);
   const had = s.mounts ?? [...(s.hasMount ? ['reindeer'] : []), ...(s.pets ?? [])];
-  const hunted = MOUNTS.filter((id) => (s.stats?.['kill_' + id] ?? 0) >= MOUNT_KILLS);
-  const mounts = [...new Set([...had, ...hunted])].filter((id) => MOUNTS.includes(id));
-  const last = s.mount ?? (s.hasMount ? 'reindeer' : s.pet) ?? '';
+  const hunted = MOUNTS.filter((id) => (stats['kill_' + id] ?? 0) >= MOUNT_KILLS);
+  const mounts = [...new Set([...had.map(now), ...hunted])].filter((id) => MOUNTS.includes(id));
+  const last = now(s.mount ?? (s.hasMount ? 'reindeer' : s.pet) ?? '');
   return { mounts, mount: mounts.includes(last) ? last : mounts[0] ?? '' };
 }

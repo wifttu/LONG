@@ -34,7 +34,7 @@ import { newBoard, type BoardState } from './board';
 import { auctionExpire, auctionNews, newAuctions, type AuctionState } from './auction';
 import type { FishRecord, FishSize } from './fishsize';
 import { WRECK_LOCK, findWreckSpot, hitsWreck, makeWreck, type WreckState } from './wreck';
-import { savedMounts } from './mounts';
+import { savedMounts, savedStats } from './mounts';
 import { convertGreenhouse, growth } from './farm';
 import { isElectric } from './power';
 import { WALK_IN, benchHeight, fixtures, isWalkIn } from './walkin';
@@ -549,7 +549,7 @@ export class World {
     p.quests = s.quests;
     p.questsDone = s.questsDone;
     p.ach = s.ach;
-    p.stats = s.stats;
+    p.stats = savedStats(s.stats);
     p.blueprints = s.blueprints;
     p.known = s.known;
     p.fame = s.fame;

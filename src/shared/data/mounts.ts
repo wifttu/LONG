@@ -7,7 +7,7 @@ import { CREATURES } from './creatures';
 export const MOUNT_KILLS = 100;
 
 /** The animals to ride (creature ids): every four-legged one of the islands. */
-export const MOUNTS = ['hare', 'fox', 'goat', 'deer', 'reindeer', 'boar', 'snow_reindeer', 'lynx', 'wolverine', 'wolf', 'moose', 'bear', 'polar_bear'];
+export const MOUNTS = ['hare', 'fox', 'goat', 'deer', 'snow_reindeer', 'boar', 'lynx', 'wolverine', 'wolf', 'moose', 'bear', 'polar_bear'];
 
 /** '여우' — the animal's name. */
 export function mountName(id: string): string {

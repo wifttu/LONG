@@ -61,8 +61,6 @@ def({ id: 'chicken', name: '닭', sprite: 'chicken', hp: 6, speed: 125, radius: 
   drops: [{ id: 'bird_meat', min: 1, max: 2, p: 1 }], respawn: 200 });
 def({ id: 'seagull', name: '갈매기', sprite: 'seagull', hp: 6, speed: 150, radius: 9, size: 32, behavior: 'flee', facesLeft: true, sight: 150,
   drops: [{ id: 'bird_meat', min: 1, max: 1, p: 1 }], respawn: 200 });
-def({ id: 'reindeer', name: '순록', sprite: 'reindeer', hp: 40, speed: 165, radius: 14, size: 56, behavior: 'flee', facesLeft: false, sight: 220,
-  drops: [{ id: 'antler', min: 1, max: 1, p: 0.85 }, { id: 'meat', min: 1, max: 2, p: 1 }], pristine: { id: 'antler_p', p: 0.06 }, respawn: 360 });
 def({ id: 'snow_reindeer', name: '눈 순록', sprite: 'snow_reindeer', hp: 50, speed: 160, radius: 15, size: 60, behavior: 'flee', facesLeft: false, sight: 210,
   drops: [{ id: 'antler', min: 1, max: 1, p: 0.85 }, { id: 'meat', min: 2, max: 3, p: 1 }], pristine: { id: 'antler_p', p: 0.06 }, respawn: 420 });
 def({ id: 'fox', name: '여우', sprite: 'fox', hp: 20, speed: 175, radius: 11, size: 42, behavior: 'flee', facesLeft: false, sight: 200,
@@ -120,5 +118,5 @@ export function isPerson(id: string): boolean {
   return b === 'soldier' || b === 'boss';
 }
 
-/** The wild animals, in the table's order: not the enemies, nor the riding reindeer. */
+/** The wild animals, in the table's order: not the enemies, nor the old wild mount. */
 export const ANIMALS: string[] = Object.values(CREATURES).filter((c) => c.behavior === 'flee' || c.behavior === 'defensive' || c.behavior === 'aggressive').map((c) => c.id);

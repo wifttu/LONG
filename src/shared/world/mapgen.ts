@@ -2272,7 +2272,7 @@ export function buildWorld(seed: number): WorldMap {
   addSpawns('hunt', 'bear', 3, 1, [T.AUTUMN]);
   addSpawns('hunt', 'wolf', 3, 2, [T.AUTUMN]);
   addSpawns('military', 'ptarmigan', 6, 3, [T.SNOW]);
-  addSpawns('military', 'reindeer', 4, 3, [T.SNOW]);
+  addSpawns('military', 'snow_reindeer', 4, 3, [T.SNOW]);
   addSpawns('military', 'wolf', 4, 3, [T.SNOW]);
   addSpawns('military', 'wolverine', 2, 1, [T.SNOW, T.ROCK]);
   addSpawns('military', 'hare', 3, 2, [T.SNOW]);
