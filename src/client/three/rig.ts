@@ -44,8 +44,8 @@ export interface Rig {
   swimW?: number;
   crawlW?: number;
   swimPh?: number;
-  /** the parts-made player (chibi.ts): flattens the hair under a hat, and puts on an emote's face */
-  chibi?: { look: import('./chibi').Look; hatHair(on: boolean, bare?: boolean): void; face(kind: string | null, t: number): void };
+  /** the parts-made player (chibi.ts): flattens the hair under a hat found in the game, folds a hood and lowers a tail under a backpack, and puts on an emote's face */
+  chibi?: { look: import('./chibi').Look; wearing(hat: boolean, pack: boolean): void; face(kind: string | null, t: number): void };
   /** the model a rig made from a GLB was made from (its key) */
   model?: string;
 }

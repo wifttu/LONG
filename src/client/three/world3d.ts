@@ -35,10 +35,11 @@ import { MUSHROOM_CAPS, getModel, hasAsset, loadModelManifest, type Model } from
 import { FishSpots, SPOT_FISH, type SpotView } from './fishspots';
 import { loadSaddles, makeMount, seatNow, type Mount } from './mounts';
 import { STRIKE_HIT, animateRig, makeRig, reachFor, slashHold, toolGrip, type Attack, type Rig, type RigKind } from './rig';
-import { fadeUniforms, inkUniforms, outlineMat, toon } from './toon';
+import { fadeUniforms, inkUniforms, toon } from './toon';
 import { paintPiece } from './paint';
 import { Lift, type HeightAt, type View } from './camroom';
 import { comingFor } from './dress';
+import { outline } from './hatkit';
 import { wear, type Worn } from './wear';
 import { WeatherFx, type Fall } from './weather';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
@@ -6931,13 +6932,12 @@ function makeArrow(): THREE.Object3D {
         new THREE.MeshBasicMaterial({ color: '#e04a3c', side: THREE.DoubleSide }),
         new THREE.MeshBasicMaterial({ color: '#ffffff', side: THREE.DoubleSide }),
         new THREE.MeshBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.28, depthWrite: false }),
-        outlineMat(0.012),
       ],
     };
   }
   const P = arrowParts;
   const g = new THREE.Group();
-  g.add(new THREE.Mesh(P.shaft, P.mats[0]), new THREE.Mesh(P.shaft, P.mats[5]), new THREE.Mesh(P.head, P.mats[1]), new THREE.Mesh(P.head, P.mats[5]));
+  g.add(new THREE.Mesh(P.shaft, P.mats[0]), outline(P.shaft, { most: 0.02 }), new THREE.Mesh(P.head, P.mats[1]), outline(P.head, { most: 0.02 }));
   for (let i = 0; i < 3; i++) {
     const v = new THREE.Mesh(P.vane, P.mats[i === 0 ? 3 : 2]);
     v.rotation.x = (i / 3) * Math.PI * 2;

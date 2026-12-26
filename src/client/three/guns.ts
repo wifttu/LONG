@@ -5,6 +5,8 @@
 
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
+import { outline } from './hatkit';
+import type { InkOpts } from './ink';
 import { getModel, hasAsset } from './models';
 import { outlineMat, toon } from './toon';
 
@@ -15,8 +17,7 @@ export function hasGunModel(id: string): boolean {
 }
 
 let mats: Record<string, THREE.Material> | null = null;
-let ink: THREE.Material | null = null;
-const inkLine = () => (ink ??= outlineMat(0.008));
+let gunInk: THREE.Material | null = null;
 function M() {
   if (!mats) {
     mats = {
@@ -36,16 +37,19 @@ function rbox(w: number, h: number, d: number): THREE.BufferGeometry {
   return g;
 }
 
+/** how a part's outline is drawn, where the part does not say */
+const PART: InkOpts = { back: 0.006, most: 0.01 };
+
 class Builder {
   g = new THREE.Group();
-  add(geo: THREE.BufferGeometry, mat: THREE.Material, x: number, y: number, z: number, rx = 0, ry = 0, rz = 0, outline = true) {
+  add(geo: THREE.BufferGeometry, mat: THREE.Material, x: number, y: number, z: number, rx = 0, ry = 0, rz = 0, line: boolean | InkOpts = true) {
     const m = new THREE.Mesh(geo, mat);
     m.position.set(x, y, z);
     m.rotation.set(rx, ry, rz);
     m.castShadow = true;
     this.g.add(m);
-    if (outline) {
-      const o = new THREE.Mesh(geo, inkLine());
+    if (line) {
+      const o = outline(geo, line === true ? PART : { ...PART, ...line });
       o.position.copy(m.position);
       o.rotation.copy(m.rotation);
       this.g.add(o);
@@ -53,12 +57,12 @@ class Builder {
     }
     return m;
   }
-  box(w: number, h: number, d: number, mat: THREE.Material, x: number, y: number, z: number, rx = 0, ry = 0, rz = 0) {
-    return this.add(rbox(w, h, d), mat, x, y, z, rx, ry, rz);
+  box(w: number, h: number, d: number, mat: THREE.Material, x: number, y: number, z: number, rx = 0, ry = 0, rz = 0, line: boolean | InkOpts = true) {
+    return this.add(rbox(w, h, d), mat, x, y, z, rx, ry, rz, line);
   }
   /** side-profile part (see profGeo) */
-  prof(pts: [number, number][], t: number, holes: [number, number][][], mat: THREE.Material, x = 0, y = 0, z = 0, outline = true) {
-    return this.add(profGeo(pts, t, holes), mat, x, y, z, 0, 0, 0, outline);
+  prof(pts: [number, number][], t: number, holes: [number, number][][], mat: THREE.Material, x = 0, y = 0, z = 0, line: boolean | InkOpts = true) {
+    return this.add(profGeo(pts, t, holes), mat, x, y, z, 0, 0, 0, line);
   }
 }
 
@@ -124,8 +128,8 @@ function buildTool(id: string): THREE.Group {
       b.prof([[-0.07, -0.03], [0.07, -0.03], [0.08, -0.01], [0.08, 0.12], [-0.08, 0.12], [-0.08, -0.01]], 0.045, [[[-0.05, 0.0], [0.05, 0.0], [0.05, 0.095], [-0.05, 0.095]]], m.dark);
       b.box(0.02, 0.03, 0.03, toon({ color: 0xd84a3a }, 0.4), 0, 0.085, 0.02); // throttle
       b.prof([[-0.1, 0.11], [0.09, 0.11], [0.11, 0.15], [0.11, 0.3], [0.06, 0.34], [-0.08, 0.34], [-0.11, 0.28], [-0.11, 0.15]], 0.13, [], orange);
-      b.box(0.132, 0.08, 0.1, m.dark, 0, 0.2, -0.04); // engine cover
-      for (let i = 0; i < 4; i++) b.add(rbox(0.134, 0.008, 0.06), m.steel, 0, 0.17 + i * 0.02, -0.04, 0, 0, 0, false); // cooling fins
+      b.box(0.144, 0.08, 0.1, m.dark, 0, 0.2, -0.04, 0, 0, 0, { back: 0.003 }); // engine cover
+      for (let i = 0; i < 4; i++) b.add(rbox(0.15, 0.008, 0.06), m.steel, 0, 0.17 + i * 0.02, -0.04, 0, 0, 0, false); // cooling fins
       b.add(new THREE.CylinderGeometry(0.045, 0.045, 0.03, 16), m.dark, 0.075, 0.22, 0.02, 0, 0, Math.PI / 2); // starter
       b.prof([[0.09, 0.14], [0.13, 0.14], [0.13, 0.32], [0.09, 0.32]], 0.15, [[[0.1, 0.16], [0.12, 0.16], [0.12, 0.3], [0.1, 0.3]]], m.dark, 0, 0, 0); // top handle
       b.prof([[-0.06, 0.32], [0.06, 0.32], [0.06, 0.36], [-0.06, 0.36]], 0.14, [], m.dark); // chain brake
@@ -216,8 +220,9 @@ function buildTool(id: string): THREE.Group {
     case 'big_grenade': {
       const big = id === 'big_grenade';
       const r = big ? 0.085 : 0.065;
-      const body = b.add(new THREE.SphereGeometry(r, 14, 10), toon({ color: big ? 0xc0392b : 0x4e6b3a }, 0.4), 0, 0.05, 0);
+      const body = b.add(new THREE.SphereGeometry(r, 14, 10), toon({ color: big ? 0xc0392b : 0x4e6b3a }, 0.4), 0, 0.05, 0, 0, 0, 0, { round: 'ball', back: 0 });
       body.scale.y = 1.15;
+      (body.userData.ink as THREE.Object3D).scale.y = 1.15;
       // raised rings around the body
       for (const y of [-0.025, 0.05, 0.125]) {
         const yy = 0.05 + (y - 0.05) * (big ? 1.2 : 1);
@@ -234,7 +239,7 @@ function buildTool(id: string): THREE.Group {
     case 'dynamite': {
       const red = toon({ color: 0xd93b2b }, 0.35);
       for (const [x, z] of [[-0.035, 0], [0.035, 0], [0, 0.055]]) cyl(0.035, 0.26, red, x, 0.08, z);
-      b.box(0.15, 0.03, 0.13, toon({ color: 0x3b2b1f }, 0.2), 0, 0.08, 0.02); // tape
+      b.box(0.15, 0.03, 0.13, toon({ color: 0x3b2b1f }, 0.2), 0, 0.08, 0.02, 0, 0, 0, { back: -0.004 }); // tape
       const fuse = new THREE.Mesh(new THREE.CylinderGeometry(0.006, 0.006, 0.12, 4), new THREE.MeshBasicMaterial({ color: 0x444444 }));
       fuse.position.set(0, 0.26, 0.02);
       fuse.rotation.z = 0.4;
@@ -275,7 +280,7 @@ export function makeGun(id: string): THREE.Group | null {
   const g = new THREE.Group();
   const body = new THREE.Mesh(geometry, gunMat(id, material as THREE.MeshToonMaterial));
   body.castShadow = true;
-  g.add(body, new THREE.Mesh(geometry, inkLine()));
+  g.add(body, new THREE.Mesh(geometry, (gunInk ??= outlineMat(0.008))));
   g.userData.long = id !== 'pistol' && id !== 'auto_pistol';
   g.userData.butt = -geometry.boundingBox!.min.z;
   for (const at of ['fore', 'muzzle', 'port']) g.userData[at] = new THREE.Vector3(...(material.userData[at] as [number, number, number]));

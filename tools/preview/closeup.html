@@ -1,0 +1,86 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><style>html,body{margin:0;background:#fbf1da}canvas{display:block}</style></head>
+<body><script type="module">
+// Worn things close up, at the same grain as the wardrobe's stage on a phone, then blown up without smoothing,
+// to look for broken or doubled lines.
+//   ?set=hat|face|neck|pack|outfit|hair  &only=1,2  &color=0|all  &yaws=0.35,1.6,2.8  &view=head|face|neck|torso|body|back  &mag=2  &cols=6
+//   &l_hair=1 (any part of the look)  &detail=low  &alone=1 (the thing by itself, as in the lists)  &px=733 (pixels a unit)
+//   &worn=hat_x|bag_y (the game's own gear)  &codes=c...,c... (looks as they are)
+//   ?set=gear&gear=hat_x|,|bag_y,... (the game's own gear, one after another)  &who=player_orange (on a store character)
+import * as THREE from 'three';
+import { makeChibiRig } from '/src/client/three/chibi.ts';
+import { DEFAULT_LOOK, OFFERED, OUTFITS, CLOTH_COLORS, HAIR_STYLES, decodeLook, encodeLook } from '/src/shared/data/looks.ts';
+import { HATS, FACES, NECKS, PACKS, CLOTHES } from '/src/shared/data/wardrobe.ts';
+import { animateRig, makeRig } from '/src/client/three/rig.ts';
+import { inkUniforms } from '/src/client/three/toon.ts';
+import { wear } from '/src/client/three/wear.ts';
+import { loadModelManifest, loadOneModel } from '/src/client/three/models.ts';
+const q = new URLSearchParams(location.search);
+const set = q.get('set') || 'hat';
+const yaws = (q.get('yaws') || '0.35,1.6,2.8').split(',').map(Number);
+const pitch = Number(q.get('pitch') || 0.09);
+const mag = Number(q.get('mag') || 2);
+const px = Number(q.get('px') || 733);
+const detail = q.get('detail') || 'high';
+const worn = q.get('worn') || '|';
+// what is in the picture: width, height (units), the height of its middle
+const [W, H, MID] = { head: [0.72, 0.72, 0.76], face: [0.5, 0.32, 0.64], neck: [0.42, 0.26, 0.44], torso: [0.5, 0.42, 0.36], back: [0.56, 0.5, 0.36], body: [0.9, 1.1, 0.5], tall: [0.95, 0.95, 0.9] }[q.get('view') || 'head'];
+const items = [];
+const base = { ...DEFAULT_LOOK };
+for (const [k, v] of q) if (k.startsWith('l_')) base[k.slice(2)] = Number(v);
+const LIST = { hat: HATS, face: FACES, neck: NECKS, pack: PACKS }[set];
+if (q.get('gear')) q.get('gear').split(',').forEach((w, i) => items.push([w, {}, i, w]));
+else if (q.get('codes')) for (const c of q.get('codes').split(',')) items.push([c, decodeLook(c), 0]);
+else if (set === 'hair') for (const i of OFFERED.hair) items.push([HAIR_STYLES[i], { hair: i }, i]);
+else if (set === 'outfit') {
+  for (const i of OFFERED.outfit) {
+    const c = CLOTHES[OUTFITS[i]];
+    c.sets.forEach((s, j) => { if (q.get('color') === 'all' || j === Number(q.get('color') || 0)) items.push([c.name, { outfit: i, top: CLOTH_COLORS.indexOf(s[0]), accent: CLOTH_COLORS.indexOf(s[1]), pants: CLOTH_COLORS.indexOf(s[2]), shoes: CLOTH_COLORS.indexOf(s[3]) }, i]); });
+  }
+} else LIST.forEach((d, i) => { if (i) d.colors.forEach((_, j) => { if (q.get('color') === 'all' || j === Number(q.get('color') || 0)) items.push([d.name, { [set]: i, [set + 'Color']: j }, i]); }); });
+const only = q.get('only') ? q.get('only').split(',').map(Number) : null;
+const show = items.filter((x) => !only || only.includes(x[2])).flatMap((x) => yaws.map((y) => [x[0], { ...base, ...x[1] }, y, x[3] ?? worn]));
+const cw = Math.round(W * px), ch = Math.round(H * px);
+const r = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true });
+r.setPixelRatio(1); r.outputColorSpace = THREE.SRGBColorSpace; r.setClearColor(0, 0); r.setSize(cw, ch, false);
+inkUniforms.uInkRes.value.set(cw, ch);
+inkUniforms.uInkPx.value = Number(q.get('ink') || 3);
+const scene = new THREE.Scene(); scene.add(new THREE.HemisphereLight(0xffffff, 0x9a8a78, 2.4));
+const sun = new THREE.DirectionalLight(0xffffff, 1.5); sun.position.set(1.5, 3, 2.5); scene.add(sun);
+const dist = Number(q.get('dist') || 1.95);
+const cam = new THREE.PerspectiveCamera((2 * Math.atan(H / 2 / dist) * 180) / Math.PI, W / H, 0.05, 20);
+const cols = Number(q.get('cols') || yaws.length * 2);
+const cap = 16;
+const sheet = document.createElement('canvas');
+sheet.width = cols * cw * mag; sheet.height = Math.ceil(show.length / cols) * (ch * mag + cap); document.body.append(sheet);
+const g = sheet.getContext('2d'); g.imageSmoothingEnabled = false; g.fillStyle = q.get('bg') ? '#' + q.get('bg') : '#fbf1da'; g.fillRect(0, 0, sheet.width, sheet.height);
+for (const [, l] of show) for (const [slot, d] of [['hat', HATS[l.hat]], ['pack', PACKS[l.pack]]]) if (d?.model) await loadOneModel(`wear_${slot}_${d.id}`, '/assets/models/');
+const who = q.get('who');
+if (who) await loadModelManifest('/assets/models/');
+show.forEach(([name, look, yaw, on], n) => {
+  const rig = who ? makeRig(who, 1, 0, true) : makeChibiRig(encodeLook(look), 1, detail);
+  wear(rig, on);
+  for (let i = 0; i < 30; i++) animateRig(rig, { speed: 0, walk: 1.5, run: 3.5, sprint: 6, t: 0.4 + i / 30 }, 1 / 30);
+  if (q.get('dbg')) rig.root.traverse((o) => {
+    // dbg=red: the ink in red   dbg=ink: only the ink, both sides seen   dbg=bare: no ink
+    const m = o.material; if (!m || Array.isArray(m) || m.type !== 'MeshBasicMaterial' || m.vertexColors) { if (q.get('dbg') === 'ink' && o.isMesh) o.visible = o.children.length ? true : false; return; }
+    if (q.get('dbg') === 'bare') o.visible = false; else m.color.set('#ff0000');
+  });
+  // inkof=6,7: only the lines of these bones
+  if (q.get('inkof')) rig.root.traverse((o) => {
+    if (!o.isSkinnedMesh || o.material.type !== 'MeshBasicMaterial') return;
+    const keep = q.get('inkof').split(',').map(Number), si = o.geometry.attributes.skinIndex, sw = o.geometry.attributes.skinWeight, ix = o.geometry.index.array;
+    const main = (i) => { let b = 0, w = -1; for (let k = 0; k < 4; k++) if (sw.getComponent(i, k) > w) { w = sw.getComponent(i, k); b = si.getComponent(i, k); } return b; };
+    const out = []; for (let t = 0; t < ix.length; t += 3) if (keep.includes(main(ix[t]))) out.push(ix[t], ix[t + 1], ix[t + 2]);
+    o.geometry = o.geometry.clone(); o.geometry.setIndex(out);
+  });
+  rig.root.rotation.y = yaw; scene.add(rig.root); rig.root.updateMatrixWorld(true);
+  cam.position.set(0, MID + Math.sin(pitch) * dist, Math.cos(pitch) * dist); cam.lookAt(0, MID, 0);
+  r.render(scene, cam);
+  const x = (n % cols) * cw * mag, y = Math.floor(n / cols) * (ch * mag + cap);
+  g.drawImage(r.domElement, x, y, cw * mag, ch * mag);
+  g.fillStyle = '#5a4630'; g.font = '700 12px sans-serif'; g.fillText(`${name} ${yaw}`, x + 4, y + ch * mag + 12);
+  scene.remove(rig.root); for (const m of rig.mats) m.dispose();
+});
+document.title = 'done';
+</script></body></html>

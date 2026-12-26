@@ -179,9 +179,20 @@ describe('the shapes of the wardrobe', async () => {
         expect(Math.max(size.x, size.y, size.z), `${slot} ${d.id}`).toBeLessThan(1.1);
         // a hat reaches over the head, a backpack stands out behind the back, a thing on the face in front
         if (slot === 'hat') expect(b.max.y, d.id).toBeGreaterThan(0.25);
+        // (and all of it is behind the back: no straps over the chest)
         if (slot === 'pack') expect(b.min.z, d.id).toBeLessThan(-0.17);
+        if (slot === 'pack') expect(b.max.z, d.id).toBeLessThan(-0.09);
         if (slot === 'face') expect(b.max.z, d.id).toBeGreaterThan(0.15);
       }
+    }
+  });
+
+  it('the backpacks found in the game have no straps over the chest either', async () => {
+    const { buildBack } = await import('../src/client/three/wear');
+    for (const id of ['backpack_hike', 'deer_pack', 'ghost_bag']) for (const tall of [false, true]) {
+      const b = box(buildBack(id, tall)!);
+      expect(b.min.z, id).toBeLessThan(-0.17);
+      expect(b.max.z, id).toBeLessThan(-0.09);
     }
   });
 

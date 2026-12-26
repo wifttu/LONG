@@ -5,7 +5,8 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { HAT_HOLD } from './chibi';
-import { outlineMat, toon } from './toon';
+import { inkLine, lined, weldMap, type InkOpts, type Rim } from './ink';
+import { lineMat, toon } from './toon';
 
 export type V3 = THREE.Vector3;
 export const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
@@ -51,22 +52,24 @@ export const CHIBI_FIT: Fit = { key: 'chibi', c: V(0, HAT_HOLD.y, 0), r: V(...HA
 /** how much bigger than the ball a crown that hugs the head is */
 export const ROOM = 0.05;
 
-export type Kind = 'ink' | 'bare' | 'glow' | 'plaid';
+export type Kind = 'ink' | 'trim' | 'bare' | 'glow' | 'plaid';
 export type Paint = THREE.ColorRepresentation | ((p: V3) => THREE.ColorRepresentation);
+
+const TRIM: InkOpts = { back: 0.06, crease: Infinity };
 
 /** A hat in the making: its parts in the hat's upright frame (the ball's units). */
 export class Hat {
-  parts: { geo: THREE.BufferGeometry; paint: Paint; kind: Kind }[] = [];
+  parts: { geo: THREE.BufferGeometry; paint: Paint; kind: Kind; line: InkOpts }[] = [];
   constructor(readonly E: number) {}
-  /** ink: outlined; bare: small things with no outline; glow: unlit; plaid: the tartan cloth */
-  add(geo: THREE.BufferGeometry, paint: Paint, kind: Kind = 'ink') {
-    this.parts.push({ geo, paint, kind });
+  /** ink: outlined; trim: outlined only where it stands out past what it is on; bare: small things with no outline; glow: unlit; plaid: the tartan cloth. line: how its outline is drawn, where the shape does not say */
+  add(geo: THREE.BufferGeometry, paint: Paint, kind: Kind = 'ink', line?: InkOpts) {
+    this.parts.push({ geo, paint, kind, line: { ...geo.userData.ink, ...(kind === 'trim' ? TRIM : null), ...line } });
   }
 }
 
 const hatMat = toon({ vertexColors: true }, 0.2);
 const glowMat = new THREE.MeshBasicMaterial({ vertexColors: true });
-export const ink = outlineMat(0.008);
+const ink = lineMat(0x2a2230);
 let plaidMat: THREE.MeshToonMaterial | null = null;
 
 /** red tartan with dark bands and fine black lines */
@@ -94,32 +97,97 @@ function plaid(): THREE.MeshToonMaterial {
   return plaidMat;
 }
 
-/** Bake the parts onto the head and merge them: one mesh (and one outline) per kind. */
-export function finish(h: Hat, m: THREE.Matrix4): THREE.Group {
-  const groups = new Map<Kind, THREE.BufferGeometry[]>();
+const lineShapes = new WeakMap<THREE.BufferGeometry, THREE.BufferGeometry>();
+/** The outline of a shape that is not baked by finish(); shapes that are used again share it. */
+export function outline(geo: THREE.BufferGeometry, how?: InkOpts): THREE.Mesh {
+  let l = lineShapes.get(geo);
+  if (!l) lineShapes.set(geo, (l = inkLine(geo, how)));
+  return new THREE.Mesh(l, ink);
+}
+
+/** A shape with its colours. Where a painted one changes to a clearly different colour, its faces are cut along
+ * the change: with colours at the corners only, the change would be smeared over the faces in jags. */
+function painted(geo: THREE.BufferGeometry, paint: Paint): THREE.BufferGeometry {
+  const pos = Array.from(geo.attributes.position.array);
+  const nor = Array.from(geo.attributes.normal.array);
+  let idx = Array.from(geo.index!.array);
+  const hex: number[] = [];
   const c = new THREE.Color();
-  const p = new THREE.Vector3();
+  const colour = (p: V3) => c.set(typeof paint === 'function' ? paint(p) : paint).getHex();
+  const at = (i: number) => V(pos[i * 3], pos[i * 3 + 1], pos[i * 3 + 2]);
+  for (let i = 0; i < pos.length / 3; i++) hex.push(colour(at(i)));
+  if (typeof paint === 'function') {
+    const other = (i: number, j: number) => [16, 8, 0].some((k) => Math.abs(((hex[i] >> k) & 255) - ((hex[j] >> k) & 255)) > 40);
+    // the place on the way from corner i to corner j where the colour changes: a corner there in each of the two
+    const cuts = new Map<string, number>();
+    const cut = (i: number, j: number): number => {
+      const old = cuts.get(`${i},${j}`);
+      if (old !== undefined) return old;
+      const [a, b] = [at(i), at(j)];
+      let [lo, hi] = [0, 1];
+      for (let k = 0; k < 10; k++) {
+        const t = (lo + hi) / 2;
+        if (colour(V().lerpVectors(a, b, t)) === hex[i]) lo = t;
+        else hi = t;
+      }
+      const p = V().lerpVectors(a, b, lo);
+      const n = V(...nor.slice(i * 3, i * 3 + 3)).lerp(V(...nor.slice(j * 3, j * 3 + 3)), lo).normalize();
+      const w = pos.length / 3;
+      for (const k of [i, j]) {
+        pos.push(p.x, p.y, p.z);
+        nor.push(n.x, n.y, n.z);
+        hex.push(hex[k]);
+      }
+      cuts.set(`${i},${j}`, w);
+      cuts.set(`${j},${i}`, w + 1);
+      return w;
+    };
+    const done: number[] = [];
+    for (let f = 0; f < idx.length; f += 3) {
+      const t = [idx[f], idx[f + 1], idx[f + 2]];
+      // the corner that is on its own side of the change
+      const odd = [0, 1, 2].find((k) => other(t[k], t[(k + 1) % 3]) && other(t[k], t[(k + 2) % 3]) && !other(t[(k + 1) % 3], t[(k + 2) % 3]));
+      if (odd === undefined) {
+        done.push(...t);
+        continue;
+      }
+      const [i, j, k] = [t[odd], t[(odd + 1) % 3], t[(odd + 2) % 3]];
+      done.push(i, cut(i, j), cut(i, k), cut(j, i), j, k, cut(j, i), k, cut(k, i));
+    }
+    idx = done;
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+  g.setAttribute('color', new THREE.Float32BufferAttribute(hex.flatMap((h) => c.setHex(h).toArray()), 3));
+  g.setIndex(idx);
+  return g;
+}
+
+/** Bake the parts onto the head and merge them: one mesh per material, and one for the outlines. */
+export function finish(h: Hat, m: THREE.Matrix4): THREE.Group {
+  const groups = new Map<'cloth' | 'glow' | 'plaid', THREE.BufferGeometry[]>();
+  const lines: THREE.BufferGeometry[] = [];
+  const size = Math.cbrt(Math.abs(m.determinant()));
   for (const part of h.parts) {
     // corners stay shared (the turned and round shapes come that way): far fewer of them to work out each frame
     const g = part.geo.attributes.normal ? part.geo.clone() : part.geo.index ? part.geo.toNonIndexed() : part.geo.clone();
     if (!g.attributes.normal) g.computeVertexNormals();
     if (!g.index) g.setIndex(Array.from({ length: g.attributes.position.count }, (_, i) => i));
     for (const name of Object.keys(g.attributes)) if (name !== 'position' && name !== 'normal' && !(part.kind === 'plaid' && name === 'uv')) g.deleteAttribute(name);
-    if (part.kind !== 'plaid') {
-      const pos = g.attributes.position;
-      const col = new Float32Array(pos.count * 3);
-      for (let i = 0; i < pos.count; i++) {
-        c.set(typeof part.paint === 'function' ? part.paint(p.fromBufferAttribute(pos, i)) : part.paint);
-        col[i * 3] = c.r;
-        col[i * 3 + 1] = c.g;
-        col[i * 3 + 2] = c.b;
-      }
-      g.setAttribute('color', new THREE.BufferAttribute(col, 3));
-    }
+    const kind = part.kind === 'glow' || part.kind === 'plaid' ? part.kind : 'cloth';
+    const list = groups.get(kind) ?? [];
+    list.push((part.kind === 'plaid' ? g.clone() : painted(g, part.paint)).applyMatrix4(m));
+    groups.set(kind, list);
     g.applyMatrix4(m);
-    const list = groups.get(part.kind) ?? [];
-    list.push(g);
-    groups.set(part.kind, list);
+    if (part.kind === 'glow' || part.kind === 'bare') continue;
+    const line = { ...part.line };
+    if (typeof line.round === 'number') line.round *= size;
+    if (line.most) line.most *= size;
+    if (line.lies) line.lies = V(...line.lies).transformDirection(m).toArray();
+    if (line.middle) line.middle = new THREE.BufferAttribute(line.middle.slice(), 3).applyMatrix4(m).array as Float32Array;
+    for (const k of ['like', 'border'] as const) if (line[k]) line[k] = line[k].clone().applyMatrix4(m);
+    lines.push(inkLine(g, line));
   }
   const out = new THREE.Group();
   for (const [kind, list] of groups) {
@@ -128,8 +196,12 @@ export function finish(h: Hat, m: THREE.Matrix4): THREE.Group {
     geo.computeBoundingSphere();
     const mesh = new THREE.Mesh(geo, kind === 'glow' ? glowMat : kind === 'plaid' ? plaid() : hatMat);
     mesh.castShadow = kind !== 'glow';
-    if (kind === 'ink' || kind === 'plaid') mesh.add(new THREE.Mesh(geo, ink));
     out.add(mesh);
+  }
+  if (lines.length) {
+    const geo = mergeGeometries(lines)!;
+    geo.computeBoundingSphere();
+    out.add(new THREE.Mesh(geo, ink));
   }
   return out;
 }
@@ -155,18 +227,32 @@ export const ballR = (y: number, room: number) => Math.sqrt(Math.max(0, (1 + roo
 /** the crown's radius at its lower edge (on the ball made `room` bigger) */
 export const rimR = (room: number, E: number) => Math.sqrt(Math.max(0.05, (1 + room) ** 2 - E * E));
 
-/** A profile finely through the given points, kept outside the ball (+ room) so the head never shows through. */
+/** a profile that bends softly through the given points */
+export const curved = (pts: Prof, n = 3): Prof =>
+  new THREE.CatmullRomCurve3(pts.map(([r, y]) => V(r, y)), false, 'centripetal').getPoints((pts.length - 1) * n).map((p) => [Math.max(0, p.x), p.y]);
+
+/** A profile finely through the given points, kept outside the ball (+ room) so the head never shows through.
+ * It bends evenly from point to point (straight pieces shade in steps), but keeps its corners. */
 export function holding(pts: Prof, room: number): Prof {
   const out: Prof = [];
-  for (let i = 0; i < pts.length; i++) {
-    const [r1, y1] = pts[i];
-    const [r0, y0] = i ? pts[i - 1] : pts[i];
-    const n = i ? Math.max(1, Math.ceil(Math.hypot(r1 - r0, y1 - y0) / 0.025)) : 1;
+  const P = pts.map(([r, y]) => new THREE.Vector2(r, y));
+  const way = P.slice(1).map((p, i) => p.clone().sub(P[i]).normalize());
+  // which way it runs through point i, seen from the piece j that ends there
+  const through = (i: number, j: number) => (way[i - 1] && way[i] && way[i - 1].dot(way[i]) > 0.9 ? way[i - 1].clone().add(way[i]).normalize() : way[j]);
+  for (let i = 0; i < P.length; i++) {
+    if (!i) {
+      out.push([Math.max(P[0].x, ballR(P[0].y, room)), P[0].y]);
+      continue;
+    }
+    const [a, b] = [P[i - 1], P[i]];
+    const l = a.distanceTo(b);
+    const [ta, tb] = [through(i - 1, i - 1), through(i, i - 1)];
+    const n = Math.max(1, Math.ceil(l / 0.025));
     for (let k = 1; k <= n; k++) {
       const t = k / n;
-      const y = y0 + (y1 - y0) * t;
-      const r = r0 + (r1 - r0) * t;
-      out.push([Math.max(r, ballR(y, room)), y]);
+      const [t2, t3] = [t * t, t * t * t];
+      const p = a.clone().multiplyScalar(2 * t3 - 3 * t2 + 1).addScaledVector(ta, l * (t3 - 2 * t2 + t)).addScaledVector(b, 3 * t2 - 2 * t3).addScaledVector(tb, l * (t3 - t2));
+      out.push([Math.max(p.x, ballR(p.y, room)), p.y]);
     }
   }
   const last = out[out.length - 1];
@@ -241,12 +327,37 @@ export class Crown {
     return v.set(Math.sin(th) * r, a.y + a.ny * out, Math.cos(th) * r);
   }
   geo(segs = SEG): THREE.LatheGeometry {
-    return new THREE.LatheGeometry(
-      [...this.lip, ...this.pts].map(([r, y]) => new THREE.Vector2(Math.max(r, 0.0001), y)),
-      segs,
-    );
+    const pts = [...this.lip, ...this.pts].map(([r, y]) => new THREE.Vector2(r, y));
+    const g = new THREE.LatheGeometry(pts, segs);
+    // a line along its lower edge, as if its lip were hardly there (a thick roll is round enough to have its own)
+    if (this.lip.length > 2) return g;
+    const line: InkOpts = { crease: Infinity, rims: [turnedRim(this.pts.length + 1, segs, 1, 1)] };
+    const [r, y] = this.pts[0];
+    return lined(g, { like: lined(new THREE.LatheGeometry([new THREE.Vector2(r - 0.004, y + 0.002), ...pts.slice(this.lip.length)], segs), line) });
+  }
+  /** the crown from height y up: its lower edge is inside a brim, which has the line there (seen from below, there is a lining between the brim and the head) */
+  above(y: number, segs = SEG): THREE.LatheGeometry {
+    const { r } = this.at(this.sAt(y));
+    const pts = [[r - 0.06, y - 0.002], [r, y], ...this.pts.filter((p) => p[1] > y + 1e-4)].map(([a, b]) => new THREE.Vector2(a, b));
+    return lined(new THREE.LatheGeometry(pts, segs), { crease: Infinity });
+  }
+  /** A flat line straight up the crown at turn th, from arc length s0 to s1 (half: half its width). It lies on the crown, and has no line of its own round it. */
+  seam(th: number, s0: number, s1: number, half: number): THREE.BufferGeometry {
+    const g = new THREE.PlaneGeometry(2 * half, s1 - s0, 2, Math.ceil((s1 - s0) / 0.03));
+    const p = g.attributes.position;
+    const v = V();
+    for (let i = 0; i < p.count; i++) {
+      const s = p.getY(i) + (s0 + s1) / 2;
+      this.point(th + Math.asin(Math.max(-1, Math.min(1, p.getX(i) / this.at(s).r))), s, 0.004, v);
+      p.setXYZ(i, v.x, v.y, v.z);
+    }
+    g.computeVertexNormals();
+    return g;
   }
 }
+
+/** an edge of a turned shape (LatheGeometry), for its line: the j-th of the n points of its profile; up: which way the shape goes on from there */
+export const turnedRim = (n: number, segs: number, j: number, up: 1 | -1): Rim => ({ start: j, step: n, count: segs, up });
 
 /** A crown hugging the head (or the given shape, kept outside it), with a rounded lip at its edge. */
 export function crownOf(pts: Prof, room: number, lip = 0.05): Crown {
@@ -255,8 +366,8 @@ export function crownOf(pts: Prof, room: number, lip = 0.05): Crown {
   return new Crown(body, [[r0 - lip, y0 + lip * 0.5], [r0 - lip * 0.3, y0 - lip * 0.2]]);
 }
 
-/** A band round a crown between arc lengths s0 and s1, standing `out` off it. */
-export function band(cr: Crown, s0: number, s1: number, out: number, segs = SEG): THREE.LatheGeometry {
+/** A band round a crown between arc lengths s0 and s1, standing `out` off it. onBrim: its lower edge is inside a brim. */
+export function band(cr: Crown, s0: number, s1: number, out: number, onBrim = false, segs = SEG): THREE.LatheGeometry {
   const pts: THREE.Vector2[] = [];
   const n = Math.max(2, Math.ceil((s1 - s0) / 0.03));
   const a = cr.at(s0);
@@ -267,7 +378,15 @@ export function band(cr: Crown, s0: number, s1: number, out: number, segs = SEG)
   }
   const b = cr.at(s1);
   pts.push(new THREE.Vector2(b.r - b.nr * 0.01, b.y - b.ny * 0.01));
-  return new THREE.LatheGeometry(pts, segs);
+  const g = new THREE.LatheGeometry(pts, segs);
+  // on a brim, its line is as deep as its middle at its lower edge: it goes all the way down to the brim
+  const p = g.attributes.position;
+  const middle = onBrim ? new Float32Array(p.count * 3) : undefined;
+  if (middle) for (let i = 0; i < p.count; i++) {
+    const up = Math.min(1, Math.max(0, ((i % (n + 3)) - 1) / n));
+    middle.set([p.getX(i) * up, p.getY(i), p.getZ(i) * up], i * 3);
+  }
+  return lined(g, { back: 0.003, middle, lies: onBrim ? [0, 1, 0] : undefined, rims: [turnedRim(n + 3, segs, 1, 1), turnedRim(n + 3, segs, n + 1, -1)] });
 }
 
 /** Turn a shape made facing +z (up +y, about the origin) to stand on the crown at
@@ -286,7 +405,7 @@ export function mount(geo: THREE.BufferGeometry, cr: Crown, th: number, s: numbe
 
 /** Wrap a flat shape (x along the crown, y up it, z out of it) round the crown at turn th, arc length s. */
 export function hug(geo: THREE.BufferGeometry, cr: Crown, th: number, s: number, lift = 0): THREE.BufferGeometry {
-  const g = geo.index ? geo.toNonIndexed() : geo.clone();
+  const g = geo.clone();
   const p = g.attributes.position;
   const v = V();
   for (let i = 0; i < p.count; i++) {
@@ -302,10 +421,11 @@ export function hug(geo: THREE.BufferGeometry, cr: Crown, th: number, s: number,
 
 /**
  * A thin sheet with a thickness: P(u, v) gives its top face (u, v in 0..1),
- * its underside is `thick` below that. wrapU: u goes all the way round.
- * Carries uv (u, v) for cloth patterns.
+ * its underside is `thick` below that, or where Q(u, v) says (for a rippled
+ * sheet, whose underside would fold over itself). wrapU: u goes all the way
+ * round. Carries uv (u, v) for cloth patterns.
  */
-export function slab(nu: number, nv: number, P: (u: number, v: number) => V3, thick: number, wrapU = false): THREE.BufferGeometry {
+export function slab(nu: number, nv: number, P: (u: number, v: number) => V3, thick: number, wrapU = false, Q?: (u: number, v: number) => V3): THREE.BufferGeometry {
   const cols = wrapU ? nu : nu + 1;
   const top: V3[] = [];
   const uvs: [number, number][] = [];
@@ -314,16 +434,17 @@ export function slab(nu: number, nv: number, P: (u: number, v: number) => V3, th
     uvs.push([i / nu, j / nv]);
   }
   const idx = (i: number, j: number) => j * cols + (wrapU ? ((i % nu) + nu) % nu : i);
-  // normals of the top face from its neighbours
-  const nrm = top.map((_, k) => {
+  // normals of a face from its neighbours
+  const normals = (face: V3[]) => face.map((_, k) => {
     const i = k % cols;
     const j = Math.floor(k / cols);
-    const du = V().subVectors(top[idx(wrapU ? i + 1 : Math.min(nu, i + 1), j)], top[idx(wrapU ? i - 1 : Math.max(0, i - 1), j)]);
-    const dv = V().subVectors(top[idx(i, Math.min(nv, j + 1))], top[idx(i, Math.max(0, j - 1))]);
+    const du = V().subVectors(face[idx(wrapU ? i + 1 : Math.min(nu, i + 1), j)], face[idx(wrapU ? i - 1 : Math.max(0, i - 1), j)]);
+    const dv = V().subVectors(face[idx(i, Math.min(nv, j + 1))], face[idx(i, Math.max(0, j - 1))]);
     return V().crossVectors(du, dv).normalize();
   });
-  const bot = top.map((p, k) => p.clone().addScaledVector(nrm[k], -thick));
-  const down = nrm.map((n) => n.clone().negate());
+  const nrm = normals(top);
+  const bot = Q ? uvs.map(([u, v]) => Q(u, v)) : top.map((p, k) => p.clone().addScaledVector(nrm[k], -thick));
+  const down = (Q ? normals(bot) : nrm).map((n) => n.clone().negate());
   const pos: number[] = [];
   const nor: number[] = [];
   const uv: number[] = [];
@@ -371,34 +492,34 @@ export function slab(nu: number, nv: number, P: (u: number, v: number) => V3, th
 
 /** A brim all round: from radius rIn at height y0 out by w(th), drooping by droop (more towards the edge), plus curl(th) at the edge. */
 export function brim(rIn: number, y0: number, w: (th: number) => number, droop: number, thick: number, curl: (th: number) => number = () => 0, wave = 0, waves = 0): THREE.BufferGeometry {
-  return slab(
-    SEG * 2,
-    6,
-    (u, v) => {
+  // it begins inside the head (its first row): from below, a gap beside the ears was a black hook (the inside of the hat's line)
+  const g = slab(
+    Math.max(SEG * 2, waves * 10),
+    7,
+    (u, k) => {
       const th = u * TAU;
-      const r = rIn + v * w(th) + wave * v * Math.sin(th * waves);
+      const v = Math.max(0, k * 7 - 1) / 6;
+      const r = (k ? rIn : 0.78) + v * w(th) + wave * v * Math.sin(th * waves);
       const y = y0 - droop * v ** 1.5 + curl(th) * v * v;
       return V(Math.sin(th) * r, y, Math.cos(th) * r);
     },
     thick,
     true,
   );
+  // where it only just bends over itself there is no line
+  return lined(g, { back: 0.1 });
 }
 
-/** A peak over the eyes: half-width wd (radians round the head), length len, sloping down and curving down at the sides. */
+/** A point on a peak over the eyes: half-width wd (radians round the head), length len, sloping down and curving down at the sides. u: across it, v: from the head out. */
+export function visorAt(rIn: number, y0: number, wd: number, len: number, slope: number, curve: number, u: number, v: number): V3 {
+  const th = (u * 2 - 1) * wd;
+  const k = Math.sqrt(Math.max(0, 1 - (th / wd) ** 2)) ** 0.7;
+  const r = rIn + v * len * k;
+  return V(Math.sin(th) * r, y0 - v * len * k * slope - curve * (th / wd) ** 2 * v, Math.cos(th) * r);
+}
+
 export function visor(rIn: number, y0: number, wd: number, len: number, slope: number, curve: number, thick = 0.055): THREE.BufferGeometry {
-  return slab(
-    24,
-    6,
-    (u, v) => {
-      const th = (u * 2 - 1) * wd;
-      const k = Math.sqrt(Math.max(0, 1 - (th / wd) ** 2)) ** 0.7;
-      const r = rIn + v * len * k;
-      const y = y0 - v * len * k * slope - curve * (th / wd) ** 2 * v;
-      return V(Math.sin(th) * r, y, Math.cos(th) * r);
-    },
-    thick,
-  );
+  return slab(24, 6, (u, v) => visorAt(rIn, y0, wd, len, slope, curve, u, v), thick);
 }
 
 /** A point on a flap hugging the head round turn th (half-width wd radians at its
@@ -418,12 +539,12 @@ export function flap(th: number, wd: number, y0: number, y1: number, out: number
 
 /** A tube along points (a cord, a seam, a braid). */
 export function cord(pts: V3[], r: number, closed = false, segs = 0): THREE.BufferGeometry {
-  return new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts, closed), segs || Math.max(8, pts.length * 4), r, 6, closed);
+  return lined(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts, closed), segs || Math.max(8, pts.length * 4), r, 6, closed), { round: r });
 }
 
 /** A ball, squashed to a shape (rivets, buttons, seeds). */
 export function blob(r: number, sx = 1, sy = 1, sz = 1, w = 10, h = 8): THREE.BufferGeometry {
-  return new THREE.SphereGeometry(r, w, h).scale(sx, sy, sz);
+  return lined(new THREE.SphereGeometry(r, w, h).scale(sx, sy, sz), { round: 'ball' });
 }
 
 // ---------------------------------------------------------------- flat pictures
@@ -465,6 +586,41 @@ export function ellipse(x: number, y: number, rx: number, ry: number, rot = 0): 
 /** a thin plate of a picture */
 export function plate(shapes: THREE.Shape | THREE.Shape[], depth = 0.02): THREE.BufferGeometry {
   return new THREE.ExtrudeGeometry(shapes, { depth, bevelEnabled: false, curveSegments: 8 });
+}
+
+/** A picture with no thickness, its faces small enough (sides up to `step`) to follow what it is wrapped on. */
+export function picture(shapes: THREE.Shape | THREE.Shape[], step = 0.1): THREE.BufferGeometry {
+  const flat = new THREE.ShapeGeometry(shapes, 8);
+  const pos = Array.from(flat.attributes.position.array);
+  let idx = Array.from(flat.index!.array);
+  const side = (i: number, j: number) => Math.hypot(pos[i * 3] - pos[j * 3], pos[i * 3 + 1] - pos[j * 3 + 1]);
+  // every face is split in four, all of them as often as the biggest needs it
+  let long = 0;
+  for (let f = 0; f < idx.length; f += 3) for (let k = 0; k < 3; k++) long = Math.max(long, side(idx[f + k], idx[f + ((k + 1) % 3)]));
+  for (; long > step; long /= 2) {
+    const half = new Map<string, number>();
+    const mid = (i: number, j: number) => {
+      const key = i < j ? `${i},${j}` : `${j},${i}`;
+      let m = half.get(key);
+      if (m === undefined) {
+        half.set(key, (m = pos.length / 3));
+        for (let k = 0; k < 3; k++) pos.push((pos[i * 3 + k] + pos[j * 3 + k]) / 2);
+      }
+      return m;
+    };
+    const next: number[] = [];
+    for (let f = 0; f < idx.length; f += 3) {
+      const [a, b, c] = [idx[f], idx[f + 1], idx[f + 2]];
+      const [ab, bc, ca] = [mid(a, b), mid(b, c), mid(c, a)];
+      next.push(a, ab, ca, ab, b, bc, ca, bc, c, ab, bc, ca);
+    }
+    idx = next;
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setIndex(idx);
+  g.computeVertexNormals();
+  return g;
 }
 
 /** A picture stuck on the crown, with a dark rim round it like the item picture's line (if rim is given). */
@@ -570,23 +726,38 @@ export const clover = () => {
   return out;
 };
 
-/** a bow: two loops, two tails and the knot, facing +z */
-export function bow(size: number): THREE.BufferGeometry {
-  const parts: THREE.BufferGeometry[] = [];
-  for (const k of [-1, 1]) {
-    const loop = new THREE.TorusGeometry(0.07, 0.03, 8, 18);
-    loop.scale(1, 0.72, 0.55);
-    loop.rotateZ(k * 0.3);
-    loop.translate(k * 0.08, 0.012, 0);
-    parts.push(loop);
-    const tail = plate(poly([[0, 0], [0.045, 0.005], [0.075, -0.17], [0.045, -0.145], [0.02, -0.18]]), 0.018);
-    if (k < 0) tail.scale(-1, 1, 1);
-    tail.rotateZ(k * 0.2);
-    tail.translate(k * 0.005, -0.01, -0.01);
-    parts.push(tail);
+/** Half a bow facing +z: a cushion from the knot out to x = k * len, w0 high (half) at the knot and w1 at its widest, with two soft folds in it.
+ * at: a point on its front (t: from the knot out, w: from its lower edge, -1, to the upper one). */
+export function bowWing(k: number, len: number, w0: number, w1: number, puff: number): { geo: THREE.BufferGeometry; at: (t: number, w: number) => V3 } {
+  const P = (t: number, w: number, side: number) => {
+    const half = w0 + (w1 - w0) * Math.sin(Math.min(1, t * 1.12) * Math.PI * 0.5) - w1 * 0.16 * (Math.max(0, t - 0.86) / 0.14);
+    const deep = puff * (0.17 + 0.83 * Math.sin(Math.PI * Math.min(1, 0.22 + t * 0.72)) ** 0.7);
+    const fold = side > 0 ? puff * 0.15 * Math.cos(w * 7) * (1 - t) * (1 - w * w) : 0;
+    return V(k * len * (t + 0.05 * t * (1 - w * w)), w * half, side * (deep * Math.sqrt(Math.max(0, 1 - w * w)) + fold) - len * 0.16 * t);
+  };
+  const NU = 28;
+  const NV = 14;
+  // round it, from the knot out; its last rows shut its end
+  const pos: V3[] = [];
+  for (let j = 0; j <= NV + 2; j++) for (let i = 0; i <= NU; i++) {
+    const a = (i / NU) * TAU;
+    const p = P(Math.min(1, j / NV), Math.sin(a), Math.cos(a) > 0 ? 1 : -0.7);
+    if (j > NV) p.lerp(P(1, 0, 0), j === NV + 1 ? 0.4 : 1).setX(k * len * (1 + 0.05 * (j === NV + 1 ? 1 - Math.sin(a) ** 2 : 1)));
+    pos.push(p);
   }
-  parts.push(blob(0.038, 1, 1, 0.8));
-  return join(parts).scale(size, size, size);
+  const idx: number[] = [];
+  for (let j = 0; j < NV + 2; j++) for (let i = 0; i < NU; i++) {
+    const [a, b, c, d] = [j * (NU + 1) + i, j * (NU + 1) + i + 1, (j + 1) * (NU + 1) + i, (j + 1) * (NU + 1) + i + 1];
+    idx.push(...(k > 0 ? [a, c, b, b, c, d] : [a, b, c, b, d, c]));
+  }
+  const g = new THREE.BufferGeometry().setFromPoints(pos);
+  g.setIndex(idx);
+  return { geo: lined(shadeWhole(g), { back: 0.004, crease: Infinity }), at: (t, w) => P(t, w, 1) };
+}
+
+/** a bow of a ribbon, facing +z: its two loops and the knot */
+export function bow(size: number): THREE.BufferGeometry[] {
+  return [...[-1, 1].map((k) => bowWing(k, 0.15 * size, 0.028 * size, 0.08 * size, 0.042 * size).geo), lined(blob(0.038 * size, 1, 1.05, 0.75, 14, 10).translate(0, 0, 0.026 * size), { round: undefined, back: 0 })];
 }
 
 /** a daisy facing +z: petals and the middle */
@@ -602,20 +773,35 @@ export function daisy(size: number, n = 8): [THREE.BufferGeometry, THREE.BufferG
   return [join(petals).scale(size, size, size), blob(0.032 * size, 1, 1, 0.6)];
 }
 
-/** a soft fleece tube along points, bumpy all over */
-export function fleece(pts: V3[], r: number, closed = false, taper = true): THREE.BufferGeometry {
+/** Smooth shading over a shape's seams too (a tube's or a ball's first and last corners are the same place twice). */
+export function shadeWhole<G extends THREE.BufferGeometry>(g: G): G {
+  g.computeVertexNormals();
+  const n = g.attributes.normal;
+  const { weld, count } = weldMap(g.attributes.position);
+  const sum = Array.from({ length: count }, () => V());
+  const v = V();
+  for (let i = 0; i < n.count; i++) sum[weld[i]].add(v.fromBufferAttribute(n, i));
+  for (const k of sum) k.normalize();
+  for (let i = 0; i < n.count; i++) n.setXYZ(i, sum[weld[i]].x, sum[weld[i]].y, sum[weld[i]].z);
+  return g;
+}
+
+/** a soft fleece tube along points, bumpy all over (the bumps meet where it closes) */
+export function fleece(pts: V3[], r: number, closed = false, taper = true, back = 0.001): THREE.BufferGeometry {
   const curve = new THREE.CatmullRomCurve3(pts, closed);
-  const g = new THREE.TubeGeometry(curve, Math.max(24, pts.length * 10), r, 10, closed);
+  const segs = Math.max(24, pts.length * 10);
+  const g = new THREE.TubeGeometry(curve, segs, r, 10, closed);
+  // (its ways out lean this way and that on the bumps: they do not lead to its middle)
+  const middle = new Float32Array(Array.from({ length: segs + 1 }, (_, i) => Array(11).fill(curve.getPointAt(i / segs).toArray())).flat(2));
   const p = g.attributes.position;
   const n = g.attributes.normal;
   const uv = g.attributes.uv;
   for (let i = 0; i < p.count; i++) {
     const u = uv.getX(i);
     const w = uv.getY(i);
-    const k = (taper && !closed ? Math.min(1, Math.sin(Math.PI * u) * 3) : 1) * (1 + 0.16 * Math.sin(u * 90 + w * 9) * Math.sin(w * TAU * 3 + u * 40)) - 1;
+    const k = (taper && !closed ? Math.min(1, Math.sin(Math.PI * u) * 3) : 1) * (1 + 0.11 * Math.sin(TAU * (u * 14 + w)) * Math.sin(TAU * (w * 3 + u * 6))) - 1;
     p.setXYZ(i, p.getX(i) + n.getX(i) * r * k, p.getY(i) + n.getY(i) * r * k, p.getZ(i) + n.getZ(i) * r * k);
   }
-  g.computeVertexNormals();
-  return g;
+  return lined(shadeWhole(g), { middle, back, crease: Infinity });
 }
 

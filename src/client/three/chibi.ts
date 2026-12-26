@@ -8,8 +8,9 @@ import * as THREE from 'three';
 import { mergeGeometries, mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { CLOTH_COLORS, DEFAULT_LOOK as DEFAULT_PARTS, EYE_STYLES, HAIR_COLORS, HAIR_STYLES, MOUTH_STYLES, OUTFITS, SKIN_TONES, decodeLook, type LookParts } from '../../shared/data/looks';
 import { FACES, HATS } from '../../shared/data/wardrobe';
+import { inkLine, lined, type InkOpts } from './ink';
 import type { Rig } from './rig';
-import { inkMat, toon } from './toon';
+import { lineMat, toon } from './toon';
 
 export { SKIN_TONES };
 export type HairStyle = (typeof HAIR_STYLES)[number];
@@ -76,6 +77,11 @@ export const DEFAULT_LOOK: Look = lookOf(DEFAULT_PARTS);
 const ON_HAIR = new Set(['wreath', 'phones', 'crown']);
 export const hatFlattens = (hat: number) => hat > 0 && !ON_HAIR.has(HATS[hat]?.id ?? '');
 
+/** clothes with something behind (a hood, a tail) that makes room for a backpack */
+const HANGS_BEHIND = new Set<string>(['raincoat', 'onesie']);
+/** whether a look's clothes are made in the way that leaves room for the backpack on them */
+const makesRoom = (look: Look, laden = look.pack > 0) => laden && HANGS_BEHIND.has(look.outfit);
+
 // head: an ellipsoid sitting on the body (no neck, chibi proportions)
 const HY = 0.68;
 const RX = 0.24;
@@ -126,12 +132,12 @@ type Quality = (typeof Q)['high'];
 // ---------------------------------------------------------------- pieces
 /** One part of the body: its shape, its colour (or its own vertex colours),
  * the bone that carries it ('torso' bends between hips and spine), and
- * whether it gets an ink line. The head carries the painted face. */
+ * whether it gets an ink line (or how: ink.ts). The head carries the painted face. */
 interface Piece {
   geo: THREE.BufferGeometry;
   color: THREE.Color | null;
   bone: number | 'torso' | 'skirt';
-  ink: boolean;
+  ink: boolean | InkOpts;
   face?: boolean;
 }
 
@@ -601,9 +607,16 @@ function edgeHeight(o: ShellOpts, th: number): number {
 /** the head is a little taller under the hair on the crown */
 const crownK = (y: number) => 1 + 0.05 * smooth(-0.1, 0.4, y);
 
+/** how far off the head the hair ends, where it thins out over the skin */
+const HAIR_END = 1.022;
+/** … and over how much of the head, from the edge up (radians) */
+const HAIR_BEND = 0.32;
+const INK = new THREE.Color(0x3a2a22);
+
 /** A cap over the head, built from the crown down to the hair's edge so the
- * edge (and every pointed lock) is a clean line; the last rows roll in under
- * the hair to give it a rounded lip. */
+ * edge (and every pointed lock) is a clean line. It thins out towards its edge;
+ * the last rows roll in under it in the colour of the ink, so that the hair has
+ * one whole line round it, seen from below as well. */
 function hairShell(o: ShellOpts, color: THREE.Color, q: Quality): THREE.BufferGeometry {
   const shine = color.clone().lerp(new THREE.Color('#fff6e6'), 0.3);
   const pos: number[] = [];
@@ -612,7 +625,7 @@ function hairShell(o: ShellOpts, color: THREE.Color, q: Quality): THREE.BufferGe
   const c = new THREE.Color();
   // how near the middle of a curl the last point made is (1: its top, 0: between curls)
   let onCurl = 1;
-  const push = (th: number, lat: number, r: number) => {
+  const push = (th: number, lat: number, r: number, lip = false) => {
     const x = Math.sin(th) * Math.cos(lat);
     const y = Math.sin(lat);
     const z = Math.cos(th) * Math.cos(lat);
@@ -621,9 +634,10 @@ function hairShell(o: ShellOpts, color: THREE.Color, q: Quality): THREE.BufferGe
     const wave = 0.015 * Math.sin(th * 9);
     const band = smooth(0.54 + wave, 0.61 + wave, y) * smooth(0.77 + wave, 0.7 + wave, y) * smooth(1.7, 0.7, Math.abs(th));
     c.copy(color).multiplyScalar(0.82 + 0.18 * smooth(-0.5, 0.5, y)).lerp(shine, band * 0.55);
-    if (o.part !== undefined) c.multiplyScalar(1 - 0.4 * smooth(0.06, 0.015, Math.abs(th - o.part)) * smooth(0.3, 0.5, y) * smooth(0.95, 0.85, y));
+    if (o.part !== undefined) c.multiplyScalar(1 - 0.4 * smooth(0.06, 0.015, Math.abs(th - o.part)) * parted(y));
     // shade between the curls so each one shows
     if (o.bumps) c.multiplyScalar(0.74 + 0.26 * onCurl);
+    if (lip) c.copy(INK);
     col.push(c.r, c.g, c.b);
   };
   // curls need a finer mesh than the plain light one to come out round
@@ -632,9 +646,11 @@ function hairShell(o: ShellOpts, color: THREE.Color, q: Quality): THREE.BufferGe
   const bumps = o.bumps ? fibonacci(o.bumps.n) : [];
   const swells = (o.swell ?? []).map(([th, y, size, amp]) => ({ d: dirAt(th, y), size, amp }));
   const d = new THREE.Vector3();
+  // a parting is deepest at the hairline and runs out before the crown
+  const parted = (y: number) => smooth(0.25, 0.5, y) * smooth(0.97, 0.7, y);
   // lifted hair and curls: how far out the hair stands at a direction
   const extra = (th: number, lat: number) => {
-    let e = o.part === undefined ? 0 : -0.022 * smooth(0.09, 0.02, Math.abs(th - o.part)) * smooth(0.25, 0.5, Math.sin(lat));
+    let e = o.part === undefined ? 0 : -0.022 * smooth(0.09, 0.02, Math.abs(th - o.part)) * parted(Math.sin(lat));
     if (!bumps.length && !swells.length) return e;
     d.set(Math.sin(th) * Math.cos(lat), Math.sin(lat), Math.cos(th) * Math.cos(lat));
     for (const sw of swells) e += sw.amp * smooth(sw.size, 0, d.angleTo(sw.d));
@@ -652,7 +668,7 @@ function hairShell(o: ShellOpts, color: THREE.Color, q: Quality): THREE.BufferGe
     return e;
   };
   push(0, Math.PI / 2, o.scale + extra(0, Math.PI / 2));
-  const rows = V + q.lip;
+  const rows = V + 1 + q.lip;
   for (let k = 1; k <= rows; k++) {
     for (let j = 0; j < U; j++) {
       const th = -Math.PI + (j / U) * Math.PI * 2;
@@ -663,12 +679,13 @@ function hairShell(o: ShellOpts, color: THREE.Color, q: Quality): THREE.BufferGe
       const groove = (o.grooves ?? 0.006) * Math.sin(th * 14 + y * (o.grooveTilt ?? 3)) * smooth(0.9, 0.2, y);
       const puff = (o.puff ?? 0) * smooth(0.5, -0.6, y);
       let r = 1 + (o.scale - 1) * (1 - (o.taper ?? 0.3) * smooth(0.5, 1, s)) + puff + groove + extra(th, lat);
+      r += (HAIR_END - r) * smooth(HAIR_BEND, 0, (Math.PI / 2 - latE) * (1 - s));
       if (k > V) {
-        const phi = ((k - V) / q.lip) * (Math.PI / 2);
+        const phi = ((k - V - 1) / q.lip) * (Math.PI / 2);
         lat -= 0.008 * Math.sin(phi);
         r = 0.93 + (r - 0.93) * Math.cos(phi);
       }
-      push(th, lat, r);
+      push(th, lat, r, k > V);
     }
   }
   for (let j = 0; j < U; j++) idx.push(0, 1 + j, 1 + ((j + 1) % U));
@@ -685,7 +702,8 @@ function hairShell(o: ShellOpts, color: THREE.Color, q: Quality): THREE.BufferGe
   g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
   g.setIndex(idx);
   g.computeVertexNormals();
-  return g;
+  // the line along the hair's edge is one strip; the rest of it only shows round the outside of the head
+  return lined(g, { back: 0.03, crease: Infinity, rims: [{ start: 1 + (V - 1) * U, count: U, up: -U }] });
 }
 
 /** a point on the head surface (unit-sphere direction), pushed out by k */
@@ -762,11 +780,12 @@ const BUZZ_EDGE = both([[0, 0.5], [0.5, 0.48], [0.9, 0.36], [1.25, 0.12], [1.45,
 
 /**
  * The hair. Under a hat it is pressed flat: the cap sits close to the head and
- * whatever would poke through the hat (spikes, a bun, curls on top) is left off.
+ * whatever would poke through the hat (spikes, a bun, curls on top) or out
+ * below its rim (the points of a fringe) is left off.
  */
 function hairPieces(look: Look, hat: boolean, q: Quality, out: Piece[]) {
   const color = new THREE.Color(look.hairColor);
-  const add = (geo: THREE.BufferGeometry, ink = true) => out.push({ geo, color: null, bone: 3, ink });
+  const add = (geo: THREE.BufferGeometry) => out.push({ geo, color: null, bone: 3, ink: true });
   const tie = new THREE.Color(look.accent);
   const P = Math.PI;
   // the short cut's edge (before its fringe points are cut in): front, temples,
@@ -777,7 +796,7 @@ function hairPieces(look: Look, hat: boolean, q: Quality, out: Piece[]) {
     case 'swept':
       // a side parting, the fringe combed across the forehead to the other side
       shell = {
-        edge: [...both([[0, 0], ...BEHIND]).filter(([a]) => a < -1.4), [-1.15, 0.34], [-0.82, 0.58], [-0.58, 0.64], [-0.3, 0.52], [0.05, 0.36], [0.45, 0.22], [0.85, 0.12], [1.15, 0.14], ...BEHIND],
+        edge: hat ? both([[0, 0.41], [0.6, 0.37], [1.15, 0.3], ...BEHIND]) : [...both([[0, 0], ...BEHIND]).filter(([a]) => a < -1.4), [-1.15, 0.34], [-0.82, 0.58], [-0.58, 0.64], [-0.3, 0.52], [0.05, 0.36], [0.45, 0.22], [0.85, 0.12], [1.15, 0.14], ...BEHIND],
         scale: 1.09,
         part: -0.6,
         curve: true,
@@ -793,7 +812,7 @@ function hairPieces(look: Look, hat: boolean, q: Quality, out: Piece[]) {
     case 'bob':
       // rounded to the jaw: straight bangs, the sides falling past the cheeks, the ends tucked under
       shell = {
-        edge: both([[0, 0.26], [0.55, 0.25], [0.8, 0.22], [0.94, -0.12], [1.06, -0.58], [1.5, -0.64], [2.2, -0.63], [P, -0.6]]),
+        edge: both([...(hat ? [[0, 0.21], [0.8, 0.2]] : [[0, 0.26], [0.55, 0.25], [0.8, 0.22]]) as [number, number][], [0.94, -0.12], [1.06, -0.58], [1.5, -0.64], [2.2, -0.63], [P, -0.6]]),
         scale: 1.1,
         puff: 0.05,
         curve: true,
@@ -849,7 +868,7 @@ function hairPieces(look: Look, hat: boolean, q: Quality, out: Piece[]) {
         const root = onHead(dirAt(P, 0.3), 1.0);
         const down = new THREE.Vector3(0, -0.8, -0.6).normalize();
         add(tint(lock(q, 0.33, 0.09, 0.55, root, down, new THREE.Vector3(0, -0.3, 1), 0.85, (t) => (0.55 + 0.6 * Math.sin(Math.PI * t) ** 0.8) * (1 - t) ** 0.35), color, root));
-        const band = new THREE.TorusGeometry(0.047, 0.016, 8, Math.round(q.ring * 0.6));
+        const band = lined(new THREE.TorusGeometry(0.047, 0.016, 8, Math.round(q.ring * 0.6)), { round: 0.016 });
         band.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), down));
         band.translate(root.x + down.x * 0.025, root.y + down.y * 0.025, root.z + down.z * 0.025);
         out.push({ geo: band, color: tie, bone: 3, ink: true });
@@ -871,7 +890,7 @@ function hairPieces(look: Look, hat: boolean, q: Quality, out: Piece[]) {
         bun.translate(top.x + n.x * 0.07, top.y + n.y * 0.07, top.z + n.z * 0.07);
         bun.computeVertexNormals();
         add(tint(bun, color));
-        const band = new THREE.TorusGeometry(0.058, 0.016, 8, Math.round(q.ring * 0.6));
+        const band = lined(new THREE.TorusGeometry(0.058, 0.016, 8, Math.round(q.ring * 0.6)), { round: 0.016 });
         band.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), n));
         band.translate(top.x + n.x * 0.012, top.y + n.y * 0.012, top.z + n.z * 0.012);
         out.push({ geo: band, color: tie, bone: 3, ink: true });
@@ -885,7 +904,8 @@ function hairPieces(look: Look, hat: boolean, q: Quality, out: Piece[]) {
       shell = { edge: shortEdge, scale: 1.08, curve: true, locks: [{ amp: 0.11, freq: 4, hold: P / 4 }] };
   }
   if (!shell) return;
-  if (hat) shell = { ...shell, scale: Math.min(shell.scale, shell.bumps ? 1.03 : 1.04), puff: (shell.puff ?? 0) * 0.7, swell: undefined, bumps: shell.bumps && { ...shell.bumps, amp: 0.015 } };
+  // (no points in the fringe either: only their tips would show under the hat's rim)
+  if (hat) shell = { ...shell, scale: Math.min(shell.scale, shell.bumps ? 1.03 : 1.04), puff: (shell.puff ?? 0) * 0.7, swell: undefined, part: undefined, locks: shell.locks?.filter((l) => l.from !== undefined), bumps: shell.bumps && { ...shell.bumps, amp: 0.015 } };
   add(hairShell(shell, color, q));
 }
 
@@ -1035,6 +1055,56 @@ const box = (w: number, h: number, r = 0.006): [number, number][] => {
   return out;
 };
 
+/** how far off the cloth its pattern lies: just clear of it, so that the outline runs straight on past it */
+const ON = 0.0009;
+/** a small thing on the clothes: a line only where it stands out past them */
+const TRIM: InkOpts = { back: 0.06, crease: Infinity };
+/** an arm hangs close to the body: its line is a little nearer than its middle, so that it is whole beside it */
+const ARM: InkOpts = { back: -0.008, level: true };
+/**
+ * The cuff's own shape and line, for an arm hanging at `m`: a ring r wide and `thick`. The line is that of a
+ * hoop with no top and no bottom, so that it shows past the cuff's two ends only, never over the hand in it.
+ */
+function cuff(r: number, thick: number, q: Quality, m: THREE.Matrix4): [THREE.BufferGeometry, InkOpts] {
+  const ring = new THREE.TorusGeometry(r, thick, 8, Math.round(q.ring * 0.7)).rotateX(Math.PI / 2).translate(0, -0.15, 0);
+  const hoop = new THREE.LatheGeometry([-1.1, -0.55, 0, 0.55, 1.1].map((b) => new THREE.Vector2(r + Math.cos(b) * thick, -0.15 + Math.sin(b) * thick)), Math.round(q.ring * 0.7));
+  return [ring, { like: hoop.applyMatrix4(m), round: r + thick, ...ARM }];
+}
+
+/**
+ * A stripe along [turn, height] points, `half` wide to each side, lying on a round
+ * surface: `at` gives a place on it, `r` its radius (how long a turn is there).
+ */
+function stripe(pts: [number, number][], half: number, r: number, at: (th: number, y: number) => THREE.Vector3, closed = false, fine = 4): THREE.BufferGeometry {
+  const n = pts.length;
+  // (closed: the last point leads on to the first one, a whole turn on)
+  const point = (i: number): [number, number] => (closed ? [pts[(i + n) % n][0] * r + Math.floor(i / n) * Math.PI * 2 * r, pts[(i + n) % n][1]] : [pts[i][0] * r, pts[i][1]]);
+  const dir = (i: number): [number, number] => {
+    const [ax, ay] = point(i);
+    const [bx, by] = point(i + 1);
+    const l = Math.hypot(bx - ax, by - ay) || 1;
+    return [(bx - ax) / l, (by - ay) / l];
+  };
+  // the way across at each point: halfway between those of the two pieces that meet there
+  const across = Array.from({ length: n + (closed ? 1 : 0) }, (_, i): [number, number] => {
+    const a = dir(closed ? i - 1 : Math.max(0, i - 1));
+    const b = dir(closed ? i : Math.min(n - 2, i));
+    const k = half / Math.max(0.3, 1 + a[0] * b[0] + a[1] * b[1]);
+    return [-(a[1] + b[1]) * k, (a[0] + b[0]) * k];
+  });
+  const last = across.length - 1;
+  return surf(last * fine, 1, (u, v) => {
+    const i = Math.min(last - 1, Math.floor(u * last + 1e-6));
+    const t = u * last - i;
+    const side = v * 2 - 1;
+    const [ax, ay] = point(i);
+    const [bx, by] = point(i + 1);
+    const x = ax + (bx - ax) * t + (across[i][0] + (across[i + 1][0] - across[i][0]) * t) * side;
+    const y = ay + (by - ay) * t + (across[i][1] + (across[i + 1][1] - across[i][1]) * t) * side;
+    return at(x / r, y);
+  }, false);
+}
+
 /** what the clothes have in common: arms with sleeves and hands, legs and shoes */
 class Tailor {
   readonly hand = new THREE.Vector3();
@@ -1043,27 +1113,32 @@ class Tailor {
     const col = new THREE.Color(c);
     return k <= 1 ? col.multiplyScalar(k) : col.lerp(new THREE.Color('#ffffff'), k - 1);
   }
-  add(geo: THREE.BufferGeometry, color: string | THREE.Color, bone: Piece['bone'] = 'torso', ink = true) {
+  add(geo: THREE.BufferGeometry, color: string | THREE.Color, bone: Piece['bone'] = 'torso', ink: Piece['ink'] = true) {
     this.list.push({ geo, color: typeof color === 'string' ? new THREE.Color(color) : color, bone, ink });
   }
   /** a body turned from its profile */
   body(prof: [number, number][], color: string | THREE.Color, bone: Piece['bone'] = 'torso') {
     const g = new THREE.LatheGeometry(prof.map(([r, y]) => new THREE.Vector2(r, y)), Math.round(this.q.ring * 1.3));
     g.scale(1, 1, FLAT);
-    this.add(g, color, bone);
+    this.add(lined(g, { round: 'axis' }), color, bone);
   }
   /** a ring round the body at height y */
-  ring(y: number, thick: number, color: string | THREE.Color, prof?: [number, number][], out = 0, bone: Piece['bone'] = 'torso', ink = false, flat = 1) {
+  ring(y: number, thick: number, color: string | THREE.Color, prof?: [number, number][], out = 0, bone: Piece['bone'] = 'torso', flat = 1) {
     const g = new THREE.TorusGeometry(torsoR(y, prof) + out, thick, 8, Math.round(this.q.ring * 1.4));
     g.rotateX(Math.PI / 2);
     g.scale(1, flat, FLAT);
     g.translate(0, y, 0);
-    this.add(g, color, bone, ink);
+    this.add(g, color, bone, { round: thick });
   }
-  /** a line drawn on the body through [turn, height] points */
-  line(pts: [number, number][], thick: number, color: string | THREE.Color, out = 0.002, closed = false, prof?: [number, number][], bone: Piece['bone'] = 'torso') {
-    const c = new THREE.CatmullRomCurve3(pts.map(([th, y]) => onTorso(th, y, out, prof)), closed, 'catmullrom', 0.12);
-    this.add(new THREE.TubeGeometry(c, pts.length * (this.q.ring > 20 ? 5 : 2), thick, 5, closed), color, bone, false);
+  /** a line drawn on the body through [turn, height] points, `half` wide to each side */
+  line(pts: [number, number][], half: number, color: string | THREE.Color, prof?: [number, number][], closed = false, out = ON, bone: Piece['bone'] = 'torso') {
+    const r = torsoR(pts.reduce((a, [, y]) => a + y, 0) / pts.length, prof);
+    const long = Math.max(...pts.slice(1).map(([th, y], i) => Math.hypot((th - pts[i][0]) * r, y - pts[i][1])));
+    this.add(stripe(pts, half, r, (th, y) => onTorso(th, y, out, prof), closed, Math.ceil(long / (this.q.ring > 20 ? 0.006 : 0.012))), color, bone, false);
+  }
+  /** a line all the way round the body at height y */
+  belt(y: number, half: number, color: string | THREE.Color, prof?: [number, number][], out = ON, bone: Piece['bone'] = 'torso') {
+    this.add(surf(Math.round(this.q.ring * 1.3), 2, (u, v) => onTorso(u * Math.PI * 2, y + (v * 2 - 1) * half, out, prof)), color, bone, false);
   }
   /** a round collar standing at the neck */
   collar(r: number, thick: number, color: string | THREE.Color, y = 0.475) {
@@ -1071,53 +1146,74 @@ class Tailor {
     g.rotateX(Math.PI / 2);
     g.scale(1, 1, 0.9);
     g.translate(0, y, -0.012);
-    this.add(g, color, 2);
+    this.add(lined(g, { round: thick }), color, 2);
   }
-  /** a hood lying on the back, `ears`: with an animal's ears on it */
-  hood(color: string | THREE.Color, inside: string | THREE.Color, ears?: string | THREE.Color) {
+  /** a hood lying on the back, `ears`: with an animal's ears on it (their colour, and that of their inside); laden: folded away behind the neck, above a backpack */
+  hood(color: string | THREE.Color, inside: string | THREE.Color, laden: boolean, ears?: [string | THREE.Color, string | THREE.Color]) {
     const q = this.q;
     const n = Math.round(q.ring * 1.2);
-    // an open bag: its rim round the back of the neck, hanging down behind
+    if (laden) {
+      const roll: THREE.Vector3[] = [];
+      for (let i = 0; i <= 12; i++) {
+        const a = (i / 12 - 0.5) * 2.5;
+        roll.push(new THREE.Vector3(Math.sin(a) * 0.106, 0.463 + 0.012 * (1 - Math.cos(a)), -0.018 - Math.cos(a) * 0.09));
+      }
+      const c = new THREE.CatmullRomCurve3(roll);
+      const thick = (v: number) => 0.004 + 0.0165 * Math.sqrt(Math.sin(Math.PI * Math.min(1, Math.max(0, v))));
+      this.add(lined(surf(14, 30, (u, v) => {
+        const p = c.getPoint(v);
+        const T = c.getTangent(v);
+        const X = new THREE.Vector3(0, 1, 0).addScaledVector(T, -T.y).normalize();
+        const N = new THREE.Vector3().crossVectors(T, X);
+        const r = v === 0 || v === 1 ? 0 : thick(v);
+        return p.addScaledVector(X, Math.cos(u * Math.PI * 2) * r).addScaledVector(N, Math.sin(u * Math.PI * 2) * r);
+      }), { round: 0.018 }), color, 2);
+      return;
+    }
+    // an open bag: its rim round the back of the neck, hanging down behind (close to the back, so its line is as deep as its middle)
     this.add(surf(n, 10, (u, v) => {
       const a = -u * Math.PI * 2;
       const k = Math.sin(((1 - v) * 0.92 + 0.08) * Math.PI * 0.5);
       const deep = 1 - v;
       return new THREE.Vector3(Math.sin(a) * 0.108 * k, 0.472 - 0.085 * v ** 0.8 + (Math.cos(a) > 0 ? 0.012 : -0.012) * deep * Math.abs(Math.cos(a)), -0.092 - 0.05 * v ** 0.7 + Math.cos(a) * 0.058 * k);
-    }), color, 2);
+    }), color, 2, { round: 0.03, back: -0.008, lies: [0, 0, -1] });
     const rim: THREE.Vector3[] = [];
     for (let i = 0; i < 24; i++) {
       const a = (i / 24) * Math.PI * 2;
       rim.push(new THREE.Vector3(Math.sin(a) * 0.106, 0.474 + 0.012 * Math.cos(a), -0.092 + Math.cos(a) * 0.056));
     }
-    this.add(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(rim, true), 48, 0.0145, 8, true), color, 2);
+    this.add(lined(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(rim, true), 48, 0.0145, 8, true), { round: 0.0145 }), color, 2);
     this.add(new THREE.CircleGeometry(1, 20).scale(0.1, 0.052, 1).rotateX(-Math.PI / 2).translate(0, 0.47, -0.092), inside, 2, false);
     if (ears) for (const s of [-1, 1]) {
-      const e = new THREE.ConeGeometry(0.034, 0.062, 14).scale(1, 1, 0.55);
-      e.rotateX(-2.2).rotateY(s * 0.25).translate(s * 0.056, 0.426, -0.166);
-      this.add(e, ears, 2);
+      const put = (g: THREE.BufferGeometry) => g.rotateX(-2.2).rotateY(s * 0.25).translate(s * 0.056, 0.426, -0.166);
+      this.add(put(new THREE.ConeGeometry(0.034, 0.062, 18, 4).scale(1, 1, 0.55)), ears[0], 2, { round: 0.015, back: 0 });
+      this.add(put(surf(6, 8, (u, v) => {
+        const a = (u * 2 - 1) * 0.95 * Math.sqrt(1 - v);
+        const t = 0.06 + v * 0.7;
+        const r = (1 - t) * 0.034 + ON * 1.5;
+        return new THREE.Vector3(Math.sin(a) * r, (t - 0.5) * 0.062, Math.cos(a) * r * 0.55);
+      }, false)), ears[1], 2, false);
     }
   }
-  /** both arms: how thick the sleeve is, its colour, its cuff; bare: a short sleeve over a bare arm; more: extra parts (in the arm's own space, hanging down) */
-  arms(o: { sleeve: string | THREE.Color; r?: number; cuff?: string | THREE.Color; cuffR?: number; short?: boolean; puff?: number; more?: (put: (g: THREE.BufferGeometry, color: string | THREE.Color, ink?: boolean) => void, s: number) => void }) {
+  /** both arms: how thick the sleeve is, its colour, its cuff (cuffR thick, cuffIn wide); bare: a short sleeve over a bare arm; more: extra parts (in the arm's own space, hanging down) */
+  arms(o: { sleeve: string | THREE.Color; r?: number; cuff?: string | THREE.Color; cuffR?: number; cuffIn?: number; short?: boolean; puff?: number; more?: (put: (g: THREE.BufferGeometry, color: string | THREE.Color, ink?: Piece['ink']) => void, s: number) => void }) {
     const q = this.q;
     for (const s of [-1, 1]) {
       const bone = s > 0 ? 6 : 7;
       const m = new THREE.Matrix4().makeRotationZ(s * ARM_TILT).setPosition(s * ARM_X, SHOULDER, 0);
-      const put = (g: THREE.BufferGeometry, color: string | THREE.Color, ink = true) => this.add(g.applyMatrix4(m), color, bone, ink);
+      const put = (g: THREE.BufferGeometry, color: string | THREE.Color, ink: Piece['ink'] = true) => this.add(g.applyMatrix4(m), color, bone, ink);
       const r = o.r ?? 0.044;
       const sleeve = new THREE.CapsuleGeometry(r, o.short ? 0.03 : 0.12 - (r - 0.044), 5, q.limb);
       sleeve.translate(0, o.short ? -0.04 : -0.08, 0);
-      put(sleeve, o.sleeve);
-      if (o.puff) put(new THREE.SphereGeometry(o.puff, q.limb + 4, q.limb).scale(1, 0.95, 1).translate(0, -0.04, 0), o.sleeve);
-      if (o.short) put(new THREE.CapsuleGeometry(0.036, 0.09, 5, q.limb).translate(0, -0.11, 0), this.look.skin);
+      put(sleeve, o.sleeve, { round: r, ...ARM });
+      if (o.puff) put(new THREE.SphereGeometry(o.puff, q.limb + 4, q.limb).scale(1, 0.95, 1).translate(0, -0.04, 0), o.sleeve, { round: 'ball', ...ARM });
+      if (o.short) put(new THREE.CapsuleGeometry(0.036, 0.09, 5, q.limb).translate(0, -0.11, 0), this.look.skin, { round: 0.036, ...ARM });
       if (o.cuff) {
-        const cuff = new THREE.TorusGeometry(r - 0.003, o.cuffR ?? 0.012, 8, Math.round(q.ring * 0.7));
-        cuff.rotateX(Math.PI / 2);
-        cuff.translate(0, -0.15, 0);
-        put(cuff, o.cuff, (o.cuffR ?? 0) > 0.014);
+        const [ring, ink] = cuff(o.cuffIn ?? r - 0.003, o.cuffR ?? 0.012, q, m);
+        put(ring, o.cuff, ink);
       }
       o.more?.(put, s);
-      put(new THREE.SphereGeometry(0.046, q.limb, Math.round(q.limb * 0.75)).translate(0, -0.185, 0), this.look.skin);
+      put(new THREE.SphereGeometry(0.046, q.limb, Math.round(q.limb * 0.75)).translate(0, -0.185, 0), this.look.skin, { round: 'ball', ...ARM });
       if (s < 0) this.hand.set(0, -0.2, 0).applyMatrix4(m).sub(JOINTS[7]);
     }
   }
@@ -1126,18 +1222,18 @@ class Tailor {
     const q = this.q;
     for (const s of [-1, 1]) {
       const bone = s > 0 ? 4 : 5;
-      this.add(new THREE.CapsuleGeometry(o.r ?? 0.052, 0.09, 5, q.limb).translate(s * 0.064, 0.13, 0), o.leg, bone);
+      this.add(new THREE.CapsuleGeometry(o.r ?? 0.052, 0.09, 5, q.limb).translate(s * 0.064, 0.13, 0), o.leg, bone, { round: o.r ?? 0.052 });
       const k = o.boots ? 1.12 : o.paws ? 1.14 : 1;
       const shoe = new THREE.SphereGeometry(1, q.limb + 4, Math.round(q.limb * 0.8));
       shoe.scale(0.062 * k, 0.045 * k, 0.088 * k);
       shoe.translate(s * 0.066, 0.04 * k, 0.018);
-      this.add(shoe, o.shoe, bone);
+      this.add(shoe, o.shoe, bone, { round: 'ball' });
       if (o.boots) {
         const h = o.boots;
         const shaft = new THREE.CylinderGeometry(0.0615, 0.058, h, q.limb + 6, 1);
         shaft.translate(s * 0.065, 0.04 + h / 2, -0.004);
-        this.add(shaft, o.shoe, bone);
-        this.add(new THREE.TorusGeometry(0.0615, 0.0075, 8, Math.round(q.ring * 0.7)).rotateX(Math.PI / 2).translate(s * 0.065, 0.04 + h, -0.004), o.cuff ?? o.shoe, bone, !!o.cuff);
+        this.add(shaft, o.shoe, bone, { round: 'axis', crease: 0.6 });
+        this.add(new THREE.TorusGeometry(0.0615, 0.0075, 8, Math.round(q.ring * 0.7)).rotateX(Math.PI / 2).translate(s * 0.065, 0.04 + h, -0.004), o.cuff ?? o.shoe, bone, !!o.cuff && { round: 0.0075 });
         if (o.sole) this.add(new THREE.CylinderGeometry(1, 1, 0.017, q.limb + 6).scale(0.067, 1, 0.095).translate(s * 0.066, 0.0085, 0.018), o.sole, bone);
       }
       if (o.paws) for (const d of [-0.026, 0, 0.026]) this.add(new THREE.SphereGeometry(0.0135, 8, 6).translate(s * 0.066 + d, 0.03, 0.105 - Math.abs(d) * 0.35), o.paws, bone, false);
@@ -1146,7 +1242,7 @@ class Tailor {
 }
 
 /** how each wardrobe outfit is made; returns the right hand's grip */
-const CLOTHES: Partial<Record<Outfit, (look: Look, q: Quality, list: Piece[]) => THREE.Vector3>> = {
+const CLOTHES: Partial<Record<Outfit, (look: Look, q: Quality, list: Piece[], laden: boolean) => THREE.Vector3>> = {
   sweater(look, q, list) {
     // a thick knitted jumper: a patterned yoke, a roll neck, ribbed hem and cuffs
     const t = new Tailor(look, q, list);
@@ -1156,32 +1252,33 @@ const CLOTHES: Partial<Record<Outfit, (look: Look, q: Quality, list: Piece[]) =>
     const a = look.accent;
     const zig = (y: number, h: number, n: number): [number, number][] => Array.from({ length: n * 2 }, (_, i) => [(i / (n * 2)) * P, y + (i % 2 ? h : -h)]);
     const dots = (y: number, n: number, pts: [number, number][], turn = 0) => {
-      for (let i = 0; i < n; i++) t.add(patch(pts, ((i + turn) / n) * P, y, 0.0025, PROF), a, 'torso', false);
+      for (let i = 0; i < n; i++) t.add(patch(pts, ((i + turn) / n) * P, y, ON, PROF), a, 'torso', false);
     };
     const dia: [number, number][] = [[0, -0.0125], [0.0095, 0], [0, 0.0125], [-0.0095, 0]];
-    t.ring(0.348, 0.0034, a, PROF, 0.001);
+    t.belt(0.348, 0.0034, a, PROF);
     dots(0.365, 24, box(0.0115, 0.0115, 0.002));
-    t.line(zig(0.392, 0.0115, 15), 0.0042, a, 0.002, true, PROF);
+    t.line(zig(0.392, 0.0115, 15), 0.0042, a, PROF, true);
     dots(0.4235, 15, dia, 0.5);
-    t.ring(0.443, 0.0034, a, PROF, 0.001);
-    t.line(zig(0.249, 0.0085, 18), 0.0036, a, 0.002, true, PROF);
-    t.ring(0.2315, 0.003, a, PROF, 0.001);
+    t.belt(0.443, 0.0034, a, PROF);
+    t.line(zig(0.249, 0.0085, 18), 0.0036, a, PROF, true);
+    t.belt(0.2315, 0.003, a, PROF);
     // the ribbed hem and roll neck
-    const ribs = (r: number, y: number, thick: number, n: number, bone: Piece['bone'], z = 0) => surf(n * (q.ring > 20 ? 6 : 3), 8, (u, v) => {
+    const ribs = (r: number, y: number, thick: number, n: number, bone: Piece['bone'], z = 0) => surf(n * (q.ring > 20 ? 6 : 3), 12, (u, v) => {
       const th = u * P;
-      const b = -Math.PI * 0.5 + v * Math.PI;
-      const rr = r + (thick + 0.0022 * Math.cos(th * n)) * Math.cos(b);
+      const b = (v - 0.5) * P;
+      const rr = r + (thick + 0.0022 * Math.cos(th * n) * Math.max(0, Math.cos(b))) * Math.cos(b);
       return new THREE.Vector3(Math.sin(th) * rr, y + Math.sin(b) * thick * 1.15, Math.cos(th) * rr * (bone === 2 ? 0.9 : FLAT) + z);
     });
-    t.add(ribs(0.129, 0.2, 0.0215, 26, 'torso'), t.c(look.top, 0.9));
-    t.add(ribs(0.079, 0.477, 0.034, 20, 2, -0.012), t.c(look.top, 0.93), 2);
+    t.add(ribs(0.129, 0.2, 0.0215, 26, 'torso'), t.c(look.top, 0.9), 'torso', { round: 0.0215 });
+    t.add(ribs(0.079, 0.477, 0.034, 20, 2, -0.012), t.c(look.top, 0.93), 2, { round: 0.034 });
     t.arms({
       sleeve: look.top, r: 0.048, cuff: t.c(look.top, 0.9), cuffR: 0.0145,
       more: (put) => {
-        for (const y of [-0.052, -0.087]) put(new THREE.TorusGeometry(0.0478, 0.003, 6, Math.round(q.ring * 0.8)).rotateX(Math.PI / 2).translate(0, y, 0), a, false);
-        const pts: THREE.Vector3[] = [];
-        for (let i = 0; i < 14; i++) pts.push(new THREE.Vector3(Math.sin((i / 14) * P) * 0.0485, -0.0695 + (i % 2 ? 0.008 : -0.008), Math.cos((i / 14) * P) * 0.0485));
-        put(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts, true, 'catmullrom', 0.12), 14 * (q.ring > 20 ? 4 : 2), 0.003, 5, true), a, false);
+        // (a little rounder than the sleeve under it, which has fewer sides)
+        const at = (th: number, y: number) => new THREE.Vector3(Math.sin(th) * 0.0486, y, Math.cos(th) * 0.0486);
+        const pts = Array.from({ length: 14 }, (_, i): [number, number] => [(i / 14) * P, -0.0695 + (i % 2 ? 0.008 : -0.008)]);
+        for (const y of [-0.052, -0.087]) put(surf(q.limb * 2, 1, (u, v) => at(u * P, y + (v * 2 - 1) * 0.003)), a, false);
+        put(stripe(pts, 0.003, 0.048, at, true, q.ring > 20 ? 4 : 2), a, false);
       },
     });
     t.legs({ leg: look.pants, shoe: look.shoes });
@@ -1194,15 +1291,16 @@ const CLOTHES: Partial<Record<Outfit, (look: Look, q: Quality, list: Piece[]) =>
     const stripe = (y0: number, y1: number) => {
       const n = 3;
       const pr = Array.from({ length: n + 1 }, (_, i) => y0 + ((y1 - y0) * i) / n);
-      const g = new THREE.LatheGeometry(pr.map((y) => new THREE.Vector2(torsoR(y) + 0.0018, y)), Math.round(q.ring * 1.3));
+      const g = new THREE.LatheGeometry(pr.map((y) => new THREE.Vector2(torsoR(y) + 0.0007, y)), Math.round(q.ring * 1.3));
       g.scale(1, 1, FLAT);
       t.add(g, look.accent, 'torso', false);
     };
     for (let y = 0.214; y < 0.4; y += 0.034) stripe(y, y + 0.0155);
     // the collar: over the shoulders, a square flap behind, two points in front
     const bump = (x: number) => (Math.abs(x) < 1 ? 0.5 + 0.5 * Math.cos(x * Math.PI) : 0);
+    const U = Math.round(q.ring * 2.4);
     /** the part of the collar between two shares of its length, from its edge (1) to the neck (0) */
-    const col = (rows: number, from: number, to: number, lift: number) => surf(Math.round(q.ring * 2.4), rows, (u, v) => {
+    const col = (rows: number, from: number, to: number, lift: number) => surf(U, rows, (u, v) => {
       const th = u * Math.PI * 2;
       const c = Math.cos(th);
       const s = Math.sin(th);
@@ -1216,44 +1314,44 @@ const CLOTHES: Partial<Record<Outfit, (look: Look, q: Quality, list: Piece[]) =>
       const sq = back > 0.1 ? Math.min(1.12, 1 / Math.max(Math.abs(s), Math.abs(c) ** 0.8)) ** 0.4 : 1;
       return new THREE.Vector3(s * r * sq, y, c * r * FLAT * (back > 0 ? 1.04 : 1));
     });
-    t.add(col(6, 1, 0, 0), look.accent, 2);
+    t.add(col(6, 1, 0, 0), look.accent, 2, { crease: Infinity, rims: [{ start: 0, count: U, up: U }] });
     // the white line along its edge
-    t.add(col(2, 0.87, 0.76, 0.0016), look.top, 2, false);
+    t.add(col(2, 0.87, 0.76, ON), look.top, 2, false);
     const red = look.accent === '#e05a4f' ? '#f6cf55' : '#d9483f';
-    t.add(new THREE.SphereGeometry(0.0155, 12, 10).scale(1.15, 0.9, 0.8).translate(0, 0.418, 0.113), red, 'torso');
+    t.add(new THREE.SphereGeometry(0.0155, 12, 10).scale(1.15, 0.9, 0.8).translate(0, 0.418, 0.113), red, 'torso', { round: 'ball' });
     for (const s of [-1, 1]) {
       const e = new THREE.Shape([[0.004, 0], [0.026, -0.03], [0.036, -0.074], [0.004, -0.058], [-0.004, -0.012]].map(([x, y]) => new THREE.Vector2(x, y)));
       const g = new THREE.ExtrudeGeometry([e], { depth: 0.006, bevelEnabled: false });
       if (s < 0) g.rotateY(Math.PI).translate(0, 0, 0.006);
       t.add(g.rotateX(-0.13).translate(s * 0.003, 0.415, 0.1125), new THREE.Color(red).multiplyScalar(0.94), 'torso');
     }
-    t.ring(0.2, 0.013, look.accent, undefined, 0.0, 'torso', true);
+    t.ring(0.2, 0.013, look.accent);
     t.arms({
       sleeve: look.top, cuff: look.accent, cuffR: 0.011,
       more: (put) => {
-        for (const y of [-0.036, -0.068, -0.1]) put(new THREE.CylinderGeometry(0.0455, 0.0455, 0.0145, q.limb + 6, 1, true).translate(0, y, 0), look.accent, false);
+        for (const y of [-0.036, -0.068, -0.1]) put(new THREE.CylinderGeometry(0.0446, 0.0446, 0.0145, q.limb, 1, true).rotateY(-Math.PI / 2).translate(0, y, 0), look.accent, false);
       },
     });
     t.legs({ leg: look.pants, shoe: look.shoes });
     return t.hand;
   },
-  raincoat(look, q, list) {
+  raincoat(look, q, list, laden) {
     // a long rubber raincoat: buttons down the front, pocket flaps, its hood down behind, rubber boots
     const t = new Tailor(look, q, list);
     const PROF: [number, number][] = [[0.13, 0.126], [0.178, 0.122], [0.183, 0.132], [0.172, 0.2], [0.161, 0.27], [0.148, 0.35], [0.133, 0.42], [0.104, 0.47], [0.056, 0.502], [0.001, 0.507]];
     t.body(PROF, look.top, 'skirt');
     const dark = t.c(look.top, 0.8);
     // the front edge, laid over to one side, and the seams
-    t.add(surf(3, 14, (u, v) => onTorso(-0.05 + u * 0.27, 0.133 + v * 0.325, 0.005, PROF), false), t.c(look.top, 0.94), 'skirt', false);
-    t.line(Array.from({ length: 12 }, (_, i) => [0.225, 0.133 + (i / 11) * 0.325]), 0.0028, dark, 0.004, false, PROF, 'skirt');
-    t.ring(0.139, 0.0028, dark, PROF, 0.001, 'skirt');
+    t.add(surf(4, 24, (u, v) => onTorso(-0.05 + u * 0.27, 0.133 + v * 0.325, ON, PROF), false), t.c(look.top, 0.94), 'skirt', false);
+    t.line(Array.from({ length: 12 }, (_, i) => [0.225, 0.133 + (i / 11) * 0.325]), 0.0024, dark, PROF, false, ON * 2, 'skirt');
+    t.belt(0.139, 0.0026, dark, PROF, ON, 'skirt');
     for (const y of [0.43, 0.36, 0.29, 0.22]) {
-      const p = onTorso(0.09, y, 0.009, PROF);
-      t.add(new THREE.CylinderGeometry(0.0125, 0.0125, 0.007, 14).rotateX(Math.PI / 2).rotateY(0.09).translate(p.x, p.y, p.z), look.accent, 'skirt', true);
+      const p = onTorso(0.09, y, 0.0045, PROF);
+      t.add(new THREE.CylinderGeometry(0.0125, 0.0135, 0.007, 18).rotateX(Math.PI / 2).rotateY(0.09).translate(p.x, p.y, p.z), look.accent, 'skirt', TRIM);
     }
-    for (const s of [-1, 1]) t.add(patch(box(0.064, 0.022, 0.006), s * 0.78, 0.255, 0.006, PROF), dark, 'skirt', false);
+    for (const s of [-1, 1]) t.add(patch(box(0.064, 0.022, 0.006), s * 0.78, 0.255, ON, PROF), dark, 'skirt', false);
     t.collar(0.09, 0.027, t.c(look.top, 0.94), 0.478);
-    t.hood(look.top, dark);
+    t.hood(look.top, dark, laden);
     t.arms({ sleeve: look.top, r: 0.0495, cuff: dark, cuffR: 0.0125 });
     t.legs({ leg: look.pants, shoe: look.shoes, boots: 0.092, sole: t.c(look.shoes, 0.62) });
     return t.hand;
@@ -1276,25 +1374,21 @@ const CLOTHES: Partial<Record<Outfit, (look: Look, q: Quality, list: Piece[]) =>
       const a = th > Math.PI ? th - Math.PI * 2 : th;
       edge.push(onTorso(a, top(a), -0.001, PROF));
     }
-    t.add(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(edge, true), 100, 0.0062, 6, true), t.c(look.pants, 0.78), 'torso', false);
-    t.add(new THREE.SphereGeometry(1, 20, 12, 0, Math.PI * 2, Math.PI / 2, Math.PI / 2).scale(0.137, 0.022, 0.137 * FLAT).translate(0, 0.19, 0), look.pants);
-    // braces over the shoulders
+    t.add(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(edge, true), 100, 0.0062, 6, true), t.c(look.pants, 0.78), 'torso', TRIM);
+    t.add(new THREE.SphereGeometry(1, 20, 12, 0, Math.PI * 2, Math.PI / 2, Math.PI / 2).scale(0.137, 0.022, 0.137 * FLAT).translate(0, 0.19, 0), look.pants, 'torso', TRIM);
+    // braces up to the collar, in front and behind
     for (const s of [-1, 1]) {
-      const pts = [onTorso(s * 0.42, 0.398, 0.01), onTorso(s * 0.5, 0.44, 0.0075), new THREE.Vector3(s * 0.07, 0.4985, 0.02), new THREE.Vector3(s * 0.066, 0.4965, -0.03), onTorso(Math.PI - s * 0.42, 0.44, 0.0075), onTorso(Math.PI - s * 0.25, 0.35, 0.012)];
-      const c = new THREE.CatmullRomCurve3(pts);
-      t.add(surf(2, 26, (u, v) => {
-        const p = c.getPoint(v);
-        p.x += (u * 2 - 1) * 0.0125;
-        return p.addScaledVector(new THREE.Vector3(p.x * 0.4, 0.3 * (p.y - 0.4), p.z).normalize(), 0.0035);
-      }, false), t.c(look.pants, 0.78), 2, false);
+      for (const way of [[[0.42, 0.398], [0.5, 0.44], [0.6, 0.485]], [[Math.PI - 0.25, 0.35], [Math.PI - 0.42, 0.44], [Math.PI - 0.55, 0.485]]]) {
+        t.line(way.map(([th, y]): [number, number] => [s * th, y]), 0.0125, t.c(look.pants, 0.78), undefined, false, ON * 1.5, 2);
+      }
       const b = onTorso(s * 0.43, 0.392, 0.0165);
       t.add(new THREE.BoxGeometry(0.031, 0.021, 0.008).rotateY(s * 0.4).translate(b.x, b.y, b.z), '#e6b740', 'torso');
     }
     // the chest pocket with a little fish on it
-    t.add(patch(box(0.105, 0.066, 0.012), 0, 0.33, 0.012, TORSO), t.c(look.pants, 0.88), 'torso', false);
+    t.add(patch(box(0.105, 0.066, 0.012), 0, 0.33, ON, PROF), t.c(look.pants, 0.88), 'torso', false);
     const fish: [number, number][] = [[0.026, 0], [0.012, 0.0115], [-0.008, 0.0085], [-0.017, 0.002], [-0.029, 0.0125], [-0.0265, 0], [-0.029, -0.0125], [-0.017, -0.002], [-0.008, -0.0085], [0.012, -0.0115]];
-    t.add(patch(fish, 0, 0.33, 0.0145, TORSO), look.accent, 'torso', false);
-    t.add(patch(oval(0.0022, 0.0022, 8), 0.115, 0.3325, 0.016, TORSO), '#2b2b30', 'torso', false);
+    t.add(patch(fish, 0, 0.33, ON * 2, PROF), look.accent, 'torso', false);
+    t.add(patch(oval(0.0022, 0.0022, 8), 0.115, 0.3325, ON * 3, PROF), '#2b2b30', 'torso', false);
     t.arms({ sleeve: look.top, cuff: t.c(look.top, 0.9), cuffR: 0.013 });
     t.legs({ leg: look.pants, shoe: look.shoes, r: 0.059, boots: 0.1, sole: t.c(look.shoes, 0.6), cuff: t.c(look.shoes, 0.75) });
     return t.hand;
@@ -1315,7 +1409,8 @@ const CLOTHES: Partial<Record<Outfit, (look: Look, q: Quality, list: Piece[]) =>
         p.setXYZ(i, p.getX(i) + nn.getX(i) * k, p.getY(i) + nn.getY(i) * k, p.getZ(i) + nn.getZ(i) * k);
       }
       g.computeVertexNormals();
-      t.add(g, look.accent, bone);
+      const smoothOne = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts, closed), Math.max(16, pts.length * 2), r, 8, closed);
+      t.add(g, look.accent, bone, closed ? { like: smoothOne, round: r } : { like: smoothOne, ...TRIM });
     };
     const round = (r: number, y: number, k: number, z = 0) => Array.from({ length: 24 }, (_, i) => new THREE.Vector3(Math.sin((i / 24) * Math.PI * 2) * r, y, Math.cos((i / 24) * Math.PI * 2) * r * k + z));
     wool(round(0.164, 0.176, FLAT), 0.0225, true, 'skirt');
@@ -1329,10 +1424,7 @@ const CLOTHES: Partial<Record<Outfit, (look: Look, q: Quality, list: Piece[]) =>
     o.holes.push(new THREE.Path([[-0.0185, -0.012], [-0.0185, 0.012], [0.0185, 0.012], [0.0185, -0.012]].map(([x, y]) => new THREE.Vector2(x, y))));
     t.add(new THREE.ExtrudeGeometry([o], { depth: 0.007, bevelEnabled: false }).translate(p.x, p.y, p.z - 0.005), '#e6b740', 'skirt');
     t.add(new THREE.BoxGeometry(0.044, 0.03, 0.004).translate(p.x, p.y, p.z - 0.005), '#2f2a2a', 'skirt', false);
-    t.arms({
-      sleeve: look.top, r: 0.0485,
-      more: (put) => put(new THREE.TorusGeometry(0.041, 0.0195, 10, Math.round(q.ring * 0.8)).rotateX(Math.PI / 2).translate(0, -0.146, 0), look.accent),
-    });
+    t.arms({ sleeve: look.top, r: 0.0485, cuff: look.accent, cuffR: 0.0195, cuffIn: 0.041 });
     t.legs({ leg: look.pants, shoe: look.shoes, r: 0.055, boots: 0.074, sole: t.c(look.shoes, 0.6), cuff: look.accent });
     return t.hand;
   },
@@ -1341,34 +1433,33 @@ const CLOTHES: Partial<Record<Outfit, (look: Look, q: Quality, list: Piece[]) =>
     const t = new Tailor(look, q, list);
     t.body(TORSO, look.top);
     t.collar(0.08, 0.022, t.c(look.top, 0.9), 0.48);
-    t.ring(0.2, 0.0135, t.c(look.top, 0.9), undefined, 0, 'torso', true);
+    t.ring(0.2, 0.0135, t.c(look.top, 0.9));
     const puff = (y: number) => 0.0155 + 0.0095 * Math.abs(Math.sin(((y - 0.226) / 0.0535) * Math.PI)) ** 0.6;
     const PROF: [number, number][] = Array.from({ length: 31 }, (_, i) => {
       const y = 0.226 + (i / 30) * 0.2425;
       const end = Math.min(1, Math.min(i, 30 - i) / 2);
       return [torsoR(y) + 0.003 + puff(y) * Math.sqrt(end), y] as [number, number];
     });
+    /** on the vest: thin under the arms (they hang clear of it), open a little down the front */
+    const on = (th: number, y: number, out: number) => {
+      const a = Math.abs(Math.atan2(Math.sin(th), Math.cos(th)));
+      return onTorso(th, y, out - 0.8 * puff(y) * smooth(0.75, 0.35, Math.abs(a - Math.PI / 2)) - 0.012 * smooth(0.1, 0.02, a), PROF);
+    };
     const n = Math.round(q.ring * 2.2);
-    t.add(surf(n, q.ring > 20 ? 30 : 15, (u, v) => {
-      const th = u * Math.PI * 2;
-      const a = th > Math.PI ? th - Math.PI * 2 : th;
-      const y = 0.226 + v * 0.2425;
-      // open a little down the front
-      const gap = 0.012 * smooth(0.1, 0.02, Math.abs(a));
-      return onTorso(a, y, -gap, PROF);
-    }), look.accent);
-    t.line(Array.from({ length: 10 }, (_, i) => [0, 0.232 + (i / 9) * 0.225]), 0.0042, '#3b3b40', -0.008, false, PROF);
+    t.add(surf(n, q.ring > 20 ? 30 : 15, (u, v) => on(u * Math.PI * 2, 0.226 + v * 0.2425, 0)), look.accent);
+    t.line(Array.from({ length: 24 }, (_, i) => [0, 0.232 + (i / 23) * 0.225]), 0.0042, '#3b3b40', PROF, false, -0.0085);
     for (const y of [0.279, 0.386]) {
-      t.add(surf(Math.round(q.ring * 1.4), 2, (u, v) => onTorso(u * Math.PI * 2, y - 0.0085 + v * 0.017, 0.0065, PROF)), '#3b3b40', 'torso', false);
+      t.add(surf(n, 2, (u, v) => on(u * Math.PI * 2, y - 0.0085 + v * 0.017, 0.0065)), '#3b3b40', 'torso', false);
       const p = onTorso(0, y, 0.0125, PROF);
       t.add(new THREE.BoxGeometry(0.036, 0.025, 0.01).translate(p.x, p.y, p.z), '#f4f0e6', 'torso');
       t.add(new THREE.BoxGeometry(0.017, 0.013, 0.006).translate(p.x, p.y, p.z + 0.006), '#3b3b40', 'torso', false);
     }
-    for (const s of [-1, 1]) {
-      t.add(patch(box(0.036, 0.026, 0.004), s * 0.62, 0.425, 0.004, PROF), '#f7f4ea', 'torso', false);
-      t.add(patch(box(0.036, 0.026, 0.004), Math.PI + s * 0.62, 0.425, 0.004, PROF), '#f7f4ea', 'torso', false);
-    }
-    t.add(patch(box(0.13, 0.03, 0.004), Math.PI, 0.333, 0.0035, PROF), '#f7f4ea', 'torso', false);
+    const strip = (th: number, y: number, w: number, h: number) => t.add(surf(Math.ceil(w / 0.009), 10, (u, v) => {
+      const yy = y + (v - 0.5) * h;
+      return on(th + ((u - 0.5) * w) / torsoR(yy, PROF), yy, ON * 1.5);
+    }, false), '#f7f4ea', 'torso', false);
+    for (const s of [-1, 1]) for (const th of [s * 0.62, Math.PI + s * 0.62]) strip(th, 0.425, 0.036, 0.026);
+    strip(Math.PI, 0.333, 0.13, 0.03);
     t.arms({ sleeve: look.top, cuff: t.c(look.top, 0.9), cuffR: 0.0125 });
     t.legs({ leg: look.pants, shoe: look.shoes });
     return t.hand;
@@ -1380,7 +1471,7 @@ const CLOTHES: Partial<Record<Outfit, (look: Look, q: Quality, list: Piece[]) =>
     const cream = '#fbf4e6';
     t.body(TORSO, look.top);
     // the blouse at the neck
-    t.add(surf(Math.round(q.ring * 1.3), 5, (u, v) => onTorso(u * P, 0.428 + 0.03 * Math.max(0, -Math.cos(u * P)) - 0.018 * Math.max(0, Math.cos(u * P)) ** 4 + v * 0.066, 0.0035)), cream, 'torso', false);
+    t.add(surf(Math.round(q.ring * 1.3), 5, (u, v) => onTorso(u * P, 0.428 + 0.03 * Math.max(0, -Math.cos(u * P)) - 0.018 * Math.max(0, Math.cos(u * P)) ** 4 + v * 0.066, 0.0035)), cream, 'torso', TRIM);
     t.collar(0.07, 0.026, cream, 0.486);
     const pleats = 22;
     const skirt = (u: number, y: number, out = 0) => {
@@ -1393,61 +1484,61 @@ const CLOTHES: Partial<Record<Outfit, (look: Look, q: Quality, list: Piece[]) =>
     t.add(surf(n, 10, (u, v) => skirt(u, 0.098 + v * 0.2)), look.top, 'skirt');
     t.add(surf(40, 2, (u, v) => skirt(-u, 0.1).multiply(new THREE.Vector3(1 - v * 0.55, 1, 1 - v * 0.55))), t.c(look.top, 0.6), 'skirt', false);
     // the hem: a broad band, a line and a zigzag
-    t.add(surf(n, 2, (u, v) => skirt(u, 0.1 + v * 0.021, 0.0022)), look.accent, 'skirt', false);
+    t.add(surf(n, 2, (u, v) => skirt(u, 0.1 + v * 0.021, ON)), look.accent, 'skirt', false);
     const line = (y: number, r: number, zig = 0, k = 22) => {
-      const pts = Array.from({ length: k * 2 }, (_, i) => skirt(i / (k * 2), y + (i % 2 ? zig : -zig), 0.0045));
-      t.add(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts, true, 'catmullrom', 0.12), k * (q.ring > 20 ? 8 : 4), r, 5, true), look.accent, 'skirt', false);
+      const pts = Array.from({ length: k * 2 }, (_, i): [number, number] => [(i / (k * 2)) * P, y + (i % 2 ? zig : -zig)]);
+      t.add(stripe(pts, r, 0.19, (th, h) => skirt(th / P, h, ON * 1.5), true, q.ring > 20 ? 6 : 3), look.accent, 'skirt', false);
     };
     line(0.1435, 0.0035, 0.0075);
     line(0.131, 0.0024);
     // the apron
     t.add(surf(14, 10, (u, v) => skirt(((u * 2 - 1) * (0.105 - 0.012 * v)) , 0.128 + v * 0.17, 0.0075), false), cream, 'skirt');
-    for (const y of [0.146, 0.158]) t.add(surf(14, 1, (u, v) => skirt((u * 2 - 1) * 0.1, y + v * 0.0052, 0.0092), false), look.accent, 'skirt', false);
+    for (const y of [0.146, 0.158]) t.add(surf(14, 1, (u, v) => skirt((u * 2 - 1) * 0.1, y + v * 0.0052, 0.0075 + ON), false), look.accent, 'skirt', false);
     // the waistband and the lacing
-    t.ring(0.3, 0.0105, look.accent, undefined, 0.004, 'torso', true, 1.3);
+    t.ring(0.3, 0.0105, look.accent, undefined, 0.004, 'torso', 1.3);
     for (let i = 0; i < 3; i++) {
       const y = 0.332 + i * 0.027;
-      t.line([[-0.2, y], [0.2, y + 0.018]], 0.0028, look.accent, 0.003);
-      t.line([[0.2, y], [-0.2, y + 0.018]], 0.0028, look.accent, 0.003);
+      t.line([[-0.2, y], [0.2, y + 0.018]], 0.0028, look.accent);
+      t.line([[0.2, y], [-0.2, y + 0.018]], 0.0028, look.accent, undefined, false, ON * 1.5);
     }
     t.arms({ sleeve: cream, r: 0.043, puff: 0.06, cuff: look.accent, cuffR: 0.0095 });
     t.legs({ leg: look.pants, shoe: look.shoes, r: 0.046 });
     return t.hand;
   },
-  onesie(look, q, list) {
+  onesie(look, q, list, laden) {
     // an animal's pyjamas: soft and round, a pale tummy, paws, a tail, and a hood with ears lying on the back
     const t = new Tailor(look, q, list);
     const PROF: [number, number][] = [[0.001, 0.172], [0.12, 0.174], [0.156, 0.2], [0.168, 0.25], [0.163, 0.32], [0.148, 0.39], [0.128, 0.44], [0.1, 0.475], [0.055, 0.503], [0.001, 0.508]];
     t.body(PROF, look.top);
-    t.add(patch(oval(0.098, 0.106, 32), 0, 0.312, 0.0045, PROF, 8), look.accent, 'torso', false);
+    t.add(patch(oval(0.098, 0.106, 32), 0, 0.312, ON * 2, PROF, 12), look.accent, 'torso', false);
     t.collar(0.088, 0.027, look.top, 0.477);
-    t.hood(look.top, t.c(look.top, 0.75), look.top);
-    for (const s of [-1, 1]) {
-      const e = new THREE.ConeGeometry(0.02, 0.038, 10).scale(1, 1, 0.4).rotateX(-2.2).rotateY(s * 0.25).translate(s * 0.057, 0.431, -0.178);
-      t.add(e, look.accent, 2, false);
-    }
-    // the tail: narrow, full, then a pale tip
-    const pts = [new THREE.Vector3(0, 0.235, -0.12), new THREE.Vector3(0, 0.215, -0.185), new THREE.Vector3(0.01, 0.235, -0.25), new THREE.Vector3(0.018, 0.3, -0.285), new THREE.Vector3(0.012, 0.36, -0.28)];
-    const c = new THREE.CatmullRomCurve3(pts);
+    t.hood(look.top, t.c(look.top, 0.75), laden, [look.top, look.accent]);
+    // the tail: narrow, full, then a pale tip (under a backpack it hangs, and curls up to one side below it)
+    const pts = laden
+      ? [[0, 0.2, -0.1], [0.012, 0.158, -0.158], [0.05, 0.128, -0.2], [0.115, 0.122, -0.205], [0.168, 0.175, -0.195]]
+      : [[0, 0.235, -0.12], [0, 0.215, -0.185], [0.01, 0.235, -0.25], [0.018, 0.3, -0.285], [0.012, 0.36, -0.28]];
+    const c = new THREE.CatmullRomCurve3(pts.map(([x, y, z]) => new THREE.Vector3(x, y, z)));
+    // (its rings are laid out from a direction it never points along)
+    const ref = laden ? new THREE.Vector3(0, 0.96, -0.28) : new THREE.Vector3(1, 0, 0);
     const rad = (v: number) => 0.022 + 0.034 * Math.sin(Math.PI * Math.min(1, v * 0.94 + 0.02)) ** 1.1 - 0.021 * smooth(0.86, 1, v);
-    const tube = (v0: number, v1: number, grow: number) => surf(16, 14, (u, v) => {
+    const tube = (v0: number, v1: number) => surf(16, 14, (u, v) => {
       const k = v0 + v * (v1 - v0);
       const p = c.getPoint(k);
       const T = c.getTangent(k);
-      const X = new THREE.Vector3(1, 0, 0).addScaledVector(T, -T.x).normalize();
+      const X = ref.clone().addScaledVector(T, -T.dot(ref)).normalize();
       const N = new THREE.Vector3().crossVectors(T, X);
-      const r = (rad(k) + grow) * (k > 0.97 ? Math.sqrt(Math.max(0, 1 - ((k - 0.97) / 0.03) ** 2)) : 1);
+      const r = rad(k) * (k > 0.97 ? Math.sqrt(Math.max(0, 1 - ((k - 0.97) / 0.03) ** 2)) : 1);
       return p.addScaledVector(X, Math.cos(u * Math.PI * 2) * r).addScaledVector(N, Math.sin(u * Math.PI * 2) * r);
     });
-    t.add(tube(0, 1, 0), look.top, 1);
-    t.add(tube(0.7, 1, 0.0015), look.accent, 1, false);
+    t.add(tube(0, 0.7), look.top, 1, { like: tube(0, 1) });
+    t.add(tube(0.7, 1), look.accent, 1, false);
     t.arms({ sleeve: look.top, r: 0.052, cuff: t.c(look.top, 0.88), cuffR: 0.0125 });
     t.legs({ leg: look.pants, shoe: look.pants, r: 0.06, paws: look.shoes });
     return t.hand;
   },
 };
 
-function pieces(look: Look, hat: boolean, q: Quality): { list: Piece[]; hand: THREE.Vector3 } {
+function pieces(look: Look, hat: boolean, q: Quality, laden = false): { list: Piece[]; hand: THREE.Vector3 } {
   const list: Piece[] = [];
   const C = (c: string, k = 1) => new THREE.Color(c).multiplyScalar(k);
   const skin = C(look.skin);
@@ -1460,25 +1551,28 @@ function pieces(look: Look, hat: boolean, q: Quality): { list: Piece[]; hand: TH
   const head = new THREE.SphereGeometry(1, q.headW, q.headH);
   head.scale(RX, RY, RZ);
   head.translate(0, HY, 0);
-  list.push({ geo: head, color: null, bone: 3, ink: true, face: true });
+  // (its line is far enough back to stay behind the ears and the nose)
+  list.push({ geo: head, color: null, bone: 3, ink: { round: 'ball', back: 0.045 }, face: true });
   const nose = new THREE.SphereGeometry(0.019, 10, 8);
   nose.scale(1.1, 0.9, 0.8);
   nose.translate(0, HY - 0.035, RZ * 0.985);
-  list.push({ geo: nose, color: C(look.skin, 0.93), bone: 3, ink: false });
+  // (a line only from the side, where it stands out from the face)
+  list.push({ geo: nose, color: C(look.skin, 0.93), bone: 3, ink: { round: 'ball', back: 0.06 } });
   for (const s of [-1, 1]) {
-    const ear = new THREE.SphereGeometry(0.042, 12, 10);
-    ear.scale(0.55, 1, 0.8);
-    ear.translate(s * RX * 0.98, HY - 0.025, -0.01);
-    list.push({ geo: ear, color: skin, bone: 3, ink: true });
+    // (its middle lies on the skin, so that from the side there is a line all the way round it)
+    const ear = new THREE.SphereGeometry(0.042, Math.round(q.headW * 0.6), Math.round(q.headH * 0.6));
+    ear.scale(0.435, 1, 0.8);
+    ear.translate(s * RX, HY - 0.025, -0.01);
+    list.push({ geo: ear, color: skin, bone: 3, ink: { round: 0.01, back: -0.002 } });
   }
   hairPieces(look, hat, q, list);
 
-  if (CLOTHES[look.outfit]) return { list, hand: CLOTHES[look.outfit]!(look, q, list) };
+  if (CLOTHES[look.outfit]) return { list, hand: CLOTHES[look.outfit]!(look, q, list, laden) };
 
   // body and clothes
   const torso = new THREE.LatheGeometry(TORSO.map(([r, y]) => new THREE.Vector2(r, y)), Math.round(q.ring * 1.1));
   torso.scale(1, 1, 0.84);
-  list.push({ geo: torso, color: overalls ? accent : top, bone: 'torso', ink: true });
+  list.push({ geo: torso, color: overalls ? accent : top, bone: 'torso', ink: { round: 'axis' } });
   if (overalls) {
     // bib and straps over a shirt (the shirt is the accent colour, the overalls the main one)
     const lower = new THREE.CylinderGeometry(0.149, 0.131, 0.07, Math.round(q.ring * 1.1));
@@ -1504,19 +1598,24 @@ function pieces(look: Look, hat: boolean, q: Quality): { list: Piece[]; hand: TH
     if (!tee) {
       const pts: THREE.Vector3[] = [];
       for (let y = 0.205; y <= 0.47; y += 0.02) pts.push(new THREE.Vector3(0, y, torsoFront(y) + 0.003));
-      list.push({ geo: new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 16, 0.008, 5, false), color: accent, bone: 'torso', ink: false });
+      const zip = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 16, 0.008, 8, false);
+      // (shaded flatter than it is: the soft light on edges would be a thin pale line along it)
+      const n = zip.attributes.normal;
+      for (let i = 0; i < n.count; i++) n.setXYZ(i, ...new THREE.Vector3(n.getX(i), n.getY(i), n.getZ(i) + 1.6).normalize().toArray());
+      list.push({ geo: zip, color: accent, bone: 'torso', ink: TRIM });
     }
     const hem = new THREE.TorusGeometry(0.134, 0.016, 8, Math.round(q.ring * 1.2));
     hem.rotateX(Math.PI / 2);
     hem.scale(1, 1, 0.84);
     hem.translate(0, 0.2, 0);
-    list.push({ geo: hem, color: tee ? top : accent, bone: 'torso', ink: true });
+    list.push({ geo: hem, color: tee ? top : accent, bone: 'torso', ink: { round: 0.016 } });
     if (look.outfit === 'parka' || look.outfit === 'hoodie') {
-      const collar = new THREE.TorusGeometry(0.088, look.outfit === 'hoodie' ? 0.04 : 0.03, 10, q.ring);
+      const thick = look.outfit === 'hoodie' ? 0.04 : 0.03;
+      const collar = new THREE.TorusGeometry(0.088, thick, 10, q.ring);
       collar.rotateX(Math.PI / 2);
       collar.scale(1, 1, 0.9);
       collar.translate(0, 0.475, -0.012);
-      list.push({ geo: collar, color: look.outfit === 'hoodie' ? top : C(look.top, 0.85), bone: 2, ink: true });
+      list.push({ geo: collar, color: look.outfit === 'hoodie' ? top : C(look.top, 0.85), bone: 2, ink: { round: thick } });
     }
     if (look.outfit === 'hoodie') {
       // hood resting on the back, and a front pocket
@@ -1536,23 +1635,21 @@ function pieces(look: Look, hat: boolean, q: Quality): { list: Piece[]; hand: TH
   for (const s of [-1, 1]) {
     const bone = s > 0 ? 6 : 7;
     const m = new THREE.Matrix4().makeRotationZ(s * ARM_TILT).setPosition(s * ARM_X, SHOULDER, 0);
-    const put = (g: THREE.BufferGeometry, color: THREE.Color, ink = true) => list.push({ geo: g.applyMatrix4(m), color, bone, ink });
+    const put = (g: THREE.BufferGeometry, color: THREE.Color, ink: Piece['ink']) => list.push({ geo: g.applyMatrix4(m), color, bone, ink });
     const sleeve = new THREE.CapsuleGeometry(0.044, tee ? 0.03 : 0.12, 5, q.limb);
     sleeve.translate(0, tee ? -0.04 : -0.08, 0);
-    put(sleeve, overalls ? accent : top);
+    put(sleeve, overalls ? accent : top, { round: 0.044, ...ARM });
     if (tee) {
       const fore = new THREE.CapsuleGeometry(0.036, 0.09, 5, q.limb);
       fore.translate(0, -0.11, 0);
-      put(fore, skin);
+      put(fore, skin, { round: 0.036, ...ARM });
     } else {
-      const cuff = new THREE.TorusGeometry(0.04, 0.012, 6, Math.round(q.ring * 0.6));
-      cuff.rotateX(Math.PI / 2);
-      cuff.translate(0, -0.15, 0);
-      put(cuff, accent, false);
+      const [ring, ink] = cuff(0.04, 0.012, q, m);
+      put(ring, accent, ink);
     }
     const h = new THREE.SphereGeometry(0.046, q.limb, Math.round(q.limb * 0.75));
     h.translate(0, -0.185, 0);
-    put(h, skin);
+    put(h, skin, { round: 'ball', ...ARM });
     // the right hand's grip, from its shoulder joint
     if (s < 0) hand.set(0, -0.2, 0).applyMatrix4(m).sub(JOINTS[7]);
   }
@@ -1562,17 +1659,17 @@ function pieces(look: Look, hat: boolean, q: Quality): { list: Piece[]; hand: TH
     const bone = s > 0 ? 4 : 5;
     const leg = new THREE.CapsuleGeometry(0.052, 0.09, 5, q.limb);
     leg.translate(s * 0.064, 0.13, 0);
-    list.push({ geo: leg, color: C(look.pants), bone, ink: true });
+    list.push({ geo: leg, color: C(look.pants), bone, ink: { round: 0.052 } });
     const shoe = new THREE.SphereGeometry(1, q.limb + 4, Math.round(q.limb * 0.8));
     shoe.scale(0.062, 0.045, 0.088);
     shoe.translate(s * 0.066, 0.04, 0.018);
-    list.push({ geo: shoe, color: C(look.shoes), bone, ink: true });
+    list.push({ geo: shoe, color: C(look.shoes), bone, ink: { round: 'ball' } });
   }
   return { list, hand };
 }
 
 /** The clothes of a look without the person in them, for their pictures in the wardrobe. */
-export function clothesPieces(lookIn: string | Look): { geo: THREE.BufferGeometry; color: THREE.Color; ink: boolean }[] {
+export function clothesPieces(lookIn: string | Look): { geo: THREE.BufferGeometry; color: THREE.Color; ink: boolean | InkOpts }[] {
   const look = toLook(lookIn);
   const skin = new THREE.Color(look.skin);
   return pieces(look, false, Q.low).list.flatMap((p) => (p.bone === 3 || !p.color || p.color.equals(skin) ? [] : [{ geo: p.geo, color: p.color, ink: p.ink }]));
@@ -1588,6 +1685,37 @@ interface Built {
 }
 
 const WHITE = new THREE.Color(1, 1, 1);
+
+/** Tie a shape's corners to the bones that carry a piece. */
+function toBones(g: THREE.BufferGeometry, bone: Piece['bone']) {
+  const pos = g.attributes.position;
+  const n = pos.count;
+  const si = new Uint16Array(n * 4);
+  const sw = new Float32Array(n * 4);
+  for (let i = 0; i < n; i++) {
+    if (bone === 'torso') {
+      // the waist bends between hips and spine
+      const lower = smooth(CROTCH + 0.1, CROTCH + 0.02, pos.getY(i));
+      si[i * 4] = 1;
+      sw[i * 4] = lower;
+      si[i * 4 + 1] = 2;
+      sw[i * 4 + 1] = 1 - lower;
+    } else if (bone === 'skirt') {
+      // a skirt or a coat's tails: hangs from the hips, and below them each side goes along with its leg
+      const y = pos.getY(i);
+      const up = smooth(CROTCH + 0.05, CROTCH + 0.14, y);
+      const leg = 0.55 * smooth(CROTCH + 0.01, CROTCH - 0.08, y);
+      const left = smooth(-0.06, 0.06, pos.getX(i));
+      si.set([1, 2, 4, 5], i * 4);
+      sw.set([(1 - up) * (1 - leg), up * (1 - leg), leg * left, leg * (1 - left)], i * 4);
+    } else {
+      si[i * 4] = bone;
+      sw[i * 4] = 1;
+    }
+  }
+  g.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(si, 4));
+  g.setAttribute('skinWeight', new THREE.Float32BufferAttribute(sw, 4));
+}
 
 function bake(list: Piece[]): Omit<Built, 'hand'> {
   const body: THREE.BufferGeometry[] = [];
@@ -1605,35 +1733,13 @@ function bake(list: Piece[]): Omit<Built, 'hand'> {
       for (let i = 0; i < n; i++) col.set([c.r, c.g, c.b], i * 3);
       g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
     }
-    const pos = g.attributes.position;
-    const si = new Uint16Array(n * 4);
-    const sw = new Float32Array(n * 4);
-    for (let i = 0; i < n; i++) {
-      if (pc.bone === 'torso') {
-        // the waist bends between hips and spine
-        const lower = smooth(CROTCH + 0.1, CROTCH + 0.02, pos.getY(i));
-        si[i * 4] = 1;
-        sw[i * 4] = lower;
-        si[i * 4 + 1] = 2;
-        sw[i * 4 + 1] = 1 - lower;
-      } else if (pc.bone === 'skirt') {
-        // a skirt or a coat's tails: hangs from the hips, and below them each side goes along with its leg
-        const y = pos.getY(i);
-        const up = smooth(CROTCH + 0.05, CROTCH + 0.14, y);
-        const leg = 0.55 * smooth(CROTCH + 0.01, CROTCH - 0.08, y);
-        const left = smooth(-0.06, 0.06, pos.getX(i));
-        si.set([1, 2, 4, 5], i * 4);
-        sw.set([(1 - up) * (1 - leg), up * (1 - leg), leg * left, leg * (1 - left)], i * 4);
-      } else {
-        si[i * 4] = pc.bone;
-        sw[i * 4] = 1;
-      }
-    }
-    g.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(si, 4));
-    g.setAttribute('skinWeight', new THREE.Float32BufferAttribute(sw, 4));
-    g.setAttribute('olNormal', g.attributes.normal.clone());
+    toBones(g, pc.bone);
     (pc.face ? face : body).push(g);
-    if (pc.ink) ink.push(g);
+    if (pc.ink) {
+      const l = inkLine(g, typeof pc.ink === 'object' ? { ...g.userData.ink, ...pc.ink } : undefined);
+      toBones(l, pc.bone);
+      ink.push(l);
+    }
   }
   const geo = mergeGeometries([mergeGeometries(body), mergeGeometries(face)], true);
   const out = { geo, ink: mergeGeometries(ink) };
@@ -1653,13 +1759,14 @@ const drop = (b: Built) => {
 const builtCache = { low: lru<Built>(48, drop), high: lru<Built>(14, drop) };
 
 // the eyes and mouth are only painted on the face, so looks that differ only there share a shape
-const shapeKey = (look: Look, hat: boolean, detail: Detail) => [look.skin, look.hair, look.hairColor, look.outfit, look.top, look.accent, look.pants, look.shoes, hat, detail].join('|');
+const shapeKey = (look: Look, hat: boolean, room: boolean, detail: Detail) => [look.skin, look.hair, look.hairColor, look.outfit, look.top, look.accent, look.pants, look.shoes, hat, room, detail].join('|');
 
-function built(look: Look, hat: boolean, detail: Detail): Built {
-  const key = shapeKey(look, hat, detail);
+/** hat: its hair pressed flat; room: its clothes leave room for a backpack */
+function built(look: Look, hat: boolean, room: boolean, detail: Detail): Built {
+  const key = shapeKey(look, hat, room, detail);
   let b = builtCache[detail].get(key);
   if (!b) {
-    const { list, hand } = pieces(look, hat, Q[detail]);
+    const { list, hand } = pieces(look, hat, Q[detail], room);
     b = { ...bake(list), hand };
     builtCache[detail].set(key, b);
   }
@@ -1679,13 +1786,13 @@ export function toLook(look: string | Look): Look {
 /** Whether a look's shape is made already, so a rig of it comes at once (a 'high' one takes a while to make). */
 export function chibiReady(look: string | Look, detail: Detail): boolean {
   const l = toLook(look);
-  return builtCache[detail].has(shapeKey(l, hatFlattens(l.hat), detail));
+  return builtCache[detail].has(shapeKey(l, hatFlattens(l.hat), makesRoom(l), detail));
 }
 
 /** Make a look's shape (and face) ahead of time, so a rig of it later comes at once. */
 export function warmChibi(lookIn: string | Look, detail: Detail) {
   const look = toLook(lookIn);
-  built(look, hatFlattens(look.hat), detail);
+  built(look, hatFlattens(look.hat), makesRoom(look), detail);
   faceTexture(look, detail);
 }
 
@@ -1698,7 +1805,8 @@ export function makeChibiRig(lookIn: string | Look, height: number, detail: Deta
   const look = toLook(lookIn);
   const own = hatFlattens(look.hat);
   let hat = own;
-  const b0 = built(look, hat, detail);
+  let room = makesRoom(look);
+  const b0 = built(look, hat, room, detail);
   const bones = JOINTS.map(() => new THREE.Bone());
   JOINTS.forEach((j, i) => {
     const p = PARENTS[i];
@@ -1712,7 +1820,7 @@ export function makeChibiRig(lookIn: string | Look, height: number, detail: Deta
   body.add(bones[0]);
   body.bind(skeleton);
   body.castShadow = true;
-  ink ??= inkMat(0x3a2a22, 0.004);
+  ink ??= lineMat(0x3a2a22);
   const ol = new THREE.SkinnedMesh(b0.ink, ink);
   ol.bind(skeleton, body.bindMatrix);
   const group = new THREE.Group();
@@ -1734,11 +1842,13 @@ export function makeChibiRig(lookIn: string | Look, height: number, detail: Deta
     hand: b0.hand.clone(),
     chibi: {
       look,
-      hatHair(on: boolean, bare = false) {
-        const want = on || (own && !bare);
-        if (want === hat) return;
-        hat = want;
-        const b = built(look, hat, detail);
+      wearing(hatOn: boolean, packOn: boolean) {
+        const flat = hatOn || own;
+        const away = makesRoom(look, packOn || look.pack > 0);
+        if (flat === hat && away === room) return;
+        hat = flat;
+        room = away;
+        const b = built(look, hat, room, detail);
         body.geometry = b.geo;
         ol.geometry = b.ink;
       },

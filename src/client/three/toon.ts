@@ -1,6 +1,7 @@
 // Toon (cel-shaded) materials shared by the world and the characters.
 
 import * as THREE from 'three';
+import { INK_BACK, INK_MID, INK_MOST } from './ink';
 
 export const gradientMap = (() => {
   const t = new THREE.DataTexture(new Uint8Array([90, 90, 90, 255, 175, 175, 175, 255, 255, 255, 255, 255]), 3, 1);
@@ -125,6 +126,68 @@ export function inkMat(color = 0x2a2230, back = 0.03): THREE.MeshBasicMaterial {
       );
   };
   m.customProgramCacheKey = () => `ink-${back}`;
+  return m;
+}
+
+/**
+ * The ink line of the player and of what is worn, for the shapes made by inkLine
+ * (ink.ts): pushed out a set width on screen like inkMat's.
+ */
+export function lineMat(color: number): THREE.MeshBasicMaterial {
+  const m = new THREE.MeshBasicMaterial({ color, side: THREE.BackSide });
+  m.onBeforeCompile = (sh) => {
+    sh.uniforms.uInkRes = inkUniforms.uInkRes;
+    sh.uniforms.uInkPx = inkUniforms.uInkPx;
+    sh.vertexShader =
+      'attribute vec3 olNormal;\nattribute vec4 olA;\nattribute vec4 olB;\nuniform vec2 uInkRes;\nuniform float uInkPx;\n' +
+      sh.vertexShader.replace('#include <beginnormal_vertex>', 'vec3 objectNormal = vec3( olNormal );').replace(
+        '#include <project_vertex>',
+        `#include <project_vertex>
+        {
+          mat3 turn = mat3(modelViewMatrix);
+          #ifdef USE_SKINNING
+            turn = turn * mat3(skinMatrix);
+          #endif
+          float size = length(turn[0]);
+          turn /= size;
+          vec3 eye = normalize(-mvPosition.xyz);
+          float wide = 1.0;
+          float deep = olB.w * ${INK_BACK.toFixed(4)};
+          vec3 lies = vec3(0.0);
+          if (olA.w > 0.25) wide = 0.0; // the row of a strip that stays on the edge
+          else if (olA.w < -0.25) {
+            // its other row goes out where one side of the edge is seen and the other is turned away (it begins thin,
+            // and stays until the next edge of a thin thing has its own)
+            float f = dot(turn * olA.xyz, eye), g = dot(turn * olB.xyz, eye);
+            wide = olA.w < -0.75 ? smoothstep(-0.1, -0.05, max(f, g)) * smoothstep(0.0, 0.025, -min(f, g)) : smoothstep(0.0, 0.1, f);
+            if (wide < 0.3) wide = 0.0; // (a line thinner than that would be dots)
+          } else {
+            // the far side of a round thing comes up to its middle (where that is known at each corner, its near side goes back
+            // to it, and its far side stays where it is when seen from under what the thing lies on: it would come through that)
+            float mid = dot(turn * olA.xyz, eye);
+            lies = turn * olB.xyz;
+            if (olA.w < 0.05) mid = max(0.0, mid);
+            else if (dot(lies, eye) < 0.0) mid = min(0.0, mid);
+            deep -= mid * ${INK_MID.toFixed(4)};
+          }
+          // how far out it goes on screen, and the pixels in a unit there
+          float px = uInkPx * clamp(4.6 / -mvPosition.z, 0.5, 1.2);
+          float unit = projectionMatrix[1][1] * uInkRes.y * 0.5 / -mvPosition.z;
+          float most = length(olNormal);
+          if (most < 0.995) px = min(px, most * ${INK_MOST.toFixed(4)} * size * unit);
+          px *= wide;
+          vec2 dir = (projectionMatrix * vec4(turn * olNormal, 0.0)).xy * uInkRes;
+          dir = length(dir) > 1e-6 ? normalize(dir) : vec2(0.0);
+          float near = -deep * size;
+          // on its way out it keeps to the surface the thing lies on
+          if (dot(lies, eye) > 0.0) near += clamp(-dot(lies.xy, dir) / max(dot(lies, eye), 0.2), 0.0, 2.5) * min(px / unit, 0.02);
+          mvPosition.xyz += eye * near;
+          gl_Position = projectionMatrix * mvPosition;
+          gl_Position.xy += dir * px * 2.0 / uInkRes * gl_Position.w;
+        }`,
+      );
+  };
+  m.customProgramCacheKey = () => 'line';
   return m;
 }
 
