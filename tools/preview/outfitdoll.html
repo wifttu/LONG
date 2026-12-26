@@ -1,0 +1,36 @@
+<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0;background:#ddd}canvas{display:block}</style></head><body><script type="module">
+// The bare body without a head, its arms out, from the front (top row) and from behind (bottom row): what new clothes for the
+// wardrobe are drawn on. Each outfit's two pictures, cut out square round the middle, go to tools/remake_outfit.mjs.
+//   ?w=2752&h=1536&cols=3  (three outfits a sheet)
+import * as THREE from 'three';
+const q = new URLSearchParams(location.search);
+const W = Number(q.get('w') || 2752), H = Number(q.get('h') || 1536), COLS = Number(q.get('cols') || 3), SEE = Number(q.get('see') || 0.68);
+const TILT = Number(q.get('tilt') || 0.95), LEG = Number(q.get('leg') || 0.1), MID = 0.268;
+const cw = Math.round(W / COLS), ch = H / 2;
+const mat = new THREE.MeshStandardMaterial({ color: 0xbfbcb6, roughness: 0.95 });
+const g = new THREE.Group();
+const add = (geo, m) => { if (m) geo.applyMatrix4(m); g.add(new THREE.Mesh(geo, mat)); };
+const TORSO = [[0.001, 0.19], [0.128, 0.19], [0.146, 0.215], [0.149, 0.27], [0.141, 0.35], [0.127, 0.42], [0.1, 0.47], [0.055, 0.5], [0.001, 0.505]];
+add(new THREE.LatheGeometry(TORSO.map(([r, y]) => new THREE.Vector2(r, y)), 64).scale(1, 1, 0.84));
+add(new THREE.CylinderGeometry(0.045, 0.045, 0.05, 32).translate(0, 0.505, 0));
+for (const s of [-1, 1]) {
+  const m = new THREE.Matrix4().makeRotationZ(s * TILT).setPosition(s * 0.128, 0.445, 0);
+  add(new THREE.CapsuleGeometry(0.044, 0.12, 8, 28).translate(0, -0.08, 0), m);
+  add(new THREE.SphereGeometry(0.046, 28, 20).translate(0, -0.185, 0), m);
+  const l = new THREE.Matrix4().makeRotationZ(s * LEG).setPosition(s * 0.064, 0.2, 0);
+  add(new THREE.CapsuleGeometry(0.052, 0.09, 8, 28).translate(0, -0.07, 0), l);
+  add(new THREE.SphereGeometry(1, 32, 24).scale(0.062, 0.045, 0.088).translate(s * 0.002, -0.16, 0.018), l);
+}
+const scene = new THREE.Scene(); scene.add(g, new THREE.HemisphereLight(0xffffff, 0xb5b0a8, 2.3));
+const key = new THREE.DirectionalLight(0xffffff, 1.1); key.position.set(-0.6, 1.2, 2); scene.add(key);
+const r = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true }); r.setPixelRatio(1); r.setSize(W, H, false); r.setClearColor(0xdcdcdc, 1); r.autoClear = false; r.clear(); r.setScissorTest(true);
+document.body.append(r.domElement);
+const cam = new THREE.OrthographicCamera((-SEE * cw) / ch / 2, (SEE * cw) / ch / 2, SEE / 2, -SEE / 2, 0.01, 10);
+cam.position.set(0, MID, 3); cam.lookAt(0, MID, 0);
+for (let c = 0; c < COLS; c++) for (const row of [0, 1]) {
+  g.rotation.y = row ? Math.PI : 0;
+  const x = c * cw, y = row ? 0 : ch;
+  r.setViewport(x, y, cw, ch); r.setScissor(x, y, cw, ch); r.render(scene, cam);
+}
+document.title = 'done';
+</script></body></html>

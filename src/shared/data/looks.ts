@@ -9,7 +9,7 @@ import { CLOTHES, FACES, HATS, NECKS, PACKS, SOLD, wearId, type WearSlot } from 
 export const HAIR_STYLES = ['neat', 'swept', 'spiky', 'buzz', 'bob', 'ponytail', 'bun', 'curly'] as const;
 export const EYE_STYLES = ['dot', 'sparkle', 'happy', 'sleepy', 'wink'] as const;
 export const MOUTH_STYLES = ['smile', 'open', 'cat', 'flat'] as const;
-export const OUTFITS = ['parka', 'hoodie', 'tee', 'overalls', 'sweater', 'sailor', 'raincoat', 'waders', 'festive', 'vest', 'folk', 'onesie'] as const;
+export const OUTFITS = ['parka', 'hoodie', 'tee', 'overalls', 'sweater', 'sailor', 'raincoat', 'waders', 'festive', 'vest', 'folk', 'onesie', 'santa', 'elf', 'snowman', 'gingerbread', 'soldier', 'viking'] as const;
 
 /** The hair, eyes, mouths and clothes on offer (indices into the lists above).
  * The others are retired: a saved look that used one gets the first of these. */
@@ -17,7 +17,7 @@ export const OFFERED = {
   hair: [0, 1, 4], // neat, swept, bob
   eyes: [0], // dot
   mouth: [0, 2, 3], // smile, cat, flat
-  outfit: [0, 2, 4, 5, 6, 7, 8, 9, 10, 11], // all but the hoodie and the overalls
+  outfit: [0, 2, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17], // all but the hoodie and the overalls
 } as const satisfies Partial<Record<'hair' | 'eyes' | 'mouth' | 'outfit', readonly number[]>>;
 
 export const SKIN_TONES = ['#ffe3c8', '#f8d0aa', '#eab68a', '#cf9567', '#a06a45', '#704632'];
@@ -25,6 +25,8 @@ export const HAIR_COLORS = ['#2a1f1a', '#3a2a22', '#5a3a26', '#7a4a2a', '#9a5f2e
 export const CLOTH_COLORS = [
   '#f39c3d', '#ee86ad', '#e05a4f', '#f6cf55', '#9fd36a', '#4f9a6a', '#4fb3c9', '#2f6f9a', '#3f6fb5', '#7a4fa0',
   '#b48ad8', '#a5683c', '#5a3a26', '#3d4a63', '#4a4060', '#2f2a2a', '#9aa3ad', '#f4f0e6', '#6b3f4f',
+  '#cf3b36', '#3f8f5f', '#fbf6ec', '#f1f6fa', '#6aa9d6',
+  '#c58448', '#6e4630', '#e8c48c', '#d9a441', '#cdb58a',
 ];
 
 /** A look as indices into the lists above. */

@@ -7,6 +7,7 @@
 //   &l_hair=1 (any part of the look)  &detail=low  &alone=1 (the thing by itself, as in the lists)  &px=733 (pixels a unit)
 //   &worn=hat_x|bag_y (the game's own gear)  &codes=c...,c... (looks as they are)
 //   ?set=gear&gear=hat_x|,|bag_y,... (the game's own gear, one after another)  &who=player_orange (on a store character)
+//   &pose=[{"name":"run","speed":3.5,"n":34},{"sit":true}] (what animateRig is told, after n frames; one after another, each from every side)
 import * as THREE from 'three';
 import { makeChibiRig } from '/src/client/three/chibi.ts';
 import { DEFAULT_LOOK, OFFERED, OUTFITS, CLOTH_COLORS, HAIR_STYLES, decodeLook, encodeLook } from '/src/shared/data/looks.ts';
@@ -24,7 +25,7 @@ const px = Number(q.get('px') || 733);
 const detail = q.get('detail') || 'high';
 const worn = q.get('worn') || '|';
 // what is in the picture: width, height (units), the height of its middle
-const [W, H, MID] = { head: [0.72, 0.72, 0.76], face: [0.5, 0.32, 0.64], neck: [0.42, 0.26, 0.44], torso: [0.5, 0.42, 0.36], back: [0.56, 0.5, 0.36], body: [0.9, 1.1, 0.5], tall: [0.95, 0.95, 0.9] }[q.get('view') || 'head'];
+const [W, H, MID] = { head: [0.72, 0.72, 0.76], face: [0.5, 0.32, 0.64], neck: [0.42, 0.26, 0.44], torso: [0.5, 0.42, 0.36], back: [0.56, 0.5, 0.36], body: [0.9, 1.1, 0.5], legs: [0.5, 0.34, 0.14], tall: [0.95, 0.95, 0.9] }[q.get('view') || 'head'];
 const items = [];
 const base = { ...DEFAULT_LOOK };
 for (const [k, v] of q) if (k.startsWith('l_')) base[k.slice(2)] = Number(v);
@@ -39,7 +40,8 @@ else if (set === 'outfit') {
   }
 } else LIST.forEach((d, i) => { if (i) d.colors.forEach((_, j) => { if (q.get('color') === 'all' || j === Number(q.get('color') || 0)) items.push([d.name, { [set]: i, [set + 'Color']: j }, i]); }); });
 const only = q.get('only') ? q.get('only').split(',').map(Number) : null;
-const show = items.filter((x) => !only || only.includes(x[2])).flatMap((x) => yaws.map((y) => [x[0], { ...base, ...x[1] }, y, x[3] ?? worn]));
+const poses = [JSON.parse(q.get('pose') || '{}')].flat();
+const show = items.filter((x) => !only || only.includes(x[2])).flatMap((x) => poses.flatMap((p) => yaws.map((y) => [p.name ? `${x[0]} ${p.name}` : x[0], { ...base, ...x[1] }, y, x[3] ?? worn, p])));
 const cw = Math.round(W * px), ch = Math.round(H * px);
 const r = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true });
 r.setPixelRatio(1); r.outputColorSpace = THREE.SRGBColorSpace; r.setClearColor(0, 0); r.setSize(cw, ch, false);
@@ -54,13 +56,13 @@ const cap = 16;
 const sheet = document.createElement('canvas');
 sheet.width = cols * cw * mag; sheet.height = Math.ceil(show.length / cols) * (ch * mag + cap); document.body.append(sheet);
 const g = sheet.getContext('2d'); g.imageSmoothingEnabled = false; g.fillStyle = q.get('bg') ? '#' + q.get('bg') : '#fbf1da'; g.fillRect(0, 0, sheet.width, sheet.height);
-for (const [, l] of show) for (const [slot, d] of [['hat', HATS[l.hat]], ['pack', PACKS[l.pack]]]) if (d?.model) await loadOneModel(`wear_${slot}_${d.id}`, '/assets/models/');
+for (const [, l] of show) for (const [slot, d] of [['hat', HATS[l.hat]], ['pack', PACKS[l.pack]], ['outfit', CLOTHES[OUTFITS[l.outfit]]]]) if (d?.model) await loadOneModel(`wear_${slot}_${d.id}`, '/assets/models/');
 const who = q.get('who');
 if (who) await loadModelManifest('/assets/models/');
-show.forEach(([name, look, yaw, on], n) => {
+show.forEach(([name, look, yaw, on, pose], n) => {
   const rig = who ? makeRig(who, 1, 0, true) : makeChibiRig(encodeLook(look), 1, detail);
   wear(rig, on);
-  for (let i = 0; i < 30; i++) animateRig(rig, { speed: 0, walk: 1.5, run: 3.5, sprint: 6, t: 0.4 + i / 30 }, 1 / 30);
+  for (let i = 0; i < (pose.n ?? 30); i++) animateRig(rig, { speed: 0, walk: 1.5, run: 3.5, sprint: 6, t: 0.4 + i / 30, ...pose }, 1 / 30);
   if (q.get('dbg')) rig.root.traverse((o) => {
     // dbg=red, dbg=pink (a colour nothing worn has): the ink in red   dbg=ink: only the ink, both sides seen   dbg=bare: no ink
     const m = o.material; if (!m || Array.isArray(m) || m.type !== 'MeshBasicMaterial' || m.vertexColors) { if (q.get('dbg') === 'ink' && o.isMesh) o.visible = o.children.length ? true : false; return; }

@@ -7,14 +7,17 @@
 // round the front of the body: the chest stays clear.
 
 import * as THREE from 'three';
-import { FACES, HATS, NECKS, PACKS, wearId, type Wearable } from '../../shared/data/wardrobe';
+import { OUTFITS } from '../../shared/data/looks';
+import { CLOTHES, FACES, HATS, NECKS, PACKS, wearId, type Wearable, type WearSlot } from '../../shared/data/wardrobe';
 import { clothesPieces, fan, surf } from './chibi';
 import { lined, type InkOpts } from './ink';
 import {
-  CHIBI_FIT, Crown, Hat, SEG, TAU, V, ballR, band, blob, brim, circle, cord, crownOf, curved, daisy, domePts, ellipse, finish, flap, fleece,
-  frame, holding, hug, join, mount, picture, plate, poly, rimR, slab, smooth, stroke, type Paint, type V3,
+  CHIBI_FIT, Crown, Hat, SEG, TAU, V, ballR, band, blob, bowWing, brim, circle, cord, crownOf, curved, daisy, domePts, ellipse, finish, flap, fleece,
+  frame, holding, hug, join, mount, outline, picture, plate, poly, rimR, slab, smooth, stroke, type Paint, type V3,
 } from './hatkit';
-import { loadWear, wearModel, wearReady } from './wearmodel';
+import { loadWear, wearReady } from './models';
+import { toon } from './toon';
+import { wearModel } from './wearmodel';
 
 type Colors = readonly string[];
 const PI = Math.PI;
@@ -98,6 +101,50 @@ function woolBall(r: number, tufts = 9): THREE.BufferGeometry {
   }
   g.computeVertexNormals();
   return lined(g, { edge: 0.03 });
+}
+
+const GOLD = '#f2c14a';
+/** A round sleigh bell about the origin, hanging down: a seam round it, a slot under it with a hole at each end, a loop on top. put: to its place. */
+function jingle(h: Hat, r: number, put: (g: THREE.BufferGeometry) => THREE.BufferGeometry, line?: InkOpts, gold = GOLD): void {
+  h.add(put(blob(r, 1, 1, 1, 22, 16)), gold, 'ink', line);
+  h.add(put(new THREE.TorusGeometry(r * 0.985, r * 0.09, 8, 30).rotateX(PI / 2).translate(0, r * 0.14, 0)), shade(gold, 0.84), 'bare');
+  const slot = Array.from({ length: 15 }, (_, i) => {
+    const a = -0.4 - (i / 14) * (PI - 0.8);
+    return V(0, Math.sin(a) * r * 0.98, Math.cos(a) * r * 0.98);
+  });
+  h.add(put(cord(slot, r * 0.075, false, 28)), '#5f3b1c', 'bare');
+  for (const k of [-1, 1]) h.add(put(blob(r * 0.19, 1, 1, 0.4, 14, 10).rotateX(0.4).translate(0, -0.39 * r * 0.98, 0.92 * r * 0.98).rotateY(k > 0 ? 0 : PI)), '#5f3b1c', 'bare');
+  h.add(put(new THREE.TorusGeometry(r * 0.22, r * 0.085, 8, 18).translate(0, r * 1.1, 0)), shade(gold, 0.84), 'bare');
+  h.add(put(blob(r * 0.2, 1, 0.62, 0.25, 12, 8).rotateX(-0.62).rotateY(-0.5).translate(-0.4 * r, 0.52 * r, 0.76 * r)), '#fff6d8', 'bare');
+}
+
+/** A sugar cane standing at the origin, its hook to the side (+x): long to where it bends, R: how wide it bends. put: to its place (a turn, then a shift). */
+function candyCane(h: Hat, long: number, R: number, r: number, m: THREE.Matrix4, color: string, line?: InkOpts): void {
+  const bend = PI * 1.02;
+  const all = long + R * bend;
+  // how far along it, and how far round it there: for its stripes
+  const way = (p: V3) => {
+    if (p.y <= long) return [p.y, Math.atan2(p.z, p.x)];
+    const a = Math.atan2(p.y - long, R - p.x);
+    return [long + R * (a < -1 ? a + TAU : a), Math.atan2(p.z, -(Math.hypot(p.x - R, p.y - long) - R) || 1e-6)];
+  };
+  const NU = 12;
+  const NV = 44;
+  const g = surf(NU, NV, (u, v) => {
+    const s = v * all;
+    const k = r * Math.min(1, Math.sqrt(Math.max(0, 1 - (1 - Math.min(1, (all - s) / r)) ** 2)) + 0.001);
+    const a = -u * TAU;
+    const [x, z] = [Math.cos(a) * k, Math.sin(a) * k];
+    if (s <= long) return V(x, s, z);
+    const b = (s - long) / R;
+    return V(R - (R - x) * Math.cos(b), long + (R - x) * Math.sin(b), z);
+  });
+  const back = m.clone().invert();
+  h.add(g.applyMatrix4(m), (p) => {
+    const [s, a] = way(p.clone().applyMatrix4(back));
+    const t = s / (r * 4.4) + a / TAU;
+    return t - Math.floor(t) < 0.5 ? color : '#fffdf8';
+  }, 'ink', line);
 }
 
 /** a flat picture that follows the crown it is put on: from an outline, or from a shape */
@@ -756,6 +803,68 @@ const FACE_MAKERS: Record<string, (h: Hat, c: Colors, hair: string, sunk: 0 | 1 
     h.add(br.geo(20, 16), col);
     h.add(new THREE.TorusGeometry(0.0215, 0.007, 10, 20).rotateX(PI / 2).translate(b0.x, b0.y - 0.024, b0.z - 0.002), c[1], 'ink', { edge: -0.009 });
   },
+  santa(h, c) {
+    // a big soft beard that ends in round curls, and a moustache
+    const col = c[0];
+    const dark = shade(col, 0.76);
+    const TH = 1.3;
+    const CURLS = 5;
+    const top = (th: number) => -0.6 + 0.5 * smooth(0.36, 1.2, Math.abs(th));
+    const len = (th: number) => top(th) + 0.6 + 0.86 * Math.cos(Math.min(1, Math.abs(th) / TH) * PI * 0.5) ** 0.66;
+    /** a place on it: u across, v from its edge on the skin down. inner: its side towards the skin; out: how far off it */
+    const P = (u: number, v: number, inner = false, out = 0) => {
+      const th = (u * 2 - 1) * TH;
+      // (the curls: round below, a notch between two of them; along the jaw its edge is smooth)
+      const round = Math.sqrt(Math.max(0, 1 - Math.abs(((u * CURLS) % 1) * 2 - 1) ** 2));
+      const down = v * (0.8 + 0.2 * (round + (1 - round) * smooth(0.5, 0.72, Math.abs(th))));
+      const y = top(th) - down * len(th);
+      // it stands off the face, then hangs down in front of the chin instead of turning in under it
+      const ry = (y - 0.7 + Math.hypot(y + 0.7, 0.07)) / 2;
+      const flat = Math.sqrt(1 - ry * ry);
+      // (its two sides meet in its lower edge, which is round)
+      const end = smooth(0.8, 1, v);
+      const full = 1.05 + 0.24 * Math.sin(PI * Math.min(1, down * 0.72 + 0.1)) ** 0.8 * (1 - 0.8 * (Math.abs(th) / TH) ** 1.6) - (inner ? 0.12 - 0.05 * end : 0.05 * end) + out;
+      const skin = inner ? 0.97 : 1.004;
+      const off = skin + (full - skin) * smooth(0, 0.16, v) * (Math.abs(th) === TH ? 0 : 1);
+      const low = smooth(-0.75, -1.5, y);
+      return V(Math.sin(th) * flat * HR.x * off * (1 - 0.16 * low), HC.y + y * HR.y, Math.cos(th) * flat * HR.z * off * (1 - 0.08 * low) + 0.012);
+    };
+    const NU = CURLS * 14;
+    const NV = 16;
+    h.add(slab(NU, NV, (u, v) => P(u, 1 - v), 0, false, (u, v) => P(u, 1 - v, true), true), col);
+    // locks of it: a line up from each notch, one more in the middle of a curl (not near its sides, where it turns away)
+    const lock = (u: number, v0: number, v1: number, bend: number) => h.add(cord(Array.from({ length: 12 }, (_, j) => {
+      const t = j / 11;
+      return P(u + bend * Math.sin(t * PI * 1.4), v0 + (v1 - v0) * t, false, 0.001);
+    }), 0.0024, false, 30), dark, 'bare');
+    for (const k of [-1, 1]) {
+      lock(0.5 + k * 0.1, 0.975, 0.55, k * -0.022);
+      lock(0.5 + k * 0.3, 0.97, 0.8, k * -0.012);
+      lock(0.5 + k * 0.2, 0.88, 0.66, k * -0.016);
+    }
+    // the moustache: two fat commas from under the nose, their tips up
+    for (const k of [-1, 1]) {
+      const m = new Horn([onHead(k * -0.03, -0.36, 1.08), onHead(k * 0.12, -0.385, 1.135), onHead(k * 0.32, -0.47, 1.14), onHead(k * 0.52, -0.47, 1.11), onHead(k * 0.64, -0.36, 1.085)], [0.014, 0.034, 0.033, 0.019, 0.003], V(0, 1, 0));
+      h.add(m.geo(16, 22), shade(col, 1.12));
+    }
+  },
+  rednose(h, c) {
+    // a shining round nose over one's own
+    const at = (g: THREE.BufferGeometry) => g.translate(0, 0.198, 0.2365);
+    h.add(at(blob(0.0365, 1.04, 0.98, 0.98, 24, 18)), c[0], 'ink', { edge: 0.004 });
+    h.add(at(blob(0.0125, 1.25, 0.8, 0.3, 14, 10).rotateX(-0.6).rotateY(-0.42).translate(-0.0125, 0.0185, 0.0285)), '#fffdf8', 'glow');
+    h.add(at(blob(0.0048, 1, 1, 0.4, 10, 8).rotateY(0.5).translate(0.014, -0.012, 0.0325)), shade(c[0], 1.45), 'bare');
+  },
+  carrot(h, c) {
+    // a snowman's nose, a little to one side (from the front it would be a dot)
+    const nose = new Horn([V(0, 0.197, 0.2), V(0.002, 0.197, 0.243), V(0.017, 0.193, 0.285), V(0.044, 0.189, 0.33)], [0.0285, 0.0275, 0.019, 0.0025], V(0, 1, 0));
+    h.add(nose.geo(20, 18), c[0], 'ink', { edge: 0.004 });
+    // its rings: short, on one side and the other
+    for (const [t, a, w] of [[0.5, 1.0, 0.75], [0.63, 2.3, 0.7], [0.76, 1.1, 0.8]]) {
+      const ring = Array.from({ length: 9 }, (_, i) => nose.point(a + ((i / 8) * 2 - 1) * w, t, 0.0003));
+      h.add(cord(ring, 0.0016, false, 16), shade(c[0], 0.74), 'bare');
+    }
+  },
 };
 
 /** a mirrored shape with its faces the right way round */
@@ -911,6 +1020,61 @@ const NECK_MAKERS: Record<string, (h: Hat, c: Colors) => void> = {
       return Math.hypot(q.x, y) > 0.056 || Math.abs(Math.sin(((a + 1) / 2) * 7 * PI)) < 0.3 ? c[1] : c[0];
     };
     scallop(h, 0.044, (g) => g.translate(0, mid, p.z + 0.004), c[0], rays);
+  },
+  bell(h, c) {
+    // a sleigh bell on a ribbon, with a bow
+    const N = 56;
+    h.add(surf(N, 5, (u, v) => {
+      const row = Math.round(v * 5);
+      const [r, y] = [[0.108, -0.012], [0.121, -0.012], [0.124, -0.005], [0.124, 0.006], [0.121, 0.012], [0.108, 0.012]][row];
+      const th = u * TAU;
+      return V(Math.sin(th) * r, 0.472 + 0.004 * Math.cos(th) + y, Math.cos(th) * r * 0.9 - 0.011);
+    }), shade(c[0], 0.9), 'ink', { rims: [{ start: N, count: N, up: N }, { start: N * 4, count: N, up: -N }] });
+    for (const k of [-1, 1]) {
+      const { geo } = bowWing(k, 0.062, 0.011, 0.03, 0.017);
+      h.add(geo.rotateX(-0.12).translate(k * 0.006, 0.462, 0.128), c[0]);
+      // its ends, down beside the bell
+      h.add(slab(3, 8, (u, v) => V(k * (0.01 + v * 0.036) + (u * 2 - 1) * k * 0.0125 * (0.75 + 0.45 * v), 0.456 - v * (0.062 - 0.012 * Math.abs(u * 2 - 1)), 0.122 + 0.02 * Math.sin(v * PI * 0.6)), 0.007), shade(c[0], 0.9));
+    }
+    jingle(h, 0.031, (g) => g.rotateX(-0.12).translate(0, 0.421, 0.156), { most: 0.008 }, c[1]);
+    h.add(rbox(0.024, 0.026, 0.02, 0.009).rotateX(-0.12).translate(0, 0.461, 0.144), shade(c[0], 0.94));
+  },
+  garland(h, c) {
+    // a fir garland round the neck with berries and a bow
+    const roll = (th: number, a: number, r: number) => {
+      const out = V(Math.sin(th), 0, Math.cos(th));
+      return V(Math.sin(th) * 0.126, 0.464 + 0.011 * Math.cos(th), Math.cos(th) * 0.115 + 0.002).addScaledVector(out, Math.cos(a) * r).add(V(0, Math.sin(a) * r, 0));
+    };
+    h.add(surf(72, 12, (u, v) => roll(u * TAU, -2.6 + v * TAU, 0.0288)), shade(c[0], 0.6), 'ink', { like: surf(72, 12, (u, v) => roll(u * TAU, -2.6 + v * TAU, 0.0335)) });
+    // its leaves, like scales: rows of them round it, each folded along its middle
+    const leaves: number[][] = [[], []];
+    const N = 24;
+    for (let row = 0; row < 5; row++) for (let i = 0; i < N; i++) {
+      const th = ((i + (row % 2) * 0.5) / N) * TAU;
+      const a = -1.2 + row * 0.68;
+      const turn = 0.26 * (row % 2 ? 1 : -1);
+      const place = (along: number, side: number, up: number) => roll(th + along * 0.4, a + turn * along + side, 0.0288 + up);
+      const [from, tip, left, right, ridge] = [place(0, 0, 0.0006), place(1, 0, 0.004), place(0.42, 0.34, 0.0012), place(0.42, -0.34, 0.0012), place(0.45, 0, 0.0048)];
+      for (const t of [[from, right, ridge], [right, tip, ridge], [tip, left, ridge], [left, from, ridge]]) for (const p of t) leaves[(i + row) % 2].push(p.x, p.y, p.z);
+    }
+    leaves.forEach((xyz, i) => {
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.Float32BufferAttribute(xyz, 3));
+      g.computeVertexNormals();
+      h.add(g, shade(c[0], i ? 1.12 : 0.96), 'bare');
+    });
+    for (const th of [0.62, 1.2, 1.85, 2.6, -0.62, -1.2, -1.85, -2.6]) for (const [d, a] of [[-0.05, 0.12], [0.07, 0.34], [0.02, -0.28]]) {
+      const p = roll(th + d, a, 0.0325);
+      h.add(blob(0.0092, 1, 1, 1, 12, 9).translate(p.x, p.y, p.z), c[1], 'ink', { most: 0.005 });
+    }
+    const z = 0.163;
+    const y = 0.462;
+    for (const k of [-1, 1]) {
+      const { geo } = bowWing(k, 0.06, 0.012, 0.032, 0.018);
+      h.add(geo.translate(k * 0.006, y, z), c[1]);
+      h.add(slab(3, 8, (u, v) => V(k * (0.007 + v * 0.03) + (u * 2 - 1) * k * 0.013 * (0.7 + 0.5 * v), y - 0.006 - v * (0.074 - 0.014 * Math.abs(u * 2 - 1)), z - 0.006 + 0.008 * Math.sin(v * PI)), 0.007), shade(c[1], 0.9));
+    }
+    h.add(rbox(0.025, 0.028, 0.02, 0.01).translate(0, y, z + 0.012), shade(c[1], 0.94));
   },
 };
 
@@ -1147,8 +1311,137 @@ const PACK_MAKERS: Record<string, (h: Hat, c: Colors) => void> = {
 };
 
 // ---------------------------------------------------------------- on the things that are models of their own
-/** What is added to a model (wearmodel.ts) in code. */
-const EXTRAS: Record<string, (h: Hat, c: Colors) => void> = {
+/** What is added to a model (wearmodel.ts) in code. on: how far back a backpack's outside is at a place on it. */
+const EXTRAS: Record<string, (h: Hat, c: Colors, on: (x: number, y: number) => number) => void> = {
+  hat_elf(h) {
+    // a bell at its tip
+    jingle(h, 0.125, (g) => g.rotateX(0.1).rotateZ(-0.2).translate(-1.12, 0.955, 0.315), { most: 0.04 });
+  },
+  hat_tree(h, c) {
+    // dark between its branches, where the head would show
+    h.add(crownOf(domePts(rimR(0, h.E + 0.12), h.E + 0.12, 1.02), 0).geo(32), shade(c[0], 0.6), 'bare');
+    // the star on its top: five points, each with a ridge
+    const tip = V(0, 1.93, -0.01);
+    const at = (i: number, z = 0) => {
+      const [a, k] = [PI / 2 + (i * PI) / 5, i % 2 ? 0.165 : 0.36];
+      return V(Math.cos(a) * k, Math.sin(a) * k * 0.94, z);
+    };
+    const faces: V3[] = [];
+    for (let i = 0; i < 10; i++) faces.push(V(0, 0, 0.115), at(i), at(i + 1), V(0, 0, -0.115), at(i + 1), at(i));
+    const gold = new THREE.BufferGeometry().setFromPoints(faces);
+    gold.computeVertexNormals();
+    h.add(gold.translate(tip.x, tip.y, tip.z), GOLD);
+    h.add(new THREE.CylinderGeometry(0.05, 0.27, 0.36, 20).translate(0, 1.59, -0.01), shade(c[0], 0.92), 'bare');
+    // glass balls, each with a gleam
+    const [b, g, r] = ['#5f9fd8', GOLD, '#dc4138'];
+    const balls: [number, number, number, string][] = [
+      [0.347, 1.572, -0.014, b], [-0.35, 1.579, -0.002, b], [-0.199, 1.439, 0.444, g], [-0.233, 1.438, -0.422, r], [0.218, 1.413, -0.447, g],
+      [0.234, 1.398, 0.424, r], [0.75, 1.004, 0.012, g], [-0.744, 1.012, 0, g], [0.417, 0.982, -0.616, r], [-0.447, 1.008, 0.592, r],
+      [-0.465, 1.003, -0.597, g], [0.481, 0.981, 0.562, g], [0.689, 0.546, -0.69, g], [-0.021, 0.553, -0.978, r], [0.014, 0.542, 0.994, r],
+      [-0.678, 0.538, 0.707, g], [1.022, 0.521, 0.008, b], [-0.995, 0.506, 0, r], [0.779, 0.494, 0.678, b], [-0.776, 0.416, -0.74, b],
+    ];
+    for (const [x, y, z, color] of balls) {
+      const k = y > 1.2 ? 0.095 : y > 0.8 ? 0.11 : 0.12;
+      h.add(blob(k, 1, 1.04, 1, 14, 10).translate(x, y, z), color, 'ink', { most: 0.035 });
+      const out = V(x, 0, z).normalize();
+      h.add(blob(k * 0.24, 1, 1, 1, 8, 6).translate(x + out.x * k * 0.72 - out.z * k * 0.3, y + k * 0.45, z + out.z * k * 0.72 + out.x * k * 0.3), '#fffdf8', 'bare');
+    }
+  },
+  hat_snowman(h, c) {
+    // a snowball with a face, a knitted band round it (the model is its top hat)
+    const E = h.E;
+    const cr = crownOf(domePts(rimR(0.07, E), E, 1.37, 2.15), 0.07);
+    h.add(cr.geo(SEG, cr.sAt(E + 0.2)), '#fbfdff');
+    h.add(knitCuff(cr, 40, E - 0.02, E + 0.27, 0.06), c[1]);
+    for (const k of [-1, 1]) {
+      h.add(mount(blob(0.088, 0.88, 1.12, 0.42, 18, 12), cr, k * 0.29, cr.sAt(0.87), 0.002), '#2b2426', 'bare');
+      h.add(mount(blob(0.029, 1, 1, 0.5), cr, k * 0.29 - 0.03, cr.sAt(0.905), 0.034), '#ffffff', 'bare');
+      h.add(mount(blob(0.1, 1.15, 0.7, 0.07, 18, 10), cr, k * 0.55, cr.sAt(0.665), 0), '#f7b9bd', 'bare');
+    }
+    // the carrot, a little to one side
+    const z = cr.at(cr.sAt(0.72)).r;
+    h.add(new Horn([V(0, 0.72, z - 0.07), V(0.01, 0.72, z + 0.06), V(0.06, 0.715, z + 0.16), V(0.13, 0.725, z + 0.26)], [0.1, 0.094, 0.062, 0.006], V(0, 1, 0)).geo(18, 16), '#f0893a', 'ink', { edge: 0.02 });
+    for (let i = -2; i <= 2; i++) h.add(mount(blob(0.038, 1, 1, 0.5, 12, 9), cr, i * 0.14, cr.sAt(0.51 + 0.024 * i * i), 0.002), '#2b2426', 'bare');
+  },
+  pack_sack(h, c) {
+    // what is in it: a present, a sugar cane and a bear
+    const other = c[0] === '#3f8f5f' ? '#cf3b36' : '#3f8f5f';
+    const box = (g: THREE.BufferGeometry) => g.rotateY(0.35).rotateZ(0.16).translate(0.056, 0.458, -0.199);
+    h.add(box(rbox(0.074, 0.072, 0.07, 0.006)), GOLD);
+    h.add(box(rbox(0.016, 0.0745, 0.0725, 0.003)), other, 'bare');
+    h.add(box(rbox(0.0765, 0.0745, 0.016, 0.003)), other, 'bare');
+    for (const k of [-1, 1]) h.add(box(bowWing(k, 0.036, 0.007, 0.019, 0.011).geo.rotateX(-0.9).translate(k * 0.003, 0.046, 0)), other, 'ink', { most: 0.006 });
+    h.add(box(blob(0.0085, 1, 1, 1, 12, 9).translate(0, 0.0455, 0)), shade(other, 0.86), 'bare');
+    candyCane(h, 0.112, 0.021, 0.0088, new THREE.Matrix4().compose(V(-0.006, 0.408, -0.236), new THREE.Quaternion().setFromEuler(new THREE.Euler(0, 0.5, 0.12)), V(1, 1, 1)), '#d8403b', { most: 0.006 });
+    const fur = '#b98252';
+    const bear = (g: THREE.BufferGeometry) => g.rotateX(0.12).rotateY(PI - 0.3).rotateZ(-0.1).translate(-0.062, 0.459, -0.205);
+    h.add(bear(blob(0.04, 1.06, 0.98, 0.94, 22, 16)), fur);
+    for (const k of [-1, 1]) {
+      h.add(bear(blob(0.0165, 1, 1, 0.6, 14, 10).translate(k * 0.03, 0.031, -0.002)), fur, 'ink', { most: 0.007 });
+      h.add(bear(blob(0.0095, 1, 1, 0.5, 12, 8).translate(k * 0.0295, 0.0305, 0.0065)), '#ecd0a8', 'bare');
+      h.add(bear(blob(0.0052, 1, 1.1, 0.6, 12, 8).translate(k * 0.0165, 0.0075, 0.0345)), '#241b1c', 'bare');
+    }
+    h.add(bear(blob(0.0195, 1.1, 0.86, 0.66, 16, 12).translate(0, -0.0085, 0.031)), '#ecd0a8', 'bare');
+    h.add(bear(blob(0.0062, 1.25, 0.85, 0.7, 12, 8).translate(0, -0.002, 0.0432)), '#241b1c', 'bare');
+  },
+  pack_gingerbread(h, c, on) {
+    // its face, and icing round its wrists and ankles (x and y as on the cookie, seen from behind the player)
+    const at = (x: number, y: number, out = 0) => {
+      const [px, py] = [-0.33 * (x + 0.013), 0.342 + 0.34 * y];
+      return V(px, py, on(px, py) - out);
+    };
+    const line = (pts: [number, number][], r: number, color: string) => h.add(cord(pts.map(([x, y]) => at(x, y, r * 0.35)), r, false, pts.length * 4), color, 'bare');
+    const dark = '#3f2417';
+    for (const k of [-1, 1]) {
+      const e = at(k * 0.092, 0.3);
+      h.add(blob(0.0118, 1, 1.12, 0.55, 16, 12).translate(e.x, e.y, e.z), dark, 'bare');
+      h.add(blob(0.0036, 1, 1, 0.6).translate(e.x + 0.0036, e.y + 0.0045, e.z - 0.0056), '#fffdf8', 'bare');
+      h.add(surf(24, 6, (u, v) => at(k * 0.17 + Math.cos(u * TAU) * 0.043 * (1 - v), 0.215 + Math.sin(u * TAU) * 0.027 * (1 - v), 0.0022)), '#e9907f', 'bare');
+      // zigzags of icing: across an arm, across a leg
+      for (const [x0, y0, x1, y1] of [[0.337, 0.078, 0.243, -0.098], [0.283, -0.262, 0.05, -0.378]]) {
+        const [dx, dy] = [x1 - x0, y1 - y0];
+        const l = Math.hypot(dx, dy);
+        const n = Math.round(l * 46);
+        line(Array.from({ length: n + 1 }, (_, i) => {
+          const [t, w] = [i / n, Math.sin((i / n) * PI * Math.round(l * 19)) * 0.019];
+          return [k * (x0 + dx * t - (dy / l) * w), y0 + dy * t + (dx / l) * w] as [number, number];
+        }), 0.0042, c[1]);
+      }
+    }
+    line(Array.from({ length: 13 }, (_, i) => {
+      const a = PI * (1.07 + (i / 12) * 0.86);
+      return [Math.cos(a) * 0.098, 0.247 + Math.sin(a) * 0.09] as [number, number];
+    }), 0.0036, dark);
+  },
+  pack_fireplace(h) {
+    // stockings hung from the mantel, and a garland along it
+    const z = -0.2405;
+    const sock = () => {
+      const s = new THREE.Shape();
+      s.moveTo(-0.0115, 0.03);
+      s.lineTo(-0.0125, -0.006);
+      s.quadraticCurveTo(-0.0135, -0.03, 0.006, -0.0315);
+      s.quadraticCurveTo(0.03, -0.0335, 0.0315, -0.0195);
+      s.quadraticCurveTo(0.0315, -0.0085, 0.0165, -0.0065);
+      s.quadraticCurveTo(0.0115, -0.004, 0.0115, 0.004);
+      s.lineTo(0.0115, 0.03);
+      s.closePath();
+      return new THREE.ExtrudeGeometry([s], { depth: 0.009, bevelEnabled: true, bevelSize: 0.003, bevelThickness: 0.004, bevelSegments: 3, curveSegments: 6 }).translate(0, 0, -0.0045);
+    };
+    ([[-0.108, '#cf3b36', 0.05], [0.1, '#3f8f5f', -0.06]] as const).forEach(([x, color, turn]) => {
+      const put = (g: THREE.BufferGeometry) => g.rotateY(PI).rotateZ(turn).translate(x, 0.392, z);
+      h.add(put(sock()), color, 'ink', { most: 0.008 });
+      h.add(put(rbox(0.035, 0.019, 0.022, 0.007).translate(0, 0.0315, 0)), '#fffdf8', 'ink', { most: 0.008 });
+    });
+    const line = (t: number) => V((t * 2 - 1) * 0.146, 0.444 - 0.016 * Math.abs(Math.sin(t * PI * 2)) ** 0.9, z - 0.004);
+    h.add(fleece(Array.from({ length: 25 }, (_, i) => line(i / 24)), 0.0098), '#4a9e5c', 'ink', { most: 0.007 });
+    [0.09, 0.25, 0.41, 0.59, 0.75, 0.91].forEach((t, i) => {
+      const p = line(t);
+      h.add(blob(0.0088, 1, 1, 1, 14, 10).translate(p.x, p.y - 0.005, p.z - 0.009), i % 2 ? GOLD : '#dc4138', 'ink', { most: 0.005 });
+    });
+    for (const k of [-1, 1]) h.add(bowWing(k, 0.027, 0.006, 0.0145, 0.009).geo.rotateY(PI).translate(k * -0.002, 0.444, z - 0.013), '#dc4138', 'ink', { most: 0.006 });
+    h.add(blob(0.0068, 1, 1.1, 0.8, 12, 9).translate(0, 0.444, z - 0.02), '#b8322b', 'bare');
+  },
   hat_lobster(h, c) {
     // its tail hangs down the back of the neck: ringed pieces, each smaller, and a fan
     const at = (a: number, out: number) => V(0, 0.02 + Math.sin(a) * (1.1 + out), -Math.cos(a) * (1.1 + out));
@@ -1241,7 +1534,8 @@ function modelled(slot: 'hat' | 'pack', def: Wearable, color: number): THREE.Gro
       if (!g || !more) return g;
       const { E, m } = frame(CHIBI_FIT);
       const h = new Hat(E);
-      more(h, colors);
+      const ray = new THREE.Raycaster();
+      more(h, colors, (x, y) => ray.intersectObject((ray.set(V(x, y - SPINE, -1), V(0, 0, 1)), g.children[0]), false)[0]?.point.z ?? 0);
       g.add(...finish(h, slot === 'hat' ? m : new THREE.Matrix4().makeTranslation(0, -SPINE, 0)).children);
       return g;
     });
@@ -1255,8 +1549,10 @@ function modelled(slot: 'hat' | 'pack', def: Wearable, color: number): THREE.Gro
 }
 
 /** The models a look wears that have not come yet; null when all of it can be drawn. */
-export function comingFor(l: { hat: number; pack: number }): Promise<unknown> | null {
-  const ids = [HATS[l.hat]?.model && wearId('hat', HATS[l.hat].id), PACKS[l.pack]?.model && wearId('pack', PACKS[l.pack].id)].filter((id): id is string => !!id && !wearReady(id));
+export function comingFor(l: { hat: number; pack: number; outfit: number | string }): Promise<unknown> | null {
+  const clothes = CLOTHES[typeof l.outfit === 'number' ? OUTFITS[l.outfit] : l.outfit];
+  const worn: [WearSlot, { id: string; model?: unknown } | undefined][] = [['hat', HATS[l.hat]], ['pack', PACKS[l.pack]], ['outfit', clothes]];
+  const ids = worn.flatMap(([slot, d]) => (d?.model && !wearReady(wearId(slot, d.id)) ? [wearId(slot, d.id)] : []));
   return ids.length ? Promise.all(ids.map(loadWear)) : null;
 }
 
@@ -1316,6 +1612,17 @@ export function packOf(i: number, color: number): THREE.Group | null {
 /** a look's clothes with nobody in them (for their pictures) */
 export function clothesOf(code: string): THREE.Group {
   const h = new Hat(0);
-  for (const p of clothesPieces(code)) h.add(p.geo, p.color, p.ink ? 'ink' : 'bare', typeof p.ink === 'object' ? p.ink : undefined);
-  return finish(h, new THREE.Matrix4());
+  const models: THREE.Mesh[] = [];
+  for (const p of clothesPieces(code)) {
+    const how = typeof p.ink === 'object' ? p.ink : undefined;
+    if (!p.map) h.add(p.geo, p.color, p.ink ? 'ink' : 'bare', how);
+    else {
+      const m = new THREE.Mesh(p.geo, toon({ map: p.map }, 0.2));
+      m.add(outline(p.geo, how));
+      models.push(m);
+    }
+  }
+  const g = finish(h, new THREE.Matrix4());
+  if (models.length) g.add(...models);
+  return g;
 }

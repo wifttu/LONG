@@ -36,9 +36,10 @@ const BLACK = ['#0c0806', '#241b1c', 1],
  * How each original is laid on the player. `shape`: a spot of the original -> its place: for a hat in its own upright
  * space (the head is a ball of radius 1, the hat's edge at EDGE), for a backpack in the spine bone's space (the wearer's
  * back at z -0.12). `tris` triangles left, `round` how often big round parts are made rounder (above the height `above`),
- * `room` how far outside the head a hat's skin stays at least, `lined` up to where a cap's lining is left out, `tip` how
- * much of a hat's tilt it takes, `flat` presses small raised things flat, `side` the picture's; tones: [colour in the
- * original, colour in its picture, how much of its light and shade stays].
+ * `room` how far outside the head a hat's skin stays at least (`onto`: each spot by itself, not a patch at a time), `lined` up to where a cap's lining is left out, `tip` how
+ * much of a hat's tilt it takes, `flat` presses small raised things flat (`press`: those of a colour; `calm`: how often the rest is evened out then, and the colours of what is left alone), `less` leaves small
+ * things out that dress.ts makes again (`balls`: where round ones are; how near the nearest is, in its radii; told at the end), `side` the picture's; tones:
+ * [colour in the original, colour in its picture, how much of its light and shade stays].
  */
 const THINGS = {
   octopus: {
@@ -131,6 +132,72 @@ const THINGS = {
       return [-x * S, 0.365 - SPINE + y * S, -0.195 - z * S * 0.66];
     },
   },
+  // ---- winter festival (their small additions, like the bell on the elf hat, are in dress.ts)
+  elf: {
+    on: 'head', tris: 2200, round: 2, room: 1.07, lined: 1.1, side: 384,
+    tones: [['#037c02', '#3f8f5f', 0.6], ['#a00303', '#cf3b36', 0.6]],
+    shape: ([x, y, z]) => [x * 2.44, EDGE - 0.05 + (y + 0.427) * 1.78, (z - 0.012) * 2.72],
+  },
+  // (its star too is made in dress.ts)
+  tree: {
+    on: 'head', tris: 3400, round: 1, room: 1.1, onto: true, lined: 1.1, side: 512,
+    // (what is left of a ball's colour round its place turns green)
+    tones: [['#0d6404', '#4a9e5c', 0.7], ['#c6b025', '#4a9e5c', 0], ['#7a4a14', '#4a9e5c', 0], ['#a02018', '#4a9e5c', 0], ['#2f66b4', '#4a9e5c', 0]],
+    less: ([, y], [, a, b], near) => y > 0.3 || (y > 0.225 && a > -0.07) || near < 0.95 || (near < 1.4 && (a > -0.04 || b < 0.04)),
+    balls: [
+      [0.127, 0.189, -0.002, 0.033], [-0.132, 0.188, -0.001, 0.032], [-0.076, 0.123, 0.137, 0.038], [-0.09, 0.12, -0.129, 0.042], [0.081, 0.109, -0.135, 0.028],
+      [0.088, 0.099, 0.129, 0.03], [0.283, -0.085, 0.003, 0.032], [-0.278, -0.089, 0, 0.045], [0.157, -0.094, -0.186, 0.046], [-0.165, -0.092, 0.172, 0.047],
+      [-0.175, -0.095, -0.178, 0.047], [0.183, -0.095, 0.17, 0.04], [0.25, -0.31, -0.202, 0.044], [-0.009, -0.313, -0.285, 0.047], [0.005, -0.313, 0.291, 0.043],
+      [-0.245, -0.314, 0.208, 0.045], [0.377, -0.317, 0.004, 0.04], [-0.366, -0.332, -0.001, 0.043], [0.284, -0.33, 0.201, 0.042], [-0.282, -0.367, -0.218, 0.045],
+    ],
+    shape: ([x, y, z]) => [x * 2.62, EDGE + 0.02 + (y + 0.499) * 2.1, z * 3.25],
+  },
+  // (only its top hat: the snowman under it is made in dress.ts)
+  snowman: {
+    on: 'head', tris: 800, round: 1, side: 256,
+    tones: [['#232120', '#3f3b3a', 0.7], ['#990a0a', '#cf3b36', 0.7]],
+    shape: ([x, y, z]) => {
+      const [X, Y] = spin(x * 0.92, (y + 0.215) * 0.98, -9);
+      return [X + 0.06, 1.37 + Y, z * 0.92 - 0.02];
+    },
+  },
+  soldier: {
+    on: 'head', tris: 3000, round: 1, room: 1.05, side: 512,
+    tones: [['#0f0e0e', '#37343c', 0.8], ['#9e7611', '#eebc52', 0.8], ['#a40503', '#cf3b36', 0.7]],
+    shape: ([x, y, z]) => {
+      const badge = Math.hypot(x, y - 0.018);
+      [z, y] = spin(z, y, -14.8);
+      // (lower than it is, but the badge stays round and the plume slim)
+      const own = z > 0.05 ? Math.max(smooth(0.24, 0.12, badge), smooth(0.14, 0.22, y)) : 0;
+      return [x * mix(2.8, 2.0, own), EDGE + 0.33 + (y + 0.38) * 1.9, (z + 0.09) * 2.8];
+    },
+  },
+  sack: {
+    on: 'back', tris: 2400, round: 1, side: 512,
+    tones: [['#730304', '#cf3b36', 0.65], ['#9e8c7c', '#fbf6ec', 0.7], ['#85551c', '#d9a64a', 0.8]],
+    less: ([, y]) => y > 0.24,
+    shape: ([x, y, z]) => [-x * 0.34, 0.35 - SPINE + y * 0.34, -0.207 - z * 0.335],
+  },
+  sled: {
+    on: 'back', tris: 1500, round: 1, side: 384,
+    tones: [['#981a05', '#d8443a', 0.7], ['#9a6a18', '#e0b070', 0.75], ['#57544d', '#8a8f98', 0.8]],
+    shape: ([x, y, z]) => [-x * 0.44, 0.352 - SPINE + y * 0.36, -0.196 - z * 0.36],
+  },
+  // (its face and its icing are pressed flat and painted over: dress.ts makes them again)
+  gingerbread: {
+    on: 'back', tris: 1600, round: 1, side: 384,
+    tones: [['#b07505', '#c58448', 0.6], ['#8a4401', '#b8763f', 0.6], ['#612301', '#a3663a', 0.6], ['#bcb3a1', '#c58448', 0], ['#1a0c06', '#c58448', 0], ['#a92d1e', '#d8403b', 0.7], ['#459d41', '#55a558', 0.8], ['#c8566a', '#ee86a5', 0.8]],
+    press: [['#bcb3a1', 0.09], ['#1a0c06', 0.1]],
+    calm: [14, '#a92d1e', '#459d41', '#c8566a'],
+    shape: ([x, y, z]) => [-x * 0.33, 0.342 - SPINE + y * 0.34, -0.178 - z * 0.72],
+  },
+  fireplace: {
+    on: 'back', tris: 2200, side: 512,
+    tones: [['#742a0a', '#b8583f', 0.8], ['#945b37', '#dcae86', 0.8], ['#d3dbe3', '#f3f8fc', 0.9], ['#cc9c14', '#ffd257', 0.9], ['#be5d08', '#f0893a', 0.9]],
+    // (level on the mantel and on the step, straight at its back)
+    flat: ([x, y, z]) => [x, y > 0.385 ? 0.395 : y > -0.326 && y < -0.298 ? -0.309 : y, z < -0.15 ? -0.15 + (z + 0.15) * 0.25 : z < -0.12 ? -0.14 : z],
+    shape: ([x, y, z]) => [-x * 0.31, 0.337 - SPINE + y * 0.31, -0.174 - z * 0.28],
+  },
 };
 
 const args = process.argv.slice(2).filter((a) => !a.startsWith('--')),
@@ -157,13 +224,69 @@ const place = (p) => {
   return thing.on === 'head' ? onHead(q) : q;
 };
 
+const lin = (v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4),
+  gam = (v) => (v <= 0.0031308 ? v * 12.92 : 1.055 * v ** (1 / 2.4) - 0.055);
+/** [lightness, green-red, blue-yellow], even to the eye */
+function lab(c) {
+  const [r, g, b] = c.map((v) => lin(v / 255)),
+    l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b),
+    m = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b),
+    s = Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b);
+  return [0.2104542553 * l + 0.793617785 * m - 0.0040720468 * s, 1.9779984951 * l - 2.428592205 * m + 0.4505937099 * s, 0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s];
+}
+const hex = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
+
 const root = (await io.readBinary(new Uint8Array(readFileSync(src)))).getRoot(),
   prim = root.listMeshes()[0].listPrimitives()[0],
   P = prim.getAttribute('POSITION').getArray(),
+  UV = prim.getAttribute('TEXCOORD_0').getArray(),
+  img = await sharp(Buffer.from(prim.getMaterial().getBaseColorTexture().getImage())).ensureAlpha().raw().toBuffer({ resolveWithObject: true }),
   pos = new Float32Array(P.length);
 for (let i = 0; i < P.length; i += 3) pos.set(place([P[i], P[i + 1], P[i + 2]]), i);
 let idx = Uint32Array.from(prim.getIndices().getArray());
-if (thing.room) swell();
+/** the colour of a corner of the original */
+const colourAt = (i) => {
+  const { width: w, height: h } = img.info, x = Math.min(w - 1, Math.max(0, Math.floor(UV[i * 2] * w))), y = Math.min(h - 1, Math.max(0, Math.floor(UV[i * 2 + 1] * h)));
+  return lab([0, 1, 2].map((k) => img.data[(y * w + x) * 4 + k]));
+};
+if (thing.onto) {
+  const least = thing.room, out = new Uint8Array(pos.length / 3), at = (v) => [0, 1, 2].map((k) => (pos[v * 3 + k] - BALL.c[k]) / BALL.r[k]);
+  for (let i = 0; i < out.length; i++) {
+    const v = at(i), r = Math.hypot(...v);
+    if (r >= least) continue;
+    out[i] = 1;
+    for (let k = 0; k < 3; k++) pos[i * 3 + k] = BALL.c[k] + (v[k] / (r || 1)) * (least - 0.03 * (1 - r / least)) * BALL.r[k];
+  }
+  // (and what looks inwards there goes: it would lie right under the outside, and be taken for it)
+  const left = [];
+  for (let t = 0; t < idx.length; t += 3) {
+    const q = [idx[t], idx[t + 1], idx[t + 2]];
+    if (q.every((v) => out[v])) {
+      const [a, b, c] = q.map(at), u = a.map((v, k) => b[k] - v), w = a.map((v, k) => c[k] - v);
+      if ((u[1] * w[2] - u[2] * w[1]) * a[0] + (u[2] * w[0] - u[0] * w[2]) * a[1] + (u[0] * w[1] - u[1] * w[0]) * a[2] <= 0) continue;
+    }
+    left.push(...q);
+  }
+  idx = Uint32Array.from(left);
+}
+else if (thing.room) swell();
+if (thing.less) {
+  const left = [];
+  const gone = (thing.balls ?? []).map(() => [0, 0, 0, 0]);
+  for (let t = 0; t < idx.length; t += 3) {
+    const v = [idx[t], idx[t + 1], idx[t + 2]], c = v.map(colourAt), at = [0, 1, 2].map((k) => (P[v[0] * 3 + k] + P[v[1] * 3 + k] + P[v[2] * 3 + k]) / 3);
+    const near = (thing.balls ?? []).map((q) => Math.hypot(at[0] - q[0], at[1] - q[1], at[2] - q[2]) / q[3]), d = Math.min(...near, 99), b = near.indexOf(d);
+    if (!thing.less(at, [0, 1, 2].map((k) => (c[0][k] + c[1][k] + c[2][k]) / 3), d)) { left.push(...v); continue; }
+    if (b >= 0) { for (let k = 0; k < 3; k++) gone[b][k] += (pos[v[0] * 3 + k] + pos[v[1] * 3 + k] + pos[v[2] * 3 + k]) / 3; gone[b][3]++; }
+  }
+  console.log(`  ${(idx.length - left.length) / 3} triangles left out`);
+  // where they were, in a hat's own upright space
+  if (thing.balls) console.log('  ' + gone.map(([x, y, z, n]) => {
+    const [X, Y, Z] = [x, y, z].map((v, k) => (v / n - BALL.c[k]) / BALL.r[k]);
+    return `[${[X, Y * ct - Z * st, Z * ct + Y * st].map((v) => +v.toFixed(3)).join(', ')}]`;
+  }).join(', '));
+  idx = Uint32Array.from(left);
+}
 /** Where a hat's outside would sink into the hair it is let out, a whole patch at a time, so its shape stays. */
 function swell() {
   const AW = 72, AH = 36, far = new Float64Array(AW * AH), least = thing.room;
@@ -196,8 +319,7 @@ function swell() {
   console.log(`  let out by up to ${((most - 1) * 100).toFixed(0)}%`);
 }
 if (thing.mirror) for (let i = 0; i < idx.length; i += 3) [idx[i], idx[i + 1]] = [idx[i + 1], idx[i]];
-const img = await sharp(Buffer.from(prim.getMaterial().getBaseColorTexture().getImage())).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
-const o = { pos, uv: Float32Array.from(prim.getAttribute('TEXCOORD_0').getArray()), idx, tex: { data: img.data, w: img.info.width, h: img.info.height } };
+const o = { pos, uv: Float32Array.from(UV), idx, tex: { data: img.data, w: img.info.width, h: img.info.height } };
 const lo = [9e9, 9e9, 9e9], hi = [-9e9, -9e9, -9e9];
 for (let i = 0; i < pos.length; i++) { lo[i % 3] = Math.min(lo[i % 3], pos[i]); hi[i % 3] = Math.max(hi[i % 3], pos[i]); }
 lap(`${name}: ${idx.length / 3} triangles, ${lo.map((v) => v.toFixed(3))} to ${hi.map((v) => v.toFixed(3))}`);
@@ -205,8 +327,32 @@ lap(`${name}: ${idx.length / 3} triangles, ${lo.map((v) => v.toFixed(3))} to ${h
 // ---------------------------------------------------------------- soft normals of the whole original, by place
 const key = (p, i) => `${Math.round(p[i] * 2e4)},${Math.round(p[i + 1] * 2e4)},${Math.round(p[i + 2] * 2e4)}`;
 // (small raised things, like a door knob or window bars, are pressed flat: their picture stays)
-const smoothed = thing.flat ? new Float32Array(P.length) : pos;
+const smoothed = thing.flat || thing.press ? pos.slice() : pos;
 if (thing.flat) for (let i = 0; i < P.length; i += 3) smoothed.set(place(thing.flat([P[i], P[i + 1], P[i + 2]])), i);
+if (thing.press) press();
+/** What has one of these colours (icing, painted eyes) comes down onto the skin round it, like a sheet held at its edge. */
+function press() {
+  const { pos: p, idx: I } = weldPlaces(smoothed, idx), N = p.length / 3, of = new Map();
+  for (let i = 0; i < N; i++) of.set(key(p, i * 3), i);
+  const beside = Array.from({ length: N }, () => new Set());
+  for (let f = 0; f < I.length; f += 3) for (let k = 0; k < 3; k++) { beside[I[f + k]].add(I[f + ((k + 1) % 3)]); beside[I[f + ((k + 1) % 3)]].add(I[f + k]); }
+  const wanted = thing.press.map(([c, reach]) => [lab(hex(c)), reach]);
+  let on = new Uint8Array(N);
+  for (let i = 0; i < P.length / 3; i++) { const q = colourAt(i), w = of.get(key(smoothed, i * 3)); if (w !== undefined && wanted.some(([c, reach]) => Math.hypot((q[0] - c[0]) * 0.6, q[1] - c[1], q[2] - c[2]) < reach)) on[w] = 1; }
+  // (and what is right beside it: it comes up there)
+  for (let n = 0; n < (thing.beside ?? 2); n++) { const more = on.slice(); for (let i = 0; i < N; i++) if (on[i]) for (const j of beside[i]) more[j] = 1; on = more; }
+  const q = Float64Array.from(p), all = [...on.keys()].filter((i) => on[i] && beside[i].size);
+  for (let n = 0; n < 400; n++) for (const i of all) for (let k = 0; k < 3; k++) { let sum = 0; for (const j of beside[i]) sum += q[j * 3 + k]; q[i * 3 + k] = sum / beside[i].size; }
+  // (then the dents left where it was are evened out, all over but on what has one of the colours to leave)
+  const [rounds, ...leave] = thing.calm ?? [0], stay = new Uint8Array(N), still = leave.map((c) => lab(hex(c)));
+  for (let i = 0; i < P.length / 3; i++) { const c = colourAt(i), w = of.get(key(smoothed, i * 3)); if (w !== undefined && still.some((s) => Math.hypot((c[0] - s[0]) * 0.6, c[1] - s[1], c[2] - s[2]) < 0.09)) { stay[w] = 1; for (const j of beside[w]) stay[j] = 1; } }
+  for (let n = 0; n < rounds * 2; n++) {
+    const last = q.slice(), step = n % 2 ? -0.52 : 0.5;
+    for (let i = 0; i < N; i++) if (!stay[i] && beside[i].size) for (let k = 0; k < 3; k++) { let sum = 0; for (const j of beside[i]) sum += last[j * 3 + k]; q[i * 3 + k] += step * (sum / beside[i].size - last[i * 3 + k]); }
+  }
+  for (let i = 0; i < P.length; i += 3) { const w = of.get(key(smoothed, i)); if (w !== undefined && (on[w] || rounds)) for (let k = 0; k < 3; k++) smoothed[i + k] = q[w * 3 + k]; }
+  console.log(`  ${all.length} places pressed flat`);
+}
 const whole = weldPlaces(smoothed, idx), normals = new Map();
 {
   const { pos: p, idx: I } = whole, sum = new Float64Array(p.length);
@@ -277,23 +423,12 @@ function round() {
 }
 
 // ---------------------------------------------------------------- its colours
-const lin = (v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4),
-  gam = (v) => (v <= 0.0031308 ? v * 12.92 : 1.055 * v ** (1 / 2.4) - 0.055);
-/** [lightness, green-red, blue-yellow], even to the eye */
-function lab(c) {
-  const [r, g, b] = c.map((v) => lin(v / 255)),
-    l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b),
-    m = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b),
-    s = Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b);
-  return [0.2104542553 * l + 0.793617785 * m - 0.0040720468 * s, 1.9779984951 * l - 2.428592205 * m + 0.4505937099 * s, 0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s];
-}
 function rgbOf([L, A, B]) {
   const l = (L + 0.3963377774 * A + 0.2158037573 * B) ** 3,
     m = (L - 0.1055613458 * A - 0.0638541728 * B) ** 3,
     s = (L - 0.0894841775 * A - 1.291485548 * B) ** 3;
   return [4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s, -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s, -0.0041960863 * l - 0.7034186147 * m + 1.707614701 * s].map((v) => Math.min(255, Math.max(0, gam(Math.max(0, v)) * 255)));
 }
-const hex = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
 const tones = (thing.tones ?? []).map(([from, to, k]) => [lab(hex(from)), lab(hex(to)), k ?? 0.8]);
 /** Each colour moves with the tones it is close to (by hue more than by lightness); light and shade on a part stay. */
 function paint(c) {

@@ -4,8 +4,9 @@
 // are being chosen; and the small pictures of the choices (lookthumbs.ts).
 
 import * as THREE from 'three';
-import { isLookCode } from '../../shared/data/looks';
+import { decodeLook, isLookCode } from '../../shared/data/looks';
 import { chibiReady, makeChibiRig, warmChibi } from './chibi';
+import { comingFor } from './dress';
 import { inked, LookThumbs, type ThumbView } from './lookthumbs';
 import { loadOneModel } from './models';
 import { animateRig, makeRig, type Rig } from './rig';
@@ -102,6 +103,12 @@ export class LookPreview {
     const seq = ++this.seq;
     if (skin === this.skin) return true;
     if (isLookCode(skin)) {
+      // (clothes, a hat or a backpack that are models of their own come with it, once they are here)
+      const late = comingFor(decodeLook(skin)!);
+      if (late) {
+        await late;
+        if (this.dead || seq !== this.seq) return true;
+      }
       // straight to the fine shape (made ahead for the choices on show): one change, not a plain one and then the fine one
       this.show(skin, makeChibiRig(skin, 1, 'high'));
       return true;

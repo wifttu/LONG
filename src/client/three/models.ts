@@ -1258,6 +1258,10 @@ export function hasAsset(key: string): boolean {
   return !!models.get(key)?.fromAsset;
 }
 
+/** What is worn and is a model of its own (by its name in the store: hat_octopus, outfit_santa): whether its file has come, and fetching it. */
+export const wearReady = (id: string): boolean => hasAsset(`wear_${id}`);
+export const loadWear = (id: string): Promise<boolean> => loadOneModel(`wear_${id}`);
+
 export function assetKeys(): string[] {
   return Object.keys(manifest);
 }

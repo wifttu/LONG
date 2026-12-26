@@ -418,9 +418,10 @@ export function hug(geo: THREE.BufferGeometry, cr: Crown, th: number, s: number,
  * A thin sheet with a thickness: P(u, v) gives its top face (u, v in 0..1),
  * its underside is `thick` below that, or where Q(u, v) says (for a rippled
  * sheet, whose underside would fold over itself). wrapU: u goes all the way
- * round. Carries uv (u, v) for cloth patterns.
+ * round. full: each of its fours of corners is cut the way that bulges (its
+ * outline is smooth where it turns away). Carries uv (u, v) for cloth patterns.
  */
-export function slab(nu: number, nv: number, P: (u: number, v: number) => V3, thick: number, wrapU = false, Q?: (u: number, v: number) => V3): THREE.BufferGeometry {
+export function slab(nu: number, nv: number, P: (u: number, v: number) => V3, thick: number, wrapU = false, Q?: (u: number, v: number) => V3, full = false): THREE.BufferGeometry {
   const cols = wrapU ? nu : nu + 1;
   const top: V3[] = [];
   const uvs: [number, number][] = [];
@@ -463,8 +464,12 @@ export function slab(nu: number, nv: number, P: (u: number, v: number) => V3, th
   bot.forEach((p, k) => corner(p, down[k], uvs[k]));
   for (let j = 0; j < nv; j++) for (let i = 0; i < nu; i++) {
     const k4 = [idx(i, j), idx(i + 1, j), idx(i + 1, j + 1), idx(i, j + 1)];
-    quad(k4.map((k) => top[k]), k4, nrm[k4[0]]);
-    quad(k4.map((k) => bot[k]), k4.map((k) => k + top.length), down[k4[0]]);
+    for (const [face, out, from] of [[top, nrm, 0], [bot, down, top.length]] as [V3[], V3[], number][]) {
+      const [a, b, c, d] = k4.map((k) => face[k]);
+      const over = V().crossVectors(V().subVectors(c, a), V().subVectors(d, b)).dot(V().add(b).add(d).sub(a).sub(c));
+      const ks = full && over * (from ? -1 : 1) > 0 ? [k4[1], k4[2], k4[3], k4[0]] : k4;
+      quad(ks.map((k) => face[k]), ks.map((k) => k + from), out[k4[0]]);
+    }
   }
   const edge = (ks: number[], out: (k: number) => V3) => {
     for (let e = 0; e + 1 < ks.length; e++) {

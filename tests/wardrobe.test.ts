@@ -71,17 +71,28 @@ describe('the things in the wardrobe', () => {
     expect(STORE_ITEMS.every((i) => isStoreId(i.id))).toBe(true);
   });
 
-  it('a hat or backpack that is a model of its own has its file, loaded only when somebody wears it', () => {
+  it('what is a model of its own has its file, loaded only when somebody wears it', () => {
     const dir = 'public/assets/models/';
     const manifest = JSON.parse(readFileSync(dir + 'manifest.json', 'utf8')) as Record<string, { file: string; asMade?: boolean; later?: boolean }>;
     const own = (['hat', 'pack'] as const).flatMap((slot) => LISTS[slot].filter((d) => d.model).map((d) => `wear_${wearId(slot, d.id)}`));
-    expect(own.length).toBe(8);
+    const suits = OFFERED.outfit.map((i) => CLOTHES[OUTFITS[i]]).filter((d) => d.model);
+    own.push(...suits.map((d) => `wear_${wearId('outfit', d.id)}`));
+    expect(own.length).toBeGreaterThan(20);
     for (const key of own) {
-      expect(manifest[key]).toMatchObject({ asMade: true, later: true });
-      expect(existsSync(dir + manifest[key].file)).toBe(true);
+      expect(manifest[key], key).toMatchObject({ asMade: true, later: true });
+      expect(existsSync(dir + manifest[key].file), key).toBe(true);
     }
     // nothing else waits to be asked for
     expect(Object.keys(manifest).filter((k) => manifest[k].later).sort()).toEqual(own.sort());
+
+    // clothes tell where their parts are, and their picture has the colours of their first set
+    for (const d of suits) {
+      const file = readFileSync(dir + manifest[`wear_${wearId('outfit', d.id)}`].file);
+      const gltf = JSON.parse(file.subarray(20, 20 + file.readUInt32LE(12)).toString('utf8')) as { materials: { extras: { rooms: object; ends: object; dyes: (string | null)[] } }[] };
+      const { rooms, ends, dyes } = gltf.materials[0].extras;
+      expect([Object.keys(rooms).sort(), Object.keys(ends).sort()], d.id).toEqual([['arm', 'coat', 'leg'], ['arm', 'coat', 'leg']]);
+      dyes.forEach((c, i) => expect(c === null || c === d.sets[0][i], `${d.id} ${i}`).toBe(true));
+    }
   });
 });
 

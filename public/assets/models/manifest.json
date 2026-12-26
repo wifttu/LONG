@@ -502,5 +502,75 @@
     "file": "wear_pack_cabin.glb",
     "asMade": true,
     "later": true
+  },
+  "wear_outfit_santa": {
+    "file": "wear_outfit_santa.glb",
+    "asMade": true,
+    "later": true
+  },
+  "wear_outfit_elf": {
+    "file": "wear_outfit_elf.glb",
+    "asMade": true,
+    "later": true
+  },
+  "wear_outfit_snowman": {
+    "file": "wear_outfit_snowman.glb",
+    "asMade": true,
+    "later": true
+  },
+  "wear_outfit_gingerbread": {
+    "file": "wear_outfit_gingerbread.glb",
+    "asMade": true,
+    "later": true
+  },
+  "wear_outfit_soldier": {
+    "file": "wear_outfit_soldier.glb",
+    "asMade": true,
+    "later": true
+  },
+  "wear_outfit_viking": {
+    "file": "wear_outfit_viking.glb",
+    "asMade": true,
+    "later": true
+  },
+  "wear_hat_elf": {
+    "file": "wear_hat_elf.glb",
+    "asMade": true,
+    "later": true
+  },
+  "wear_hat_tree": {
+    "file": "wear_hat_tree.glb",
+    "asMade": true,
+    "later": true
+  },
+  "wear_hat_snowman": {
+    "file": "wear_hat_snowman.glb",
+    "asMade": true,
+    "later": true
+  },
+  "wear_hat_soldier": {
+    "file": "wear_hat_soldier.glb",
+    "asMade": true,
+    "later": true
+  },
+  "wear_pack_sack": {
+    "file": "wear_pack_sack.glb",
+    "asMade": true,
+    "later": true
+  },
+  "wear_pack_sled": {
+    "file": "wear_pack_sled.glb",
+    "asMade": true,
+    "later": true
+  },
+  "wear_pack_gingerbread": {
+    "file": "wear_pack_gingerbread.glb",
+    "asMade": true,
+    "later": true
+  },
+  "wear_pack_fireplace": {
+    "file": "wear_pack_fireplace.glb",
+    "asMade": true,
+    "later": true
   }
 }

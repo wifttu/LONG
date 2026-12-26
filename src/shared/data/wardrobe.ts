@@ -55,6 +55,10 @@ export const HATS: readonly Wearable[] = [
   { id: 'salmon', name: '연어 모자', price: 500, colors: [['#6fa0a6', '#f2b3a8', '#f5e6d2'], ['#ee8440', '#fbf0e0', '#fbf0e0'], ['#7d9a52', '#efcf88', '#f7eed6'], ['#5f6fb8', '#cdbbec', '#f0eaf8']], model: { keep: [...EYES, '#9a4f4b'], top: 0.726 } },
   { id: 'reindeer', name: '빨간코 순록 모자', price: 500, colors: [['#b67c4c', '#f7e8cc'], ['#ece7de', '#fdf8ee'], ['#8b929c', '#eef0f2'], ['#6e4c3b', '#e8d2b2']], model: { keep: [...EYES, '#dc4138'], top: 0.715 } },
   { id: 'lobster', name: '바닷가재 모자', price: 1000, colors: [['#e55742'], ['#4d8bd0'], ['#f0ab3a'], ['#f2a3bd']], model: { keep: EYES, top: 0.69 } },
+  { id: 'elf', name: '요정 모자', price: 500, colors: [['#3f8f5f', '#cf3b36'], ['#cf3b36', '#3f8f5f'], ['#3f6fb5', '#fbf6ec'], ['#7a4fa0', '#ee86ad']], model: { keep: [], top: 0.604 } },
+  { id: 'tree', name: '크리스마스트리 모자', price: 1000, colors: [['#4a9e5c'], ['#eef4f8'], ['#ee9ab8'], ['#5aa3cc']], model: { keep: [], top: 0.756 } },
+  { id: 'snowman', name: '눈사람 모자', price: 500, colors: [['#3f3b3a', '#cf3b36'], ['#6a4a34', '#3f8f5f'], ['#3f6fb5', '#f2c14a'], ['#7a4fa0', '#ee86ad']], model: { keep: [], top: 0.661 } },
+  { id: 'soldier', name: '장난감 병정 모자', price: 500, colors: [['#37343c', '#cf3b36'], ['#3f6fb5', '#fbf6ec'], ['#3f8f5f', '#cf3b36'], ['#f4efe4', '#3f6fb5']], model: { keep: ['#eebc52'], top: 0.74 } },
 ];
 
 export const FACES: readonly Wearable[] = [
@@ -66,6 +70,9 @@ export const FACES: readonly Wearable[] = [
   { id: 'goggles', name: '스노 고글', price: 300, colors: [['#f3efe6', '#f08a35', '#e0604f'], ['#33476b', '#4fc3d9', '#f2c84b'], ['#2b2b30', '#a56be0', '#ee86ad'], ['#d9503f', '#f6d860', '#fbf4e6']] },
   { id: 'patch', name: '안대', price: 300, colors: [['#2b2b30'], ['#8e2b4c'], ['#2f5f8a'], ['#5a3a26']] },
   { id: 'beard', name: '바이킹 수염', price: 500, colors: [['', '#e0ad3e'], ['#c4662e', '#e0ad3e'], ['#ece6da', '#c9d0d6'], ['#2a1f1a', '#e0ad3e']] },
+  { id: 'santa', name: '산타 수염', price: 500, colors: [['#fbf6ec'], ['#b9b4ae'], ['#c4662e'], ['#5a3a26']] },
+  { id: 'rednose', name: '루돌프 빨간 코', price: 300, colors: [['#dc3a32'], ['#ee86ad'], ['#f2b33c'], ['#4f8fd0']] },
+  { id: 'carrot', name: '눈사람 당근 코', price: 300, colors: [['#f0893a']] },
 ];
 
 export const NECKS: readonly Wearable[] = [
@@ -74,6 +81,8 @@ export const NECKS: readonly Wearable[] = [
   { id: 'bowtie', name: '나비넥타이', price: 0, colors: [['#c8443f', '#fbf4e6'], ['#2b2d38', '#c9a24a'], ['#2f7f7a', '#f2c84b'], ['#ee86ad', '#fffdf6']] },
   { id: 'kerchief', name: '손수건', price: 300, colors: [['#d9483f', '#fbf4e6'], ['#2f5f8a', '#fbf4e6'], ['#f2bd2f', '#7a4a1c'], ['#3b3b40', '#e0604f']] },
   { id: 'shells', name: '조개 목걸이', price: 300, colors: [['#fbeee0', '#f0a58e', '#c98a4a'], ['#fdf8ec', '#8fc7d8', '#5a7a86'], ['#f7e3ea', '#b98fd0', '#7a5a8a']] },
+  { id: 'bell', name: '방울 목걸이', price: 300, colors: [['#cf3b36', '#f2c14a'], ['#3f8f5f', '#f2c14a'], ['#3f6fb5', '#dfe5ea'], ['#ee86ad', '#f2c14a']] },
+  { id: 'garland', name: '크리스마스 리스', price: 500, colors: [['#4a9e5c', '#cf3b36'], ['#dfe9ee', '#4f8fd0'], ['#3f7d57', '#f2c14a'], ['#ee9ab8', '#fbf6ec']] },
 ];
 
 export const PACKS: readonly Wearable[] = [
@@ -88,6 +97,10 @@ export const PACKS: readonly Wearable[] = [
   { id: 'whale', name: '고래 인형 가방', price: 500, colors: [['#5b93cb', '#f7f0e2'], ['#8a94a2', '#f3f2ee'], ['#ee96b2', '#fff2ee'], ['#58b0a0', '#f6f2de']], model: { keep: EYES } },
   { id: 'chest', name: '보물상자 가방', price: 1000, colors: [['#a8714a', '#f0c24e'], ['#5f5068', '#d3dade'], ['#b34d42', '#f3cf6a'], ['#4a8b90', '#ecbc80']], model: { keep: EYES } },
   { id: 'cabin', name: '오두막 가방', price: 1000, colors: [['#c9523f', '#94bd52'], ['#e6b447', '#94bd52'], ['#5a8fbd', '#94bd52'], ['#c9523f', '#f2f6fa']], model: { keep: ['#0c0806', '#f6f1e8', '#ffe28c', '#b0673f'] } },
+  { id: 'sack', name: '선물 자루', price: 500, colors: [['#cf3b36', '#fbf6ec'], ['#3f8f5f', '#fbf6ec'], ['#3f6fb5', '#fbf6ec'], ['#c09a68', '#fbf6ec']], model: { keep: ['#d9a64a'] } },
+  { id: 'sled', name: '눈썰매 가방', price: 500, colors: [['#d8443a', '#e0b070'], ['#3f8f5f', '#e0b070'], ['#3f6fb5', '#f1e4c8'], ['#fbf6ec', '#b5793f']], model: { keep: ['#8a8f98'] } },
+  { id: 'gingerbread', name: '생강쿠키 가방', price: 500, colors: [['#c58448', '#fbf6ec'], ['#7a4e36', '#f6c3cf'], ['#ecca94', '#fbf6ec'], ['#ee9ab8', '#fbf6ec']], model: { keep: ['#d8403b', '#55a558', '#ee86a5'] } },
+  { id: 'fireplace', name: '벽난로 가방', price: 1000, colors: [['#b8583f', '#dcae86'], ['#8a8f98', '#d8d4cc'], ['#c99a5e', '#f1dcb0'], ['#5f7fa0', '#c8d4de']], model: { keep: ['#f3f8fc', '#ffd257', '#f0893a'] } },
 ];
 
 /** Clothes. Their colours are the look's own four (top, accent, trousers, shoes); these are ready-made sets of them. */
@@ -97,6 +110,8 @@ export interface Clothes {
   /** sets of [top, accent, trousers, shoes] */
   sets: readonly (readonly [string, string, string, string])[];
   price: number;
+  /** a model of its own (assets/models/wear_outfit_<id>.glb), painted in the look's colours */
+  model?: true;
 }
 export const CLOTHES: Record<string, Clothes> = {
   parka: { id: 'parka', name: '패딩 점퍼', price: 0, sets: [['#f39c3d', '#2f6f9a', '#3d4a63', '#5a3a26'], ['#e05a4f', '#f4f0e6', '#4a4060', '#2f2a2a'], ['#4fb3c9', '#f6cf55', '#3d4a63', '#5a3a26'], ['#4f9a6a', '#f4f0e6', '#5a3a26', '#2f2a2a']] },
@@ -109,6 +124,12 @@ export const CLOTHES: Record<string, Clothes> = {
   vest: { id: 'vest', name: '구명조끼', price: 300, sets: [['#f4f0e6', '#f39c3d', '#3f6fb5', '#5a3a26'], ['#4fb3c9', '#f6cf55', '#3d4a63', '#f4f0e6'], ['#f4f0e6', '#e05a4f', '#3d4a63', '#2f2a2a'], ['#ee86ad', '#4fb3c9', '#4a4060', '#f4f0e6']] },
   folk: { id: 'folk', name: '민속 치마옷', price: 500, sets: [['#6b3f4f', '#f4f0e6', '#f4f0e6', '#5a3a26'], ['#2f6f9a', '#f6cf55', '#f4f0e6', '#2f2a2a'], ['#4f9a6a', '#e05a4f', '#f4f0e6', '#5a3a26'], ['#ee86ad', '#f4f0e6', '#f4f0e6', '#6b3f4f']] },
   onesie: { id: 'onesie', name: '동물 잠옷', price: 500, sets: [['#f39c3d', '#f4f0e6', '#f39c3d', '#5a3a26'], ['#9aa3ad', '#f4f0e6', '#9aa3ad', '#3d4a63'], ['#a5683c', '#f4f0e6', '#a5683c', '#5a3a26'], ['#ee86ad', '#f4f0e6', '#ee86ad', '#6b3f4f']] },
+  santa: { id: 'santa', name: '산타 옷', price: 500, sets: [['#cf3b36', '#fbf6ec', '#cf3b36', '#2f2a2a'], ['#3f8f5f', '#fbf6ec', '#3f8f5f', '#5a3a26'], ['#3f6fb5', '#fbf6ec', '#3f6fb5', '#2f2a2a'], ['#ee86ad', '#fbf6ec', '#ee86ad', '#6b3f4f']], model: true },
+  elf: { id: 'elf', name: '요정 옷', price: 500, sets: [['#3f8f5f', '#cf3b36', '#fbf6ec', '#3f8f5f'], ['#cf3b36', '#3f8f5f', '#fbf6ec', '#cf3b36'], ['#3f6fb5', '#fbf6ec', '#4fb3c9', '#3f6fb5'], ['#7a4fa0', '#ee86ad', '#fbf6ec', '#7a4fa0']], model: true },
+  snowman: { id: 'snowman', name: '눈사람 옷', price: 500, sets: [['#f1f6fa', '#cf3b36', '#f1f6fa', '#6aa9d6'], ['#f1f6fa', '#3f8f5f', '#f1f6fa', '#5a3a26'], ['#f1f6fa', '#f39c3d', '#f1f6fa', '#3d4a63'], ['#f1f6fa', '#ee86ad', '#f1f6fa', '#7a4fa0']], model: true },
+  gingerbread: { id: 'gingerbread', name: '생강쿠키 옷', price: 500, sets: [['#c58448', '#fbf6ec', '#c58448', '#a5683c'], ['#6e4630', '#ee86ad', '#6e4630', '#5a3a26'], ['#e8c48c', '#6aa9d6', '#e8c48c', '#c58448'], ['#ee86ad', '#fbf6ec', '#ee86ad', '#a5683c']], model: true },
+  soldier: { id: 'soldier', name: '호두까기 병정 옷', price: 500, sets: [['#cf3b36', '#3f6fb5', '#fbf6ec', '#2f2a2a'], ['#3f6fb5', '#cf3b36', '#fbf6ec', '#2f2a2a'], ['#3f8f5f', '#3d4a63', '#fbf6ec', '#5a3a26'], ['#fbf6ec', '#cf3b36', '#3d4a63', '#2f2a2a']], model: true },
+  viking: { id: 'viking', name: '바이킹 옷', price: 500, sets: [['#2f6f9a', '#d9a441', '#cdb58a', '#6e4630'], ['#6b3f4f', '#d9a441', '#cdb58a', '#5a3a26'], ['#3f8f5f', '#fbf6ec', '#a5683c', '#5a3a26'], ['#3d4a63', '#cf3b36', '#9aa3ad', '#2f2a2a']], model: true },
 };
 
 /** Every thing that has to be bought, by its store name. */

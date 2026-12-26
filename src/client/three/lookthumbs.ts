@@ -97,7 +97,7 @@ export class LookThumbs {
     const job = this.jobs.shift();
     if (!job) return this.coming > 0;
     let url = thumbs.get(job.key) ?? '';
-    const look = !url && !job.waited && (job.view === 'hat' || job.view === 'pack' || job.view === 'body') ? decodeLook(job.code) : null;
+    const look = !url && !job.waited && job.view !== 'mask' && job.view !== 'neck' ? decodeLook(job.code) : null;
     const late = look && comingFor(look);
     if (late) {
       const turn = this.turn;

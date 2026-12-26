@@ -404,14 +404,21 @@ export function withHidden(U, hid) {
   return { ...U, pos: join(U.pos, hid.pos), nor: join(U.nor, hid.nor), uv: join(U.uv, new Float32Array(k * 2).fill(0.5)), idx };
 }
 
-/** `turned`: the front is +z and goes to the file as +x, as the originals lie; `notes`: read by the game from the material. */
-export async function write(out, { pos, nor, uv, idx, W, H }, { rgb, wt }, quality = 90, png, glass, { turned = true, notes } = {}) {
+/**
+ * `turned`: the front is +z and goes to the file as +x, as the originals lie; `notes`: read by the game from the material;
+ * `marks`: a number for each dot of the picture that goes along as its fourth value (kept exactly).
+ */
+export async function write(out, { pos, nor, uv, idx, W, H }, { rgb, wt }, quality = 90, png, glass, { turned = true, notes, marks } = {}) {
   fillIn(rgb, wt, W, H);
-  const img = Buffer.alloc(W * H * 3);
-  for (let i = 0; i < img.length; i++) img[i] = clamp(Math.round(rgb[i]), 0, 255);
-  const raw = { raw: { width: W, height: H, channels: 3 } };
-  if (png) await sharp(img, raw).png().toFile(png);
-  const webp = await sharp(img, raw).webp({ quality, effort: 6, smartSubsample: true }).toBuffer();
+  const C = marks ? 4 : 3,
+    img = Buffer.alloc(W * H * C);
+  for (let i = 0; i < W * H; i++) {
+    for (let c = 0; c < 3; c++) img[i * C + c] = clamp(Math.round(rgb[i * 3 + c]), 0, 255);
+    if (marks) img[i * C + 3] = marks[i];
+  }
+  const raw = { raw: { width: W, height: H, channels: C } };
+  if (png) await sharp(img, raw).removeAlpha().png().toFile(png);
+  const webp = await sharp(img, raw).webp({ quality, alphaQuality: 100, effort: 6, smartSubsample: true }).toBuffer();
   const doc = new Document(),
     buf = doc.createBuffer(),
     acc = (type, a) => doc.createAccessor().setType(type).setArray(a).setBuffer(buf);
