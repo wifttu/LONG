@@ -13,8 +13,9 @@ export interface Wearable {
   /** gems in the store; 0: everyone has it */
   price: number;
   /** a model of its own (assets/models/wear_<slot>_<id>.glb), painted in its other colourings; `keep`: the
-   * colours on it that stay as they are; `top`: how high a hat reaches over the head bone */
-  model?: { keep: readonly string[]; top?: number };
+   * colours on it that stay as they are; `top`: how high a hat reaches over the head bone; `gaps`: it comes down
+   * round the head in arms, close to it between them (a strap round the head goes under the hair behind them) */
+  model?: { keep: readonly string[]; top?: number; gaps?: true };
 }
 
 /** What is worn where: the lists below. */
@@ -50,7 +51,7 @@ export const HATS: readonly Wearable[] = [
   { id: 'pumpkin', name: '호박 모자', price: 500, colors: [['#ee8a2f', '#4a2a14', '#5f8f3a'], ['#f1e9d8', '#4a3a2a', '#7a9a5a'], ['#6f8f4a', '#2f3a1c', '#8a6a3a'], ['#7a4fa0', '#2a1a3a', '#5f8f3a']] },
   { id: 'wizard', name: '마법사 모자', price: 500, colors: [['#4a3f7a', '#e6b740'], ['#2f2f38', '#b48ad8'], ['#3f6b52', '#e6c06a'], ['#8e2b4c', '#f0c96a']] },
   { id: 'crown', name: '왕관', price: 1000, colors: [['#e9b93c', '#d8343a'], ['#cfd6dc', '#4f8fd0'], ['#e39a6a', '#4f9a6a']] },
-  { id: 'octopus', name: '문어 모자', price: 500, colors: [['#ee7462', '#f6d3bd'], ['#9a83d6', '#efdcf4'], ['#4fb0a8', '#dcf1e2'], ['#f0b23e', '#fdebc4']], model: { keep: EYES, top: 0.637 } },
+  { id: 'octopus', name: '문어 모자', price: 500, colors: [['#ee7462', '#f6d3bd'], ['#9a83d6', '#efdcf4'], ['#4fb0a8', '#dcf1e2'], ['#f0b23e', '#fdebc4']], model: { keep: EYES, top: 0.637, gaps: true } },
   { id: 'salmon', name: '연어 모자', price: 500, colors: [['#6fa0a6', '#f2b3a8', '#f5e6d2'], ['#ee8440', '#fbf0e0', '#fbf0e0'], ['#7d9a52', '#efcf88', '#f7eed6'], ['#5f6fb8', '#cdbbec', '#f0eaf8']], model: { keep: [...EYES, '#9a4f4b'], top: 0.726 } },
   { id: 'reindeer', name: '빨간코 순록 모자', price: 500, colors: [['#b67c4c', '#f7e8cc'], ['#ece7de', '#fdf8ee'], ['#8b929c', '#eef0f2'], ['#6e4c3b', '#e8d2b2']], model: { keep: [...EYES, '#dc4138'], top: 0.715 } },
   { id: 'lobster', name: '바닷가재 모자', price: 1000, colors: [['#e55742'], ['#4d8bd0'], ['#f0ab3a'], ['#f2a3bd']], model: { keep: EYES, top: 0.69 } },

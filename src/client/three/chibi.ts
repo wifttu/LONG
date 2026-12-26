@@ -613,6 +613,22 @@ const HAIR_END = 1.022;
 const HAIR_BEND = 0.32;
 const INK = new THREE.Color(0x3a2a22);
 
+/** The part of a shape that is not all inside the head: a line that keeps to it ends where the shape goes into the skin (just under that it would come out in bits). */
+function outOfHead(g: THREE.BufferGeometry): THREE.BufferGeometry {
+  const p = g.attributes.position;
+  const ix = g.index!;
+  const out = Array.from({ length: p.count }, (_, i) => Math.hypot(p.getX(i) / RX, (p.getY(i) - HY) / RY, p.getZ(i) / RZ) > 1);
+  const kept: number[] = [];
+  for (let t = 0; t < ix.count; t += 3) {
+    const tri = [ix.getX(t), ix.getX(t + 1), ix.getX(t + 2)];
+    if (tri.some((i) => out[i])) kept.push(...tri);
+  }
+  const part = new THREE.BufferGeometry();
+  part.setAttribute('position', p);
+  part.setIndex(kept);
+  return part;
+}
+
 /** A cap over the head, built from the crown down to the hair's edge so the
  * edge (and every pointed lock) is a clean line. It thins out towards its edge;
  * the last rows roll in under it in the colour of the ink, so that the hair has
@@ -703,7 +719,8 @@ function hairShell(o: ShellOpts, color: THREE.Color, q: Quality): THREE.BufferGe
   g.setIndex(idx);
   g.computeVertexNormals();
   // the line along the hair's edge is one strip; the rest of it only shows round the outside of the head
-  return lined(g, { back: 0.03, crease: Infinity, rims: [{ start: 1 + (V - 1) * U, count: U, up: -U }] });
+  // (a little in front: from behind and from the side it runs over the ears and the cheeks, and would be a row of dots there)
+  return lined(g, { back: -0.003, crease: Infinity, rims: [{ start: 1 + (V - 1) * U, count: U, up: -U }] });
 }
 
 /** a point on the head surface (unit-sphere direction), pushed out by k */
@@ -995,6 +1012,7 @@ export function surf(nu: number, nv: number, P: (u: number, v: number) => THREE.
   g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
   g.setIndex(idx);
   g.computeVertexNormals();
+  g.userData.grid = [nv + 1, cols, wrapU]; // (its rows and columns, for its line: ink.ts)
   return g;
 }
 
@@ -1559,11 +1577,12 @@ function pieces(look: Look, hat: boolean, q: Quality, laden = false): { list: Pi
   // (a line only from the side, where it stands out from the face)
   list.push({ geo: nose, color: C(look.skin, 0.93), bone: 3, ink: { round: 'ball', back: 0.06 } });
   for (const s of [-1, 1]) {
-    // (its middle lies on the skin, so that from the side there is a line all the way round it)
+    // (its middle lies on the skin, so that from the side there is a line all the way round it; close up that runs
+    // along its edges: from a hull there would be a row of dots where it goes into the head)
     const ear = new THREE.SphereGeometry(0.042, Math.round(q.headW * 0.6), Math.round(q.headH * 0.6));
     ear.scale(0.435, 1, 0.8);
     ear.translate(s * RX, HY - 0.025, -0.01);
-    list.push({ geo: ear, color: skin, bone: 3, ink: { round: 0.01, back: -0.002 } });
+    list.push({ geo: ear, color: skin, bone: 3, ink: q === Q.high ? { whole: true, like: outOfHead(ear) } : { round: 0.01, back: -0.002 } });
   }
   hairPieces(look, hat, q, list);
 

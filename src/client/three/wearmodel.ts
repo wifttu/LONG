@@ -5,7 +5,6 @@
 
 import * as THREE from 'three';
 import { outline } from './hatkit';
-import type { InkOpts } from './ink';
 import { getModel, hasAsset, loadOneModel } from './models';
 import { toon } from './toon';
 
@@ -15,16 +14,16 @@ const keyOf = (id: string) => `wear_${id}`;
 export const wearReady = (id: string) => hasAsset(keyOf(id));
 export const loadWear = (id: string) => loadOneModel(keyOf(id));
 
-/** The model in one of its colourings; null when it is not loaded. from: the colours in its picture, to: what they become, keep: what stays. line: how its outline is drawn, where it is not like the others' */
-export function wearModel(id: string, from: readonly string[], to: readonly string[], keep: readonly string[], line?: InkOpts): THREE.Group | null {
+/** The model in one of its colourings; null when it is not loaded. from: the colours in its picture, to: what they become, keep: what stays. */
+export function wearModel(id: string, from: readonly string[], to: readonly string[], keep: readonly string[]): THREE.Group | null {
   if (!wearReady(id)) return null;
   const m = getModel(keyOf(id))!;
   const map = (m.material as THREE.MeshToonMaterial).map;
   if (!map) return null;
   const mesh = new THREE.Mesh(m.geometry, toon({ map: from === to ? map : repainted(map, from, to, keep) }, 0.2));
   mesh.castShadow = true;
-  // (one way out for each corner, evened out: such a model's skin is bumpy; a hat is open below, and there it ends in a line too)
-  mesh.add(outline(m.geometry, { even: 3, crease: Infinity, back: 0.006, edge: -0.006, border: id.startsWith('hat_') ? m.geometry : undefined, ...line }));
+  // (such a model's skin is bumpy: its ways out are evened out, and small dents have no line; a hat is open below, and there it ends in a line too)
+  mesh.add(outline(m.geometry, { whole: true, even: 3, ...(id.startsWith('hat_') ? { edge: 0.016, border: m.geometry, low: [-0.02, 0.0125] } : { edge: 0.01 }) }));
   const g = new THREE.Group();
   g.add(mesh);
   return g;

@@ -59,7 +59,7 @@ class Horn {
       const { c, r, N, B } = rows[Math.round(v * nv)];
       return c.clone().addScaledVector(N, Math.cos(u * TAU) * r * this.sx).addScaledVector(B, Math.sin(u * TAU) * r * this.sz);
     });
-    return lined(g, { middle: new Float32Array(rows.flatMap(({ c }) => Array.from({ length: nu }, () => c.toArray()).flat())), crease: Infinity, back: 0.006 });
+    return g;
   }
   /** a flat shape (x round it, y along it, z out of it) laid round it at phi and t */
   wrap(geo: THREE.BufferGeometry, phi: number, t: number, lift = 0): THREE.BufferGeometry {
@@ -83,7 +83,7 @@ class Horn {
   }
 }
 
-/** a woolly ball */
+/** a woolly ball (its line is set back: on its tufts there is none) */
 function woolBall(r: number, tufts = 9): THREE.BufferGeometry {
   const g = new THREE.SphereGeometry(r, 28, 20);
   const p = g.attributes.position;
@@ -96,7 +96,7 @@ function woolBall(r: number, tufts = 9): THREE.BufferGeometry {
     p.setXYZ(i, v.x * k, v.y * k, v.z * k);
   }
   g.computeVertexNormals();
-  return lined(g, { round: 'ball', back: 0.04 });
+  return lined(g, { edge: 0.03 });
 }
 
 /** a flat picture that follows the crown it is put on: from an outline, or from a shape */
@@ -128,7 +128,7 @@ function strap(cr: Crown, th: number, s0: number, half: number, out: (s: number)
   return lined(surf(n, 6, (u, v) => {
     const row = Math.round(v * 6);
     return at(u, (1 - Math.min(4, Math.max(0, row - 1)) / 2) * half, row === 0 || row === 6 ? -0.02 : out(s(u)));
-  }, false), { back: 0.003, crease: Infinity, border: face });
+  }, false), { border: face });
 }
 
 export function roundRect(w: number, h: number, r: number, x = 0, y = 0): THREE.Shape {
@@ -156,6 +156,9 @@ function hatEyes(h: Hat, cr: Crown, th: number, s: number, size: number, color =
   }
 }
 
+/** how far out the outline of a ribbed thing is, where its ribs stand out to 1: with this many round it one is never far from its side */
+const ribbed = (ribs: number) => (1 + Math.cos(PI / ribs)) / 2;
+
 /** a knitted dome: fine ribs that run together at the top (its line goes round it as if it were smooth) */
 function knitDome(cr: Crown, ribs: number, deep: number): THREE.BufferGeometry {
   return lined(surf(ribs * 5, 14, (u, v) => {
@@ -163,21 +166,26 @@ function knitDome(cr: Crown, ribs: number, deep: number): THREE.BufferGeometry {
     const a = cr.at(v * cr.length);
     const k = 1 + deep * Math.cos(th * ribs) * smooth(1, 0.8, v);
     return V(Math.sin(th) * a.r * k, a.y, Math.cos(th) * a.r * k);
-  }), new Crown(cr.pts.map(([r, y]) => [r * (1 + deep * 0.6), y])).geo().userData.ink);
+  }), new Crown(cr.pts.map(([r, y]) => [r * (1 + deep) * ribbed(ribs), y])).geo().userData.ink);
 }
 
-/** a thick knitted cuff round the head from height y0 to y1, standing `out` off the ball */
-function knitCuff(ribs: number, y0: number, y1: number, out: number): THREE.BufferGeometry {
-  const cuff = (nu: number, rib: (th: number) => number) => surf(nu, 12, (u, v) => {
+/** A thick knitted cuff round a crown from height y0 to y1, standing `out` off it: it has a line along both its edges. */
+function knitCuff(cr: Crown, ribs: number, y0: number, y1: number, out: number): THREE.BufferGeometry {
+  const TOP = 10;
+  // up the outside to its upper edge; its last row goes down inside it, into the crown
+  const cuff = (nu: number, rows: number, rib?: (th: number) => number) => surf(nu, rows, (u, v) => {
     const th = u * TAU;
-    // up the outside, over the top edge and in
-    const a = -0.35 * PI + v * 1.25 * PI;
-    const bulge = Math.max(0, Math.cos(a)) ** 0.6;
-    const y = (y0 + y1) / 2 + ((y1 - y0) / 2) * Math.sign(Math.sin(a)) * Math.abs(Math.sin(a)) ** 0.7;
-    const r = ballR(y, 0.03) + out * (0.35 + 0.65 * bulge) + 0.022 * rib(th) * bulge;
+    const row = Math.min(TOP, Math.round(v * rows));
+    const inside = v * rows > TOP + 0.5;
+    const a = -0.35 * PI + (row / TOP) * 0.85 * PI;
+    const y = (y0 + y1) / 2 + ((y1 - y0) / 2) * Math.sign(Math.sin(a)) * Math.abs(Math.sin(a)) ** 0.7 - (inside ? 0.07 : 0);
+    // (the ribs run out towards its edges: those are even, and so is the line there)
+    const off = inside ? -0.05 : out * (0.38 + 0.62 * Math.max(0, Math.cos(a)) ** 0.6) + 0.022 * (rib?.(th) ?? 1) * Math.max(0, Math.cos(a)) ** 2;
+    const r = (cr.at(cr.sAt(Math.max(y, cr.pts[0][1]))).r + off) * (rib ? 1 : ribbed(ribs));
     return V(Math.sin(th) * r, y, Math.cos(th) * r);
   });
-  return lined(cuff(ribs * 5, (th) => Math.cos(th * ribs)), { like: cuff(SEG * 2, () => 0.6), back: 0.002, crease: Infinity, rims: [{ start: 0, count: SEG * 2, up: SEG * 2 }] });
+  const n = SEG * 2;
+  return lined(cuff(ribs * 5, TOP + 1, (th) => Math.cos(th * ribs)), { like: lined(cuff(n, TOP), { rims: [{ start: 0, count: n, up: n }, { start: n * TOP, count: n, up: -n }] }) });
 }
 
 // ---------------------------------------------------------------- hats
@@ -187,7 +195,7 @@ const HAT_MAKERS: Record<string, (h: Hat, E: number, c: Colors) => void> = {
     // a chunky knitted beanie, its cuff turned up, with a little leather label
     const cr = crownOf(domePts(rimR(0.07, E), E, 1.24, 2.25), 0.07);
     h.add(knitDome(cr, 22, 0.022), (p) => (p.y > 1.0 ? shade(c[0], 1.05) : c[0]));
-    h.add(knitCuff(28, E - 0.1, E + 0.34, 0.17), c[1]);
+    h.add(knitCuff(cr, 28, E - 0.1, E + 0.34, 0.12), c[1]);
     const lc = new Crown([[1.17, E], [1.17, E + 0.4]]);
     h.add(hug(plate([roundRect(0.26, 0.17, 0.03)], 0.03), lc, 0.42, 0.13, 0.015), '#8a5a34', 'bare');
     h.add(hug(plate([star(0.05, 0.022)], 0.012), lc, 0.42, 0.13, 0.047), '#f1dcb0', 'bare');
@@ -242,10 +250,10 @@ const HAT_MAKERS: Record<string, (h: Hat, E: number, c: Colors) => void> = {
       if (g.userData.ink?.like) lean(g.userData.ink.like);
       return g;
     };
-    const cr = new Crown(holding(curved([[r0, E], [r0 + 0.02, E + 0.12], [1.16, E + 0.2], [1.33, E + 0.36], [1.36, E + 0.5], [1.26, E + 0.66], [0.95, E + 0.86], [0.5, 1.16], [0, 1.2]], 5), 0.06));
-    h.add(lean(cr.geo()), c[0]);
+    const cr = new Crown(holding(curved([[r0, E], [r0 + 0.02, E + 0.12], [1.16, E + 0.2], [1.33, E + 0.36], [1.36, E + 0.5], [1.26, E + 0.66], [0.95, E + 0.86], [0.5, 1.16], [0, 1.2]], 5), 0.06), [[r0 - 0.06, E + 0.03], [r0 - 0.02, E - 0.005]]);
+    h.add(lean(cr.geo(SEG, 0.1)), c[0]);
     h.add(band(cr, 0, 0.13, 0.03), c[1]);
-    h.add(lean(cord([V(0, 1.17, 0), V(0.01, 1.27, 0), V(0.05, 1.36, 0.02)], 0.035)), c[1]);
+    h.add(lean(new Horn([V(0, 1.17, 0), V(0.01, 1.27, 0), V(0.05, 1.355, 0.02), V(0.06, 1.38, 0.025)], [0.038, 0.035, 0.036, 0]).geo(12, 12)), c[1]);
   },
   paper(h, E, c) {
     // a boat folded from paper, its brim turned up to points at both sides
@@ -291,7 +299,7 @@ const HAT_MAKERS: Record<string, (h: Hat, E: number, c: Colors) => void> = {
     for (let i = 0; i < 6; i++) h.add(cr.seam(((i + 0.5) / 6) * TAU, cr.sAt(E + 0.19), cr.length - 0.03, 0.013), shade(c[0], 0.78), 'bare');
     const back = (th: number) => (1 - Math.cos(th)) / 2;
     h.add(brim(r0 - 0.005, E + 0.005, (th) => 0.255 + 0.42 * back(th) ** 1.5, 0, 0.055, (th) => 0.05 * (1 - back(th)) - 0.47 * back(th) ** 1.2), c[0]);
-    h.add(band(cr, cr.sAt(E + 0.035), cr.sAt(E + 0.2), 0.022, true), c[1]);
+    h.add(band(cr, cr.sAt(E + 0.061), cr.sAt(E + 0.2), 0.022, true), c[1]);
     h.add(mount(blob(0.07, 1, 0.5, 1), cr, 0, cr.length - 0.01, 0.01), c[1], 'trim');
   },
   wreath(h, E, c) {
@@ -302,17 +310,20 @@ const HAT_MAKERS: Record<string, (h: Hat, E: number, c: Colors) => void> = {
     const vine: V3[] = [];
     for (let i = 0; i < 40; i++) vine.push(at((i / 40) * TAU, 0.03 * Math.sin(i * 1.9), 0.01));
     h.add(cord(vine, 0.045, true, 120), '#6f8a45');
-    const leaf = slab(6, 8, (u, v) => {
-      const w = 0.085 * Math.sin(PI * Math.min(1, v * 1.02)) ** 0.7;
-      return V((u * 2 - 1) * w, v * 0.26, 0.05 * Math.sin(PI * v) - 0.05 * Math.abs(u * 2 - 1));
-    }, 0.02);
+    // (its two faces meet along its edges)
+    const blade = (u: number, v: number, thick = 0) => {
+      const x = u * 2 - 1;
+      const w = Math.sin(PI * v) ** 0.7;
+      return V(x * 0.085 * w, v * 0.26, 0.05 * Math.sin(PI * v) - (0.05 * Math.abs(x) + thick * (1 - x * x)) * w);
+    };
+    const leaf = slab(6, 8, blade, 0, false, (u, v) => blade(u, v, 0.03));
     const put = (g: THREE.BufferGeometry, th: number, up: number, out: number, tip = 0, spin = 0) => {
       const p = at(th, up, out);
       return g.clone().rotateZ(spin).rotateX(tip).rotateY(th).translate(p.x, p.y, p.z);
     };
     for (let i = 0; i < 22; i++) {
       const th = (i / 22) * TAU + 0.08;
-      h.add(put(leaf, th, 0.0, 0.04, 0.35, i % 2 ? 0.95 : -2.0), i % 3 ? '#6fa04f' : '#4f8040', 'ink', { crease: Infinity, most: 0.035 });
+      h.add(put(leaf, th, 0.0, 0.04, 0.35, i % 2 ? 0.95 : -2.0), i % 3 ? '#6fa04f' : '#4f8040', 'ink', { most: 0.035 });
     }
     const [petals, mid] = daisy(2.15, 9);
     const [small, smallMid] = daisy(1.45, 6);
@@ -320,27 +331,33 @@ const HAT_MAKERS: Record<string, (h: Hat, E: number, c: Colors) => void> = {
       const th = (i / 11) * TAU;
       const big = i % 2 === 0;
       if (big) {
-        h.add(put(petals, th, 0.03, 0.12, -0.25), c[0], 'ink', { crease: Infinity, back: 0.012, most: 0.035 });
+        h.add(put(petals, th, 0.03, 0.12, -0.25), c[0], 'ink', { most: 0.035 });
         h.add(put(mid, th, 0.035, 0.15, -0.25), c[1] === '#fbf2d8' ? '#f2c23c' : c[1], 'bare');
       } else {
-        h.add(put(small, th, 0.05 * Math.sin(i * 2.2), 0.1, -0.25), c[2], 'ink', { crease: Infinity, back: 0.012, most: 0.035 });
+        h.add(put(small, th, 0.05 * Math.sin(i * 2.2), 0.1, -0.25), c[2], 'ink', { most: 0.035 });
         h.add(put(smallMid, th, 0.05 * Math.sin(i * 2.2) + 0.005, 0.125, -0.25), '#fff3c0', 'bare');
       }
     }
   },
   phones(h, _E, c) {
-    // big soft headphones over the hair
-    const top = 1.2;
-    const w = (a: number) => 0.11 * (0.75 + 0.25 * Math.sin(a));
-    h.add(slab(40, 6, (u, v) => {
-      const a = -0.1 + u * (PI + 0.2);
-      return V(Math.cos(a) * 1.19, Math.sin(a) * top, (v * 2 - 1) * -w(a));
-    }, 0.07), c[0]);
-    // (its padding is as wide as the band: one line round both)
-    h.add(slab(30, 6, (u, v) => {
-      const a = 0.5 + u * (PI - 1);
-      return V(Math.cos(a) * 1.13, Math.sin(a) * (top - 0.05), (v * 2 - 1) * -(w(a) + 0.014));
-    }, 0.07), c[1], 'ink', { crease: Infinity });
+    // big soft headphones over the hair: a band with padding under it, from its 7th to its 33rd part, that stands out a little past it
+    const over = (i: number, v: number, padded: boolean) => {
+      const a = -0.1 + (i / 40) * (PI + 0.2);
+      const w = 0.11 * (0.75 + 0.25 * Math.sin(a)) + (padded ? 0.01 : 0);
+      return V(Math.cos(a) * (padded ? 1.13 : 1.19), Math.sin(a) * (padded ? 1.15 : 1.2), (v * 2 - 1) * -w);
+    };
+    // (one line round both: seen from the head, it steps up to the padding and down again)
+    const both = slab(42, 1, (u, v) => {
+      const i = Math.round(u * 42);
+      return over(i - (i > 7 ? 1 : 0) - (i > 34 ? 1 : 0), v, i > 7 && i < 35);
+    }, 0, false, (u, v) => {
+      const i = Math.round(u * 42);
+      const p = over(i - (i > 7 ? 1 : 0) - (i > 34 ? 1 : 0), v, false);
+      const l = Math.hypot(p.x, p.y);
+      return V(p.x * (1 + 0.07 / l), p.y * (1 + 0.07 / l), p.z);
+    });
+    h.add(slab(40, 6, (u, v) => over(u * 40, v, false), 0.07), c[0], 'ink', { like: both });
+    h.add(slab(26, 6, (u, v) => over(7 + u * 26, v, true), 0.07), c[1], 'bare');
     for (const k of [-1, 1]) {
       const cup = (g: THREE.BufferGeometry, x: number) => g.rotateZ(-k * PI / 2).translate(k * x, -0.16, -0.02);
       h.add(cup(new THREE.TorusGeometry(0.25, 0.1, 12, 28).rotateX(PI / 2), 1.1), shade(c[1], 0.85));
@@ -434,7 +451,7 @@ const HAT_MAKERS: Record<string, (h: Hat, E: number, c: Colors) => void> = {
     hatEyes(h, cr, 0.43, cr.sAt(E + 0.58), 0.13);
     const b = cr.point(0, cr.sAt(E + 0.27));
     for (const k of [-1, 1]) {
-      h.add(blob(0.19, 1, 0.82, 0.8, 18, 14).translate(k * 0.125, b.y, b.z + 0.03), c[1], 'ink', { back: -0.002 });
+      h.add(blob(0.19, 1, 0.82, 0.8, 18, 14).translate(k * 0.125, b.y, b.z + 0.03), c[1]);
       for (let i = 0; i < 3; i++) {
         const a = -0.12 + i * 0.2;
         h.add(cord([V(k * 0.22, b.y + 0.02 * i, b.z + 0.13), V(k * 0.4, b.y + a * 0.35, b.z + 0.13), V(k * 0.54, b.y + a * 0.75 - 0.03, b.z + 0.03)], 0.009, false, 8), '#5a5f68', 'bare');
@@ -453,19 +470,19 @@ const HAT_MAKERS: Record<string, (h: Hat, E: number, c: Colors) => void> = {
     // an iron helmet with gold bands and two big horns
     const r0 = rimR(0.1, E);
     const cr = crownOf(domePts(r0, E, 1.24, 2.05), 0.1, 0.06);
-    h.add(cr.geo(), (p) => (p.y > 0.95 ? shade(c[0], 1.12) : c[0]));
     const s1 = cr.sAt(E + 0.2);
+    h.add(cr.geo(SEG, s1 - 0.03), (p) => (p.y > 0.95 ? shade(c[0], 1.12) : c[0]));
     h.add(band(cr, 0, s1, 0.05), c[1]);
-    // bands over the top, front to back and side to side (their ends are inside the band round the head)
-    for (const th of [0, PI / 2]) h.add(strap(cr, th, s1 - 0.05, 0.1, (s) => 0.012 + 0.024 * smooth(s1 - 0.03, s1, s)), c[1]);
+    // bands over the top, side to side and front to back (their ends are inside the band round the head; at the top one goes over the other)
+    for (const th of [PI / 2, 0]) h.add(strap(cr, th, s1 - 0.05, 0.1, (s) => 0.014 + (th ? 0 : 0.02 * smooth(cr.length - 0.3, cr.length - 0.14, s))), c[1]);
     for (let i = 0; i < 16; i++) h.add(mount(blob(0.032), cr, ((i + 0.5) / 16) * TAU, s1 * 0.5, 0.05), shade(c[1], 1.5), 'bare');
     h.add(mount(blob(0.09, 1, 0.6, 1), cr, 0, cr.length - 0.01, 0.05), shade(c[1], 1.2));
     for (const k of [-1, 1]) {
-      const b = cr.point(k * PI / 2, cr.sAt(E + 0.47), -0.06);
+      const b = cr.point(k * PI / 2, cr.sAt(E + 0.51), -0.06);
       const horn = new Horn([b, V(b.x + k * 0.26, b.y + 0.06, 0.02), V(b.x + k * 0.52, b.y + 0.28, 0.05), V(b.x + k * 0.6, b.y + 0.62, 0.03), V(b.x + k * 0.5, b.y + 0.92, -0.02)], [0.2, 0.185, 0.15, 0.09, 0.012], V(0, 0, 1));
       h.add(horn.geo(20, 26), (p) => (p.y > b.y + 0.68 ? shade(c[2], 0.72) : p.y > b.y + 0.52 ? shade(c[2], 0.87) : c[2]));
       // a gold ring on the helmet round its root
-      h.add(mount(new THREE.TorusGeometry(0.215, 0.05, 12, 28), cr, k * PI / 2, cr.sAt(E + 0.47), -0.004), c[1], 'ink', { round: 0.05, back: -0.003 });
+      h.add(mount(new THREE.TorusGeometry(0.215, 0.05, 12, 28), cr, k * PI / 2, cr.sAt(E + 0.51), -0.004), c[1]);
     }
   },
   mushroom(h, E, c) {
@@ -480,7 +497,7 @@ const HAT_MAKERS: Record<string, (h: Hat, E: number, c: Colors) => void> = {
       const th = u * TAU;
       const r = r0 - 0.03 + v * (1.6 - r0 + 0.03);
       return V(Math.sin(th) * r, y0 - 0.02 + 0.08 * v * v - 0.1 * Math.sin(PI * v ** 0.75), Math.cos(th) * r);
-    }), (p) => shade(c[1], 0.92 + 0.08 * Math.cos(Math.atan2(p.x, p.z) * 36)), 'ink', { back: 0.004, crease: Infinity });
+    }), (p) => shade(c[1], 0.92 + 0.08 * Math.cos(Math.atan2(p.x, p.z) * 36)), 'ink');
     const rnd = [[0.2, 0.42, 0.2], [1.2, 0.36, 0.16], [2.15, 0.45, 0.21], [3.2, 0.36, 0.17], [4.1, 0.46, 0.2], [5.2, 0.38, 0.17], [0.75, 0.74, 0.15], [1.95, 0.82, 0.13], [2.9, 0.72, 0.16], [4.6, 0.78, 0.15], [5.75, 0.76, 0.14], [3.75, 1.02, 0.13], [0.9, 1.05, 0.12]];
     for (const [th, y, r] of rnd) h.add(hug(sheet(ellipse(0, 0, r, r * 0.9), 5, 14), cr, th, cr.sAt(y0 + y), 0.004), c[1]);
   },
@@ -509,7 +526,7 @@ const HAT_MAKERS: Record<string, (h: Hat, E: number, c: Colors) => void> = {
       return V(Math.sin(th) * r, y, Math.cos(th) * r);
     };
     // (its first row only turns the edge in: the line there goes round the corner)
-    h.add(surf(SEG * 2, 27, (u, v) => (v ? at(u * TAU, (v * 27 - 1) / 26) : at(u * TAU, 0, -0.006).add(V(0, 0.002, 0)))), (p) => shade(c[0], 0.82 + 0.18 * smooth(0.1, 0.34, Math.abs(Math.sin(Math.atan2(p.x, p.z) * 5)))), 'ink', { back: 0.15, crease: Infinity, rims: [{ start: SEG * 2, count: SEG * 2, up: SEG * 2 }] });
+    h.add(surf(SEG * 2, 27, (u, v) => (v ? at(u * TAU, (v * 27 - 1) / 26) : at(u * TAU, 0, -0.006).add(V(0, 0.002, 0)))), (p) => shade(c[0], 0.82 + 0.18 * smooth(0.1, 0.34, Math.abs(Math.sin(Math.atan2(p.x, p.z) * 5)))), 'ink', { rims: [{ start: SEG * 2, count: SEG * 2, up: SEG * 2 }] });
     // the face, cut in: dark shapes with a glow in them
     const cr = new Crown(Array.from({ length: 24 }, (_, i) => {
       const y = E + (i / 23) * 0.95;
@@ -520,7 +537,7 @@ const HAT_MAKERS: Record<string, (h: Hat, E: number, c: Colors) => void> = {
     };
     for (const k of [-1, 1]) cut([poly([[-0.13, -0.09], [0.13, -0.09], [-0.03 * k, 0.13]])], k * 0.33, E + 0.62);
     cut([poly([[-0.42, 0.1], [-0.3, 0.02], [-0.2, 0.03], [-0.19, -0.05], [-0.07, -0.03], [-0.06, 0.03], [0.06, 0.03], [0.07, -0.03], [0.19, -0.05], [0.2, 0.03], [0.3, 0.02], [0.42, 0.1], [0.3, -0.12], [0.12, -0.19], [-0.12, -0.19], [-0.3, -0.12]])], 0, E + 0.3);
-    h.add(new Horn([V(0, top - 0.2, 0), V(0.01, top, 0), V(0.07, top + 0.17, 0.02), V(0.17, top + 0.27, 0.03)], [0.15, 0.1, 0.085, 0.09]).geo(12, 12), '#7a6a35');
+    h.add(new Horn([V(0, top - 0.2, 0), V(0.01, top, 0), V(0.07, top + 0.17, 0.02), V(0.16, top + 0.262, 0.028), V(0.185, top + 0.278, 0.03)], [0.15, 0.1, 0.085, 0.085, 0]).geo(12, 20), '#7a6a35');
     h.add(slab(10, 10, (u, v) => {
       const w = 0.24 * Math.sin(PI * Math.min(1, v * 1.06)) ** 0.6 * (1 + 0.14 * Math.cos(v * 16));
       return V(-0.08 - v * 0.52, top + 0.03 + 0.12 * Math.sin(PI * v) - 0.14 * v, (u * 2 - 1) * w + 0.12);
@@ -540,14 +557,10 @@ const HAT_MAKERS: Record<string, (h: Hat, E: number, c: Colors) => void> = {
     // (its lower edge is inside the brim, with a lining from there to the head)
     h.add(new THREE.RingGeometry(r0 - 0.06, r0, SEG).rotateX(PI / 2).translate(0, E + 0.028, 0), c[0], 'bare');
     h.add(brim(r0 - 0.005, E + 0.005, () => 0.575, 0, 0.055, (th) => 0.1 * Math.cos(th * 2 + 0.5) - 0.05), (p) => (Math.hypot(p.x, p.z) > r0 + 0.5 ? shade(c[0], 1.1) : c[0]));
-    // the band: its line goes all the way down to the brim
+    // the band: its line goes all the way down to the brim, and lies on it there
     const up = (row: number) => Math.min(1, row / 4);
     const strip = (u: number, row: number) => horn.point(u * TAU, 0.012 + up(row) * 0.1, row === 5 ? -0.01 : 0.022);
-    const middle = new Float32Array(Array.from({ length: SEG * 6 }, (_, i) => {
-      const row = Math.floor(i / SEG);
-      return strip((i % SEG) / SEG, row).lerp(horn.at(0.012 + up(row) * 0.1).c, 1 - up(row)).toArray();
-    }).flat());
-    h.add(surf(SEG, 5, (u, v) => strip(u, Math.round(v * 5))), c[1], 'ink', { back: 0.003, middle, crease: Infinity, rims: [{ start: 0, count: SEG, up: SEG }, { start: SEG * 4, count: SEG, up: -SEG }] });
+    h.add(surf(SEG, 5, (u, v) => strip(u, Math.round(v * 5))), c[1], 'ink', { rims: [{ start: 0, count: SEG, up: SEG, on: true }, { start: SEG * 4, count: SEG, up: -SEG }] });
     const buckle = roundRect(0.36, 0.3, 0.05);
     buckle.holes.push(roundRect(0.2, 0.15, 0.03));
     h.add(horn.wrap(plate([buckle], 0.03), PI / 2, 0.075, 0.024), shade(c[1], 0.72), 'trim');
@@ -567,7 +580,7 @@ const HAT_MAKERS: Record<string, (h: Hat, E: number, c: Colors) => void> = {
       const y = y0 + v * (0.24 + 0.4 * f ** 1.25);
       return V(Math.sin(th) * r(y), y, Math.cos(th) * r(y));
     }, 0.055, true), (p) => (p.y > y0 + 0.4 ? shade(c[0], 1.18) : c[0]));
-    const foot = lined(new THREE.CylinderGeometry(r(y0 + 0.02) + 0.03, r(y0 + 0.02) + 0.03, 0.09, SEG, 1, true).translate(0, y0 + 0.02, 0), { crease: Infinity, rims: [{ start: 0, count: SEG, up: SEG + 1 }, { start: SEG + 1, count: SEG, up: -SEG - 1 }] });
+    const foot = lined(new THREE.CylinderGeometry(r(y0 + 0.02) + 0.03, r(y0 + 0.02) + 0.03, 0.09, SEG, 1, true).translate(0, y0 + 0.02, 0), { rims: [{ start: 0, count: SEG, up: SEG + 1 }, { start: SEG + 1, count: SEG, up: -SEG - 1 }] });
     h.add(new THREE.TorusGeometry(r(y0 + 0.02) + 0.005, 0.05, 12, SEG).rotateX(PI / 2).translate(0, y0 + 0.02, 0), shade(c[0], 0.9), 'ink', { like: foot });
     for (let i = 0; i < N; i++) {
       const th = (i / N) * TAU;
@@ -595,8 +608,6 @@ const onHead = (th: number, y: number, k = 1) => {
 const EYE_TH = 0.3375;
 const EYE_Y = -0.159;
 
-/** how the line goes round what lies close on the face: along its edges */
-const ON_FACE: InkOpts = { back: 0.05, edge: -0.006 };
 
 /** a flat shape (facing +z) put in front of an eye, turned a little with the face */
 function atEye(g: THREE.BufferGeometry, k: number, out: number, yaw = 0.2, dx = 0, dy = 0): THREE.BufferGeometry {
@@ -604,7 +615,8 @@ function atEye(g: THREE.BufferGeometry, k: number, out: number, yaw = 0.2, dx = 
   return g.rotateY(k * yaw).translate(p.x + k * dx, p.y + dy, p.z + out);
 }
 
-const FACE_MAKERS: Record<string, (h: Hat, c: Colors, hair: string) => void> = {
+/** sunk: how a strap goes round the back of the head: 0 over the hair, 1 close to the head (the hair is pressed flat under a hat, and a strap on it would come out through that), 2 under the hair */
+const FACE_MAKERS: Record<string, (h: Hat, c: Colors, hair: string, sunk: 0 | 1 | 2) => void> = {
   glasses(h, c) {
     for (const k of [-1, 1]) {
       h.add(atEye(new THREE.TorusGeometry(0.056, 0.0075, 8, 32), k, 0.021), c[0], 'bare');
@@ -632,7 +644,7 @@ const FACE_MAKERS: Record<string, (h: Hat, c: Colors, hair: string) => void> = {
       const frame = side(new THREE.ExtrudeGeometry([lens()], { depth: 0.018, bevelEnabled: false, curveSegments: 10 }).scale(1.17, 1.17, 1));
       frame.attributes.normal.array.fill(0);
       for (let i = 2; i < frame.attributes.normal.array.length; i += 3) frame.attributes.normal.array[i] = 1;
-      h.add(atEye(frame, k, 0.012), c[0], 'ink', ON_FACE);
+      h.add(atEye(frame, k, 0.012), c[0]);
       h.add(atEye(side(new THREE.ShapeGeometry([lens()], 10)), k, 0.0305), c[1], 'bare');
       // two slanting gleams
       for (const [x, w] of [[-0.018, 0.012], [0.004, 0.006]]) h.add(atEye(plate([poly([[x - 0.014, -0.022], [x - 0.014 + w, -0.022], [x + 0.014 + w, 0.026], [x + 0.014, 0.026]])], 0.001), k, 0.0335), shade(c[1], 1.45), 'bare');
@@ -641,7 +653,7 @@ const FACE_MAKERS: Record<string, (h: Hat, c: Colors, hair: string) => void> = {
     }
     h.add(cord([V(-0.026, y + 0.026, 0.237), V(0, y + 0.031, 0.242), V(0.026, y + 0.026, 0.237)], 0.009, false, 10), c[0], 'bare');
   },
-  goggles(h, c) {
+  goggles(h, c, _, sunk) {
     // one wide lens across both eyes, a soft frame and a strap round the hair
     const y0 = -0.46;
     const y1 = 0.12;
@@ -655,7 +667,7 @@ const FACE_MAKERS: Record<string, (h: Hat, c: Colors, hair: string) => void> = {
       const nose = y < 0 ? 0.13 * Math.max(0, 1 - (x / 0.24) ** 2) * -y : 0;
       return onHead(rx, (y0 + y1) / 2 + y * half + nose, k);
     };
-    h.add(slab(28, 8, (u, v) => edge(u, v, 0.075, 1.115), 0.022), c[0], 'ink', { back: 0.05 });
+    h.add(slab(28, 8, (u, v) => edge(u, v, 0.075, 1.115), 0.022), c[0]);
     h.add(surf(28, 8, (u, v) => edge(u, v, -0.035, 1.128 + 0.012 * Math.sin(PI * u) * Math.sin(PI * v)), false), (p) => {
       const t = (p.y - (HC.y + y0 * HR.y)) / ((y1 - y0) * HR.y);
       return `#${new THREE.Color(c[1]).lerp(new THREE.Color(c[2]), smooth(0.25, 0.85, t)).getHexString()}`;
@@ -665,10 +677,11 @@ const FACE_MAKERS: Record<string, (h: Hat, c: Colors, hair: string) => void> = {
     h.add(slab(52, 3, (u, v) => {
       const th = W + 0.02 + u * (TAU - 2 * W - 0.04);
       const y = -0.17 + (v * 2 - 1) * 0.105;
-      return onHead(th, y, 1.085 + 0.05 * smooth(0.1, 0.4, Math.min(th, TAU - th) - W));
-    }, 0.012), (p) => (Math.abs(p.y - (HC.y - 0.17 * HR.y)) < 0.008 ? c[0] : c[2]), 'ink', { back: 0.05 });
+      const turn = Math.min(th, TAU - th);
+      return onHead(th, y, 1.085 + 0.05 * smooth(W + 0.1, W + 0.4, turn) - [0, 0.055, 0.12][sunk] * smooth(1.75, 2.15, turn));
+    }, 0.012), (p) => (Math.abs(p.y - (HC.y - 0.17 * HR.y)) < 0.008 ? c[0] : c[2]), 'ink', sunk ? { edge: 0.002 } : undefined);
   },
-  patch(h, c) {
+  patch(h, c, _, sunk) {
     // a pirate's patch on one eye: a little dome that follows the face
     const TH = -EYE_TH;
     const edge = (a: number, k: number) => {
@@ -680,7 +693,7 @@ const FACE_MAKERS: Record<string, (h: Hat, c: Colors, hair: string) => void> = {
       const k = v < 0.15 ? 1 : Math.sin((1 - (v - 0.15) / 0.85) * PI * 0.5);
       const [x, y] = edge(u * TAU, k);
       return onHead(TH + x, EYE_Y + 0.02 + y, v < 0.15 ? 1.005 + (v / 0.15) * 0.05 : 1.055 + 0.05 * (1 - k * k));
-    }), c[0], 'ink', { back: 0.004, crease: Infinity, rims: [{ start: 36, count: 36, up: 36 }] });
+    }), c[0], 'ink', { rims: [{ start: 36, count: 36, up: 36 }] });
     const seam: V3[] = [];
     for (let i = 0; i < 28; i++) {
       const [x, y] = edge((i / 28) * TAU, 0.84);
@@ -692,7 +705,7 @@ const FACE_MAKERS: Record<string, (h: Hat, c: Colors, hair: string) => void> = {
       const th = TH + (i / 40) * TAU;
       const turn = Math.abs(Math.atan2(Math.sin(th), Math.cos(th)));
       // on the skin over the brow, on the hair round the back
-      pts.push(onHead(th, 0.01 + 0.2 * Math.sin(th - TH), 1.03 + 0.045 * smooth(1.0, 1.5, turn) + 0.03 * smooth(1.9, 2.6, turn)));
+      pts.push(onHead(th, 0.01 + 0.2 * Math.sin(th - TH), 1.03 + 0.045 * smooth(1.0, 1.5, turn) + (sunk ? [0, -0.027, -0.075][sunk] * smooth(1.75, 2.15, turn) : 0.03 * smooth(1.9, 2.6, turn))));
     }
     h.add(cord(pts, 0.0075, true, 110), c[0], 'bare');
   },
@@ -704,36 +717,38 @@ const FACE_MAKERS: Record<string, (h: Hat, c: Colors, hair: string) => void> = {
     // the edge under the cheeks and the mouth, and how long it is from there (in head heights)
     const top = (th: number) => -0.63 + 0.5 * smooth(0.42, 1.4, Math.abs(th));
     const len = (th: number) => 0.2 + 0.53 * Math.cos(Math.min(1, Math.abs(th) / TH) * PI * 0.5) ** 1.15;
-    // (inner: its side towards the skin, which is smooth)
-    const P = (u: number, v: number, inner = false) => {
+    // (inner: its side towards the skin, which is smooth; line: for its outline, all but smooth down to where the locks end)
+    const P = (u: number, v: number, inner = false, line = false) => {
       const th = (u * 2 - 1) * TH;
       const w = Math.abs(Math.cos(((th / TH) * LOCKS * PI) / 2));
-      const y = top(th) - v * len(th) * (0.86 + 0.16 * w ** 0.6);
+      const down = v * (line && v < 1 ? 0.86 : 0.86 + 0.16 * w ** 0.6);
+      const y = top(th) - down * len(th);
       // it stands off the face, then hangs down in front of the chin instead of turning in under it
-      const ry = Math.max(-0.72, y);
+      const ry = (y - 0.72 + Math.hypot(y + 0.72, 0.06)) / 2;
       const flat = Math.sqrt(1 - ry * ry);
-      const full = 1.03 + 0.17 * Math.sin(PI * Math.min(1, v * 0.8 + 0.08)) ** 0.7 * (1 - 0.6 * (Math.abs(th) / TH) ** 2) - (inner ? 0.085 : 0.035 * (1 - w) ** 2);
+      const full = 1.03 + 0.17 * Math.sin(PI * Math.min(1, down * 0.8 + 0.08)) ** 0.7 * (1 - 0.6 * (Math.abs(th) / TH) ** 2) - (inner ? 0.085 : (line ? 0.006 : 0.025) * (1 - w) ** 2);
       // (its edge lies on the skin)
       const skin = inner ? 0.97 : 1.004;
       const off = skin + (full - skin) * smooth(0, 0.2, v) * (Math.abs(th) === TH ? 0 : 1);
       const tuck = 1 - 0.22 * Math.max(0, -0.72 - y);
       return V(Math.sin(th) * flat * HR.x * off * tuck, HC.y + y * HR.y, Math.cos(th) * flat * HR.z * off * tuck + 0.012);
     };
-    h.add(slab(LOCKS * 8, 14, (u, v) => P(u, 1 - v), 0, false, (u, v) => P(u, 1 - v, true)), (p) => {
+    const locks = (line: boolean) => slab(LOCKS * 8, 14, (u, v) => P(u, 1 - v, false, line), 0, false, (u, v) => P(u, 1 - v, true, line));
+    h.add(locks(false), (p) => {
       const th = Math.atan2(p.x / HR.x, (p.z - 0.012) / HR.z);
       return Math.abs(Math.cos(((th / TH) * LOCKS * PI) / 2)) < 0.3 ? dark : col;
-    }, 'ink', { border: surf(LOCKS * 8, 14, (u, v) => P(u, 1 - v), false), crease: Infinity, back: 0.012, edge: -0.006 });
+    }, 'ink', { like: locks(true), border: surf(LOCKS * 8, 14, (u, v) => P(u, 1 - v), false) });
     // the moustache: two full waves from under the nose, curling up at their tips
     for (const k of [-1, 1]) {
       const m = new Horn([onHead(k * 0.015, -0.365, 1.07), onHead(k * 0.13, -0.375, 1.105), onHead(k * 0.31, -0.45, 1.1), onHead(k * 0.49, -0.47, 1.075), onHead(k * 0.6, -0.39, 1.05)], [0.016, 0.026, 0.024, 0.013, 0.0015], V(0, 1, 0));
-      h.add(m.geo(14, 20), shade(col, 1.05), 'ink', { back: 0 });
+      h.add(m.geo(14, 20), shade(col, 1.05));
     }
     // a short braid with a ring on it
     const b0 = P(0.5, 0.93);
-    b0.z -= 0.006;
-    const br = new Horn([0, 0.022, 0.044, 0.066, 0.084].map((d) => V(b0.x, b0.y - d, b0.z - d * 0.1)), [0.024, 0.02, 0.022, 0.018, 0.004]);
-    h.add(br.geo(14, 16), col);
-    h.add(new THREE.TorusGeometry(0.0215, 0.007, 10, 20).rotateX(PI / 2).translate(b0.x, b0.y - 0.024, b0.z - 0.002), c[1]);
+    b0.z -= 0.012; // (it grows out of the middle of the beard)
+    const br = new Horn([-0.008, 0, 0.01, 0.022, 0.044, 0.066, 0.084].map((d) => V(b0.x, b0.y - d, b0.z - d * 0.1)), [0.003, 0.011, 0.018, 0.02, 0.022, 0.018, 0.004]);
+    h.add(br.geo(20, 16), col);
+    h.add(new THREE.TorusGeometry(0.0215, 0.007, 10, 20).rotateX(PI / 2).translate(b0.x, b0.y - 0.024, b0.z - 0.002), c[1], 'ink', { edge: -0.009 });
   },
 };
 
@@ -759,12 +774,17 @@ function flip(g: THREE.BufferGeometry): THREE.BufferGeometry {
 const NECK_MAKERS: Record<string, (h: Hat, c: Colors) => void> = {
   scarf(h, c) {
     // a thick striped scarf, one end in front and one behind
-    const ring = (u: number) => {
+    // (row: from its inside down and round, 16 of them)
+    const roll = (u: number, row: number) => {
       const th = u * TAU;
-      return V(Math.sin(th) * 0.122, 0.468 + 0.01 * Math.cos(th), Math.cos(th) * 0.112);
+      const along = V(Math.cos(th) * 0.122, -0.01 * Math.sin(th), Math.sin(th) * -0.112);
+      const out = V(-along.z, 0, along.x).normalize();
+      const up = V().crossVectors(out, along).normalize();
+      const a = -2.7 + (row / 16) * TAU;
+      return V(Math.sin(th) * 0.122, 0.468 + 0.01 * Math.cos(th), Math.cos(th) * 0.112).addScaledVector(out, Math.cos(a) * 0.036).addScaledVector(up, Math.sin(a) * 0.036);
     };
-    const pts = Array.from({ length: 24 }, (_, i) => ring(i / 24));
-    h.add(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts, true), 72, 0.036, 16, true), (p) => (Math.sin(Math.atan2(p.x, p.z) * 7 + 0.4) > 0.45 ? c[1] : c[0]), 'ink', { round: 0.036, back: 0.002 });
+    // (its top is under the chin, and has no line)
+    h.add(surf(72, 16, (u, v) => roll(u, v * 16)), (p) => (Math.sin(Math.atan2(p.x, p.z) * 7 + 0.4) > 0.45 ? c[1] : c[0]), 'ink', { like: surf(72, 10, (u, v) => roll(u, v * 10)) });
     const end = (x: number, z: number, len: number, tilt: number, back: boolean) => {
       const dir = back ? -1 : 1;
       const P = (u: number, v: number) => {
@@ -791,11 +811,11 @@ const NECK_MAKERS: Record<string, (h: Hat, c: Colors) => void> = {
         f.lineTo(i * gap + r, i < 2 ? -0.002 : 0.004);
         if (i < 2) f.lineTo((i + 1) * gap - r, -0.002);
       }
-      h.add(new THREE.ExtrudeGeometry([f], { depth: 0.01, bevelEnabled: false, curveSegments: 5 }).translate(e.x, e.y, e.z - 0.005 + dir * 0.009), (p) => (Math.round((p.x - e.x) / gap) % 2 ? c[0] : c[1]));
+      h.add(new THREE.ExtrudeGeometry([f], { depth: 0.01, bevelEnabled: false, curveSegments: 5 }).translate(e.x, e.y, e.z - 0.005 + dir * 0.009), (p) => (Math.round((p.x - e.x) / gap) % 2 ? c[0] : c[1]), 'ink', { most: 0.002 });
     };
     end(0.062, 0.133, 0.17, 0.012, false);
     end(-0.05, -0.128, 0.13, -0.01, true);
-    h.add(blob(0.038, 1.15, 0.95, 0.82, 20, 14).translate(0.064, 0.462, 0.139), shade(c[0], 0.92), 'ink', { back: -0.005 });
+    h.add(blob(0.038, 1.15, 0.95, 0.82, 20, 14).translate(0.064, 0.462, 0.139), shade(c[0], 0.92));
   },
   kerchief(h, c) {
     // a kerchief tied at the back, its point in front, with dots and a pale edge
@@ -808,7 +828,7 @@ const NECK_MAKERS: Record<string, (h: Hat, c: Colors) => void> = {
       const r = 0.098 + 0.047 * Math.min(1, (v * drop) / 0.05) ** 0.6 + 0.013 * smooth(0.05, 0.13, v * drop) + fold + out;
       return V(Math.sin(th) * r, y, Math.cos(th) * r * 0.9 - 0.004);
     };
-    h.add(slab(84, 12, (u, v) => P(u, 1 - v), 0.01), c[0], 'ink', { back: 0.004, edge: -0.008 });
+    h.add(slab(84, 12, (u, v) => P(u, 1 - v), 0.01), c[0]);
     const line: V3[] = [];
     for (let i = 0; i <= 48; i++) line.push(P(0.5 + ((i / 48) * 2 - 1) * 0.2, 0.9, -0.0008));
     h.add(cord(line, 0.0024, false, 96), c[1], 'bare');
@@ -816,19 +836,21 @@ const NECK_MAKERS: Record<string, (h: Hat, c: Colors) => void> = {
       const p = P(u, v, 0.0003);
       h.add(blob(0.0072, 1, 1, 0.24).rotateX(-0.3).rotateY((u * 2 - 1) * PI).translate(p.x, p.y, p.z), c[1], 'bare');
     }
-    h.add(blob(0.022, 1.15, 0.85, 0.8, 16, 12).translate(0, 0.474, -0.131), shade(c[0], 0.82), 'ink', { back: -0.004 });
+    h.add(blob(0.022, 1.15, 0.85, 0.8, 16, 12).translate(0, 0.474, -0.131), shade(c[0], 0.82));
     for (const k of [-1, 1]) {
-      h.add(slab(3, 6, (u, v) => V(k * (0.006 + v * 0.05) + (u * 2 - 1) * -0.017 * (0.6 + v * 0.5), 0.468 - v * 0.066, -0.134 - 0.01 * v), 0.01), shade(c[0], 0.92));
+      h.add(slab(3, 6, (u, v) => V(k * (0.006 + v * 0.05) + (u * 2 - 1) * -0.017 * (0.6 + v * 0.5), 0.468 - v * 0.066, -0.125 - 0.019 * smooth(0, 0.35, v)), 0.01), shade(c[0], 0.92));
     }
   },
   bowtie(h, c) {
     // a big soft bow tie on a band round the neck, with dots
-    const band: V3[] = [];
-    for (let i = 0; i < 28; i++) {
-      const th = (i / 28) * TAU;
-      band.push(V(Math.sin(th) * 0.106, 0.474 + 0.004 * Math.cos(th), Math.cos(th) * 0.096));
-    }
-    h.add(cord(band, 0.0115, true, 60), shade(c[0], 0.82), 'ink', { back: -0.004 });
+    // (a ribbon that lies on the collar all the way round)
+    const N = 56;
+    h.add(surf(N, 5, (u, v) => {
+      const row = Math.round(v * 5);
+      const [r, y] = [[0.108, -0.011], [0.12, -0.011], [0.1225, -0.005], [0.1225, 0.005], [0.12, 0.011], [0.108, 0.011]][row];
+      const th = u * TAU;
+      return V(Math.sin(th) * r, 0.474 + 0.004 * Math.cos(th) + y, Math.cos(th) * r * 0.9 - 0.011);
+    }), shade(c[0], 0.82), 'ink', { rims: [{ start: N, count: N, up: N }, { start: N * 4, count: N, up: -N }] });
     const z = 0.128;
     const y = 0.45;
     for (const k of [-1, 1]) {
@@ -847,15 +869,15 @@ const NECK_MAKERS: Record<string, (h: Hat, c: Colors) => void> = {
         const a = -u * TAU * k;
         const p = P(Math.min(1, row / NV), Math.sin(a), Math.cos(a) > 0 ? 1 : -0.7);
         if (row <= NV) return p;
-        const mid = P(1, 0, 0);
-        return p.lerp(V(p.x + k * 0.002, mid.y, mid.z), row === NV + 1 ? 0.4 : 1).setX(p.x);
-      }), c[0], 'ink', { back: 0.004, crease: Infinity });
+        const mid = P(1, 0, 0).setX(k * 0.086);
+        return row === NV + 1 ? p.setX(p.x + k * 0.0012).lerp(V(p.x, mid.y, mid.z), 0.4) : mid;
+      }), c[0]);
       for (const [t, w] of [[0.36, 0], [0.62, 0.52], [0.62, -0.48], [0.88, 0.04]]) {
         const p = P(t, w, 1);
         h.add(blob(0.0068, 1, 1, 0.3, 14, 10).rotateX(-w * 0.5).rotateY(k * (t - 0.45) * 0.5).translate(p.x, p.y, p.z), c[1], 'bare');
       }
     }
-    h.add(rbox(0.031, 0.038, 0.024, 0.011).translate(0, y, z + 0.021), shade(c[0], 0.9), 'ink', { round: 0.012, back: -0.003 });
+    h.add(rbox(0.031, 0.038, 0.024, 0.011).translate(0, y, z + 0.021), shade(c[0], 0.9));
   },
   shells(h, c) {
     // beads on a string, a big scallop in front and a smaller one on each side
@@ -870,7 +892,7 @@ const NECK_MAKERS: Record<string, (h: Hat, c: Colors) => void> = {
     for (const k of [-1, 1]) {
       for (const [t, big] of [[0.085, 0], [0.128, 1], [0.24, 1], [0.285, 0], [0.33, 1], [0.375, 0]]) {
         const p = at(k * t);
-        h.add(blob(big ? 0.0125 : 0.0095, 1, 1, 1, 12, 9).translate(p.x, p.y, p.z), big ? c[1] : c[0], 'ink', { back: 0, most: 0.007 });
+        h.add(blob(big ? 0.0125 : 0.0095, 1, 1, 1, 12, 9).translate(p.x, p.y, p.z), big ? c[1] : c[0], 'ink', { most: 0.007 });
       }
       const s = at(k * 0.184);
       scallop(h, 0.026, (g) => g.rotateZ(k * 0.22).rotateY(k * 0.5).translate(s.x, s.y - 0.012, s.z + 0.003), c[0], c[0]);
@@ -896,17 +918,17 @@ function scallop(h: Hat, r: number, put: (g: THREE.BufferGeometry) => THREE.Buff
       const wave = ribs ? Math.abs(Math.sin(((u * RIBS) % 1) * PI)) : 1;
       const d = v * r * 1.6 * (ribs ? 0.95 + 0.06 * wave : 1) * (1 - 0.12 * (a / 1.18) ** 2);
       const dome = r * 0.34 * Math.sin(PI * Math.min(1, 0.16 + v * 0.8)) * Math.cos(a);
-      const front = dome + (kind === 'under' ? 0 : r * (0.05 + 0.075 * wave * Math.min(1, v * 1.4))) + 0.003;
-      // (front and back meet along its edge)
-      return V(Math.sin(a) * d, r * 0.62 - Math.cos(a) * d, side > 0 || u === 0 || u === 1 || v === 0 || v === 1 ? front : -0.004);
+      const front = dome + (kind === 'under' ? 0 : r * (0.05 + 0.075 * wave * (ribs ? Math.min(1, v * 1.4) : Math.sin((v * PI) / 2)))) + 0.003;
+      // (front and back meet along its edge, half way)
+      return V(Math.sin(a) * d, r * 0.62 - Math.cos(a) * d, u === 0 || u === 1 || v === 0 || v === 1 ? dome / 2 : side > 0 ? front : -0.004);
     };
     const [nu, nv] = ribs ? [RIBS * 6, 10] : [21, 10];
     const face = surf(nu, nv, (u, v) => P(u, 1 - v, 1), false);
     return put(ribs ? face : join([face, surf(nu, nv, (u, v) => P(1 - u, 1 - v, -1), false)]));
   };
-  h.add(shell('under'), col, 'ink', { like: shell('line'), most: 0.007 });
+  h.add(shell('under'), col, 'ink', { like: shell('line'), most: 0.007, edge: 0.002 });
   h.add(shell('ribs'), col, 'bare');
-  h.add(put(blob(r * 0.3, 1.25, 0.55, 0.6, 14, 10).translate(0, r * 0.62, r * 0.32)), hinge, r > 0.03 ? 'ink' : 'bare', { back: 0.004, most: 0.007 });
+  h.add(put(blob(r * 0.3, 1.25, 0.55, 0.6, 14, 10).translate(0, r * 0.62, r * 0.32)), hinge, 'ink', { most: r > 0.03 ? 0.007 : 0.005 });
 }
 
 // ---------------------------------------------------------------- on the back (heights from the feet)
@@ -916,7 +938,7 @@ export const rbox = (w: number, hh: number, d: number, r: number, seg = 4) => {
   return g.translate(0, 0, -(d - r * 0.6) / 2);
 };
 
-/** a bag's flap: from its front edge over the top (0.1 deep, at height top) and down its outside; hw: half its width, len: all of its way, z: the bag's middle */
+/** a bag's flap, its underside on the bag: from its front edge over the top (0.1 deep, at height top) and down its outside; hw: half its width, len: all of its way, z: the bag's middle */
 export const bagFlap = (hw: number, top: number, z: number, len: number) => slab(12, 18, (u, v) => {
   const x = (u * 2 - 1) * hw;
   const round = 1 - 0.16 * Math.abs(u * 2 - 1) ** 4;
@@ -928,16 +950,13 @@ export const bagFlap = (hw: number, top: number, z: number, len: number) => slab
     return V(x, top - 0.019 + 0.019 * Math.cos(a), z - 0.025 - 0.0345 * Math.sin(a));
   }
   return V(x, top - 0.019 - (s - 0.105), z - 0.0595);
-}, 0.012);
-
-/** what lies on the back */
-export const ON_BACK: InkOpts = { lies: [0, 0, -1], back: 0.002 };
+}, 0.0095);
 
 const PACK_MAKERS: Record<string, (h: Hat, c: Colors) => void> = {
   satchel(h, c) {
     // a school bag: a stiff box, a flap over its back with two buckles, a tag
     const z = -0.168;
-    h.add(rbox(0.215, 0.2, 0.1, 0.035).translate(0, 0.335, z), c[0], 'ink', ON_BACK);
+    h.add(rbox(0.215, 0.2, 0.1, 0.035).translate(0, 0.335, z), c[0]);
     h.add(bagFlap(0.112, 0.4415, z, 0.245), c[1]);
     for (const k of [-1, 1]) {
       h.add(rbox(0.024, 0.125, 0.008, 0.008).translate(k * 0.058, 0.325, z - 0.062), shade(c[0], 0.62), 'bare');
@@ -962,8 +981,7 @@ const PACK_MAKERS: Record<string, (h: Hat, c: Colors) => void> = {
     // the weave: pale strips crossing over dark ones
     const rows = 7;
     const cols = 22;
-    // (its line goes round the strips, not into the gaps between them)
-    h.add(surf(cols * 2, rows, (u, v) => P(u, 0.24 + v * 0.17)), shade(c[0], 0.74), 'ink', { like: surf(SEG, 12, (u, v) => P(u, 0.24 + v * 0.17, 0.0012)), crease: Infinity, ...ON_BACK });
+    h.add(surf(cols * 2, rows, (u, v) => P(u, 0.24 + v * 0.17)), shade(c[0], 0.74), 'ink', { like: surf(SEG * 2, 12, (u, v) => P(u, 0.24 + v * 0.17)) });
     const bits: THREE.BufferGeometry[] = [];
     for (let j = 0; j < rows; j++) for (let i = 0; i < cols; i++) {
       if ((i + j) % 2) continue;
@@ -974,7 +992,7 @@ const PACK_MAKERS: Record<string, (h: Hat, c: Colors) => void> = {
       const e = P(-u, 0.24);
       return V(e.x * (1 - v), 0.24, z + (e.z - z) * (1 - v));
     }), shade(c[0], 0.7));
-    const rim = (y: number, r: number) => h.add(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(Array.from({ length: 28 }, (_, i) => P(i / 28, y, 0.0045)), true), 84, r, 10, true), c[1], 'ink', { round: r, back: -0.004, most: 0.006 });
+    const rim = (y: number, r: number) => h.add(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(Array.from({ length: 28 }, (_, i) => P(i / 28, y, 0.0045)), true), 84, r, 10, true), c[1], 'ink', { most: 0.006 });
     rim(0.245, 0.0085);
     rim(0.41, 0.0085);
     h.add(surf(40, 6, (u, v) => {
@@ -1022,7 +1040,7 @@ const PACK_MAKERS: Record<string, (h: Hat, c: Colors) => void> = {
     h.add(beak.geo(18, 16), (p) => {
       const d = bz - p.z;
       return d < 0.006 ? '#56677c' : d < 0.0125 ? '#f4cf57' : c[2];
-    }, 'ink', { back: 0.012 });
+    });
   },
   guitar(h, c) {
     // an acoustic guitar worn aslant, its neck up past one shoulder
@@ -1049,7 +1067,7 @@ const PACK_MAKERS: Record<string, (h: Hat, c: Colors) => void> = {
     };
     const ex = (s: THREE.Shape, d: number, b = 0.004) => new THREE.ExtrudeGeometry([s], { depth: d, bevelEnabled: true, bevelSize: b, bevelThickness: b, bevelSegments: 2, curveSegments: 6 });
     g([
-      [ex(body(1), 0.045).translate(0, 0, -0.024), (p) => (Math.abs(p.z) < 0.017 ? c[1] : c[0]), 'ink', ON_BACK],
+      [ex(body(1), 0.045).translate(0, 0, -0.024), (p) => (Math.abs(p.z) < 0.017 ? c[1] : c[0])],
       [new THREE.CylinderGeometry(0.028, 0.028, 0.004, 24).rotateX(PI / 2).translate(0, 0.02, 0.0265), '#2a1a14', 'bare'],
       [new THREE.TorusGeometry(0.031, 0.0035, 6, 28).translate(0, 0.02, 0.0265), c[2], 'bare'],
       [rbox(0.07, 0.014, 0.01, 0.005).translate(0, -0.055, 0.029), c[1], 'bare'],
@@ -1176,9 +1194,9 @@ const EXTRAS: Record<string, (h: Hat, c: Colors) => void> = {
   },
   pack_whale(h, c) {
     // it sits on a soft pad
-    h.add(rbox(0.172, 0.215, 0.028, 0.044).translate(0, 0.342, -0.129), shade(c[0], 0.62), 'ink', { ...ON_BACK, round: 0.0132 });
+    h.add(rbox(0.172, 0.215, 0.028, 0.044).translate(0, 0.342, -0.129), shade(c[0], 0.62));
   },
-  pack_chest(h, c) {
+  pack_chest(h) {
     // the gold and a pearl in the gap under the lid
     const coins: [number, number, number, number][] = [[-0.07, 0.369, -0.236, 0.3], [-0.04, 0.375, -0.243, -0.2], [-0.008, 0.371, -0.24, 0.5], [0.024, 0.377, -0.244, 0.1], [0.056, 0.371, -0.238, -0.4], [0.079, 0.367, -0.23, 0.2], [-0.024, 0.383, -0.226, 0], [0.04, 0.384, -0.226, 0.3], [-0.058, 0.382, -0.224, -0.1]];
     for (const [x, y, z, a] of coins) h.add(new THREE.CylinderGeometry(0.0165, 0.0165, 0.006, 16).rotateX(0.62 + a * 0.3).rotateZ(a).translate(x, y, z), '#f7cf52');
@@ -1212,7 +1230,7 @@ function modelled(slot: 'hat' | 'pack', def: Wearable, color: number): THREE.Gro
   const colors = def.colors[color] ?? def.colors[0];
   const whole = () =>
     made(`${id}:${color}`, () => {
-      const g = wearModel(id, def.colors[0], colors, def.model!.keep, def.id === 'camping' ? { lies: ON_BACK.lies } : undefined);
+      const g = wearModel(id, def.colors[0], colors, def.model!.keep);
       const more = EXTRAS[id];
       if (!g || !more) return g;
       const { E, m } = frame(CHIBI_FIT);
@@ -1252,14 +1270,14 @@ export function hatOf(i: number, color: number): THREE.Group | null {
   });
 }
 
-/** something on the face for the head bone; hair: the hair's colour (beards) */
-export function faceOf(i: number, color: number, hair: string): THREE.Group | null {
+/** something on the face for the head bone; hair: the hair's colour (beards); sunk: how its strap goes round the back (see FACE_MAKERS) */
+export function faceOf(i: number, color: number, hair: string, sunk: 0 | 1 | 2 = 0): THREE.Group | null {
   const def = FACES[i];
   const make = def && FACE_MAKERS[def.id];
   if (!make) return null;
-  return made(`face:${i}:${color}:${def.id === 'beard' ? hair : ''}`, () => {
+  return made(`face:${i}:${color}:${def.id === 'beard' ? hair : ''}:${sunk}`, () => {
     const h = new Hat(0);
-    make(h, def.colors[color] ?? def.colors[0], hair);
+    make(h, def.colors[color] ?? def.colors[0], hair, sunk);
     return finish(h, new THREE.Matrix4());
   });
 }

@@ -55,7 +55,7 @@ export const ROOM = 0.05;
 export type Kind = 'ink' | 'trim' | 'bare' | 'glow' | 'plaid';
 export type Paint = THREE.ColorRepresentation | ((p: V3) => THREE.ColorRepresentation);
 
-const TRIM: InkOpts = { back: 0.06, crease: Infinity };
+const TRIM: InkOpts = { edge: 0.06 };
 
 /** A hat in the making: its parts in the hat's upright frame (the ball's units). */
 export class Hat {
@@ -181,11 +181,8 @@ export function finish(h: Hat, m: THREE.Matrix4): THREE.Group {
     groups.set(kind, list);
     g.applyMatrix4(m);
     if (part.kind === 'glow' || part.kind === 'bare') continue;
-    const line = { ...part.line };
-    if (typeof line.round === 'number') line.round *= size;
+    const line: InkOpts = { ...part.line, whole: true };
     if (line.most) line.most *= size;
-    if (line.lies) line.lies = V(...line.lies).transformDirection(m).toArray();
-    if (line.middle) line.middle = new THREE.BufferAttribute(line.middle.slice(), 3).applyMatrix4(m).array as Float32Array;
     for (const k of ['like', 'border'] as const) if (line[k]) line[k] = line[k].clone().applyMatrix4(m);
     lines.push(inkLine(g, line));
   }
@@ -326,12 +323,17 @@ export class Crown {
     const r = a.r + a.nr * out;
     return v.set(Math.sin(th) * r, a.y + a.ny * out, Math.cos(th) * r);
   }
-  geo(segs = SEG): THREE.LatheGeometry {
+  /** the crown itself. under: how far up it a band covers it (arc length): that part has no line of its own */
+  geo(segs = SEG, under = 0): THREE.LatheGeometry {
     const pts = [...this.lip, ...this.pts].map(([r, y]) => new THREE.Vector2(r, y));
     const g = new THREE.LatheGeometry(pts, segs);
+    if (under) {
+      const { r, y } = this.at(under);
+      return lined(g, { like: new THREE.LatheGeometry([new THREE.Vector2(r, y), ...this.pts.filter((_, i) => this.s[i] > under + 1e-4).map((p) => new THREE.Vector2(...p))], segs) });
+    }
     // a line along its lower edge, as if its lip were hardly there (a thick roll is round enough to have its own)
     if (this.lip.length > 2) return g;
-    const line: InkOpts = { crease: Infinity, rims: [turnedRim(this.pts.length + 1, segs, 1, 1)] };
+    const line: InkOpts = { rims: [turnedRim(this.pts.length + 1, segs, 1, 1)] };
     const [r, y] = this.pts[0];
     return lined(g, { like: lined(new THREE.LatheGeometry([new THREE.Vector2(r - 0.004, y + 0.002), ...pts.slice(this.lip.length)], segs), line) });
   }
@@ -339,7 +341,7 @@ export class Crown {
   above(y: number, segs = SEG): THREE.LatheGeometry {
     const { r } = this.at(this.sAt(y));
     const pts = [[r - 0.06, y - 0.002], [r, y], ...this.pts.filter((p) => p[1] > y + 1e-4)].map(([a, b]) => new THREE.Vector2(a, b));
-    return lined(new THREE.LatheGeometry(pts, segs), { crease: Infinity });
+    return new THREE.LatheGeometry(pts, segs);
   }
   /** A flat line straight up the crown at turn th, from arc length s0 to s1 (half: half its width). It lies on the crown, and has no line of its own round it. */
   seam(th: number, s0: number, s1: number, half: number): THREE.BufferGeometry {
@@ -366,7 +368,7 @@ export function crownOf(pts: Prof, room: number, lip = 0.05): Crown {
   return new Crown(body, [[r0 - lip, y0 + lip * 0.5], [r0 - lip * 0.3, y0 - lip * 0.2]]);
 }
 
-/** A band round a crown between arc lengths s0 and s1, standing `out` off it. onBrim: its lower edge is inside a brim. */
+/** A band round a crown between arc lengths s0 and s1, standing `out` off it. onBrim: it comes up out of a brim at s0 (its line there lies on it). */
 export function band(cr: Crown, s0: number, s1: number, out: number, onBrim = false, segs = SEG): THREE.LatheGeometry {
   const pts: THREE.Vector2[] = [];
   const n = Math.max(2, Math.ceil((s1 - s0) / 0.03));
@@ -379,14 +381,7 @@ export function band(cr: Crown, s0: number, s1: number, out: number, onBrim = fa
   const b = cr.at(s1);
   pts.push(new THREE.Vector2(b.r - b.nr * 0.01, b.y - b.ny * 0.01));
   const g = new THREE.LatheGeometry(pts, segs);
-  // on a brim, its line is as deep as its middle at its lower edge: it goes all the way down to the brim
-  const p = g.attributes.position;
-  const middle = onBrim ? new Float32Array(p.count * 3) : undefined;
-  if (middle) for (let i = 0; i < p.count; i++) {
-    const up = Math.min(1, Math.max(0, ((i % (n + 3)) - 1) / n));
-    middle.set([p.getX(i) * up, p.getY(i), p.getZ(i) * up], i * 3);
-  }
-  return lined(g, { back: 0.003, middle, lies: onBrim ? [0, 1, 0] : undefined, rims: [turnedRim(n + 3, segs, 1, 1), turnedRim(n + 3, segs, n + 1, -1)] });
+  return lined(g, { rims: [{ ...turnedRim(n + 3, segs, 1, 1), on: onBrim }, turnedRim(n + 3, segs, n + 1, -1)] });
 }
 
 /** Turn a shape made facing +z (up +y, about the origin) to stand on the crown at
@@ -434,11 +429,13 @@ export function slab(nu: number, nv: number, P: (u: number, v: number) => V3, th
     uvs.push([i / nu, j / nv]);
   }
   const idx = (i: number, j: number) => j * cols + (wrapU ? ((i % nu) + nu) % nu : i);
-  // normals of a face from its neighbours
+  // normals of a face from its neighbours (where a row is all one point, from those in the row next to it)
   const normals = (face: V3[]) => face.map((_, k) => {
     const i = k % cols;
     const j = Math.floor(k / cols);
-    const du = V().subVectors(face[idx(wrapU ? i + 1 : Math.min(nu, i + 1), j)], face[idx(wrapU ? i - 1 : Math.max(0, i - 1), j)]);
+    const across = (row: number) => V().subVectors(face[idx(wrapU ? i + 1 : Math.min(nu, i + 1), row)], face[idx(wrapU ? i - 1 : Math.max(0, i - 1), row)]);
+    let du = across(j);
+    if (du.lengthSq() < 1e-12) du = across(j ? j - 1 : 1);
     const dv = V().subVectors(face[idx(i, Math.min(nv, j + 1))], face[idx(i, Math.max(0, j - 1))]);
     return V().crossVectors(du, dv).normalize();
   });
@@ -448,33 +445,37 @@ export function slab(nu: number, nv: number, P: (u: number, v: number) => V3, th
   const pos: number[] = [];
   const nor: number[] = [];
   const uv: number[] = [];
-  // a quad facing `o`, smooth-shaded with the normals given (or flat)
-  const quad = (q: V3[], u4: [number, number][], o: V3, n4?: V3[]) => {
-    const f = V().crossVectors(V().subVectors(q[1], q[0]), V().subVectors(q[2], q[0]));
-    const order = f.dot(o) >= 0 ? [0, 1, 2, 0, 2, 3] : [0, 2, 1, 0, 3, 2];
-    const flat = n4 ? null : f.normalize().multiplyScalar(f.dot(o) >= 0 ? 1 : -1);
-    for (const k of order) {
-      pos.push(q[k].x, q[k].y, q[k].z);
-      const n = n4 ? n4[k] : flat!;
-      nor.push(n.x, n.y, n.z);
-      uv.push(...u4[k]);
-    }
+  const index: number[] = [];
+  const corner = (p: V3, n: V3, at: [number, number]) => {
+    pos.push(p.x, p.y, p.z);
+    nor.push(n.x, n.y, n.z);
+    uv.push(...at);
   };
+  // two faces between four corners (their places, and their numbers), facing `o`
+  const quad = (q: V3[], k: number[], o: V3) => {
+    const f = V().crossVectors(V().subVectors(q[1], q[0]), V().subVectors(q[2], q[0]));
+    const way = f.dot(o) >= 0;
+    index.push(...(way ? [k[0], k[1], k[2], k[0], k[2], k[3]] : [k[0], k[2], k[1], k[0], k[3], k[2]]));
+    return f.normalize().multiplyScalar(way ? 1 : -1);
+  };
+  // the corners of the two faces, then those of its edges (which are shaded by themselves)
+  top.forEach((p, k) => corner(p, nrm[k], uvs[k]));
+  bot.forEach((p, k) => corner(p, down[k], uvs[k]));
   for (let j = 0; j < nv; j++) for (let i = 0; i < nu; i++) {
     const k4 = [idx(i, j), idx(i + 1, j), idx(i + 1, j + 1), idx(i, j + 1)];
-    const u4 = k4.map((k) => uvs[k]);
-    quad(k4.map((k) => top[k]), u4, nrm[k4[0]], k4.map((k) => nrm[k]));
-    quad(k4.map((k) => bot[k]), u4, down[k4[0]], k4.map((k) => down[k]));
+    quad(k4.map((k) => top[k]), k4, nrm[k4[0]]);
+    quad(k4.map((k) => bot[k]), k4.map((k) => k + top.length), down[k4[0]]);
   }
-  // the edges
-  const edge = (ks: number[], out: (k: number, n: number) => V3) => {
+  const edge = (ks: number[], out: (k: number) => V3) => {
     for (let e = 0; e + 1 < ks.length; e++) {
-      const a = ks[e];
-      const b = ks[e + 1];
-      quad([top[a], top[b], bot[b], bot[a]], [uvs[a], uvs[b], uvs[b], uvs[a]], out(a, b));
+      const [a, b] = [ks[e], ks[e + 1]];
+      const at = pos.length / 3;
+      const q = [top[a], top[b], bot[b], bot[a]];
+      const n = quad(q, [at, at + 1, at + 2, at + 3], out(a));
+      q.forEach((p, k) => corner(p, n, uvs[k % 3 ? b : a]));
     }
   };
-  const row = (j: number) => Array.from({ length: (wrapU ? nu + 1 : nu + 1) }, (_, i) => idx(i, j));
+  const row = (j: number) => Array.from({ length: nu + 1 }, (_, i) => idx(i, j));
   const col = (i: number) => Array.from({ length: nv + 1 }, (_, j) => idx(i, j));
   const away = (k: number, toward: number) => V().subVectors(top[k], top[toward]);
   edge(row(0), (a) => away(a, idx(a % cols, 1)));
@@ -487,27 +488,28 @@ export function slab(nu: number, nv: number, P: (u: number, v: number) => V3, th
   g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
   g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
   g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  g.setIndex(index);
+  g.userData.grid = [nv + 1, cols, wrapU, true];
   return g;
 }
 
-/** A brim all round: from radius rIn at height y0 out by w(th), drooping by droop (more towards the edge), plus curl(th) at the edge. */
-export function brim(rIn: number, y0: number, w: (th: number) => number, droop: number, thick: number, curl: (th: number) => number = () => 0, wave = 0, waves = 0): THREE.BufferGeometry {
-  // it begins inside the head (its first row): from below, a gap beside the ears was a black hook (the inside of the hat's line)
-  const g = slab(
-    Math.max(SEG * 2, waves * 10),
-    7,
-    (u, k) => {
-      const th = u * TAU;
-      const v = Math.max(0, k * 7 - 1) / 6;
-      const r = (k ? rIn : 0.78) + v * w(th) + wave * v * Math.sin(th * waves);
-      const y = y0 - droop * v ** 1.5 + curl(th) * v * v;
-      return V(Math.sin(th) * r, y, Math.cos(th) * r);
-    },
-    thick,
-    true,
-  );
-  // where it only just bends over itself there is no line
-  return lined(g, { back: 0.1 });
+/**
+ * A brim all round: from radius rIn at height y0 out by w(th), drooping by droop (more towards the edge), plus curl(th) at the edge.
+ * corded: a cord is sewn round its edge, which has no line of its own then.
+ */
+export function brim(rIn: number, y0: number, w: (th: number) => number, droop: number, thick: number, curl: (th: number) => number = () => 0, wave = 0, waves = 0, corded = false): THREE.BufferGeometry {
+  // below, it ends close to the forehead (at the back: off the hair), with a line there and a lining over it; its upper side goes on into the head
+  const rSkin = Math.min(rIn, ballR(y0, -0.025));
+  const at = (u: number, k: number, upper: boolean, thin: number) => {
+    const th = u * TAU;
+    const v = Math.max(0, k * 7 - 1) / 6;
+    const from = v ? rIn : upper && !k ? 0.78 : upper ? rIn : rIn + (rSkin - rIn) * smooth(-0.7, -0.4, Math.cos(th));
+    const r = from + v * w(th) + wave * v * Math.sin(th * waves);
+    const y = y0 - droop * v ** 1.5 + curl(th) * v * v + (upper ? thick : k ? 0 : thick - 0.01) + (v === 1 ? thin * (upper ? -1 : 1) : 0);
+    return V(Math.sin(th) * r, y, Math.cos(th) * r);
+  };
+  const made = (thin: number) => slab(Math.max(SEG * 2, waves * 10), 7, (u, k) => at(u, k, false, thin), 0, true, (u, k) => at(u, k, true, thin));
+  return corded ? lined(made(0), { like: made(thick * 0.49) }) : made(0);
 }
 
 /** A point on a peak over the eyes: half-width wd (radians round the head), length len, sloping down and curving down at the sides. u: across it, v: from the head out. */
@@ -539,12 +541,12 @@ export function flap(th: number, wd: number, y0: number, y1: number, out: number
 
 /** A tube along points (a cord, a seam, a braid). */
 export function cord(pts: V3[], r: number, closed = false, segs = 0): THREE.BufferGeometry {
-  return lined(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts, closed), segs || Math.max(8, pts.length * 4), r, 6, closed), { round: r });
+  return new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts, closed), segs || Math.max(8, pts.length * 4), r, 6, closed);
 }
 
 /** A ball, squashed to a shape (rivets, buttons, seeds). */
 export function blob(r: number, sx = 1, sy = 1, sz = 1, w = 10, h = 8): THREE.BufferGeometry {
-  return lined(new THREE.SphereGeometry(r, w, h).scale(sx, sy, sz), { round: 'ball' });
+  return new THREE.SphereGeometry(r, w, h).scale(sx, sy, sz);
 }
 
 // ---------------------------------------------------------------- flat pictures
@@ -752,12 +754,12 @@ export function bowWing(k: number, len: number, w0: number, w1: number, puff: nu
   }
   const g = new THREE.BufferGeometry().setFromPoints(pos);
   g.setIndex(idx);
-  return { geo: lined(shadeWhole(g), { back: 0.004, crease: Infinity }), at: (t, w) => P(t, w, 1) };
+  return { geo: shadeWhole(g), at: (t, w) => P(t, w, 1) };
 }
 
 /** a bow of a ribbon, facing +z: its two loops and the knot */
 export function bow(size: number): THREE.BufferGeometry[] {
-  return [...[-1, 1].map((k) => bowWing(k, 0.15 * size, 0.028 * size, 0.08 * size, 0.042 * size).geo), lined(blob(0.038 * size, 1, 1.05, 0.75, 14, 10).translate(0, 0, 0.026 * size), { round: undefined, back: 0 })];
+  return [...[-1, 1].map((k) => bowWing(k, 0.15 * size, 0.028 * size, 0.08 * size, 0.042 * size).geo), blob(0.038 * size, 1, 1.05, 0.75, 14, 10).translate(0, 0, 0.026 * size)];
 }
 
 /** a daisy facing +z: petals and the middle */
@@ -786,22 +788,21 @@ export function shadeWhole<G extends THREE.BufferGeometry>(g: G): G {
   return g;
 }
 
-/** a soft fleece tube along points, bumpy all over (the bumps meet where it closes) */
-export function fleece(pts: V3[], r: number, closed = false, taper = true, back = 0.001): THREE.BufferGeometry {
+/** a soft fleece tube along points, bumpy all over (the bumps meet where it closes): each about three times as long as it is thick */
+export function fleece(pts: V3[], r: number, closed = false, taper = true): THREE.BufferGeometry {
   const curve = new THREE.CatmullRomCurve3(pts, closed);
   const segs = Math.max(24, pts.length * 10);
   const g = new THREE.TubeGeometry(curve, segs, r, 10, closed);
-  // (its ways out lean this way and that on the bumps: they do not lead to its middle)
-  const middle = new Float32Array(Array.from({ length: segs + 1 }, (_, i) => Array(11).fill(curve.getPointAt(i / segs).toArray())).flat(2));
   const p = g.attributes.position;
   const n = g.attributes.normal;
   const uv = g.attributes.uv;
+  const waves = Math.max(4, Math.round(curve.getLength() / (3.3 * r)));
   for (let i = 0; i < p.count; i++) {
     const u = uv.getX(i);
     const w = uv.getY(i);
-    const k = (taper && !closed ? Math.min(1, Math.sin(Math.PI * u) * 3) : 1) * (1 + 0.11 * Math.sin(TAU * (u * 14 + w)) * Math.sin(TAU * (w * 3 + u * 6))) - 1;
+    const k = (taper && !closed ? Math.min(1, Math.sin(Math.PI * u) * 3) : 1) * (1 + 0.11 * Math.sin(TAU * (u * waves + w)) * Math.sin(TAU * (w * 3 + u * Math.round(waves * 0.43)))) - 1;
     p.setXYZ(i, p.getX(i) + n.getX(i) * r * k, p.getY(i) + n.getY(i) * r * k, p.getZ(i) + n.getZ(i) * r * k);
   }
-  return lined(shadeWhole(g), { middle, back, crease: Infinity });
+  return shadeWhole(g);
 }
 

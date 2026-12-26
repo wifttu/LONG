@@ -1,0 +1,195 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><style>html,body{margin:0;background:#fbf1da}canvas{display:block}</style></head>
+<body><script type="module">
+// Looks for faults in the lines round worn things: every thing is turned round and seen from three heights,
+// and each pixel is looked at for
+//   gap: a short stretch of an edge with no line, between two that have one
+//   off: a line with something else between it and its edge;  stray: a line that is not beside any edge
+//   dot: a bit of line by itself;  hole: a small hole in a line
+//   ?set=hat|face|neck|pack|gear  &only=1,2  &turns=16  &pitches=0.09,-0.12,0.4  &view=head|face|neck|back|body
+// The spots are left in window.spots; with window.SHOW = spots (of a run before) it draws them, blown up.
+import * as THREE from 'three';
+import { makeChibiRig } from '/src/client/three/chibi.ts';
+import { DEFAULT_LOOK, encodeLook } from '/src/shared/data/looks.ts';
+import { HATS, FACES, NECKS, PACKS } from '/src/shared/data/wardrobe.ts';
+import { animateRig } from '/src/client/three/rig.ts';
+import { inkUniforms } from '/src/client/three/toon.ts';
+import { Hat } from '/src/client/three/hatkit.ts';
+import { wear } from '/src/client/three/wear.ts';
+import { loadOneModel } from '/src/client/three/models.ts';
+const q = new URLSearchParams(location.search);
+const SHOW = window.SHOW;
+const set = q.get('set') || 'hat';
+const T = Number(q.get('t') || 0.006);
+const VIEWS = { head: [0.72, 0.72, 0.76], face: [0.56, 0.4, 0.66], neck: [0.42, 0.3, 0.44], back: [0.6, 0.6, 0.4], body: [0.9, 1.1, 0.5] };
+const [W, H, MID] = VIEWS[q.get('view') || { hat: 'head', face: 'face', neck: 'neck', pack: 'back', gear: 'body' }[set]];
+const px = Number(q.get('px') || 733);
+const cw = Math.round(W * px), ch = Math.round(H * px), dist = 1.95, near = 0.05, far = 20;
+const only = q.get('only')?.split(',').map(Number);
+const items = [];
+if (set === 'gear') q.get('gear').split(',').forEach((w, i) => items.push([w, {}, w, i]));
+else ({ hat: HATS, face: FACES, neck: NECKS, pack: PACKS })[set].forEach((d, i) => { if (i && (!only || only.includes(i))) items.push([d.name, { [set]: i }, '|', i]); });
+
+if (!SHOW) {
+  THREE.ColorManagement.enabled = false;
+  // each part gets a number for its colour; red: full where it has a line
+  let no = 0;
+  const add = Hat.prototype.add;
+  Hat.prototype.add = function (geo, paint, kind = 'ink', line) {
+    const id = 1 + (no++ % 250);
+    return add.call(this, geo, '#' + (kind === 'bare' || kind === 'glow' ? '80' : 'ff') + id.toString(16).padStart(2, '0') + '00', kind, line);
+  };
+}
+const r = new THREE.WebGLRenderer({ antialias: !!SHOW, preserveDrawingBuffer: true });
+r.setPixelRatio(1); r.setSize(cw, ch, false); r.setClearColor(SHOW ? 0xfbf1da : 0, SHOW ? 1 : 0);
+r.outputColorSpace = SHOW ? THREE.SRGBColorSpace : THREE.LinearSRGBColorSpace;
+inkUniforms.uInkRes.value.set(cw, ch);
+inkUniforms.uInkPx.value = 3;
+const scene = new THREE.Scene(); scene.add(new THREE.HemisphereLight(0xffffff, 0x9a8a78, 2.4));
+const sun = new THREE.DirectionalLight(0xffffff, 1.5); sun.position.set(1.5, 3, 2.5); scene.add(sun);
+const cam = new THREE.PerspectiveCamera((2 * Math.atan(H / 2 / dist) * 180) / Math.PI, W / H, near, far);
+for (const [, l] of items) for (const [slot, d] of [['hat', HATS[l.hat]], ['pack', PACKS[l.pack]]]) if (d?.model) await loadOneModel(`wear_${slot}_${d.id}`, '/assets/models/');
+const rigs = new Map();
+const rigOf = (n) => {
+  if (rigs.has(n)) return rigs.get(n);
+  const [, look, on] = items[n];
+  const rig = makeChibiRig(encodeLook({ ...DEFAULT_LOOK, ...look }), 1, 'high');
+  wear(rig, on);
+  for (let i = 0; i < 30; i++) animateRig(rig, { speed: 0, walk: 1.5, run: 3.5, sprint: 6, t: 0.4 + i / 30 }, 1 / 30);
+  rigs.set(n, rig);
+  return rig;
+};
+const look = (rig, yaw, pitch) => {
+  rig.root.rotation.y = yaw; rig.root.updateMatrixWorld(true);
+  cam.position.set(0, MID + Math.sin(pitch) * dist, Math.cos(pitch) * dist); cam.lookAt(0, MID, 0);
+};
+
+if (SHOW) {
+  // each spot in the middle of a square, blown up
+  const S = 46, Z = 5, cols = 8;
+  const c = document.createElement('canvas'); c.width = cols * S * Z; c.height = Math.ceil(SHOW.length / cols) * (S * Z + 14); document.body.append(c);
+  const g = c.getContext('2d'); g.imageSmoothingEnabled = false; g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height);
+  SHOW.forEach((s, i) => {
+    const rig = rigOf(items.findIndex((x) => x[3] === s.item)); scene.add(rig.root); look(rig, s.yaw, s.pitch); r.render(scene, cam); rig.root.removeFromParent();
+    const x = (i % cols) * S * Z, y = Math.floor(i / cols) * (S * Z + 14);
+    g.drawImage(r.domElement, s.x - S / 2, ch - s.y - S / 2, S, S, x, y, S * Z - 2, S * Z - 2);
+    g.fillStyle = '#c02020'; g.font = '700 11px sans-serif'; g.fillText(`${s.kind} ${s.n} ${s.name} ${s.yaw.toFixed(2)}/${s.pitch}`, x + 2, y + S * Z + 10);
+  });
+} else {
+  const target = new THREE.WebGLRenderTarget(cw, ch, { type: THREE.FloatType, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter });
+  // flat colours, with the depth in the fourth number
+  const flat = (o, side) => {
+    const m = new THREE.MeshBasicMaterial({ ...o, side, toneMapped: false });
+    m.onBeforeCompile = (sh) => { sh.fragmentShader = sh.fragmentShader.replace('#include <dithering_fragment>', 'gl_FragColor.a = gl_FragCoord.z;'); };
+    return m;
+  };
+  const isInk = (m) => !Array.isArray(m) && m.type === 'MeshBasicMaterial' && !m.vertexColors && m.side === THREE.BackSide;
+  const mats = new Map();
+  const mat = (key, make) => { if (!mats.has(key)) mats.set(key, make()); return mats.get(key); };
+  const each = (rig, f) => rig.root.traverse((o) => { if (o.isMesh) f(o); });
+  const spots = [];
+  const turns = Number(q.get('turns') || 16);
+  const pitches = (q.get('pitches') || '0.09,-0.12,0.4').split(',').map(Number);
+  const A = new Float32Array(cw * ch * 4), B = new Float32Array(cw * ch * 4), Z = new Float32Array(cw * ch), D = new Float32Array(cw * ch), SRC = new Int32Array(cw * ch), SEEN = new Uint8Array(cw * ch);
+  for (let n = 0; n < items.length; n++) {
+    const rig = rigOf(n); scene.add(rig.root);
+    const was = [];
+    each(rig, (o) => was.push([o, o.material, o.visible]));
+    for (const pitch of pitches) for (let k = 0; k < turns; k++) {
+      const yaw = (k / turns) * Math.PI * 2 + 0.05;
+      look(rig, yaw, pitch);
+      const draw = (inkOn, into) => {
+        for (const [o, m] of was) {
+          const side = Array.isArray(m) ? m[0].side : m.side;
+          if (isInk(m)) { o.visible = inkOn; if (inkOn) { m.color.setRGB(o.isSkinnedMesh ? 0 : 1, o.isSkinnedMesh ? 1 : 0, 0); m.toneMapped = false; } continue; }
+          const body = o.isSkinnedMesh;
+          const mk = inkOn ? mat('black' + side, () => flat({ color: 0 }, side))
+            : body ? mat('body' + side, () => flat({ color: 0x000040 }, side))
+            : o.geometry.attributes.color && !m.map ? mat('part' + side, () => flat({ vertexColors: true }, side))
+            : mat('model' + side, () => flat({ color: 0xfffe00 }, side));
+          o.material = Array.isArray(m) ? m.map(() => mk) : mk;
+        }
+        r.setRenderTarget(target); r.clear(); r.render(scene, cam);
+        r.readRenderTargetPixels(target, 0, 0, cw, ch, into);
+        for (const [o, m] of was) o.material = m;
+      };
+      draw(false, A); draw(true, B);
+      const at = (i) => Math.round(A[i * 4] * 255) * 65536 + Math.round(A[i * 4 + 1] * 255) * 256 + Math.round(A[i * 4 + 2] * 255);
+      for (let i = 0; i < Z.length; i++) { const z = A[i * 4 + 3]; Z[i] = z ? (2 * near * far) / (far + near - (z * 2 - 1) * (far - near)) : 99; }
+      const ink = (i) => B[i * 4] > 0.5 || B[i * 4 + 1] > 0.5;
+      // the near side of every edge: where a part stands out before what is behind it, or two parts meet
+      const src = SRC.fill(-1);
+      D.fill(99);
+      const gap = new Set(), lit = new Set();
+      for (let y = 2; y < ch - 2; y++) for (let x = 2; x < cw - 2; x++) {
+        const i = y * cw + x, a = at(i);
+        if (a >> 16 === 0) continue;
+        for (const d of [1, -1, cw, -cw]) {
+          const b = at(i + d), dz = Z[i + d] - Z[i];
+          if ((a !== b && dz > -0.003) || dz > 0.003) { D[i] = 0; src[i] = i; }
+          if (a >> 16 !== 255 || dz < T || (a === b && dz < 0.02)) continue;
+          let on = false;
+          for (let v = -1; v < 2 && !on; v++) for (let u = -1; u < 2; u++) if (ink(i + d + v * cw + u)) { on = true; break; }
+          (on ? lit : gap).add(i + d);
+        }
+      }
+      const pull = (i, j, w) => { if (src[j] >= 0) { const dx = (i % cw) - (src[j] % cw), dy = Math.floor(i / cw) - Math.floor(src[j] / cw), d = Math.hypot(dx, dy); if (d < D[i]) { D[i] = d; src[i] = src[j]; } } };
+      for (let y = 1; y < ch - 1; y++) for (let x = 1; x < cw - 1; x++) { const i = y * cw + x; pull(i, i - 1); pull(i, i - cw); pull(i, i - cw - 1); pull(i, i - cw + 1); }
+      for (let y = ch - 2; y > 0; y--) for (let x = cw - 2; x > 0; x--) { const i = y * cw + x; pull(i, i + 1); pull(i, i + cw); pull(i, i + cw + 1); pull(i, i + cw - 1); }
+      const bad = { stray: new Set(), off: new Set(), dot: new Set(), hole: new Set(), gap: new Set() };
+      for (let y = 8; y < ch - 8; y++) for (let x = 8; x < cw - 8; x++) {
+        const i = y * cw + x;
+        if (B[i * 4] <= 0.5) continue;
+        if (D[i] > 6.5) { bad.stray.add(i); continue; }
+        // on the way to its edge there is nothing but line
+        const p = src[i], dx = (p % cw) - x, dy = Math.floor(p / cw) - y, n = Math.max(Math.abs(dx), Math.abs(dy));
+        for (let k = 1; k < n; k++) { const j = i + Math.round((dx * k) / n) + Math.round((dy * k) / n) * cw; if (!ink(j) && at(j) !== at(p)) { bad.off.add(i); break; } }
+      }
+      // bits of line by themselves, and small holes in it
+      const seen = SEEN.fill(0);
+      for (let y = 8; y < ch - 8; y++) for (let x = 8; x < cw - 8; x++) {
+        const i = y * cw + x;
+        if (seen[i]) continue;
+        const on = ink(i), most = on ? 14 : 10, l = [i];
+        let thing = B[i * 4] > 0.5;
+        seen[i] = 1;
+        for (let j = 0; j < l.length; j++) for (const d of on ? [1, -1, cw, -cw, cw + 1, cw - 1, -cw + 1, -cw - 1] : [1, -1, cw, -cw]) {
+          const k = l[j] + d;
+          if (k < 0 || k >= SEEN.length || ink(k) !== on) continue;
+          if (B[k * 4] > 0.5) thing = true;
+          if (!seen[k]) { seen[k] = 1; l.push(k); }
+        }
+        if (l.length > most) continue;
+        if (on ? thing : true) for (const k of l) bad[on ? 'dot' : 'hole'].add(k);
+      }
+      // a short stretch with no line between two with one
+      while (gap.size) {
+        const first = gap.values().next().value; gap.delete(first);
+        const l = [first];
+        for (let j = 0; j < l.length; j++) for (let v = -2; v < 3; v++) for (let u = -2; u < 3; u++) { const w = l[j] + v * cw + u; if (gap.delete(w)) l.push(w); }
+        if (l.length > 24) continue;
+        const near = new Set();
+        for (const j of l) for (let v = -4; v < 5; v++) for (let u = -4; u < 5; u++) { const w = j + v * cw + u; if (lit.has(w)) near.add(w); }
+        let groups = 0;
+        while (near.size) { const f = near.values().next().value; near.delete(f); const m = [f]; for (let j = 0; j < m.length; j++) for (let v = -2; v < 3; v++) for (let u = -2; u < 3; u++) { const w = m[j] + v * cw + u; if (near.delete(w)) m.push(w); } if (m.length > 1) groups++; }
+        if (groups > 1) for (const j of l) bad.gap.add(j);
+      }
+      for (const [kind, s] of Object.entries(bad)) {
+        // those close together are one spot
+        while (s.size) {
+          const first = s.values().next().value; s.delete(first);
+          const l = [first];
+          for (let j = 0; j < l.length; j++) for (let v = -5; v < 6; v++) for (let u = -5; u < 6; u++) { const w = l[j] + v * cw + u; if (s.delete(w)) l.push(w); }
+          if (l.length < Number(q.get('least') || 2)) continue;
+          const x = l.reduce((t, i) => t + (i % cw), 0) / l.length, y = l.reduce((t, i) => t + Math.floor(i / cw), 0) / l.length;
+          if (x < 12 || y < 12 || x > cw - 12 || y > ch - 12) continue;
+          spots.push({ kind, n: l.length, name: items[n][0], item: items[n][3], yaw, pitch, x: Math.round(x), y: Math.round(y) });
+        }
+      }
+    }
+    rig.root.removeFromParent();
+  }
+  window.spots = spots;
+}
+document.title = 'done';
+</script></body></html>

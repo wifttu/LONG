@@ -1,9 +1,11 @@
 // The shapes that draw the ink line round the player and round what is worn:
 // the thing itself seen from behind and pushed out a set width on screen (the
-// hull), and a strip along each sharp edge. A hull alone leaves a gap at a
-// sharp edge (skin shows between the thing and its line) and breaks up into
-// dots where it runs close over another surface; a strip is as deep as its edge
-// all along, so the line there is whole. Drawn with lineMat (toon.ts).
+// hull), and strips along its edges. A hull leaves a gap at a sharp edge (skin
+// shows between the thing and its line) and breaks up into dots where it runs
+// close over another surface; a strip is as deep as its edge all along, so the
+// line there is whole. The player's body has a hull and strips along its sharp
+// edges; what is worn lies close on the body everywhere, so it has strips only,
+// one along each of its edges (`whole`). Drawn with lineMat (toon.ts).
 
 import * as THREE from 'three';
 
@@ -17,8 +19,10 @@ export interface InkOpts {
   round?: number | 'ball' | 'axis';
   /** a round thing beside another: the near side of its line goes back to the middle too, or bits of it would come out through what is beside it */
   level?: boolean;
-  /** the same for a round thing that bends, changes its thickness or has bumps: the middle of the ring each corner is on (x, y, z for each). All of its line is as deep as that: the bumps on its near side have none */
-  middle?: Float32Array;
+  /** strips along all its edges in place of the hull */
+  whole?: boolean;
+  /** a hat that is a model of its own, open below (border): how far behind its place its line is along the open end and just above it (the head bulges out below a hat, and would cover the line), and how far where something of the hat itself is in front of it there */
+  low?: [free: number, covered: number];
   /** the way up from the surface the thing lies on: on its way out the line keeps to that surface; seen aslant it would go under what is beside it */
   lies?: [number, number, number];
   /** edges sharper than this get a strip (radians; Infinity: none) */
@@ -27,20 +31,25 @@ export interface InkOpts {
   even?: number;
   /** edges that get a line wherever their outer side is seen, also where they are close to what is behind them */
   rims?: Rim[];
-  /** a sheet (in the same place): where it ends there is a line, as along the rims */
+  /** a sheet (in the same place): where it ends there is a line, as along the rims (within: on the sheet's side of its edge, not beyond it) */
   border?: THREE.BufferGeometry;
+  within?: boolean;
   /** a simpler shape (in the same place) whose line is drawn instead: ribs and tufts would each get one */
   like?: THREE.BufferGeometry;
   /** the line is never wider than this: seen from afar, small things close together would be all line */
   most?: number;
 }
 
-/** A row of `count` corners along an edge, all the way round: from `start` on, `step` apart. `up`: from each to the corner next to it, in from the edge. */
+/**
+ * A row of `count` corners along an edge, all the way round: from `start` on, `step` apart. `up`: from each to the corner
+ * next to it, in from the edge. on: its line lies on this side of the edge, not beyond it (where it comes up out of another thing).
+ */
 export interface Rim {
   start: number;
   count: number;
   step?: number;
   up: number;
+  on?: boolean;
 }
 
 /** Say how a shape's line is drawn. */
@@ -67,55 +76,82 @@ export function weldMap(pos: THREE.BufferAttribute | THREE.InterleavedBufferAttr
   return { weld, count: at.size };
 }
 
-/** The corners of a line as they are made. */
+/** The corners of a line as they are made (into arrays with room to spare: there are tens of thousands of them). */
 class Lines {
-  private pos: number[] = [];
-  private nor: number[] = [];
-  private a: number[] = [];
-  private b: number[] = [];
+  private pos = new Float32Array(3 * 1024);
+  private nor = new Float32Array(3 * 1024);
+  private a = new Int16Array(4 * 1024);
+  private b = new Int16Array(4 * 1024);
+  private n = 0;
   private idx: number[] = [];
   private most: number;
   constructor(most = Infinity, private lies: [number, number, number] = [0, 0, 0]) {
     this.most = Math.min(1, most / INK_MOST);
   }
 
+  private put(x: number, y: number, z: number, nx: number, ny: number, nz: number, ax: number, ay: number, az: number, aw: number, bx: number, by: number, bz: number, bw: number): number {
+    if (this.n * 3 === this.pos.length) {
+      const more = <T extends Float32Array | Int16Array>(old: T): T => {
+        const next = new (old.constructor as new (n: number) => T)(old.length * 2);
+        next.set(old);
+        return next;
+      };
+      [this.pos, this.nor, this.a, this.b] = [more(this.pos), more(this.nor), more(this.a), more(this.b)];
+    }
+    const i = this.n * 3;
+    const k = this.n * 4;
+    this.pos[i] = x;
+    this.pos[i + 1] = y;
+    this.pos[i + 2] = z;
+    this.nor[i] = nx * this.most;
+    this.nor[i + 1] = ny * this.most;
+    this.nor[i + 2] = nz * this.most;
+    this.a[k] = short(ax);
+    this.a[k + 1] = short(ay);
+    this.a[k + 2] = short(az);
+    this.a[k + 3] = short(aw);
+    this.b[k] = short(bx);
+    this.b[k + 1] = short(by);
+    this.b[k + 2] = short(bz);
+    this.b[k + 3] = short(bw);
+    return this.n++;
+  }
+
   /** a corner of the hull: where it is, its way out, the way from it to the thing's middle (all: also from its near side) */
   corner(p: ArrayLike<number>, n: ArrayLike<number>, mid: ArrayLike<number>, all: boolean, back: number, i = 0): number {
-    this.pos.push(p[i], p[i + 1], p[i + 2]);
-    this.nor.push(n[i] * this.most, n[i + 1] * this.most, n[i + 2] * this.most);
-    this.a.push(short(mid[i] / INK_MID), short(mid[i + 1] / INK_MID), short(mid[i + 2] / INK_MID), all ? short(0.1) : 0);
-    this.b.push(short(this.lies[0]), short(this.lies[1]), short(this.lies[2]), short(back / INK_BACK));
-    return this.pos.length / 3 - 1;
+    const [x, y, z] = this.lies;
+    return this.put(p[i], p[i + 1], p[i + 2], n[i], n[i + 1], n[i + 2], mid[i] / INK_MID, mid[i + 1] / INK_MID, mid[i + 2] / INK_MID, all ? 0.1 : 0, x, y, z, back / INK_BACK);
   }
   tri(a: number, b: number, c: number) {
     this.idx.push(a, b, c);
   }
   /**
    * A strip along the edge from p to q (each with its way out, and the way the two sides of the edge look there).
-   * It shows where one side is seen and the other is turned away; soft: wherever the first is seen, thinner where
-   * that is seen edge on.
+   * It shows where one side is seen and the other is turned away: 'sharp': as soon as the two sides are clearly apart
+   * (thin at first), 'whole': always (one strip goes on where the last one ends). Or wherever the first side is seen,
+   * whatever the other does: 'rim': always, 'soft': thinner where it is seen edge on.
    */
-  strip(p: Edge, q: Edge, back: number, soft = false) {
-    const i = this.pos.length / 3;
-    for (const row of [1, soft ? -0.5 : -1]) for (const e of [p, q]) {
-      this.pos.push(e.at.x, e.at.y, e.at.z);
-      this.nor.push(e.out.x * this.most, e.out.y * this.most, e.out.z * this.most);
-      this.a.push(short(e.f.x), short(e.f.y), short(e.f.z), short(row));
-      this.b.push(short(e.g.x), short(e.g.y), short(e.g.z), short(back / INK_BACK));
+  strip(p: Edge, q: Edge, back: number, kind: keyof typeof STRIP) {
+    const i = this.n;
+    for (let k = 0; k < 4; k++) {
+      const { at, out, f, g } = k % 2 ? q : p;
+      this.put(at.x, at.y, at.z, out.x, out.y, out.z, f.x, f.y, f.z, k < 2 ? 1 : STRIP[kind], g.x, g.y, g.z, back / INK_BACK);
     }
     // seen from both sides
     this.idx.push(i, i + 1, i + 3, i, i + 3, i + 2, i, i + 3, i + 1, i, i + 2, i + 3);
   }
   done(): THREE.BufferGeometry {
     const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.Float32BufferAttribute(this.pos, 3));
-    g.setAttribute('olNormal', new THREE.Float32BufferAttribute(this.nor, 3));
-    g.setAttribute('olA', new THREE.Int16BufferAttribute(this.a, 4, true));
-    g.setAttribute('olB', new THREE.Int16BufferAttribute(this.b, 4, true));
+    g.setAttribute('position', new THREE.BufferAttribute(this.pos.slice(0, this.n * 3), 3));
+    g.setAttribute('olNormal', new THREE.BufferAttribute(this.nor.slice(0, this.n * 3), 3));
+    g.setAttribute('olA', new THREE.BufferAttribute(this.a.slice(0, this.n * 4), 4, true));
+    g.setAttribute('olB', new THREE.BufferAttribute(this.b.slice(0, this.n * 4), 4, true));
     g.setIndex(this.idx);
     return g;
   }
 }
+/** what the outer row of a strip has in olA.w (its inner row: 1), by when it shows */
+const STRIP = { sharp: -1, whole: -0.8, rim: -0.6, soft: -0.4 };
 interface Edge {
   at: THREE.Vector3;
   out: THREE.Vector3;
@@ -124,6 +160,7 @@ interface Edge {
 }
 const short = (v: number) => Math.max(-32767, Math.min(32767, Math.round(v * 32767)));
 
+type Shape = ReturnType<typeof read>;
 /** a shape's corners (those in one place are one: W of them), its faces with their ways out, and each corner's way out */
 function read(geo: THREE.BufferGeometry) {
   const pos = geo.attributes.position;
@@ -163,7 +200,11 @@ function read(geo: THREE.BufferGeometry) {
     /** a face's way out */
     side: (f: number) => new THREE.Vector3().fromArray(FN, f * 3),
     /** a face's corner that is not on the edge from a to b */
-    third: (f: number, a: number, b: number) => point([0, 1, 2].map((c) => F[f * 3 + c]).find((w) => w !== a && w !== b)!),
+    third(f: number, a: number, b: number, to = new THREE.Vector3()) {
+      let k = f * 3;
+      while (F[k] === a || F[k] === b) k++;
+      return to.fromArray(P, F[k] * 3);
+    },
     /** the edges: their two corners and the faces on them */
     edges() {
       const at = new Map<number, number[]>();
@@ -188,15 +229,180 @@ function unit(A: Float32Array) {
   }
 }
 
-/** The shape that draws a thing's line: its hull with one way out per corner, and strips along its sharp edges. */
+/**
+ * How the corners of a shape lie, where they lie in rows (geo.userData.grid): how many rows, how many in each,
+ * whether a row goes all the way round, and whether the rows of its underside follow those of its top (a slab()).
+ */
+export type Grid = [rows: number, cols: number, wrap?: boolean, under?: boolean];
+
+/** how far the shape of a line may be off the thing it goes round: about half a pixel, close up */
+const FINE = 0.0005;
+
+/**
+ * The same shape with only the rows and columns of corners its outline needs (for one made of rows of corners: turned,
+ * a tube, a ball, a surf(), a slab(); others stay as they are): there is a strip for each edge.
+ */
+function fewer(geo: THREE.BufferGeometry): THREE.BufferGeometry {
+  const o = (geo as unknown as { parameters: Record<string, number> & { points: unknown[] } }).parameters;
+  const [rows, cols, wrap, under]: Grid =
+    geo.userData.grid ??
+    (geo.type === 'LatheGeometry' ? [o.segments + 1, o.points.length]
+    : geo.type === 'TubeGeometry' ? [o.tubularSegments + 1, o.radialSegments + 1]
+    : geo.type === 'SphereGeometry' ? [o.heightSegments + 1, o.widthSegments + 1]
+    : geo.type === 'TorusGeometry' ? [o.radialSegments + 1, o.tubularSegments + 1]
+    : [0, 0]);
+  const pos = geo.attributes.position;
+  const index = geo.index;
+  if (!index || !rows || (under ? pos.count < rows * cols * 2 : pos.count !== rows * cols)) return geo;
+  // its corners row by row: over a slab's top and back along its underside, and across its two ends (by their middle)
+  const ends = under && !wrap ? 1 : 0;
+  const R = under ? rows * 2 + 1 : rows;
+  const C = (wrap ? cols + 1 : cols) + 2 * ends;
+  const P = new Float32Array(R * C * 3);
+  const from = (r: number, c: number) => {
+    const k = r % (rows * 2);
+    return (k < rows ? k : rows * 3 - 1 - k) * cols + (c % cols);
+  };
+  for (let r = 0; r < R; r++) for (let c = 0; c < C; c++) {
+    const here = from(r, Math.min(cols, Math.max(0, c - ends)) - (ends && c === C - 1 ? 1 : 0));
+    const p = new THREE.Vector3().fromBufferAttribute(pos, here);
+    if (ends && (c === 0 || c === C - 1)) {
+      // (a hair outwards at its four corners, or the end and the side would not share the edge there)
+      const across = (k: number) => new THREE.Vector3().fromBufferAttribute(pos, k).add(new THREE.Vector3().fromBufferAttribute(pos, (k + rows * cols) % (rows * cols * 2))).multiplyScalar(0.5);
+      p.copy(across(here));
+      if (r % rows === 0 || r % rows === rows - 1) p.addScaledVector(p.clone().sub(across(here + (c ? -1 : 1))).normalize(), 1e-4);
+    }
+    p.toArray(P, (r * C + c) * 3);
+  }
+  // how far corner k is from the straight way from corner a to corner b
+  const off = (k: number, a: number, b: number) => {
+    const [x, y, z] = [P[b] - P[a], P[b + 1] - P[a + 1], P[b + 2] - P[a + 2]];
+    const [u, v, w] = [P[k] - P[a], P[k + 1] - P[a + 1], P[k + 2] - P[a + 2]];
+    const t = Math.min(1, Math.max(0, (u * x + v * y + w * z) / (x * x + y * y + z * z || 1)));
+    return Math.hypot(u - t * x, v - t * y, w - t * z);
+  };
+  // from each one kept as far as those left out stay on the straight way
+  const keep = (n: number, m: number, at: (n: number, m: number) => number) => {
+    const kept = [0];
+    const straight = (a: number, b: number) => {
+      for (let j = 0; j < m; j++) for (let k = a + 1; k < b; k++) if (off(at(k, j), at(a, j), at(b, j)) > FINE) return false;
+      return true;
+    };
+    for (let a = 0; a < n - 1; ) {
+      let b = a + 1;
+      while (b < n - 1 && straight(a, b + 1)) b++;
+      kept.push((a = b));
+    }
+    return kept;
+  };
+  const rs = keep(R, C, (r, c) => (r * C + c) * 3);
+  const cs = keep(C, R, (c, r) => (r * C + c) * 3);
+  // which way round its faces go (seen from one that is not across the seam)
+  let way = 0;
+  for (let t = 0; t < index.count && !way; t += 3) {
+    const [a, b, c] = [0, 1, 2].map((k) => index.getX(t + k)).map((i) => [i % cols, Math.floor(i / cols)]);
+    const area = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+    if (Math.abs(area) === 1) way = area;
+  }
+  const xyz: number[] = [];
+  const idx: number[] = [];
+  for (const r of rs) for (const c of cs) xyz.push(...P.subarray((r * C + c) * 3, (r * C + c) * 3 + 3));
+  const n = cs.length;
+  for (let r = 0; r + 1 < rs.length; r++) for (let c = 0; c + 1 < n; c++) {
+    const [a, b, d, e] = [r * n + c, r * n + c + 1, (r + 1) * n + c + 1, (r + 1) * n + c];
+    idx.push(...(way > 0 ? [a, b, d, a, d, e] : [a, d, b, a, e, d]));
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(xyz, 3));
+  g.setIndex(idx);
+  return g;
+}
+
+/** The edges along the open end of a hat: the lowest of its long ends (it also ends inside, where it is on the head, and has small holes where its parts meet). */
+function openEnd(s: Shape) {
+  const edges = s.edges().filter((e) => e.faces.length === 1);
+  const up = new Map<number, number>();
+  const root = (w: number): number => (up.has(w) ? root(up.get(w)!) : w);
+  for (const { a, b } of edges) if (root(a) !== root(b)) up.set(root(a), root(b));
+  const ends = new Map<number, { edges: typeof edges; long: number; high: number }>();
+  for (const e of edges) {
+    const end = ends.get(root(e.a)) ?? { edges: [], long: 0, high: 0 };
+    ends.set(root(e.a), end);
+    const long = s.point(e.a).distanceTo(s.point(e.b));
+    end.edges.push(e);
+    end.long += long;
+    end.high += long * (s.P[e.a * 3 + 1] + s.P[e.b * 3 + 1]);
+  }
+  const longest = Math.max(...[...ends.values()].map((e) => e.long));
+  const [lowest] = [...ends.values()].filter((e) => e.long > longest / 2).sort((a, b) => a.high / a.long - b.high / b.long);
+  return lowest?.edges ?? [];
+}
+
+/**
+ * For a hat whose line is `low` nearer than its place where it is open below: how far behind its place the line of each
+ * edge there is (`side`: just above the open end, undefined further up; `end`: along it). On its outside, with nothing
+ * of the hat itself close behind, and nothing of it in front that near (the line would come out through that): `low`.
+ */
+function lowOn(s: Shape, N: Float32Array, [low, covered]: [number, number], hem: { a: number; b: number }[]): { side: (a: number, b: number) => number | undefined; end: (p: THREE.Vector3, q: THREE.Vector3, g: THREE.Vector3) => number } {
+  const [NEAR, FREE, OFF] = [0.05, 0.06, 0.003];
+  const ends = [...new Set(hem.flatMap((e) => [e.a, e.b]))].map(s.point);
+  const middle = new THREE.Box3().setFromPoints(ends).getCenter(new THREE.Vector3());
+  // the faces by the cells of space they are in
+  const cells = new Map<string, THREE.Vector3[][]>();
+  const each = (box: THREE.Box3, f: (cell: string) => void) => {
+    const [a, b] = [box.min, box.max].map((v) => v.clone().divideScalar(FREE).floor());
+    for (let x = a.x; x <= b.x; x++) for (let y = a.y; y <= b.y; y++) for (let z = a.z; z <= b.z; z++) f(`${x},${y},${z}`);
+  };
+  for (let f = 0; f < s.F.length; f += 3) {
+    const tri = [0, 1, 2].map((c) => s.point(s.F[f + c]));
+    each(new THREE.Box3().setFromPoints(tri), (c) => (cells.get(c) ?? cells.set(c, []).get(c)!).push(tri));
+  }
+  const ray = new THREE.Ray();
+  const hit = new THREE.Vector3();
+  const free = (from: THREE.Vector3, way: THREE.Vector3, far: number) => {
+    ray.set(from, way);
+    let yes = true;
+    each(new THREE.Box3().setFromPoints([from, ray.at(far, new THREE.Vector3())]), (c) => {
+      if (yes) yes = !cells.get(c)?.some(([u, v, w]) => ray.intersectTriangle(u, v, w, false, hit) && hit.distanceTo(from) < far);
+    });
+    return yes;
+  };
+  const near = Array.from({ length: s.W }, (_, w) => {
+    const p = s.point(w);
+    return ends.some((q) => q.distanceToSquared(p) < NEAR * NEAR);
+  });
+  const front = Math.abs(low) * 1.5;
+  return {
+    side(a, b) {
+      if (!near[a] || !near[b]) return undefined;
+      const [p, q] = [s.point(a), s.point(b)];
+      const n = new THREE.Vector3().fromArray(N, a * 3).add(new THREE.Vector3().fromArray(N, b * 3)).normalize();
+      // seen from outside, the way on past it goes in under the hat
+      const on = q.clone().sub(p).cross(n).normalize();
+      const from = p.add(q).multiplyScalar(0.5);
+      if (n.x * (from.x - middle.x) + n.z * (from.z - middle.z) < 0) return covered;
+      if (on.dot(middle.clone().sub(from)) < 0) on.negate();
+      from.addScaledVector(n, OFF);
+      return free(from, on, FREE) && free(from, on.negate(), front) ? low : covered;
+    },
+    end(p, q, g) {
+      const from = p.clone().add(q).multiplyScalar(0.5).addScaledVector(g, OFF);
+      const out = from.clone().sub(middle).setY(0).normalize();
+      return [-0.6, 0, 0.6].every((turn) => free(from, out.clone().applyAxisAngle(THREE.Object3D.DEFAULT_UP, turn), front)) ? low : covered;
+    },
+  };
+}
+
+/** The shape that draws a thing's line: its hull with one way out per corner, and strips along its edges. */
 export function inkLine(geo: THREE.BufferGeometry, o: InkOpts = geo.userData.ink ?? {}): THREE.BufferGeometry {
   if (o.like) return inkLine(o.like, { ...o.like.userData.ink, ...o, like: undefined });
   const back = o.back ?? 0.02;
-  const edge = o.edge ?? -0.001;
+  const edge = o.edge ?? (o.whole ? -0.004 : -0.001);
   const crease = o.crease ?? (o.round === undefined ? 0.6 : Infinity);
   const pos = geo.attributes.position;
-  const s = read(geo);
-  const { W, weld, P, F } = s;
+  const plain = o.whole ? fewer(geo) : geo;
+  const s = read(plain);
+  const { W, P, F } = s;
   let N = s.N;
   for (let round = 0; round < (o.even ?? 0); round++) {
     const M = N.slice();
@@ -208,71 +414,103 @@ export function inkLine(geo: THREE.BufferGeometry, o: InkOpts = geo.userData.ink
     unit(M);
     N = M;
   }
-
-  // from each corner to the middle of the thing (straight in from it: seen aslant, the outline of something flat is not as deep as its middle)
-  const mid = new Float32Array(W * 3);
-  const box = new THREE.Box3().setFromArray(P);
-  if (o.round === 'axis') {
-    const c = box.getCenter(new THREE.Vector3());
-    for (let i = 0; i < W * 3; i += 3) {
-      const l = Math.hypot(N[i], N[i + 2]) || 1;
-      const in_ = ((c.x - P[i]) * N[i] + (c.z - P[i + 2]) * N[i + 2]) / l / l;
-      mid.set([N[i] * in_, 0, N[i + 2] * in_], i);
-    }
-  } else if (o.round) {
-    const r = o.round === 'ball' ? Math.min(...box.getSize(new THREE.Vector3()).toArray()) / 2 : o.round;
-    for (let i = 0; i < W * 3; i++) mid[i] = -N[i] * r;
-  }
-  else if (o.middle) for (let i = 0; i < pos.count; i++) for (let k = 0; k < 3; k++) mid[weld[i] * 3 + k] = o.middle[i * 3 + k] - P[weld[i] * 3 + k];
-
   const out = new Lines(o.most, o.lies);
-  const used = new Int32Array(W).fill(-1);
-  const corner = (w: number) => (used[w] < 0 ? (used[w] = out.corner(P, N, mid, !!(o.middle || o.level), back, w * 3)) : used[w]);
-  for (let f = 0; f < F.length; f += 3) out.tri(corner(F[f]), corner(F[f + 1]), corner(F[f + 2]));
+  const hem = o.low === undefined ? null : openEnd(s);
+  const low = hem && lowOn(s, N, o.low!, hem);
+
+  if (!o.whole) {
+    // from each corner to the middle of the thing (straight in from it: seen aslant, the outline of something flat is not as deep as its middle)
+    const mid = new Float32Array(W * 3);
+    const box = new THREE.Box3().setFromArray(P);
+    if (o.round === 'axis') {
+      const c = box.getCenter(new THREE.Vector3());
+      for (let i = 0; i < W * 3; i += 3) {
+        const l = Math.hypot(N[i], N[i + 2]) || 1;
+        const in_ = ((c.x - P[i]) * N[i] + (c.z - P[i + 2]) * N[i + 2]) / l / l;
+        mid.set([N[i] * in_, 0, N[i + 2] * in_], i);
+      }
+    } else if (o.round) {
+      const r = o.round === 'ball' ? Math.min(...box.getSize(new THREE.Vector3()).toArray()) / 2 : o.round;
+      for (let i = 0; i < W * 3; i++) mid[i] = -N[i] * r;
+    }
+    const used = new Int32Array(W).fill(-1);
+    const corner = (w: number) => (used[w] < 0 ? (used[w] = out.corner(P, N, mid, !!o.level, back, w * 3)) : used[w]);
+    for (let f = 0; f < F.length; f += 3) out.tri(corner(F[f]), corner(F[f + 1]), corner(F[f + 2]));
+  }
 
   // along a rim the line goes out along the side that is seen, and a little off it for where that is seen edge on
   const off = (g: THREE.Vector3, f: THREE.Vector3) => g.clone().addScaledVector(f, 0.15).normalize();
-  for (const { start, count, step = 1, up } of o.rims ?? []) {
+  for (const { start, count, step = 1, up, on } of o.rims ?? []) {
     const no = (i: number) => start + ((i + count) % count) * step;
     const at = (i: number) => new THREE.Vector3().fromBufferAttribute(pos, i);
+    if (!geo.attributes.normal) geo.computeVertexNormals();
     const row = Array.from({ length: count }, (_, i): Edge => {
       const here = at(no(i));
       const along = at(no(i + 1)).sub(at(no(i - 1))).normalize();
       const g = here.clone().sub(at(no(i) + up));
       g.addScaledVector(along, -g.dot(along)).normalize();
       const f = new THREE.Vector3().crossVectors(g, along).normalize();
-      if (f.dot(new THREE.Vector3().fromArray(N, weld[no(i)] * 3)) < 0) f.negate();
+      if (f.dot(new THREE.Vector3().fromBufferAttribute(geo.attributes.normal, no(i))) < 0) f.negate();
+      if (on) g.negate();
       return { at: here, out: off(g, f), f, g };
     });
-    for (let i = 0; i < count; i++) out.strip(row[i], row[(i + 1) % count], edge, true);
+    for (let i = 0; i < count; i++) out.strip(row[i], row[(i + 1) % count], edge, o.whole ? 'rim' : 'soft');
   }
   if (o.border) {
-    const b = read(o.border);
-    const ends = b.edges().filter((e) => e.faces.length === 1).map((e) => {
+    const b = o.border === plain ? s : read(o.border);
+    const ends = (hem ?? b.edges().filter((e) => e.faces.length === 1)).map((e) => {
       const at = b.point(e.a);
       const along = b.point(e.b).sub(at).normalize();
       const g = at.sub(b.third(e.faces[0], e.a, e.b));
       return { ...e, f: b.side(e.faces[0]), g: g.addScaledVector(along, -g.dot(along)).normalize() };
     });
-    // (one way out where two of them meet)
-    const g = Array.from({ length: b.W }, () => new THREE.Vector3());
-    for (const e of ends) for (const w of [e.a, e.b]) g[w].add(e.g);
+    // (one way out where two of them meet, but round a corner each has its own)
+    const at = Array.from({ length: b.W }, () => ({ f: new THREE.Vector3(), g: new THREE.Vector3() }));
+    for (const e of ends) for (const w of [e.a, e.b]) {
+      at[w].f.add(e.f);
+      at[w].g.add(e.g);
+    }
+    for (const k of at) {
+      k.f.normalize();
+      k.g.normalize();
+    }
+    const corners = new Map<number, [Edge, number][]>();
     for (const e of ends) {
-      const [p, q] = [e.a, e.b].map((w): Edge => ({ at: b.point(w), out: off(g[w].normalize(), e.f), f: e.f, g: e.g }));
-      out.strip(p, q, edge, true);
+      const [p, q] = [e.a, e.b].map((w): Edge => {
+        const { f, g } = o.whole && at[w].g.dot(e.g) > 0.8 && at[w].f.dot(e.f) > 0.8 ? at[w] : e;
+        const way = o.within ? g.clone().negate() : g;
+        return { at: b.point(w), out: off(o.whole ? way : at[w].g, f), f, g: way };
+      });
+      const deep = low ? low.end(p.at, q.at, e.g) : edge;
+      out.strip(p, q, deep, o.whole ? 'rim' : 'soft');
+      if (o.whole) for (const [w, k] of [[e.a, p], [e.b, q]] as const) corners.set(w, [...(corners.get(w) ?? []), [k, deep]]);
+    }
+    // (there, a piece from the one way out to the other: the line would have a small gap)
+    for (const two of corners.values()) {
+      if (two.length !== 2) continue;
+      const [[p, a], [q, c]] = two;
+      if (p.f !== q.f) out.strip(p, q, Math.min(a, c), 'rim');
     }
   }
 
-  // the sharp edges: where two faces meet, bent outwards
-  if (crease === Infinity) return out.done();
-  const least = Math.cos(Math.min(Math.PI, crease));
+  // the edges that stand out: where two faces meet, bent outwards (bent inwards, the other face comes up in front of this one)
+  if (!o.whole && crease === Infinity) return out.done();
+  // (whole: also where they hardly bend at all, or its line has a gap wherever its outline runs over such a place)
+  const least = o.whole ? 0.99999999 : Math.cos(Math.min(Math.PI, crease));
+  const [f, g] = [new THREE.Vector3(), new THREE.Vector3()];
+  const [p, q] = [0, 1].map((): Edge => ({ at: new THREE.Vector3(), out: new THREE.Vector3(), f, g }));
+  const over = new THREE.Vector3();
   for (const { a, b, faces } of s.edges()) {
     if (faces.length !== 2) continue;
-    const [f, g] = faces.map(s.side);
-    // (not one that is bent inwards: there the other face comes up in front of this one)
-    if (f.dot(g) > least || s.third(faces[1], a, b).sub(s.point(a)).dot(f) > -1e-9) continue;
-    const [p, q] = [a, b].map((w): Edge => ({ at: s.point(w), out: new THREE.Vector3().fromArray(N, w * 3), f, g }));
-    out.strip(p, q, edge);
+    f.fromArray(s.FN, faces[0] * 3);
+    g.fromArray(s.FN, faces[1] * 3);
+    if (f.dot(g) > least) continue;
+    p.at.fromArray(P, a * 3);
+    if (s.third(faces[1], a, b, over).sub(p.at).dot(f) > -1e-9) continue;
+    q.at.fromArray(P, b * 3);
+    p.out.fromArray(N, a * 3);
+    q.out.fromArray(N, b * 3);
+    out.strip(p, q, low?.side(a, b) ?? edge, o.whole ? 'whole' : 'sharp');
   }
   return out.done();
 }

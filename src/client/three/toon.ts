@@ -156,10 +156,13 @@ export function lineMat(color: number): THREE.MeshBasicMaterial {
           vec3 lies = vec3(0.0);
           if (olA.w > 0.25) wide = 0.0; // the row of a strip that stays on the edge
           else if (olA.w < -0.25) {
-            // its other row goes out where one side of the edge is seen and the other is turned away (it begins thin,
-            // and stays until the next edge of a thin thing has its own)
+            // its other row goes out where one side of the edge is seen and the other is turned away (a sharp one's
+            // begins thin, and stays until the next edge of a thin thing has its own)
             float f = dot(turn * olA.xyz, eye), g = dot(turn * olB.xyz, eye);
-            wide = olA.w < -0.75 ? smoothstep(-0.1, -0.05, max(f, g)) * smoothstep(0.0, 0.025, -min(f, g)) : smoothstep(0.0, 0.1, f);
+            if (olA.w < -0.9) wide = smoothstep(-0.1, -0.05, max(f, g)) * smoothstep(0.0, 0.025, -min(f, g));
+            else if (olA.w < -0.7) wide = max(f, g) > 0.0 && min(f, g) <= 0.0 ? 1.0 : 0.0;
+            else if (olA.w < -0.5) wide = f > -0.05 ? 1.0 : 0.0; // (on a little, until the edge across from it has its own)
+            else wide = smoothstep(0.0, 0.1, f);
             if (wide < 0.3) wide = 0.0; // (a line thinner than that would be dots)
           } else {
             // the far side of a round thing comes up to its middle (where that is known at each corner, its near side goes back
@@ -177,6 +180,12 @@ export function lineMat(color: number): THREE.MeshBasicMaterial {
           if (most < 0.995) px = min(px, most * ${INK_MOST.toFixed(4)} * size * unit);
           px *= wide;
           vec2 dir = (projectionMatrix * vec4(turn * olNormal, 0.0)).xy * uInkRes;
+          if (olA.w < -0.5 && olA.w > -0.7) {
+            // along a rim: straight away from it on screen, on the side its own face is not on
+            vec2 along = (projectionMatrix * vec4(turn * cross(olA.xyz, olB.xyz), 0.0)).xy * uInkRes;
+            vec2 away = (projectionMatrix * vec4(turn * olB.xyz, 0.0)).xy * uInkRes;
+            dir = vec2(-along.y, along.x) * (dot(vec2(-along.y, along.x), away) < 0.0 ? -1.0 : 1.0);
+          }
           dir = length(dir) > 1e-6 ? normalize(dir) : vec2(0.0);
           float near = -deep * size;
           // on its way out it keeps to the surface the thing lies on
