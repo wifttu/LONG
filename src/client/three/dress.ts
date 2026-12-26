@@ -52,9 +52,10 @@ class Horn {
     const { c, r, N, B } = this.at(t);
     return c.addScaledVector(N, Math.cos(phi) * (r * this.sx + out)).addScaledVector(B, Math.sin(phi) * (r * this.sz + out));
   }
-  geo(nu = 24, nv = 24): THREE.BufferGeometry {
+  /** keep: one of its rings is exactly there (the one nearest to it) */
+  geo(nu = 24, nv = 24, keep = 0): THREE.BufferGeometry {
     // the rings are worked out once each, not once a point
-    const rows = Array.from({ length: nv + 1 }, (_, j) => this.at(j / nv));
+    const rows = Array.from({ length: nv + 1 }, (_, j) => this.at(j === Math.round(keep * nv) ? keep : j / nv));
     const g = surf(nu, nv, (u, v) => {
       const { c, r, N, B } = rows[Math.round(v * nv)];
       return c.clone().addScaledVector(N, Math.cos(u * TAU) * r * this.sx).addScaledVector(B, Math.sin(u * TAU) * r * this.sz);
@@ -251,10 +252,10 @@ const HAT_MAKERS: Record<string, (h: Hat, E: number, c: Colors) => void> = {
       return g;
     };
     const cr = new Crown(holding(curved([[r0, E], [r0 + 0.02, E + 0.12], [1.16, E + 0.2], [1.33, E + 0.36], [1.36, E + 0.5], [1.26, E + 0.66], [0.95, E + 0.86], [0.5, 1.16], [0, 1.2]], 5), 0.06), [[r0 - 0.06, E + 0.03], [r0 - 0.02, E - 0.005]]);
-    // its band: straight up, leaning with it, and high enough to cover where the beret goes in under itself (the line there would end beside the band's)
+    // its band: straight up, leaning with it, and high enough to cover where the beret goes in under itself (the line there would end beside the band's); its line is a little in front, or the beret hanging over it would hide half of it
     const high = 0.145;
     h.add(lean(cr.geo(SEG, high)), c[0]);
-    h.add(lean(band(new Crown([[r0, E], [r0 + 0.02, E + 0.2]]), 0, high, 0.035)), c[1]);
+    h.add(lean(band(new Crown([[r0, E], [r0 + 0.02, E + 0.2]]), 0, high, 0.035)), c[1], 'ink', { edge: -0.03 });
     h.add(lean(new Horn([V(0, 1.17, 0), V(0.01, 1.27, 0), V(0.05, 1.355, 0.02), V(0.06, 1.38, 0.025)], [0.038, 0.035, 0.036, 0]).geo(12, 12)), c[1]);
   },
   paper(h, E, c) {
@@ -507,7 +508,10 @@ const HAT_MAKERS: Record<string, (h: Hat, E: number, c: Colors) => void> = {
     // a soft pointed hat falling over to one side: fleece round it, a wool ball at its tip
     const r0 = rimR(0.08, E);
     const horn = new Horn([V(0, E, 0), V(0, 0.5, 0), V(0.03, 0.92, -0.02), V(0.24, 1.3, -0.05), V(0.68, 1.4, -0.06), V(1.06, 1.12, -0.04), V(1.22, 0.72, 0)], [r0, 1.0, 0.72, 0.44, 0.29, 0.19, 0.12], V(0, 0, 1), 1, 1, 0.8);
-    h.add(horn.geo(40, 44), c[0]);
+    // (just over the tufts, where it comes up out of the fleece, it has a line of its own: theirs would be in bits there)
+    let t = 0;
+    for (let k = horn.at(t); k.c.y < E + 0.08 || Math.hypot(k.r - r0 - 0.11, k.c.y - E - 0.08) < 0.158; k = horn.at(t)) t += 0.001;
+    h.add(horn.geo(40, 44, t), c[0], 'ink', { rims: [{ start: 40 * Math.round(t * 44), count: 40, up: 40, back: -0.01 }] });
     const roll: V3[] = [];
     for (let i = 0; i < 48; i++) roll.push(V(Math.sin((i / 48) * TAU) * (r0 + 0.11), E + 0.08, Math.cos((i / 48) * TAU) * (r0 + 0.11)));
     h.add(fleece(roll, 0.15, true), c[1]);
@@ -958,7 +962,7 @@ const PACK_MAKERS: Record<string, (h: Hat, c: Colors) => void> = {
   satchel(h, c) {
     // a school bag: a stiff box, a flap over its back with two buckles, a tag
     const z = -0.168;
-    h.add(rbox(0.215, 0.2, 0.1, 0.035).translate(0, 0.335, z), c[0]);
+    h.add(rbox(0.215, 0.192, 0.1, 0.035).translate(0, 0.331, z), c[0]); // (clear of the flap over it, or bits of its line come out through that)
     h.add(bagFlap(0.112, 0.4415, z, 0.245), c[1]);
     for (const k of [-1, 1]) {
       h.add(rbox(0.024, 0.125, 0.008, 0.008).translate(k * 0.058, 0.325, z - 0.062), shade(c[0], 0.62), 'bare');

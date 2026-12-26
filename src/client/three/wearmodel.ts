@@ -5,14 +5,30 @@
 
 import * as THREE from 'three';
 import { outline } from './hatkit';
+import { evenEnd, type InkOpts } from './ink';
 import { getModel, hasAsset, loadOneModel } from './models';
 import { toon } from './toon';
 
 const keyOf = (id: string) => `wear_${id}`;
 
+/** the round part of a hat whose front is not quite round, or that hangs a little over its brim (its outline there would be two lines side by side) */
+const DIPS: Record<string, InkOpts['dips']> = {
+  hat_octopus: { middle: [0, 0.37, 0], size: [0.283, 0.292, 0.251], within: 0.25, rise: 0.06 },
+  hat_lobster: { middle: [0, 0.23, 0], size: [0.3, 0.275, 0.275], within: 0.25, rise: 0.06 },
+  hat_salmon: { middle: [0, 0.25, 0], size: [0.32, 0.1, 0.32], within: 0.1, rise: 0.06 },
+};
+
 /** id: what the store calls it (hat_octopus) */
 export const wearReady = (id: string) => hasAsset(keyOf(id));
 export const loadWear = (id: string) => loadOneModel(keyOf(id));
+
+const shapes = new WeakMap<THREE.BufferGeometry, THREE.BufferGeometry>();
+function shapeOf(id: string, geo: THREE.BufferGeometry): THREE.BufferGeometry {
+  if (!id.startsWith('hat_')) return geo;
+  let s = shapes.get(geo);
+  if (!s) shapes.set(geo, (s = evenEnd(geo)));
+  return s;
+}
 
 /** The model in one of its colourings; null when it is not loaded. from: the colours in its picture, to: what they become, keep: what stays. */
 export function wearModel(id: string, from: readonly string[], to: readonly string[], keep: readonly string[]): THREE.Group | null {
@@ -20,10 +36,11 @@ export function wearModel(id: string, from: readonly string[], to: readonly stri
   const m = getModel(keyOf(id))!;
   const map = (m.material as THREE.MeshToonMaterial).map;
   if (!map) return null;
-  const mesh = new THREE.Mesh(m.geometry, toon({ map: from === to ? map : repainted(map, from, to, keep) }, 0.2));
+  const geo = shapeOf(id, m.geometry);
+  const mesh = new THREE.Mesh(geo, toon({ map: from === to ? map : repainted(map, from, to, keep) }, 0.2));
   mesh.castShadow = true;
   // (such a model's skin is bumpy: its ways out are evened out, and small dents have no line; a hat is open below, and there it ends in a line too)
-  mesh.add(outline(m.geometry, { whole: true, even: 3, ...(id.startsWith('hat_') ? { edge: 0.016, border: m.geometry, low: [-0.02, 0.0125] } : { edge: 0.01 }) }));
+  mesh.add(outline(geo, { whole: true, even: 3, ...(id.startsWith('hat_') ? { edge: 0.016, border: geo, low: [-0.02, 0.0125], dips: DIPS[id] } : { edge: 0.01 }) }));
   const g = new THREE.Group();
   g.add(mesh);
   return g;

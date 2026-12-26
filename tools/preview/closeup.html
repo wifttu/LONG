@@ -62,9 +62,9 @@ show.forEach(([name, look, yaw, on], n) => {
   wear(rig, on);
   for (let i = 0; i < 30; i++) animateRig(rig, { speed: 0, walk: 1.5, run: 3.5, sprint: 6, t: 0.4 + i / 30 }, 1 / 30);
   if (q.get('dbg')) rig.root.traverse((o) => {
-    // dbg=red: the ink in red   dbg=ink: only the ink, both sides seen   dbg=bare: no ink
+    // dbg=red, dbg=pink (a colour nothing worn has): the ink in red   dbg=ink: only the ink, both sides seen   dbg=bare: no ink
     const m = o.material; if (!m || Array.isArray(m) || m.type !== 'MeshBasicMaterial' || m.vertexColors) { if (q.get('dbg') === 'ink' && o.isMesh) o.visible = o.children.length ? true : false; return; }
-    if (q.get('dbg') === 'bare') o.visible = false; else m.color.set('#ff0000');
+    if (q.get('dbg') === 'bare') o.visible = false; else m.color.set(q.get('dbg') === 'pink' ? '#ff00ff' : '#ff0000');
   });
   // inkof=6,7: only the lines of these bones
   if (q.get('inkof')) rig.root.traverse((o) => {

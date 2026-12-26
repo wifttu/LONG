@@ -602,7 +602,7 @@ function backParts(id: string): Hat | null {
   }
   if (id === 'deer_pack') {
     // deer hide sewn over a frame of old wood: a spotted pack, a darker flap, two side poles
-    h.add(rbox(0.215, 0.21, 0.1, 0.04).translate(0, 0.325, z), '#9a6a43');
+    h.add(rbox(0.215, 0.202, 0.1, 0.04).translate(0, 0.321, z), '#9a6a43'); // (clear of the flap over it)
     h.add(bagFlap(0.112, 0.4365, z, 0.17), '#7d5233');
     const spot = (x: number, y: number, r: number, out: number) => h.add(blob(r, 1, 0.9, 0.25, 14, 10).translate(x, y, z - out), '#f1e3c8', 'bare');
     for (const [x, y, r] of [[-0.066, 0.318, 0.015], [0.03, 0.326, 0.017], [-0.018, 0.282, 0.016], [0.072, 0.28, 0.014], [-0.072, 0.262, 0.012], [0.026, 0.25, 0.013]]) spot(x, y, r, 0.05);
