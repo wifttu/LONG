@@ -7,6 +7,7 @@ import { settings } from '../settings';
 import { confirmBox, h, iconArt, initPopups } from './core';
 import { customizeView } from './customize';
 import { screenRows, setRow, soundRows, toggle } from './devset';
+import { fullButton } from './fullscreen';
 import { openStore } from './storeui';
 
 declare const __BUILD_DATE__: string;
@@ -90,6 +91,7 @@ export function showTitle(host: HTMLElement, hooks: TitleHooks) {
     h('div', { class: 't-shade' }),
     h('div', { class: 't-ver' }, `노르빅 섬 테스트 버전 · ${buildLabel()}`),
     stage,
+    fullButton('t-full'),
     h('div', { class: 't-credit' }, '캐릭터 이미지: Higgsfield로 생성 · 게임 시스템: Longvinter에서 영감'),
     // for making the island (testing builds only)
     h('button', { class: 't-dev', onclick: () => hooks.startEditor() }, '맵 편집 (개발용)'),
@@ -119,7 +121,7 @@ export function showTitle(host: HTMLElement, hooks: TitleHooks) {
     h(
       'div',
       { class: 't-sheet' },
-      h('div', { class: 't-head' }, h('button', { class: 't-back', onclick: () => go('main') }, icon('back'), '뒤로'), h('div', { class: 't-htitle' }, title)),
+      h('div', { class: 't-head' }, h('button', { class: 't-back', onclick: () => go('main') }, icon('back'), '뒤로'), h('div', { class: 't-htitle' }, title), fullButton()),
       h('div', { class: 't-body' }, body),
     );
 

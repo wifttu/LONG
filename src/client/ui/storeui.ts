@@ -3,6 +3,7 @@
 // Prices are in gems; for now buying is a test purchase that unlocks the item
 // without charging anything (real payments come with the app release).
 
+import { fullButton } from './fullscreen';
 import { SOLD } from '../../shared/data/wardrobe';
 import { GEM_NAME, STORE_ITEMS, itemPicture, owns, testPurchase, wearing, type StoreItem } from '../store';
 import { LookThumbs, type ThumbView } from '../three/lookthumbs';
@@ -49,6 +50,7 @@ export function openStore(opts: { tab?: StoreTab; onClose?: () => void } = {}) {
         h('div', { class: 'store-title' }, gem('store-gem'), '상점'),
         tabs,
         h('div', { class: 'store-note' }, '테스트 버전: 구매해도 결제되지 않아요'),
+        fullButton(),
       ),
       body,
     ),

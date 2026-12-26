@@ -1772,3 +1772,31 @@ body.editing #ui > *:not(.toasts):not(.pop-host):not(.sheet-host):not(.ed) { dis
 .sow-seed span { position: absolute; right: 3px; bottom: 0; font-size: 12px; color: var(--c-ink); text-shadow: 0 0 3px #fff, 0 0 3px #fff; }
 #darkbar { padding-left: 11px; color: #8c2f27; background: rgba(251, 227, 223, .96); }
 #darkbar .pw-bolt { filter: grayscale(1); opacity: .75; }
+
+/* full screen button (title, wardrobe, store) */
+.full-btn { flex: none; width: 36px; height: 36px; padding: 0; border: 0; border-radius: 12px; display: grid; place-items: center; background: var(--c-cream); box-shadow: 0 3px 0 var(--c-edge-d); cursor: pointer; }
+.full-btn:active { transform: translateY(2px); box-shadow: 0 1px 0 var(--c-edge-d); }
+.full-btn .ui-art { width: 26px; height: 26px; }
+.t-head > .t-htitle + .full-btn { margin-left: auto; }
+.t-full { position: absolute; z-index: 3; top: calc(8px + var(--sat)); right: calc(12px + var(--sar)); width: 44px; height: 44px; }
+.t-full .ui-art { width: 32px; height: 32px; }
+.t-in .t-full { display: none; }
+.full-note { position: fixed; z-index: 200; left: 50%; top: calc(12px + var(--sat)); transform: translateX(-50%); max-width: 90vw; padding: 9px 16px; border-radius: 12px; font-size: 14px; color: #fff; background: rgba(20, 40, 44, .94); pointer-events: none; }
+
+/* very low windows (a phone browser with its bars showing): the wardrobe keeps a whole row of things in view */
+@media (max-height: 330px) {
+  .t-stage:has(.t-cust) { padding-top: calc(4px + var(--sat)); padding-bottom: calc(4px + var(--sab)); }
+  .t-cust .t-head { padding: 3px 8px 5px; }
+  .t-cust .t-back, .t-cust .full-btn { height: 30px; }
+  .t-cust .cz-segb { height: 24px; }
+  .cz { padding: 5px 8px 7px; }
+  .cz-right, .cz-left { gap: 4px; }
+  .cz-tab { height: 26px; font-size: 13.5px; }
+  .cz-bar { min-height: 32px; }
+  .cz-bar .cz-sws { padding-top: 5px; padding-bottom: 5px; }
+  .cz-bar .cz-sw:not(.tiny) { width: 22px; height: 22px; }
+  .cz-part { height: 22px; }
+  .cz-hand { height: 26px; }
+  .cz-btn { height: 31px; }
+  .cz-left .cz-name { padding: 4px 10px; }
+}

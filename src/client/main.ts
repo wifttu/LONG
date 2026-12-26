@@ -19,6 +19,7 @@ import { generateWorld, officialEdits } from '../shared/world/mapgen';
 import { clearLocalEdits, loadLocalEdits } from './editor/session';
 import { openEditor, type EditorStart } from './editor/editor';
 applyCss();
+import { fullscreenOnFirstTap } from './ui/fullscreen';
 import { initHud } from './ui/hud';
 import { World3D } from './three/world3d';
 
@@ -184,15 +185,7 @@ document.addEventListener('pointerdown', () => unlockAudio(), { once: true });
   lock.className = 'rotate-lock';
   lock.innerHTML = '<div class="phone"></div><div>휴대폰을 가로로 돌려 주세요</div><div style="font-size:14px;opacity:.75">노르빅 섬은 가로 화면 전용입니다</div>';
   document.body.append(lock);
-  const tryLock = async () => {
-    try {
-      if (!document.fullscreenElement && document.documentElement.requestFullscreen) await document.documentElement.requestFullscreen();
-      await (screen.orientation as ScreenOrientation & { lock?: (o: string) => Promise<void> }).lock?.('landscape');
-    } catch {
-      /* not allowed here (iframe, iOS): the overlay still asks */
-    }
-  };
-  if (matchMedia('(pointer:coarse)').matches) document.addEventListener('pointerdown', () => void tryLock(), { once: true });
+  if (matchMedia('(pointer:coarse)').matches) fullscreenOnFirstTap();
 }
 // debug/testing handle
 // debug handle for the preview/test scripts in tools/preview

@@ -1,6 +1,7 @@
 // Always-on HUD: energy, money, clock, minimap, action buttons, chat,
 // fishing and placement overlays, death screen. Also routes server UI events.
 
+import { toggleFullscreen } from './fullscreen';
 import { FISH_SPOT_MAX, SURFACE_H, TILE } from '../../shared/constants';
 import { ownedItems } from '../store';
 import { EMOTES } from '../../shared/data/emotes';
@@ -166,7 +167,7 @@ export function initHud(root: HTMLElement) {
     h('button', { class: 'round grp', id: 'btn-mount', onclick: () => act('mount'), title: '탈것' }, art('ui_mount')),
     h('button', { class: 'round', id: 'btn-people', onclick: () => (sheetOpen('people') ? closeSheet() : openPeople()), title: '사람들 (팀·거래)' }, art('ui_wave')),
     h('button', { class: 'round grp', id: 'btn-photo', onclick: () => photoMode(true), title: '사진 모드' }, cameraIcon()),
-    h('button', { class: 'round', id: 'btn-full', onclick: () => toggleFullscreen(), title: '전체 화면' }, art('ui_fullscreen')),
+    h('button', { class: 'round', id: 'btn-full', onclick: () => void toggleFullscreen(), title: '전체 화면' }, art('ui_fullscreen')),
     h('button', { class: 'round grp cheat-btn', onclick: () => cheatMenu(), title: '치트 (테스트용)' }, art('ui_tools')),
   );
   const quick = h('div', { class: 'quickbar', id: 'quickbar' });
@@ -434,18 +435,6 @@ function addChat(ev: Extract<GameEvent, { k: 'chat' }>) {
     els.chatHist.append(chatLine(ev.from, ev.text, ev.ch));
     while (els.chatHist.children.length > CHAT_HIST) els.chatHist.firstElementChild?.remove();
     if (end) els.chatHist.scrollTop = els.chatHist.scrollHeight;
-  }
-}
-
-async function toggleFullscreen() {
-  try {
-    if (document.fullscreenElement) await document.exitFullscreen();
-    else {
-      await document.documentElement.requestFullscreen();
-      await (screen.orientation as ScreenOrientation & { lock?: (o: string) => Promise<void> }).lock?.('landscape').catch(() => undefined);
-    }
-  } catch {
-    toast('이 화면에서는 전체 화면이 막혀 있습니다. 링크를 휴대폰 브라우저(크롬)에서 열어 주세요.', 'bad');
   }
 }
 

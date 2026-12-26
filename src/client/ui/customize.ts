@@ -5,6 +5,7 @@
 // Things not owned can be tried on and bought here. Nothing is kept until
 // 적용 (apply); 취소 (cancel) or 뒤로 (back) leave it all as it was.
 
+import { fullButton } from './fullscreen';
 import {
   CLOTH_COLORS, DEFAULT_LOOK, DEFAULT_LOOK_CODE, HAIR_COLORS, HAIR_STYLES, MOUTH_STYLES, OFFERED, OUTFITS, SKIN_TONES,
   decodeLook, encodeLook, ownedLook, randomLook, soldIn, type LookParts,
@@ -445,6 +446,7 @@ export function customizeView(hooks: CustomizeHooks): CustomizeView {
     h('button', { class: 't-back', onclick: back }, hooks.icon('back'), '뒤로'),
     h('div', { class: 't-htitle' }, '옷장'),
     seg,
+    fullButton(),
   );
   const el = h(
     'div',
