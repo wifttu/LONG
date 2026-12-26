@@ -791,8 +791,9 @@ export function shadeWhole<G extends THREE.BufferGeometry>(g: G): G {
 /** a soft fleece tube along points, bumpy all over (the bumps meet where it closes): each about three times as long as it is thick */
 export function fleece(pts: V3[], r: number, closed = false, taper = true): THREE.BufferGeometry {
   const curve = new THREE.CatmullRomCurve3(pts, closed);
-  const segs = Math.max(24, pts.length * 10);
-  const g = new THREE.TubeGeometry(curve, segs, r, 10, closed);
+  // (fine enough that its line does not jump from one edge to the next)
+  const segs = Math.max(24, Math.round(curve.getLength() / (0.36 * r)));
+  const g = new THREE.TubeGeometry(curve, segs, r, 16, closed);
   const p = g.attributes.position;
   const n = g.attributes.normal;
   const uv = g.attributes.uv;
@@ -800,7 +801,7 @@ export function fleece(pts: V3[], r: number, closed = false, taper = true): THRE
   for (let i = 0; i < p.count; i++) {
     const u = uv.getX(i);
     const w = uv.getY(i);
-    const k = (taper && !closed ? Math.min(1, Math.sin(Math.PI * u) * 3) : 1) * (1 + 0.11 * Math.sin(TAU * (u * waves + w)) * Math.sin(TAU * (w * 3 + u * Math.round(waves * 0.43)))) - 1;
+    const k = (taper && !closed ? Math.min(1, Math.sin(Math.PI * u) * 3) : 1) * (1 + 0.07 * Math.sin(TAU * (u * waves + w)) * Math.sin(TAU * (w * 3 + u * Math.round(waves * 0.43)))) - 1;
     p.setXYZ(i, p.getX(i) + n.getX(i) * r * k, p.getY(i) + n.getY(i) * r * k, p.getZ(i) + n.getZ(i) * r * k);
   }
   return shadeWhole(g);

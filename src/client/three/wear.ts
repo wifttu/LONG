@@ -519,7 +519,7 @@ function hatParts(id: string, E: number): Hat | null {
       const roll: V3[] = [];
       for (let i = 0; i < 48; i++) {
         const th = (i / 48) * TAU;
-        roll.push(V(Math.sin(th) * (r0 + 0.07), E + 0.07, Math.cos(th) * (r0 + 0.07)));
+        roll.push(V(Math.sin(th) * (r0 + 0.09), E + 0.07, Math.cos(th) * (r0 + 0.09)));
       }
       h.add(fleece(roll, 0.12, true), '#fbfaf6');
       for (const k of [-1, 1]) {

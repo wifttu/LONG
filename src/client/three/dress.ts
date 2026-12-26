@@ -251,8 +251,10 @@ const HAT_MAKERS: Record<string, (h: Hat, E: number, c: Colors) => void> = {
       return g;
     };
     const cr = new Crown(holding(curved([[r0, E], [r0 + 0.02, E + 0.12], [1.16, E + 0.2], [1.33, E + 0.36], [1.36, E + 0.5], [1.26, E + 0.66], [0.95, E + 0.86], [0.5, 1.16], [0, 1.2]], 5), 0.06), [[r0 - 0.06, E + 0.03], [r0 - 0.02, E - 0.005]]);
-    h.add(lean(cr.geo(SEG, 0.1)), c[0]);
-    h.add(band(cr, 0, 0.13, 0.03), c[1]);
+    // its band: straight up, leaning with it, and high enough to cover where the beret goes in under itself (the line there would end beside the band's)
+    const high = 0.145;
+    h.add(lean(cr.geo(SEG, high)), c[0]);
+    h.add(lean(band(new Crown([[r0, E], [r0 + 0.02, E + 0.2]]), 0, high, 0.035)), c[1]);
     h.add(lean(new Horn([V(0, 1.17, 0), V(0.01, 1.27, 0), V(0.05, 1.355, 0.02), V(0.06, 1.38, 0.025)], [0.038, 0.035, 0.036, 0]).geo(12, 12)), c[1]);
   },
   paper(h, E, c) {
@@ -507,7 +509,7 @@ const HAT_MAKERS: Record<string, (h: Hat, E: number, c: Colors) => void> = {
     const horn = new Horn([V(0, E, 0), V(0, 0.5, 0), V(0.03, 0.92, -0.02), V(0.24, 1.3, -0.05), V(0.68, 1.4, -0.06), V(1.06, 1.12, -0.04), V(1.22, 0.72, 0)], [r0, 1.0, 0.72, 0.44, 0.29, 0.19, 0.12], V(0, 0, 1), 1, 1, 0.8);
     h.add(horn.geo(40, 44), c[0]);
     const roll: V3[] = [];
-    for (let i = 0; i < 48; i++) roll.push(V(Math.sin((i / 48) * TAU) * (r0 + 0.07), E + 0.08, Math.cos((i / 48) * TAU) * (r0 + 0.07)));
+    for (let i = 0; i < 48; i++) roll.push(V(Math.sin((i / 48) * TAU) * (r0 + 0.11), E + 0.08, Math.cos((i / 48) * TAU) * (r0 + 0.11)));
     h.add(fleece(roll, 0.15, true), c[1]);
     h.add(woolBall(0.22).translate(1.25, 0.56, 0), c[1]);
   },
