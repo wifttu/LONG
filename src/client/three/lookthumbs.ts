@@ -149,8 +149,8 @@ export class LookThumbs {
       for (let i = 0; i < 8; i++) animateRig(rig, { ...IDLE, t: 0 }, 1 / 30);
       const [fov, cy, dist, ly, yaw] = FRAME[view];
       rig.root.rotation.y = yaw;
-      // room above for a tall hat
-      const more = (view === 'body' || view === 'behind') && worn.top ? Math.max(0, worn.top - 0.95) : 0;
+      // room above for a tall hat, or a flag
+      const more = view === 'body' || view === 'behind' ? Math.max(0, (worn.top ?? 0) - 0.95, (worn.over ?? 0) - 0.95) : 0;
       this.cam.fov = fov;
       this.cam.position.set(0, cy + more * 0.5, dist + more * 2.4);
       this.cam.lookAt(0, ly + more * 0.5, 0);

@@ -650,6 +650,8 @@ export interface Worn {
   parts: THREE.Object3D[];
   /** how high the hat reaches above the feet (model units, standing still): emote effects float above it */
   top?: number;
+  /** how high what is on the back reaches (a flag, balloons): pictures leave room for it */
+  over?: number;
 }
 
 /** the highest point of a hat, in its head bone's space */
@@ -714,6 +716,7 @@ export function wear(rig: Rig, key: string, prev?: Worn, still = false): Worn {
   if (!back && look.pack) {
     const own = packOf(look.pack, look.packColor), d = PACKS[look.pack];
     if (own && d.theme === 'wing' && !still) beatWings(own, d.id);
+    if (own && !d.model) out.over = SPINE + hatTop(`pack:${look.pack}`, own);
     dress(own, 2);
   }
   if (still) return out;

@@ -90,6 +90,11 @@ function cutout(h: Hat, lines: readonly (readonly [number, number][])[], wide: n
   const all = (w: number) => lines.flatMap((l) => stroke([...l], w));
   h.add(put(solid(all(wide + 0.0125), deep)), '#2f2731', 'bare');
   h.add(put(ahead(new THREE.ShapeGeometry(all(wide), 8)).translate(0, 0, deep + 0.0014)), color, 'bare');
+  // (its back, seen past the cheek: the same outline the other way round)
+  const back = ahead(new THREE.ShapeGeometry(all(wide), 5)), [ix, n] = [back.index!.array, back.attributes.normal.array];
+  for (let i = 0; i < ix.length; i += 3) [ix[i], ix[i + 1]] = [ix[i + 1], ix[i]];
+  for (let i = 2; i < n.length; i += 3) n[i] = -1;
+  h.add(put(back.translate(0, 0, -0.0014)), color, 'bare');
 }
 const round = (cx: number, cy: number, rx: number, ry: number, from: number, to: number, n = 12) => Array.from({ length: n + 1 }, (_, i) => [cx + Math.cos(from + ((to - from) * i) / n) * rx, cy + Math.sin(from + ((to - from) * i) / n) * ry] as [number, number]);
 
@@ -182,12 +187,12 @@ const SPECS: Record<string, Maker> = {
     const put = (x: number, yaw: number, z: number) => (g: THREE.BufferGeometry) => g.rotateY(yaw).translate(x, EY, z);
     const two = (w: number, t: number): [number, number][][] => [[...round(0, t - w, w, w, PI * 0.95, -PI * 0.2, 12), [-w, -t], [w * 1.05, -t]]];
     const paint = (a: string, b: string): Paint => (p) => mixed(a, b, (EY + 0.075 - p.y) / 0.15);
-    cutout(h, two(0.03, 0.056), 0.019, put(-0.187, -0.62, 0.166), paint(c[0], c[1]));
-    cutout(h, [round(0, 0, 0.046, 0.058, 0, TAU, 28)], 0.02, put(-0.079, -0.2, 0.221), paint(c[0], c[1]));
-    cutout(h, two(0.041, 0.06), 0.02, put(0.079, 0.2, 0.221), paint(c[0], c[1]));
-    cutout(h, [[[-0.03, 0.056], [0.032, 0.056], [-0.008, -0.056]]], 0.019, put(0.187, 0.62, 0.166), paint(c[0], c[1]));
+    cutout(h, two(0.031, 0.056), 0.019, put(-0.186, -0.3, 0.19), paint(c[0], c[1]));
+    cutout(h, [round(0, 0, 0.046, 0.058, 0, TAU, 28)], 0.02, put(-0.079, -0.1, 0.224), paint(c[0], c[1]));
+    cutout(h, two(0.041, 0.06), 0.02, put(0.079, 0.1, 0.224), paint(c[0], c[1]));
+    cutout(h, [[[-0.034, 0.056], [0.034, 0.056], [-0.012, -0.056]]], 0.019, put(0.186, 0.3, 0.19), paint(c[0], c[1]));
     for (const [x, y, z, r] of [[-0.135, 0.064, 0.222, 0.017], [0.138, -0.058, 0.215, 0.014], [0.005, 0.05, 0.246, 0.012]]) h.add(new THREE.ShapeGeometry([star(r, r * 0.42, 4)], 4).translate(x, EY + y, z), '#ffffff', 'glow');
-    for (const k of [-1, 1]) h.add(cord([V(k * 0.205, EY + 0.03, 0.15), V(k * 0.235, EY + 0.026, 0.1), V(k * 0.252, EY + 0.02, 0.04), V(k * 0.255, EY + 0.012, -0.02)], 0.007, false, 16), c[1], 'bare');
+    for (const k of [-1, 1]) h.add(cord([V(k * 0.208, EY + 0.03, 0.176), V(k * 0.238, EY + 0.026, 0.11), V(k * 0.252, EY + 0.02, 0.04), V(k * 0.255, EY + 0.012, -0.02)], 0.007, false, 16), c[1], 'bare');
   },
   monocle(h, c) {
     // one round glass, on a chain that swings

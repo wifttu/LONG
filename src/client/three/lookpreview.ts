@@ -128,8 +128,8 @@ export class LookPreview {
       this.pop = 0;
     }
     // hats, glasses, scarves and backpacks picked in the wardrobe
-    const top = wear(rig, '|').top ?? 0;
-    this.tall = Math.max(0, top - 0.94);
+    const { top = 0, over = 0 } = wear(rig, '|');
+    this.tall = Math.max(0, top - 0.94, over - 0.94);
     // settle into the idle pose before it first shows, so the swap does not jump
     for (let i = 0; i < 8; i++) animateRig(rig, { ...IDLE, t: this.t }, 1 / 30);
     rig.root.rotation.y = this.yaw;
