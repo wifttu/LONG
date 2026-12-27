@@ -16,6 +16,9 @@ const lot = (theme: WearTheme, rows: readonly Row[]): Wearable[] =>
     return { id, name, theme, price, fresh: true, colors: [first, ...sets.slice(1)].map((c) => c.split(' ')), model: stay ? { stay: stay.split(' ') } : {} };
   });
 
+/** The same for the things built in code (client/three/capes.ts and others): their colourings are just the colours their makers use. */
+const built = (theme: WearTheme, rows: readonly Row[]): Wearable[] => rows.map(([id, name, price, ...sets]) => ({ id, name, theme, price, fresh: true, colors: sets.map((c) => c.split(' ')) }));
+
 export const LOT_HATS: readonly Wearable[] = [
   ...lot('animal', [
     ['cat', '고양이 모자', 500, '#ffbe6a #ed998b', '#b4b6bc #dcc0bc', '#f6efe2 #f8d6cc', '#57525e #8c767a'],
@@ -419,6 +422,178 @@ export const LOT_PACKS: readonly Wearable[] = [
     ['snowflake', '눈꽃 결정 가방', 500, '#7babc5', '#e2a0bc', '#a694d4', '#84c4aa'],
     ['stocking', '크리스마스 양말 가방', 500, '#d05343', '#5494d4', '#9e70c8'],
     ['saunapail', '사우나 물통', 500, '#b38154'],
+  ]),
+];
+
+/** What is built in code came after all the others: it ends the wardrobe's lists. */
+export const BUILT_HATS: readonly Wearable[] = [
+  ...built('fantasy', [
+    ['halo', '천사 고리', 1000, '#ffdf6b #fff8d8', '#ffc2dc #fff0f6', '#a9dcff #f2fbff', '#c98aff #f3e2ff'],
+    ['aircrown', '떠다니는 왕관', 1000, '#f2c14a #d8344c', '#dfe5ea #4a86d0', '#f0a58a #3fae8c', '#5a5266 #b06ae8'],
+  ]),
+  ...built('fun', [
+    ['raincloud', '나만의 비구름', 1000, '#a9b4c6 #8f9fc0 #5fa8e8', '#ffffff #ffc2cc #bfe0f6', '#ffc4dc #ff8fb2 #ff7fa8', '#6a6480 #a08fc8 #ffd84a'],
+    ['dizzy', '어질어질 별', 500, '#ffd24a #fff0b0', '#ff9ac0 #ffe0ec', '#7fd0ff #e2f5ff', '#b98aff #ffe27a'],
+    ['idea', '번뜩 전구', 500, '#ffe05a #a9b1bd #ffc93a', '#8fe8ff #8f96a2 #5fc4f0', '#ffa8d0 #c4a27c #ff86b8', '#b8f07a #8f96a2 #8fd84a'],
+    ['propeller', '프로펠러 모자', 500, '#d8433c #f2c14a #4a86d0 #3f8f5a', '#ffb3c8 #fff3b0 #a9dcf6 #b99ae0', '#3a3a44 #f1ece2 #d8433c #3a3a44', '#ee8a3c #fbf6ec #4fae9a #35607a'],
+    ['afro', '뽀글이 가발', 500, '#2f2622 #d8433c', '#f08fb4 #fff0f4', '#f2c44a #4a86d0', '#ee5d5a #f79a3e #fbd94a #6cc765 #4fa8e8 #9a72d8'],
+    ['mohawk', '모히칸', 500, '#3a3440 #6fd04a', '#d8433c #ffc24a', '#4a5fd0 #7fe0ff', '#c04aa0 #ff9ad0'],
+    ['hearthop', '하트 더듬이', 300, '#f0507a #3a3440', '#ff9ac0 #fff3f6', '#b48aee #4a4060', '#5fc4e8 #2f5f8a'],
+    ['starhop', '별 더듬이', 300, '#ffd24a #3a3440', '#ff9ac0 #fff3f6', '#8fe06a #3f6b4a', '#7fc4ff #2f4f8a'],
+    ['arrowband', '가짜 화살 머리띠', 300, '#d8433c #3a3440', '#4fae6a #3a3440', '#4a86d0 #3a3440', '#f2c14a #3a3440'],
+    ['fightband', '투지의 머리띠', 500, '#d8343c #fffdf6', '#fffdf6 #d8343c', '#2f2d36 #f2c14a', '#3f6fd0 #fffdf6'],
+  ]),
+  ...built('animal', [
+    ['catears', '고양이 귀 머리띠', 500, '#3a3640 #f7a8bc #3a3640', '#fdf8ee #f7a8bc #ee86ad', '#ee9a4a #fbe2c0 #4f9a6a', '#9aa3b0 #f7c0cc #3f6fb5'],
+    ['bunnyears', '토끼 귀 머리띠', 500, '#fffdf8 #f9b4c6 #fffdf8', '#f9bccd #fff0f4 #f29ab4', '#c89a72 #f6dcc0 #8a5a3a', '#4a4650 #b8a8d0 #3a3640'],
+    ['foxears', '여우 귀 머리띠', 500, '#ee8a3c #fff6ea #4a342c #c4622a', '#fdfaf4 #f7b8c4 #d8433c #d8433c', '#4a4654 #d8c8f0 #2c2833 #2c2833', '#c9d4de #ffffff #6f7f92 #8fa0b4'],
+    ['bearears', '곰 귀 머리띠', 300, '#8a5a3a #e2b88a #6a4028', '#fdf8ee #f7c4cc #e8d8c0', '#3a3640 #6a6474 #3a3640', '#f7b0c4 #fff0f4 #ee86ad'],
+    ['frogeyes', '개구리 눈 머리띠', 300, '#7fc45a #5a9a40', '#f7a8c4 #e07a9c', '#5fb8d8 #3f8fb0', '#f2c44a #d89a2a'],
+  ]),
+  ...built('nature', [
+    ['sprout', '머리 새싹', 300, '#8fd05a #6aa83e', '#a8dc7a #6aa83e #ffb0cc', '#f0a04a #b86a2a', '#ffb8d0 #7aa84a #fff3b0'],
+    ['earflower', '귀 옆 꽃', 300, '#f0506a #b8243f #ffd24a', '#fffdf6 #ffd86a #f2a03c', '#ffb0cc #f0709a #fff0a8', '#8a7af0 #5a3fc0 #ffe27a'],
+    ['hairfly', '나비 머리핀', 500, '#5fa8f0 #3f7fd0 #fff6d0', '#f7a03c #d8622c #fff6d0', '#f58fb8 #d8609a #fff6fa', '#a98af0 #7a5ad0 #fff0b0'],
+  ]),
+  ...built('space', [
+    ['solar', '꼬마 태양계', 1000, '#ffc93a #5fa8f0 #e8a06a #6fc48a', '#ff9ac0 #b48aee #7fd0ff #fff0a8', '#8fe8ff #4a7fd0 #b98aff #ffffff', '#ff7a4a #c0504a #f2c14a #6a6480'],
+  ]),
+  ...built('spooky', [
+    ['imphorns', '꼬마 악마 뿔', 300, '#c8303a #2f2a33', '#3a3440 #8a2630', '#f1ece2 #5a4a6a', '#f58fb8 #fff0f4'],
+  ]),
+  ...built('korea', [
+    ['ikseon', '익선관', 500, '#2f2d38 #4a4656', '#8a2430 #f2c14a', '#2f4a7a #f2c14a', '#fbf6ea #f2c14a'],
+    ['daenggi', '댕기머리', 500, '#2f2622 #d8344c #f2c14a', '#6a4430 #3f8f7a #f2c14a', '#2f2622 #7a4fb0 #f2c14a', '#e8b85a #ee7f9c #fff3c8'],
+  ]),
+  ...built('job', [
+    ['mirror', '의사 반사경', 300, '#3a3f4a #c4ccd6', '#d8433c #dfe5ea', '#4a86d0 #dfe5ea', '#fbf6ec #f2c14a'],
+  ]),
+];
+export const BUILT_FACES: readonly Wearable[] = [
+  ...built('specs', [
+    ['heartspecs', '하트 선글라스', 500, '#e8486a #5a2038 #d85a86', '#fffaf4 #e8557a #ffb3cb', '#8a5fd0 #3a2a6a #b48ae8', '#2b2b30 #2a2430 #7a4a66'],
+    ['starspecs', '별 선글라스', 500, '#f2b92f #6a4a1c #f0a24a', '#4f8fe0 #22366a #6ab8f0', '#ee6fa8 #5a2450 #f09ac8', '#2b2b30 #34305a #7a6ad0'],
+    ['flowerspecs', '데이지 안경', 500, '#fffaf0 #f2b92f #e8935a', '#f6a5c0 #fff6fa #b0528a', '#ffd34f #e8803a #8a4a2c', '#9fd0f4 #f6f0c0 #3f6fb5'],
+    ['pixelspecs', '픽셀 선글라스', 500, '#2b2b30 #f6f2ea', '#3f6fd0 #bfe4ff', '#e8486a #ffd0dc', '#7ac24f #e8ffd0'],
+    ['catspecs', '캣아이 선글라스', 500, '#d8344c #3a2028 #a84a5a', '#2b2b30 #2a2a34 #6a6a80', '#4fb8b0 #1f4a50 #7ad8c8', '#fbf4e6 #6a4a34 #d8a878'],
+    ['aviators', '조종사 선글라스', 500, '#d9a441 #4a3a24 #c98a3a', '#c4ccd6 #2f5f9a #9fe0f0', '#d9a441 #7a3a9a #f08a5a', '#3a3a44 #2f3a3a #6a9a7a'],
+    ['hornrims', '뿔테 안경', 300, '#2b2b30', '#8a4f2c', '#c8443f', '#3f6fb5'],
+    ['roundtints', '동그란 색안경', 300, '#c9963a #f08a4a #f6c85a', '#2b2b30 #4a7a5a #9ad08a', '#c4ccd6 #5a7ad0 #b0c8f8', '#d98a6a #e8608a #f8b8cc'],
+    ['threedee', '3D 안경', 300, '#fbf8f0 #e0403a #3a8fe0', '#2b2b30 #e0403a #3a8fe0', '#f6d860 #3fae6a #d84f9a', '#bfe0ee #e0403a #3f6fd0'],
+    ['shutters', '셔터 선글라스', 500, '#ee4f8f', '#8fdc3f', '#3fc0e8', '#fffaf0'],
+    ['newyear', '2027 새해 안경', 500, '#f8dc6a #e8952f', '#f2f6fa #9fb4c8', '#ff9ac0 #d8487a', '#7ae0d0 #3f7fd0'],
+    ['monocle', '외알 안경', 500, '#d9a441 #3f8f5f', '#c4ccd6 #3f6fd0', '#2b2b30 #c8343f'],
+    ['sleepmask', '쿨쿨 안대', 300, '#6a7fd0 #3f4f8a #f6f2ff', '#f6a5c0 #e06f96 #7a2f4c', '#3a3640 #6a6478 #f2c14a', '#9fd8b0 #5a9a72 #2f5a40'],
+    ['ledmask', 'LED 표정 마스크', 1000, '#5ff0e0 #e8ecf2', '#ff7ab8 #fff0f6', '#a8f05a #3a3a44', '#ffb84a #4a4a8a'],
+  ]),
+  ...built('food', [
+    ['lolly', '입에 문 막대사탕', 300, '#ee5a6a #fff6f0', '#f2a93a #fff0c8', '#7ac8f0 #ffffff', '#a86ae0 #f6d8ff'],
+    ['bubblegum', '풍선껌', 500, '#ff9ac4', '#8fd4ff', '#c8f07a', '#d0a0ff'],
+    ['toast', '늦잠 토스트', 500, '#c98a4a #fbe6b8', '#c98a4a #fbe6b8 #d8344c', '#8a5a34 #e8c89a #6a3a24', '#c98a4a #fbe6b8 #f8d84a'],
+    ['icepop', '아이스바', 300, '#f0506a #f8a04a #f8dc6a', '#5ab8f0 #a8e0f8 #ffffff', '#7a4a34 #7a4a34 #f6e0c0', '#f8a8c8 #fff0f4 #9ad86a'],
+    ['sugarcane', '지팡이 사탕', 300, '#fffaf4 #d8343c', '#fffaf4 #3f9a5a', '#fffaf4 #ee6fa8', '#f8e07a #4f8fe0'],
+  ]),
+  ...built('fun', [
+    ['partyhorn', '파티 피리', 500, '#f2c14a #e0506a #4f8fe0', '#7ac8f0 #fffaf4 #ee86ad', '#9a6ae0 #f8dc6a #5fc08a', '#e8557a #fff0f4 #f2c14a'],
+    ['pacifier', '공갈 젖꼭지', 300, '#8fd0f4 #fff6e0', '#f8a8c4 #fffaf4', '#f8dc7a #ee8a5a', '#a8dca0 #fffaf4'],
+    ['tongue', '메롱', 300, '#f07a8c', '#8a5fd0', '#5ab8e8', '#6ac070'],
+    ['snot', '콧물 방울', 500, '#cdeeff', '#d8f8c0', '#ffd6e8', '#fff0b8'],
+  ]),
+  ...built('nature', [
+    ['roseteeth', '입에 문 장미', 500, '#d8303c #4f8a4a', '#fff6f0 #5f9a5a', '#f28ab0 #4f8a4a', '#5a7ae0 #3f7a6a'],
+    ['grassblade', '강아지풀', 300, '#b8c86a #7a9a4a', '#e8c87a #b0904a', '#c89ac0 #7a8a5a', '#f2ead8 #a8b088'],
+  ]),
+  ...built('sea', [['fishbite', '입에 문 생선', 500, '#5a8fb8 #eef4f6', '#ee7a4a #fff0dc', '#6a9a6a #f0f2d8', '#e88ab0 #fff4f6']]),
+  ...built('spooky', [['fangs', '뾰족 송곳니', 300, '#fffdf6', '#f2c14a', '#c4ccd6']]),
+  // painted on the skin (facepaint.ts)
+  ...built('daily', [
+    ['beautymark', '애교점', 0, '#4a2c20'],
+    ['flushed', '발그레 볼', 300, '#ff7a8a #e0405a', '#ff9a6a #e06a3a', '#e08af0 #a84ac0', '#7ab8ff #3a7ad0'],
+    ['heartcheeks', '볼 하트', 300, '#ee4a66', '#ff9ac0', '#9a6ae0', '#f2b92f'],
+    ['starcheeks', '볼 별', 300, '#f8cf4a #fff2b8', '#5ab0f0 #d8f0ff', '#ff8ab8 #ffe0ec', '#a07af0 #e8dcff'],
+  ]),
+  ...built('animal', [['whiskers', '고양이 수염', 300, '#3a2a22', '#fffaf4', '#d8436a', '#5a8fd0']]),
+  ...built('korea', [['yeonji', '연지곤지', 300, '#d8303c', '#ee6f96']]),
+  ...built('fantasy', [['warpaint', '전사의 얼굴 칠', 300, '#3f6fd0 #f4f0e6', '#d8343c #2b2b30', '#3f9a5a #f2c14a', '#2b2b30 #f4f0e6']]),
+  ...built('job', [
+    ['camo', '위장 크림', 300, '#5f7a3f #6b5236', '#e8eef2 #9fb0bc', '#c8a46a #8a6a42', '#3a4a5a #222a34'],
+    ['scar', '용사의 흉터', 300, '#a8543f', '#7a3a4a', '#fff0e4', '#3a2a2a'],
+  ]),
+  ...built('nature', [['flowerpaint', '볼 꽃 그림', 300, '#ff8ab0 #fff2b0 #5a9a5a', '#fffaf4 #f2b92f #4f8a4a', '#8fb0ff #fff6c8 #4a8a7a', '#f8c03a #a85a2a #6a9a4a']]),
+  ...built('food', [['smeared', '초코 묻은 입', 300, '#6a3f28', '#d8405a', '#f8f0dc', '#f2b03a']]),
+  ...built('fun', [
+    ['tears', '그렁그렁 눈물', 300, '#a8e0ff #4a9ad8', '#ffc8e0 #d86a9a', '#c8f0b0 #5aa860', '#d8c8ff #8a6ad0'],
+    ['cheerpaint', '응원 페인트', 300, '#f2a93a #fffaf4 #4fb8b0', '#3f6fd0 #f8dc4a #3f6fd0', '#8a5fd0 #ff9ac0 #8a5fd0', '#3f9a5a #d8f07a #3f9a5a'],
+    ['clownpaint', '광대 분장', 500, '#e0404a #3f6fd0', '#ff7ab0 #8a5fd0', '#2b2b30 #d8343c', '#3fae9a #f2b92f'],
+    ['glitter', '반짝이 글리터', 500, '#ffd84a #ff9ac0 #8fd8ff #ffffff', '#ffffff #d8e8f8 #a8c8f0', '#ff8ac0 #ffd0e8 #ffffff', '#ffcf3a #ffe89a #ffffff'],
+    ['stickers', '스티커 범벅', 500, '#f8c93a #ff7a9a #ffe066 #8a7af0', '#6ac8f0 #ff9ac0 #c8f07a #f2a03a', '#ff8a5a #7ad0b0 #ffd84a #5a8ae0'],
+  ]),
+];
+
+export const BUILT_NECKS: readonly Wearable[] = [
+  ...built('daily', [
+    ['windscarf', '휘날리는 긴 목도리', 1000, '#d8343c #fff6e6', '#3f7fc8 #f2f8fc', '#f2b93f #8a4f2c', '#3a3a46 #e0585a'],
+    ['necktie', '넥타이', 300, '#c8343c #f2c14a', '#2f4f8a #9fc8ea', '#3f8a5a #f4e8c8', '#3a3a44 #c4ccd6'],
+    ['neckpillow', '목베개', 300, '#8fb8e8 #ffffff', '#f8a8c0 #fff6fa', '#a8d8a0 #fffbe8', '#c8b0f0 #fff0b8'],
+  ]),
+  ...built('korea', [['norigae', '노리개', 500, '#d8344c #7ac8a0 #f2c14a', '#3f6fd0 #f8dc8a #f2c14a', '#8a5fc8 #f8c0d4 #f2c14a', '#3f9a6a #ee8a5a #f2c14a']]),
+  ...built('job', [
+    ['stethoscope', '청진기', 500, '#3a3f4c #c4ccd6', '#d8485a #d8dee6', '#4fa8b8 #d8dee6', '#ee9ab8 #f2c14a'],
+    ['idcard', '사원증', 300, '#3f7fd0 #bfe0f8', '#d8485a #ffe0c8', '#3f9a6a #fff0b8', '#5a5464 #e0d8f4'],
+    ['dogtags', '인식표', 300, '#c4ccd6 #dfe5ec', '#d9a441 #f8dc8a', '#6a7280 #8a94a2', '#e8a8b8 #ffd6e0'],
+  ]),
+  ...built('spooky', [['garlic', '마늘 목걸이', 300, '#fbf4e8 #b8925a #c8a8c0', '#e8c8e0 #8a6a4a #8a4a7a']]),
+  ...built('winter', [['lightstring', '꼬마전구 목걸이', 500, '#ff5a5a #ffd84a #4ad8a0 #5aa8ff', '#fff0b0 #ffe08a #fff0b0 #ffe08a #6a5a4a', '#ff9ac8 #c8a0ff #8fe0ff #fff0b0 #5a5470', '#5ae0ff #ffffff #5ae0ff #ffffff #4a6a8a']]),
+  ...built('fun', [['popcornpail', '팝콘 통 목걸이', 500, '#e8484a #fffaf0 #f2c14a', '#4f8fe0 #fffaf0 #f2c14a', '#ff8ab4 #fffaf0 #8fd8f8', '#5ab88a #fffaf0 #f2c14a']]),
+];
+
+export const BUILT_PACKS: readonly Wearable[] = [
+  ...built('cape', [
+    ['herocape', '영웅 망토', 500, '#d8433c #a52f2f #f2c14a', '#3f6fb5 #2b4f86 #f2c14a', '#3a3a44 #b3372f #dfe5ea', '#4f9a6a #35704c #fbf6ec'],
+    ['royalcape', '임금님 망토', 1000, '#b8323a #f2c14a', '#2f5fae #f2c14a', '#7a4fa0 #f2c14a', '#2f7f5f #f2c14a'],
+    ['starcape', '별밤 망토', 1000, '#232a5c #4a4f9e #ffe27a', '#4a2a6c #a05cb0 #ffe9a0', '#1f2a33 #2f6f7a #dff6ff', '#8a3a6c #f08fae #fff4c0'],
+    ['vampirecape', '뱀파이어 망토', 500, '#2d2933 #b3262f #d9a441', '#4a2f66 #2b2733 #dfe5ea', '#8a2630 #2b2733 #d9a441', '#f1ece2 #b3262f #d9a441'],
+    ['leafcape', '숲의 망토', 500, '#7fbf5a #55994a #d8433c', '#f0a03c #d8642c #8a2c33', '#ffc4d4 #f090ae #fffdf6', '#7fc9b8 #3f9a90 #f2c14a'],
+    ['feathercape', '깃털 망토', 1000, '#fffdf6 #a9cdea #6f9fc8', '#8a7aa8 #2f2a3c #b9a6e0', '#d8433c #f08a35 #f6cf55 #4fae6a #3f86d0 #8a5cc0', '#fff0f4 #f29ab4 #d86a8c'],
+    ['flamecape', '불꽃 망토', 1000, '#b3262f #f0762c #ffd257', '#2f3f8f #4f9ae8 #d4f2ff', '#4a2a6c #b05ce0 #ffc4f0', '#2f6f4a #6fc95a #eef79a'],
+    ['snowcape', '눈꽃 망토', 500, '#8cc4ea #5f93c4', '#f4a9c0 #d47a98', '#b3a2e6 #8470c0', '#4a6fb0 #33508a'],
+    ['patchcape', '조각보 망토', 500, '#d8433c #3f6fb5 #f2c14a #4f9a6a #f4a9c0', '#f4c0cc #bcdcf0 #f8e8a8 #c4e6cc #d8c8f0', '#33508a #5f86c0 #8fb4dc #c4dcf0 #465c7a', '#a8683a #d9a25a #efcf92 #8a4a3a #c4a27c'],
+    ['rainbowcape', '무지개 망토', 500, '#ee5d5a #f79a3e #fbd94a #6cc765 #4fa8e8 #9a72d8', '#ffb3ba #ffd6ae #fff3b0 #bfeec4 #b8defa #dcc6f6', '#6b2f6b #b8436b #ee6a55 #f79a4a #fbc95a #fde9a0'],
+    ['scalecape', '인어 망토', 1000, '#5fd0c4 #5a6fd8', '#f7a8c4 #a06ad8', '#8fe08a #2f8fb0', '#ffd27a #f0708a'],
+  ]),
+  ...built('tail', [
+    ['foxtail', '여우 꼬리', 500, '#ee8a3c #fffaf0', '#f3eee6 #b8c2cc', '#4a4654 #e8e4ee', '#c9d4de #ffffff'],
+    ['ninetails', '구미호 아홉 꼬리', 1000, '#fdf8ee #f08a4a', '#fff4f7 #f07a9c', '#4a4060 #a06ae8', '#fdf6e0 #5aa8e8'],
+    ['cattail', '고양이 꼬리', 500, '#3a3640 #3a3640 #d8433c', '#ee9a4a #d47a2c #4f9a6a', '#a8b0ba #7f8894 #3f6fb5', '#fdf8ee #fdf8ee #ee86ad'],
+    ['squirreltail', '다람쥐 꼬리', 500, '#c0713c #f3d2a4', '#8f96a2 #dfe3e8', '#6a4634 #d8a878', '#f4c6d0 #fff4f6'],
+    ['raccoontail', '너구리 꼬리', 500, '#a89a8c #4a4040', '#d8874a #6a3a28', '#c4ccd6 #6f7a8a', '#f4d6de #c0708c'],
+    ['dragontail', '용 꼬리', 1000, '#4fa06a #f6e6a8 #ee8a3c', '#d2443c #f8d888 #3a2a30', '#4a7fd0 #dcecfa #f2c14a', '#6a4a9a #e8c8f4 #f07aa0'],
+    ['imptail', '꼬마 악마 꼬리', 500, '#b3262f #d8433c', '#3a3640 #d8433c', '#7a4fa0 #ee86ad', '#f4a9c0 #e8557a'],
+    ['bunnytail', '토끼 솜꼬리', 300, '#fffdf8', '#f9c4d2', '#c89a72', '#a9b1bd'],
+    ['peacock', '공작 꼬리', 1000, '#2f9a8c #f2c14a #2f5fd0', '#f4f0ea #dfe8f0 #7fb8e8', '#a04fc0 #ffb3d8 #4a2a9a', '#e8557a #ffd98a #8a2c6c'],
+  ]),
+  ...built('wing', [
+    ['neonwings', '네온 날개', 1000, '#3ff0ff #ff5ac8', '#ff5a8a #ffd84a', '#8aff5a #4ad8ff', '#b07aff #ffffff'],
+    ['pixelwings', '픽셀 날개', 1000, '#8fb0d8 #ffffff #cfe2f8', '#6a2a8a #a84ad0 #e08af8', '#b8303a #ee5a4a #ffb04a', '#2f7a4a #5ac06a #c8f07a'],
+  ]),
+  ...built('fun', [
+    ['balloons', '풍선 다발', 1000, '#ee5a5a #f8c84a #5ab0ee #7acc6a', '#ff9ac4 #ffd0e4 #d89aff #ffffff', '#5a8fe8 #ffffff #8fd8f8 #3f5fb0', '#f8d060 #fff4cc #f0a03a #ffffff'],
+    ['ferris', '관람차 가방', 1000, '#f6f2ea #4f86c8 #d8dfe8 #ee5a5a #f8c84a #5ac08a #b07ae0', '#ff9ac4 #fff6f0 #f0c0d0 #ffd84a #8fd8f8 #ffb3a0 #c8a0f0', '#f2c14a #8a2c3c #d9a441 #fbf4e6 #d8443a #3f8f7a #fbf4e6', '#8a7af0 #2f2f5a #b8b4e8 #5ae0e8 #ff7ac0 #ffe066 #8aff9a'],
+    ['cuckoo', '뻐꾸기 시계', 1000, '#a8683c #6a3f28 #5aa8d8', '#f6c8d4 #c8607c #fff0b0', '#7fa8c8 #3f5f86 #fffaf0', '#8fb87a #4f6f48 #f2a04a'],
+    ['paperplanes', '종이비행기 편대', 1000, '#fffdf6 #bfe0f8 #ffd0dc', '#ffe07a #ff9a8a #8fd8b8', '#cfd6e0 #aab4c4 #e8ecf2', '#3a3a48 #6a5a8a #c84a5a'],
+    ['windupkey', '태엽', 500, '#f2c14a #8a94a2', '#d0d8e2 #5a6472', '#f09ab8 #fff0f4', '#c8784a #6a4634'],
+    ['pinwheel', '바람개비', 500, '#ee5a5a #f8c84a #4f8fe0', '#5ab8e8 #ffffff #ee86ad', '#ff9ac4 #c8a0f0 #f8dc6a', '#7acc6a #fff2a0 #ee8a3a'],
+    ['pixelsword', '픽셀 검', 500, '#4fc8d8 #8a5a34 #5a3a24', '#c4ccd6 #d9a441 #6a4634', '#ff7ab0 #f8dc6a #b04a7a', '#f0503a #3a3640 #8a2c33'],
+    ['turntable', '레코드 플레이어', 500, '#c98a5a #ee5a4a #e8dcc8', '#5fb8b0 #f8c84a #f4f0e6', '#f0a0b8 #ffffff #fff0d8', '#3f4258 #7ad8ff #c4ccd6'],
+  ]),
+  ...built('fantasy', [
+    ['magiccircle', '빛의 마법진', 1000, '#fff2b0 #f0a82a', '#c8f8ff #2f9ae8', '#f4d0ff #a04ae8', '#d8ffc8 #3fb85a'],
+    ['swordwings', '떠다니는 칼날 날개', 1000, '#b8c8d8 #d9a441 #3f7fd0', '#e8c060 #8a4a2c #d8343c', '#8a7ac8 #3a3650 #ff7ad8', '#8fd8c8 #4a7a6a #f8dc6a'],
+  ]),
+  ...built('nature', [['windmill', '풍차 가방', 500, '#fbf4e6 #d8604a #fffaf0', '#c98a5a #4f7f9a #fff6e0', '#a8c8a0 #8a5a3a #fffdf4', '#f6c8d4 #8a6ab0 #fffaf4']]),
+  ...built('sea', [
+    ['flagpack', '만선 깃발', 500, '#3f7fc8 #fff6e0', '#e0583f #ffe8b0', '#3f9a7a #fffaf0', '#f2b93f #fffaf0'],
+    ['pirateflag', '해적 깃발', 500, '#2b2b34 #fbf6ec', '#a82a34 #fbf6ec', '#2f4a7a #f2e6c8', '#4a3a6a #c8f07a'],
   ]),
 ];
 

@@ -1,14 +1,15 @@
-// What moves about a figure because of what it wears: the small things that fly
-// round it (motes.ts) for a whole set or a legendary thing, wings that beat and
-// parts that turn. All of it is only to be looked at, and is worked out from
-// the time where it is drawn: nothing has to be told to move.
+// What flies about a figure because of what it wears: the small things
+// (motes.ts) of a whole set or a legendary thing. All of it is only to be
+// looked at, and is worked out from the time where it is drawn: nothing has to
+// be told to move. (The parts that move by themselves: moving.ts)
 
 import * as THREE from 'three';
 import type { SetFx } from '../../shared/data/sets';
 import { PACKS, wearId } from '../../shared/data/wardrobe';
 import { labOf, rgb } from './oklab';
 import { MOTES, SHEET, moteSheet, type Mote } from './motes';
-import { beating, inkUniforms } from './toon';
+import { Pace, seconds } from './moving';
+import { inkUniforms } from './toon';
 
 type P3 = readonly [number, number, number];
 
@@ -151,25 +152,6 @@ function shapeOf(key: string, flows: readonly Flow[], up: number): THREE.BufferG
   return g;
 }
 
-const _at = new THREE.Vector3();
-/** How fast something goes, felt out from where it was drawn last (world units a second, smoothed). */
-class Pace {
-  private at = new THREE.Vector3(NaN, 0, 0);
-  private t = 0;
-  readonly v = new THREE.Vector3();
-  feel(m: THREE.Matrix4, now: number): THREE.Vector3 {
-    const dt = now - this.t;
-    if (dt < 0.004) return this.v;
-    _at.setFromMatrixPosition(m);
-    if (Number.isNaN(this.at.x) || dt > 0.4 || this.at.distanceToSquared(_at) > 9) this.v.set(0, 0, 0);
-    else this.v.lerp(this.at.sub(_at).multiplyScalar(-1 / dt), Math.min(1, dt * 7));
-    this.at.copy(_at);
-    this.t = now;
-    return this.v;
-  }
-}
-const seconds = () => performance.now() / 1000;
-
 /** The small things of some flows, for a bone at height `up` (all in one draw); whole: round the whole figure. */
 export function motes(key: string, flows: readonly Flow[], up = 0, whole = false): THREE.Points {
   const mat = new THREE.ShaderMaterial({
@@ -190,40 +172,6 @@ export function motes(key: string, flows: readonly Flow[], up = 0, whole = false
   };
   p.userData.fx = true;
   return p;
-}
-
-// ---------------------------------------------------------------- wings
-
-/** how often wings beat, a second, standing and running, and how far back they go (radians) */
-const BEATS: Record<string, readonly [number, number, number]> = {
-  butterfly: [0.5, 2.6, 0.62],
-  fairy: [0.8, 4, 0.42],
-  petal: [0.5, 2.6, 0.5],
-  gearwing: [0.5, 2.4, 0.3],
-};
-
-/** Let the wings a figure has on (id: which, the parts are its own) beat: slowly while it stands, faster the faster it goes. */
-export function beatWings(wings: THREE.Object3D, id: string): void {
-  const beat = { value: new THREE.Vector2() };
-  const [rest, run, far] = BEATS[id] ?? [0.42, 1.9, 0.4];
-  const pace = new Pace();
-  let at = Math.random(), last = 0, go = 0;
-  const now = () => {
-    const t = seconds(), dt = Math.min(0.1, Math.max(0, t - last));
-    if (dt < 0.004) return;
-    last = t;
-    const k = Math.min(1, pace.feel(wings.matrixWorld, t).length() / 2.6);
-    go += (k - go) * Math.min(1, dt * 5);
-    at = (at + dt * (rest + (run - rest) * go)) % 1;
-    const a = at * 6.2832;
-    beat.value.set(far * (0.4 - 0.6 * Math.cos(a)) * (0.8 + 0.2 * go), 0.13 * Math.sin(a + 0.5));
-  };
-  wings.traverse((o) => {
-    const m = o as THREE.Mesh;
-    if (!m.isMesh || Array.isArray(m.material)) return;
-    m.material = beating(m.material, beat);
-    m.onBeforeRender = now;
-  });
 }
 
 // ---------------------------------------------------------------- how things fly
@@ -315,6 +263,8 @@ const engine = (x: number, y: number): Flow[] => [
   rises('puff', ['#ffffff', '#e6e9f0'], { n: 3, at: [x, y - 0.13, -0.21], box: [0.03, 0.01, 0.03], go: [0, -0.06, -0.12], life: 0.9, size: 0.06, grow: 2.2 }),
 ];
 const steam = (at: P3, wide = 0.08): Flow => rises('puff', ['#ffffff', '#f4f0ea'], { n: 4, at, box: [wide, 0.02, wide], go: [0, 0.18, 0], life: 1.8, size: 0.065, grow: 1.9, sway: 0.03 });
+
+const UNDER_CLOUD: More = { at: [0, 1.03, -0.07], box: [0.27, 0.02, 0.13] };
 
 /** What the legendary things (and a few others it belongs to) let fly; c: the colours of the colouring that is worn. */
 const THING_FLOWS: Record<string, Of> = {
@@ -408,6 +358,35 @@ const THING_FLOWS: Record<string, Of> = {
   pack_cupramen: () => [steam([0, 0.52, -0.2], 0.05)],
   pack_potion: (c) => [offPack('bubble', [pale(c[0], 0.1)], { n: 5, grow: 1.4, size: 0.045, box: [0.03, 0.02, 0.03] })],
   pack_boombox: () => [offPack('note', ['#ff5d7e', '#5a7bff', '#36b58a'], { n: 3, size: 0.07, at: [0, 0.48, -0.2], sway: 0.06 })],
+
+  // what is made in code and moves by itself (headthings, facethings, neckthings, capes, packthings)
+  hat_halo: () => [gleams(['#fff2a8', '#ffffff'], { n: 5, at: [0, 1.04, 0], box: [0.17, 0.02, 0.15], size: 0.08 }), falls('feather', WHITE, { n: 2, at: [0, 1, 0], box: [0.3, 0.02, 0.28], go: [0, -0.2, 0], life: 3, size: 0.065, sway: 0.1, spin: 0.09 })],
+  hat_aircrown: (c) => [gleams([pale(c[0], 0.3), '#ffffff'], { n: 7, at: [0, 1.05, 0], box: [0.24, 0.1, 0.22], size: 0.085 })],
+  // (beside the head and behind it, none over the face)
+  hat_raincloud: (c) => [{
+    '#bfe0f6': falls('snow', ['#8fccf4', '#b4dff9'], { ...UNDER_CLOUD, n: 11, go: [0, -0.26, 0], life: 1.9, size: 0.055, sway: 0.02, spin: 0.08 }),
+    '#ff7fa8': falls('heart', ['#ff5d7e', '#ff8fb0'], { ...UNDER_CLOUD, n: 9, go: [0, -0.3, 0], life: 1.7, size: 0.06, sway: 0.02, spin: 0 }),
+    '#ffd84a': gleams(['#ffe14d', '#fff2a8'], { mote: 'bolt', n: 5, at: [0, 0.98, -0.05], box: [0.24, 0.04, 0.12], size: 0.12, life: 0.7, spin: 0 }),
+  }[c[2]] ?? falls('drop', ['#4fb4ef', '#7cd0f7'], { ...UNDER_CLOUD, n: 15, go: [0, -0.85, 0], life: 0.75, size: 0.048, sway: 0, spin: 0 })],
+  hat_solar: () => [gleams(['#fff7d0', '#bfe3ff'], { n: 6, at: [0, 1.08, 0], box: [0.32, 0.1, 0.3], size: 0.065 })],
+  face_ledmask: (c) => [rises('pixel', [c[0], pale(c[0], 0.35)], { n: 3, at: [0, 0.8, 0.2], box: [0.24, 0.02, 0.06], go: [0, 0.16, 0.02], life: 1.6, size: 0.05 })],
+  neck_windscarf: () => [falls('leaf', ['#8fd45a', '#f0b93f', '#6cbf45'], { n: 5, at: [0, 0.6, 0.1], box: [0.4, 0.24, 0.12], go: [0, -0.03, -0.42], life: 1.7, size: 0.05, sway: 0.05, spin: 0.5 })],
+  pack_royalcape: () => [gleams(GOLD, { n: 7, at: [0, 0.28, -0.22], box: [0.22, 0.2, 0.05], size: 0.085 })],
+  pack_starcape: () => [offPack('star', ['#ffe27a', '#fff6cf'], { n: 6, at: [0, 0.16, -0.26], box: [0.22, 0.08, 0.05], go: [0, -0.05, -0.12], life: 1.8, size: 0.05, spin: 0.12 }), gleams(WHITE, { n: 5, at: [0, 0.3, -0.22], box: [0.2, 0.18, 0.04], size: 0.065 })],
+  pack_feathercape: (c) => [falls('feather', [pale(c[0], 0.3), pale(c[1], 0.3)], { n: 5, at: [0, 0.3, -0.24], box: [0.3, 0.1, 0.08], go: [0, -0.12, -0.06], life: 2.4, size: 0.07, sway: 0.07, spin: 0.09 })],
+  pack_flamecape: (c) => [offPack('flame', [c[1], c[2], c[0]], { n: 11, at: [0, 0.16, -0.26], box: [0.24, 0.05, 0.05], go: [0, 0.3, -0.06], life: 1.1, size: 0.075, grow: 0.35, sway: 0.02 })],
+  pack_scalecape: () => [offPack('bubble', ['#6fc6ef', '#a5e0f7'], { n: 6, at: [0, 0.24, -0.26], box: [0.24, 0.14, 0.05], grow: 1.4, size: 0.055 }), gleams(WHITE, { n: 4, at: [0, 0.28, -0.22], box: [0.2, 0.16, 0.04], size: 0.065 })],
+  pack_ninetails: (c) => [rounds('wisp', [c[1], pale(c[1], 0.3)], { n: 4, at: [0, 0.52, -0.06], round: [0.52, 0.12, 0.07], size: 0.095 })],
+  pack_dragontail: (c) => [offPack('glow', [pale(c[2], 0.25), '#ffd98a'], { n: 6, at: [0, 0.2, -0.34], box: [0.16, 0.1, 0.12], go: [0, 0.12, 0], life: 1.7, size: 0.055 }), gleams(WHITE, { n: 3, at: [0, 0.22, -0.34], box: [0.12, 0.08, 0.12], size: 0.065 })],
+  pack_peacock: (c) => [gleams([pale(c[1], 0.3), pale(c[2], 0.4), '#ffffff'], { n: 11, at: [0, 0.6, -0.24], box: [0.44, 0.3, 0.04], size: 0.085 })],
+  pack_neonwings: (c) => [onWings([pale(c[0], 0.3), pale(c[1], 0.3)], 9), offWings('glow', [c[0], c[1]], { n: 5, size: 0.05, spin: 0 })],
+  pack_pixelwings: (c) => [offWings('pixel', [c[2], pale(c[0], 0.3)], { n: 6, go: [0, 0.18, 0], size: 0.06, spin: 0, sway: 0 })],
+  pack_balloons: (c) => [falls('confetti', c, { n: 12, at: [0, 0.98, -0.26], box: [0.32, 0.1, 0.18], go: [0, -0.34, 0], life: 2.1, size: 0.042, spin: 0.4, flat: 1 })],
+  pack_ferris: () => [gleams(['#fff0b0', '#ffffff', '#ffd0e4'], { n: 7, at: [0, 0.435, -0.29], box: [0.17, 0.17, 0.01], size: 0.07 })],
+  pack_cuckoo: () => [offPack('notes', ['#e2559a', '#5a7bff', '#36b58a'], { n: 3, size: 0.07, at: [0, 0.5, -0.26], sway: 0.05 })],
+  pack_paperplanes: () => [rounds('puff', ['#ffffff', '#eaf4ff'], { n: 4, at: [0, 0.4, 0], round: [0.5, 0.05, 0.05], size: 0.085 })],
+  pack_magiccircle: (c) => [rises('glow', [c[0], c[1]], { n: 8, at: [0, 0.44, -0.27], box: [0.36, 0.22, 0.04], go: [0, 0.14, 0], life: 2, size: 0.05 }), gleams([c[0]], { n: 5, at: [0, 0.53, -0.28], box: [0.36, 0.34, 0.02], size: 0.08 })],
+  pack_swordwings: (c) => [gleams([pale(c[0], 0.6), pale(c[2], 0.4)], { n: 8, at: [0, 0.55, -0.25], box: [0.4, 0.26, 0.03], size: 0.085 })],
 };
 
 /** what the store says of it */
@@ -418,14 +397,24 @@ const SAYS: Partial<Record<Mote, string>> = {
 const ITS_OWN: Record<string, string> = {
   hat_tree: '전구가 반짝여요', hat_lighthouse: '등불이 빛나요', pack_beacon: '등불이 빛나요', hat_dragon: '입에서 불꽃을 뿜어요', hat_unicorn: '무지개처럼 반짝여요', hat_cloud: '무지개처럼 반짝여요', hat_aurora: '오로라처럼 반짝여요', hat_disco: '무지개빛 조명이 돌아요', hat_ufo: '불빛이 깜빡여요', pack_ufopack: '불빛이 깜빡여요',
   hat_antlers: '반딧불이가 날아다녀요', face_spirit: '반딧불이가 날아다녀요', pack_mushhouse: '반딧불이가 날아다녀요', hat_gumiho: '여우불이 맴돌아요', hat_gear: '증기가 푹푹 나와요', hat_candle: '촛불이 은은하게 빛나요', face_visor: '네온이 번쩍여요', pack_cabin: '굴뚝에서 연기가 나요', pack_fireplace: '불씨가 날려요',
-  pack_sun: '햇살이 반짝여요', pack_greatsword: '검에서 빛이 나요', pack_dragonegg: '알이 신비하게 빛나요', pack_lamp: '요술 연기가 피어올라요', pack_jetpack: '불꽃을 뿜어요', pack_rocket: '불꽃을 뿜어요',
+  pack_sun: '햇살이 반짝여요', pack_greatsword: '검에서 빛이 나요', pack_dragonegg: '알이 신비하게 빛나요', pack_lamp: '요술 연기가 피어올라요', pack_jetpack: '불꽃을 뿜어요', pack_rocket: '불꽃을 뿜어요', pack_neonwings: '네온이 번쩍여요', pack_ninetails: '여우불이 맴돌아요', pack_dragontail: '불씨가 피어올라요',
+  // (what moves by itself)
+  hat_halo: '머리 위에 둥둥 떠 있어요', hat_aircrown: '머리 위에 둥둥 떠 있어요', hat_raincloud: '머리 위에만 내려요', hat_solar: '행성들이 빙글빙글 돌아요', hat_dizzy: '별이 빙글빙글 돌아요', hat_idea: '전구가 반짝 떠올라요', hat_propeller: '프로펠러가 빙글빙글 돌아요', hat_hearthop: '하트가 통통 흔들려요', hat_starhop: '별이 통통 흔들려요', hat_fightband: '끈이 바람에 휘날려요', hat_sprout: '새싹이 살랑거려요', hat_hairfly: '나비가 날갯짓해요', hat_daenggi: '댕기가 살랑거려요',
+  hat_catears: '귀가 쫑긋거려요', hat_bunnyears: '귀가 쫑긋거려요', hat_foxears: '귀가 쫑긋거려요', hat_bearears: '귀가 쫑긋거려요', hat_frogeyes: '눈이 통통 흔들려요',
+  face_monocle: '줄이 달랑거려요', face_ledmask: '표정이 계속 바뀌어요', face_bubblegum: '풍선껌을 불어요', face_fishbite: '물고기가 파닥거려요', face_partyhorn: '피리를 뿌 불어요', face_pacifier: '고리가 달랑거려요', face_tongue: '혀를 낼름거려요', face_snot: '콧방울이 커졌다 작아져요', face_grassblade: '풀잎이 까딱거려요',
+  neck_windscarf: '바람에 길게 휘날려요', neck_norigae: '술이 찰랑거려요', neck_necktie: '바람에 살랑거려요', neck_stethoscope: '달랑달랑 흔들려요', neck_idcard: '달랑달랑 흔들려요', neck_dogtags: '달랑달랑 흔들려요', neck_lightstring: '꼬마전구가 깜빡여요', neck_popcornpail: '팝콘이 톡톡 튀어요',
+  pack_balloons: '풍선이 둥실둥실 떠다녀요', pack_ferris: '관람차가 천천히 돌아요', pack_cuckoo: '뻐꾸기가 나와서 노래해요', pack_paperplanes: '종이비행기가 맴돌아요', pack_magiccircle: '마법진이 빛나며 돌아요', pack_swordwings: '칼날이 둥둥 떠 있어요',
+  pack_windupkey: '태엽이 천천히 돌아요', pack_pinwheel: '달리면 쌩쌩 돌아요', pack_turntable: '레코드판이 빙글빙글 돌아요', pack_windmill: '풍차가 빙글빙글 돌아요', pack_flagpack: '깃발이 펄럭여요', pack_pirateflag: '깃발이 펄럭여요',
 };
+/** what everything of a kind does: said alone, and before something else */
+const KIND_SAYS: Partial<Record<string, readonly [string, string]>> = { wing: ['날개가 펄럭여요', '날개가 펄럭이고'], cape: ['바람에 펄럭여요', '바람에 펄럭이고'], tail: ['꼬리가 살랑거려요', '꼬리가 살랑거리고'] };
 /** What a thing does while it is worn, in a few words; null when it only lies there. */
 export function thingSays(id: string): string | null {
-  const flows = THING_FLOWS[id]?.(['#ffffff', '#ffffff', '#ffffff']);
-  if (!flows) return null;
-  const says = ITS_OWN[id] ?? SAYS[flows[0].mote] ?? SAYS.gleam!;
-  return PACKS.some((d) => d.theme === 'wing' && id === wearId('pack', d.id)) ? `날개가 펄럭이고 ${says}` : says;
+  const flows = THING_FLOWS[id]?.(['#ffffff', '#ffffff', '#ffffff', '#ffffff']);
+  const says = ITS_OWN[id] ?? (flows && (SAYS[flows[0].mote] ?? SAYS.gleam!));
+  const kind = KIND_SAYS[PACKS.find((d) => wearId('pack', d.id) === id)?.theme ?? ''];
+  if (!kind) return says ?? null;
+  return says ? `${kind[1]} ${says}` : kind[0];
 }
 
 /** What flies from these things (what the store calls each, its colouring and that one's colours), all on one bone; null when nothing does. */

@@ -5,7 +5,7 @@
 // Each list starts with "nothing"; a look code (looks.ts) holds a thing's place
 // in its list and its colouring, so things are only ever added at the end.
 
-import { LOT_CLOTHES, LOT_FACES, LOT_HATS, LOT_NECKS, LOT_PACKS } from './wearlist';
+import { BUILT_FACES, BUILT_HATS, BUILT_NECKS, BUILT_PACKS, LOT_CLOTHES, LOT_FACES, LOT_HATS, LOT_NECKS, LOT_PACKS } from './wearlist';
 
 export interface Wearable {
   id: string;
@@ -25,10 +25,10 @@ export interface Wearable {
   fresh?: true;
 }
 
-export type WearTheme = 'daily' | 'animal' | 'sea' | 'food' | 'nature' | 'job' | 'fantasy' | 'korea' | 'space' | 'fun' | 'spooky' | 'winter' | 'wing';
+export type WearTheme = 'daily' | 'animal' | 'sea' | 'food' | 'nature' | 'job' | 'fantasy' | 'korea' | 'space' | 'fun' | 'spooky' | 'winter' | 'wing' | 'cape' | 'tail' | 'specs';
 /** the themes in the order they are shown */
 export const THEMES: readonly (readonly [WearTheme, string])[] = [
-  ['wing', '날개'], ['animal', '동물'], ['sea', '바다'], ['food', '음식'], ['nature', '자연'], ['fantasy', '판타지'], ['job', '직업'], ['korea', '전통'], ['space', '우주·기계'], ['fun', '놀이'], ['spooky', '으스스'], ['winter', '겨울'], ['daily', '일상'],
+  ['wing', '날개'], ['cape', '망토'], ['tail', '꼬리'], ['specs', '안경'], ['animal', '동물'], ['sea', '바다'], ['food', '음식'], ['nature', '자연'], ['fantasy', '판타지'], ['job', '직업'], ['korea', '전통'], ['space', '우주·기계'], ['fun', '놀이'], ['spooky', '으스스'], ['winter', '겨울'], ['daily', '일상'],
 ];
 
 /** What is worn where: the lists below. */
@@ -73,21 +73,23 @@ export const HATS: readonly Wearable[] = [
   { id: 'snowman', name: '눈사람 모자', theme: 'winter', price: 500, colors: [['#3f3b3a', '#cf3b36'], ['#6a4a34', '#3f8f5f'], ['#3f6fb5', '#f2c14a'], ['#7a4fa0', '#ee86ad']], model: { keep: [], top: 0.661 } },
   { id: 'soldier', name: '장난감 병정 모자', theme: 'winter', price: 500, colors: [['#37343c', '#cf3b36'], ['#3f6fb5', '#fbf6ec'], ['#3f8f5f', '#cf3b36'], ['#f4efe4', '#3f6fb5']], model: { keep: ['#eebc52'], top: 0.74 } },
   ...LOT_HATS,
+  ...BUILT_HATS,
 ];
 
 export const FACES: readonly Wearable[] = [
   NONE,
   { id: 'freckles', name: '주근깨', theme: 'daily', price: 0, colors: [['#b5703f']] },
   { id: 'plaster', name: '반창고', theme: 'daily', price: 0, colors: [['#f0c08a'], ['#f6a5bd'], ['#8fc4e6'], ['#f6d860']] },
-  { id: 'glasses', name: '동그란 안경', theme: 'daily', price: 0, colors: [['#3a2a22'], ['#c9963a'], ['#c8443f'], ['#2f6f9a']] },
-  { id: 'shades', name: '선글라스', theme: 'daily', price: 300, colors: [['#2b2b30', '#23262f'], ['#c8443f', '#3a2030'], ['#f3efe6', '#2f4a66'], ['#e0a93a', '#4a3a24']] },
-  { id: 'goggles', name: '스노 고글', theme: 'winter', price: 300, colors: [['#f3efe6', '#f08a35', '#e0604f'], ['#33476b', '#4fc3d9', '#f2c84b'], ['#2b2b30', '#a56be0', '#ee86ad'], ['#d9503f', '#f6d860', '#fbf4e6']] },
+  { id: 'glasses', name: '동그란 안경', theme: 'specs', price: 0, colors: [['#3a2a22'], ['#c9963a'], ['#c8443f'], ['#2f6f9a']] },
+  { id: 'shades', name: '선글라스', theme: 'specs', price: 300, colors: [['#2b2b30', '#23262f'], ['#c8443f', '#3a2030'], ['#f3efe6', '#2f4a66'], ['#e0a93a', '#4a3a24']] },
+  { id: 'goggles', name: '스노 고글', theme: 'specs', price: 300, colors: [['#f3efe6', '#f08a35', '#e0604f'], ['#33476b', '#4fc3d9', '#f2c84b'], ['#2b2b30', '#a56be0', '#ee86ad'], ['#d9503f', '#f6d860', '#fbf4e6']] },
   { id: 'patch', name: '안대', theme: 'sea', price: 300, colors: [['#2b2b30'], ['#8e2b4c'], ['#2f5f8a'], ['#5a3a26']] },
   { id: 'beard', name: '바이킹 수염', theme: 'job', price: 500, colors: [['', '#e0ad3e'], ['#c4662e', '#e0ad3e'], ['#ece6da', '#c9d0d6'], ['#2a1f1a', '#e0ad3e']] },
   { id: 'santa', name: '산타 수염', theme: 'winter', price: 500, colors: [['#fbf6ec'], ['#b9b4ae'], ['#c4662e'], ['#5a3a26']] },
   { id: 'rednose', name: '루돌프 빨간 코', theme: 'winter', price: 300, colors: [['#dc3a32'], ['#ee86ad'], ['#f2b33c'], ['#4f8fd0']] },
   { id: 'carrot', name: '눈사람 당근 코', theme: 'winter', price: 300, colors: [['#f0893a']] },
   ...LOT_FACES,
+  ...BUILT_FACES,
 ];
 
 export const NECKS: readonly Wearable[] = [
@@ -99,6 +101,7 @@ export const NECKS: readonly Wearable[] = [
   { id: 'bell', name: '방울 목걸이', theme: 'winter', price: 300, colors: [['#cf3b36', '#f2c14a'], ['#3f8f5f', '#f2c14a'], ['#3f6fb5', '#dfe5ea'], ['#ee86ad', '#f2c14a']] },
   { id: 'garland', name: '크리스마스 리스', theme: 'winter', price: 500, colors: [['#4a9e5c', '#cf3b36'], ['#dfe9ee', '#4f8fd0'], ['#3f7d57', '#f2c14a'], ['#ee9ab8', '#fbf6ec']] },
   ...LOT_NECKS,
+  ...BUILT_NECKS,
 ];
 
 export const PACKS: readonly Wearable[] = [
@@ -118,6 +121,7 @@ export const PACKS: readonly Wearable[] = [
   { id: 'gingerbread', name: '생강쿠키 가방', theme: 'winter', price: 500, colors: [['#c58448', '#fbf6ec'], ['#7a4e36', '#f6c3cf'], ['#ecca94', '#fbf6ec'], ['#ee9ab8', '#fbf6ec']], model: { keep: ['#d8403b', '#55a558', '#ee86a5'] } },
   { id: 'fireplace', name: '벽난로 가방', theme: 'winter', price: 1000, colors: [['#b8583f', '#dcae86'], ['#8a8f98', '#d8d4cc'], ['#c99a5e', '#f1dcb0'], ['#5f7fa0', '#c8d4de']], model: { keep: ['#f3f8fc', '#ffd257', '#f0893a'] } },
   ...LOT_PACKS,
+  ...BUILT_PACKS,
 ];
 
 /** Clothes. Their colours are the look's own four (top, accent, trousers, shoes); these are ready-made sets of them. */

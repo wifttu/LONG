@@ -8,6 +8,7 @@ import * as THREE from 'three';
 import { mergeGeometries, mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { CLOTH_COLORS, DEFAULT_LOOK as DEFAULT_PARTS, EYE_STYLES, HAIR_COLORS, HAIR_STYLES, MOUTH_STYLES, OUTFITS, SKIN_TONES, decodeLook, type LookParts } from '../../shared/data/looks';
 import { CLOTHES as WARDROBE, FACES, HATS } from '../../shared/data/wardrobe';
+import { BLUSH, FACE_PAINT } from './facepaint';
 import { inkLine, lined, type InkOpts } from './ink';
 import { loadWear, wearReady } from './models';
 import type { Rig } from './rig';
@@ -78,7 +79,7 @@ export function lookOf(p: LookParts): Look {
 export const DEFAULT_LOOK: Look = lookOf(DEFAULT_PARTS);
 
 /** wardrobe hats that sit on the hair as it is; under the others it is pressed flat */
-const ON_HAIR = new Set(['wreath', 'phones', 'crown', 'rosecrown', 'ramen', 'bow', 'flame']);
+const ON_HAIR = new Set(['wreath', 'phones', 'crown', 'rosecrown', 'ramen', 'bow', 'flame', 'halo', 'aircrown', 'raincloud', 'dizzy', 'idea', 'solar', 'mohawk', 'hearthop', 'starhop', 'arrowband', 'fightband', 'catears', 'bunnyears', 'foxears', 'bearears', 'frogeyes', 'sprout', 'earflower', 'hairfly', 'imphorns', 'daenggi', 'mirror']);
 export const hatFlattens = (hat: number) => hat > 0 && !ON_HAIR.has(HATS[hat]?.id ?? '');
 
 /** clothes with something behind (a hood, a tail) that makes room for a backpack */
@@ -318,41 +319,10 @@ function paintFace(g: CanvasRenderingContext2D, look: Look, expr: Expression | n
   };
 
   const onFace = FACES[look.face]?.id;
-  if (onFace === 'freckles') {
-    g.fillStyle = FACES[look.face].colors[0][0];
-    g.globalAlpha = 0.75;
-    for (const s of [-1, 1]) for (const [x, y, r] of [[62, 312, 4.2], [80, 304, 4], [98, 312, 4.2], [72, 324, 3.6], [90, 326, 3.8], [108, 324, 3.2]]) {
-      g.beginPath();
-      g.arc(cx + s * x, y, r, 0, Math.PI * 2);
-      g.fill();
-    }
-    g.globalAlpha = 1;
-  } else if (onFace === 'plaster') {
-    // a sticking plaster across one cheek
-    const c = FACES[look.face].colors[look.faceColor]?.[0] ?? '#f0c08a';
-    g.save();
-    g.translate(cx + 98, 318);
-    g.rotate(-0.42);
-    g.fillStyle = c;
-    g.strokeStyle = 'rgba(70,40,30,0.55)';
-    g.lineWidth = 3;
-    g.beginPath();
-    g.roundRect(-31, -12, 62, 24, 11);
-    g.fill();
-    g.stroke();
-    g.fillStyle = 'rgba(255,255,255,0.5)';
-    g.fillRect(-11, -10, 22, 20);
-    g.fillStyle = 'rgba(70,40,30,0.4)';
-    for (const [x, y] of [[-5, -4], [5, -4], [-5, 4], [5, 4]]) {
-      g.beginPath();
-      g.arc(x, y, 1.7, 0, Math.PI * 2);
-      g.fill();
-    }
-    g.restore();
-  }
+  if (onFace) FACE_PAINT[onFace]?.(g, FACES[look.face].colors[look.faceColor] ?? FACES[look.face].colors[0]);
 
   if (!expr) {
-    if (look.blush) blush(onFace === 'plaster' ? 0.35 : 0.55);
+    if (look.blush) blush(BLUSH[onFace ?? ''] ?? 0.55);
     for (const s of [-1, 1]) {
       const x = cx + s * dx;
       if (look.eyes === 'dot') dotEye(x, false);
@@ -476,7 +446,7 @@ function lru<V>(max: number, drop: (v: V) => void) {
 const faces = lru<THREE.CanvasTexture>(64, (t) => t.dispose());
 
 function faceTexture(look: Look, detail: Detail, expr: Expression | null = null, frame = 0): THREE.CanvasTexture {
-  const painted = FACES[look.face]?.id === 'freckles' || FACES[look.face]?.id === 'plaster' ? `${look.face}.${look.faceColor}` : '';
+  const painted = FACE_PAINT[FACES[look.face]?.id ?? ''] ? `${look.face}.${look.faceColor}` : '';
   const key = [look.skin, look.eyes, look.mouth, look.hairColor, look.eyeColor, look.blush, look.hair === 'buzz', detail, expr, frame, painted].join('|');
   let t = faces.get(key);
   if (t) return t;

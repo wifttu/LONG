@@ -235,7 +235,8 @@ describe('what moves about a figure', async () => {
       for (const d of LISTS[slot].slice(1)) {
         const id = wearId(slot, d.id), says = thingSays(id);
         if (d.price >= 1000) expect(says, id).toMatch(/요$/);
-        if (!says) continue;
+        // (what costs less may only move by itself)
+        if (d.price < 1000 && !thingFlow([[id, 0, d.colors[0]]], 0.45)) continue;
         d.colors.forEach((c, i) => {
           const p = thingFlow([[id, i, c]], 0.45)!, n = p.geometry.attributes.position.count;
           expect(n, id).toBeGreaterThan(0);
@@ -245,6 +246,50 @@ describe('what moves about a figure', async () => {
         if (d.theme === 'wing') expect(says).toContain('날개가 펄럭이고');
       }
     expect(thingFlow([['hat_beret', 0, ['#ffffff']]], 0.45)).toBeNull();
+  });
+
+  it('what is made in code is whole in every colour and light enough for a phone; the store says of everything that moves by itself what it does, and of nothing else', async () => {
+    const { CHIBI_FIT, Hat, frame } = await import('../src/client/three/hatkit');
+    const { HEAD_HATS, HEAD_THINGS } = await import('../src/client/three/headthings');
+    const { FACE_THINGS } = await import('../src/client/three/facethings');
+    const { FACE_PAINT } = await import('../src/client/three/facepaint');
+    const { NECK_THINGS } = await import('../src/client/three/neckthings');
+    const { CAPE_MAKERS } = await import('../src/client/three/capes');
+    const { PACK_THINGS } = await import('../src/client/three/packthings');
+    const { BUILT_FACES, BUILT_HATS, BUILT_NECKS, BUILT_PACKS } = await import('../src/shared/data/wearlist');
+    type Thing = InstanceType<typeof Hat>;
+    const all = (h: Thing): Thing[] => [h, ...h.loose.flatMap((l) => all(l.hat))];
+    const { E } = frame(CHIBI_FIT);
+    const makers = {
+      hat: Object.fromEntries(Object.entries({ ...HEAD_THINGS, ...HEAD_HATS }).map(([id, make]) => [id, (h: Thing, c: readonly string[]) => make(h, c, E)])),
+      face: Object.fromEntries(Object.entries(FACE_THINGS).map(([id, make]) => [id, (h: Thing, c: readonly string[]) => make(h, c, '#5b3a28', 0)])),
+      neck: NECK_THINGS, pack: { ...CAPE_MAKERS, ...PACK_THINGS },
+    };
+    const rows = { hat: BUILT_HATS, face: BUILT_FACES, neck: BUILT_NECKS, pack: BUILT_PACKS };
+    for (const slot of SLOTS) {
+      expect(Object.keys(makers[slot]).filter((id) => !rows[slot].some((d) => d.id === id)), slot).toEqual([]);
+      for (const d of rows[slot]) {
+        const make = makers[slot][d.id], id = wearId(slot, d.id);
+        if (!make) {
+          expect(slot === 'face' && FACE_PAINT[d.id], id).toBeTruthy(); // (a sticker is painted on the skin)
+          continue;
+        }
+        d.colors.forEach((c, i) => {
+          const h = new Hat(slot === 'hat' ? E : 0);
+          make(h, c);
+          const parts = all(h).flatMap((o) => o.parts);
+          let faces = 0;
+          for (const { geo } of parts) {
+            faces += (geo.index ? geo.index.count : geo.attributes.position.count) / 3;
+            for (const v of geo.attributes.position.array) if (!Number.isFinite(v)) throw new Error(`${id} ${i}`);
+          }
+          expect(faces, id).toBeGreaterThan(50);
+          expect(faces, id).toBeLessThan(20000);
+          const moves = h.loose.length > 0 || d.theme === 'wing' || !!thingFlow([[id, i, c]], 0.45);
+          expect(!!thingSays(id), id).toBe(moves);
+        });
+      }
+    }
   });
 
   it('every set has its own, few enough for a phone', () => {
@@ -334,17 +379,19 @@ describe('dressed players in the game', () => {
 
 describe('the shapes of the wardrobe', async () => {
   const THREE = await import('three');
-  const { clothesOf, faceOf, hatOf, neckOf, packOf } = await import('../src/client/three/dress');
+  const { SPINE, clothesOf, faceOf, hatOf, neckOf, packOf } = await import('../src/client/three/dress');
+  const { FACE_PAINT } = await import('../src/client/three/facepaint');
   type Obj = InstanceType<typeof THREE.Object3D>;
-  /** the room a thing takes up; no point of it may be broken */
-  const box = (g: Obj) => {
+  /** the room a thing takes up (what of it is further forward than `from`); no point of it may be broken */
+  const box = (g: Obj, from = -Infinity) => {
     const b = new THREE.Box3();
     g.traverse((o) => {
       const m = o as InstanceType<typeof THREE.Mesh>;
       if (!m.isMesh) return;
       const p = m.geometry.attributes.position;
       for (let i = 0; i < p.count * 3; i++) if (!Number.isFinite(p.array[i])) throw new Error(`broken point ${i}`);
-      b.union(new THREE.Box3().setFromBufferAttribute(p as InstanceType<typeof THREE.BufferAttribute>));
+      if (from === -Infinity) b.union(new THREE.Box3().setFromBufferAttribute(p as InstanceType<typeof THREE.BufferAttribute>));
+      else for (let i = 0; i < p.count; i++) if (p.getZ(i) > from) b.expandByPoint(new THREE.Vector3().fromBufferAttribute(p, i));
     });
     return b;
   };
@@ -353,20 +400,23 @@ describe('the shapes of the wardrobe', async () => {
     const make = { hat: (i: number, c: number) => hatOf(i, c), face: (i: number, c: number) => faceOf(i, c, '#5a3a24'), neck: (i: number, c: number) => neckOf(i, c), pack: (i: number, c: number) => packOf(i, c) };
     for (const slot of SLOTS) for (let i = 1; i < LISTS[slot].length; i++) {
       const d = LISTS[slot][i];
-      // (freckles and the plaster are painted on the skin; models have their own files)
-      if (d.model || d.id === 'freckles' || d.id === 'plaster') continue;
+      // (stickers are painted on the skin; models have their own files)
+      if (d.model || (slot === 'face' && FACE_PAINT[d.id])) continue;
       for (let c = 0; c < d.colors.length; c++) {
         const g = make[slot](i, c);
         expect(g, `${slot} ${d.id}`).not.toBeNull();
         const b = box(g!);
         const size = b.getSize(new THREE.Vector3());
         expect(Math.max(size.x, size.y, size.z), `${slot} ${d.id}`).toBeGreaterThan(0.05);
-        expect(Math.max(size.x, size.y, size.z), `${slot} ${d.id}`).toBeLessThan(1.1);
+        expect(Math.max(size.x, size.y, size.z), `${slot} ${d.id}`).toBeLessThan(1.15); // (nine tails, spread)
         // a hat reaches over the head, a backpack stands out behind the back, a thing on the face in front
         if (slot === 'hat') expect(b.max.y, d.id).toBeGreaterThan(0.25);
-        // (and all of it is behind the back: no straps over the chest)
+        // (and all of it is behind the back: no straps over the chest. A cape lies on the shoulders, a tail begins in the back, paper planes fly round)
         if (slot === 'pack') expect(b.min.z, d.id).toBeLessThan(-0.17);
-        if (slot === 'pack') expect(b.max.z, d.id).toBeLessThan(-0.09);
+        if (slot === 'pack' && d.theme === 'cape') {
+          expect(box(g!, -0.09).min.y + SPINE, d.id).toBeGreaterThan(0.42);
+          expect(b.max.z, d.id).toBeLessThan(0.1);
+        } else if (slot === 'pack' && d.id !== 'paperplanes') expect(b.max.z, d.id).toBeLessThan(d.theme === 'tail' ? -0.02 : -0.09);
         if (slot === 'face') expect(b.max.z, d.id).toBeGreaterThan(0.15);
       }
     }

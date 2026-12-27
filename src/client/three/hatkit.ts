@@ -6,6 +6,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { HAT_HOLD } from './chibi';
 import { inkLine, lined, weldMap, type InkOpts, type Rim } from './ink';
+import type { Move } from './moving';
 import { slab } from './shapes';
 import { lineMat, toon } from './toon';
 
@@ -62,7 +63,17 @@ const TRIM: InkOpts = { edge: 0.06 };
 /** A hat in the making: its parts in the hat's upright frame (the ball's units). */
 export class Hat {
   parts: { geo: THREE.BufferGeometry; paint: Paint; kind: Kind; line: InkOpts }[] = [];
+  /** the parts of it that move by themselves, each a thing of its own */
+  loose: { hat: Hat; move: Move }[] = [];
+  /** where a part that flies far about the figure goes in the thing's own picture, so that all of it is seen close together */
+  gather: THREE.Matrix4 | null = null;
   constructor(readonly E: number) {}
+  /** a part that moves by itself (places and lengths in the hat's own frame): add to it what goes with it */
+  moving(move: Move): Hat {
+    const hat = new Hat(this.E);
+    this.loose.push({ hat, move });
+    return hat;
+  }
   /** ink: outlined; trim: outlined only where it stands out past what it is on; bare: small things with no outline; glow: unlit; plaid: the tartan cloth. line: how its outline is drawn, where the shape does not say */
   add(geo: THREE.BufferGeometry, paint: Paint, kind: Kind = 'ink', line?: InkOpts) {
     this.parts.push({ geo, paint, kind, line: { ...geo.userData.ink, ...(kind === 'trim' ? TRIM : null), ...line } });
@@ -202,6 +213,26 @@ export function finish(h: Hat, m: THREE.Matrix4): THREE.Group {
     geo.computeBoundingSphere();
     out.add(new THREE.Mesh(geo, ink));
   }
+  for (const { hat, move } of h.loose) {
+    const part = finish(hat, m);
+    part.userData.move = placed(move, m, size);
+    part.visible = move.way !== 'show' || !move.nth;
+    if (hat.gather) part.userData.gather = hat.gather.clone().premultiply(m).multiply(m.clone().invert()).toArray();
+    out.add(part);
+  }
+  return out;
+}
+
+/** a way to move, brought from a thing's own frame to where the thing is */
+function placed(move: Move, m: THREE.Matrix4, size: number): Move {
+  if (move.way === 'show') return move;
+  const at = (p: readonly [number, number, number]) => V(...p).applyMatrix4(m).toArray();
+  const out = { ...move, at: at(move.at) };
+  if ('axis' in out && out.axis) out.axis = V(...out.axis).transformDirection(m).toArray();
+  if (out.way === 'turn' && out.hang) out.hang = at(out.hang);
+  if (out.way === 'float') out.up *= size;
+  if (out.way === 'blow' && out.far) out.far *= size;
+  if ('long' in out) out.long *= size;
   return out;
 }
 
@@ -508,20 +539,37 @@ export function ellipse(x: number, y: number, rx: number, ry: number, rot = 0): 
   return s;
 }
 
+/** a star whose points and hollows are rounded off */
+export function roundedStar(R: number, r: number, n = 5): THREE.Shape {
+  const at = (i: number): [number, number] => {
+    const a = Math.PI / 2 + (i * Math.PI) / n, k = i % 2 ? r : R;
+    return [Math.cos(a) * k, Math.sin(a) * k];
+  };
+  const mid = (p: [number, number], q: [number, number], k: number): [number, number] => [p[0] + (q[0] - p[0]) * k, p[1] + (q[1] - p[1]) * k];
+  const s = new THREE.Shape();
+  s.moveTo(...mid(at(0), at(1), 0.2));
+  for (let i = 1; i <= n * 2; i++) {
+    const [p, q, o] = [at(i - 1), at(i), at(i + 1)], k = i % 2 ? 0.35 : 0.2;
+    s.lineTo(...mid(q, p, k));
+    s.quadraticCurveTo(...q, ...mid(q, o, k));
+  }
+  return s;
+}
+
 /** a thin plate of a picture */
 export function plate(shapes: THREE.Shape | THREE.Shape[], depth = 0.02): THREE.BufferGeometry {
   return new THREE.ExtrudeGeometry(shapes, { depth, bevelEnabled: false, curveSegments: 8 });
 }
 
 /** A picture with no thickness, its faces small enough (sides up to `step`) to follow what it is wrapped on. */
-export function picture(shapes: THREE.Shape | THREE.Shape[], step = 0.1): THREE.BufferGeometry {
-  const flat = new THREE.ShapeGeometry(shapes, 8);
+export function picture(shapes: THREE.Shape | THREE.Shape[], step = 0.1, lean = 0): THREE.BufferGeometry {
+  const flat = new THREE.ShapeGeometry(shapes, lean || 8);
   const pos = Array.from(flat.attributes.position.array);
   let idx = Array.from(flat.index!.array);
   const side = (i: number, j: number) => Math.hypot(pos[i * 3] - pos[j * 3], pos[i * 3 + 1] - pos[j * 3 + 1]);
   // every face is split in four, all of them as often as the biggest needs it
   let long = 0;
-  for (let f = 0; f < idx.length; f += 3) for (let k = 0; k < 3; k++) long = Math.max(long, side(idx[f + k], idx[f + ((k + 1) % 3)]));
+  for (let f = 0; f < idx.length && !lean; f += 3) for (let k = 0; k < 3; k++) long = Math.max(long, side(idx[f + k], idx[f + ((k + 1) % 3)]));
   for (; long > step; long /= 2) {
     const half = new Map<string, number>();
     const mid = (i: number, j: number) => {
@@ -538,6 +586,33 @@ export function picture(shapes: THREE.Shape | THREE.Shape[], step = 0.1): THREE.
       const [a, b, c] = [idx[f], idx[f + 1], idx[f + 2]];
       const [ab, bc, ca] = [mid(a, b), mid(b, c), mid(c, a)];
       next.push(a, ab, ca, ab, b, bc, ca, bc, c, ab, bc, ca);
+    }
+    idx = next;
+  }
+  // (or only where it is too long)
+  for (let more = !!lean; more; ) {
+    more = false;
+    const half = new Map<string, number>(), next: number[] = [];
+    const mid = (i: number, j: number) => {
+      if (side(i, j) <= step) return -1;
+      const key = i < j ? `${i},${j}` : `${j},${i}`;
+      let m = half.get(key);
+      if (m === undefined) {
+        half.set(key, (m = pos.length / 3));
+        for (let k = 0; k < 3; k++) pos.push((pos[i * 3 + k] + pos[j * 3 + k]) / 2);
+      }
+      more = true;
+      return m;
+    };
+    for (let f = 0; f < idx.length; f += 3) {
+      // (turned so that the first side is cut if any is, and the last one is not unless all are)
+      let t = [idx[f], idx[f + 1], idx[f + 2]], m = [mid(t[0], t[1]), mid(t[1], t[2]), mid(t[2], t[0])];
+      for (let k = 0; k < 2 && (m[0] < 0 || (m[2] >= 0 && m[1] < 0)); k++) (t = [t[1], t[2], t[0]]), (m = [m[1], m[2], m[0]]);
+      const [a, b, c] = t, [ab, bc, ca] = m;
+      if (ab < 0) next.push(a, b, c);
+      else if (bc < 0) next.push(a, ab, c, ab, b, c);
+      else if (ca < 0) next.push(a, ab, c, ab, bc, c, ab, b, bc);
+      else next.push(a, ab, ca, ab, b, bc, ca, bc, c, ab, bc, ca);
     }
     idx = next;
   }

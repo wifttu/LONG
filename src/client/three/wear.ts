@@ -22,12 +22,14 @@ import { FACES, HATS, NECKS, PACKS, wearId } from '../../shared/data/wardrobe';
 import {
   CHIBI_FIT, Crown, type Fit, Hat, ROOM, SEG, TAU, V, type V3, anchor, ballR, band, blob, bow, brim, clover, cord, crownOf, curved, daisy, deer, domePts, ellipse, finish, fish, flap, flapAt, fleece, frame, holding, laurel, mount, picture, plate, poly, rimR, shadeWhole, slab, smooth, sticker, stroke, visor, visorAt, wings,
 } from './hatkit';
-import { SPINE, bagFlap, faceOf, hatOf, neckOf as scarfOf, packOf, rbox, roundRect } from './dress';
+import { SPINE, bagFlap, faceOf, hatOf, neckOf as scarfOf, packOf } from './dress';
 import { hatFlattens } from './chibi';
 import { lined } from './ink';
 import type { Rig } from './rig';
 import { surf } from './shapes';
-import { beatWings, setFlow, thingFlow } from './wearfx';
+import { beatWings, moveParts } from './moving';
+import { setFlow, thingFlow } from './wearfx';
+import { rbox, roundRect } from './wearkit';
 
 // ---------------------------------------------------------------- fitting
 
@@ -697,18 +699,22 @@ export function wear(rig: Rig, key: string, prev?: Worn, still = false): Worn {
   // what was picked in the wardrobe; a hat or a backpack found in the game goes in place of its own
   const look = rig.chibi?.look;
   if (!look) return out;
+  const dress = (o: THREE.Object3D | null, bone: number) => {
+    if (o && !still) moveParts(o);
+    put(o, bone);
+  };
   if (!hat && look.hat) {
     const own = hatOf(look.hat, look.hatColor);
-    put(own, 3);
+    dress(own, 3);
     // (a hat that is a model may still be on its way: its height is known)
     if (own) out.top = neckOf(rig) + (HATS[look.hat].model?.top ?? wearNote(`hat_${HATS[look.hat].id}`).top ?? hatTop(`own:${look.hat}`, own));
   }
-  if (look.face) put(faceOf(look.face, look.faceColor, look.hairColor, hat ? 1 : !hatFlattens(look.hat) ? 0 : HATS[look.hat].model?.gaps ? 2 : 1), 3);
-  if (look.neck) put(scarfOf(look.neck, look.neckColor), 2);
+  if (look.face) dress(faceOf(look.face, look.faceColor, look.hairColor, hat ? 1 : !hatFlattens(look.hat) ? 0 : HATS[look.hat].model?.gaps ? 2 : 1), 3);
+  if (look.neck) dress(scarfOf(look.neck, look.neckColor), 2);
   if (!back && look.pack) {
     const own = packOf(look.pack, look.packColor), d = PACKS[look.pack];
     if (own && d.theme === 'wing' && !still) beatWings(own, d.id);
-    put(own, 2);
+    dress(own, 2);
   }
   if (still) return out;
   // what flies about it: from each legendary thing, and round the whole figure when it wears a whole set

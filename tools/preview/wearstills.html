@@ -5,6 +5,7 @@
 // (?slot=hat&cell=160); slot=set: whole sets on the figure, from the front and from behind.
 // tools/preview/wearstills.cjs saves the sheets in public/assets/store.
 import { LookThumbs } from '/src/client/three/lookthumbs.ts';
+import { FACE_PAINT } from '/src/client/three/facepaint.ts';
 import { STILLS } from '/src/client/ui/wearshelf.ts';
 import { wearing } from '/src/client/store.ts';
 import { DEFAULT_LOOK, OFFERED, OUTFITS, encodeLook } from '/src/shared/data/looks.ts';
@@ -45,7 +46,7 @@ list.forEach((id, i) => {
   if (!id || (only !== null && Math.floor(i / per) !== only)) return;
   left++;
   if (slot === 'set') return void duo(WEAR_SETS[i], i);
-  painter.want(wearing(slot, id), slot === 'face' && (id === 'freckles' || id === 'plaster') ? 'cheek' : VIEW[slot], (url) => {
+  painter.want(wearing(slot, id), slot === 'face' && FACE_PAINT[id] ? 'cheek' : VIEW[slot], (url) => {
     if (!url) { console.error('no picture', slot, id); left--; return; }
     const img = new Image();
     img.onload = () => {

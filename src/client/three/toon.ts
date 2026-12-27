@@ -130,27 +130,26 @@ export function inkMat(color = 0x2a2230, back = 0.03): THREE.MeshBasicMaterial {
 }
 
 /**
- * A copy of a material of a pair of wings (or of their ink) in which they beat: each
- * side turns about an upright line at its root, more the further out it is, and
- * its tip goes a little up and down. beat: how far back they are now, and how
- * far up (radians). Wings lie across the back in the spine bone's own space.
+ * A copy of a material (or of its ink) of something worn that bends as it moves. code: works out from `position`, for each corner, the
+ * matrix `bent` it is turned by and the place `root` it is turned about; key: the name of that way to bend.
  */
-export function beating<M extends THREE.Material>(of: M, beat: { value: THREE.Vector2 }): M {
+export function bending<M extends THREE.Material>(of: M, key: string, code: string, uniforms: Record<string, { value: unknown }>): M {
   const m = of.clone() as M;
+  const kinds = Object.entries(uniforms).map(([name, { value }]) => `uniform vec${value instanceof THREE.Vector2 ? 2 : value instanceof THREE.Vector3 ? 3 : 4} ${name};`);
   m.onBeforeCompile = (sh, r) => {
     of.onBeforeCompile(sh, r);
-    sh.uniforms.uBeat = beat;
-    sh.vertexShader = `uniform vec2 uBeat;\n${sh.vertexShader}`
-      .replace('void main() {', `void main() {
-        float side = position.x < 0.0 ? -1.0 : 1.0, far = smoothstep(0.03, 0.26, abs(position.x)) * side;
-        vec4 bt = vec4(cos(uBeat.x * far), sin(uBeat.x * far), cos(uBeat.y * far), sin(uBeat.y * far));
-        mat3 beats = mat3(bt.x, 0.0, -bt.y, 0.0, 1.0, 0.0, bt.y, 0.0, bt.x) * mat3(bt.z, bt.w, 0.0, -bt.w, bt.z, 0.0, 0.0, 0.0, 1.0);
-        vec3 root = vec3(side * 0.03, 0.06, -0.14);`)
-      .replace('#include <beginnormal_vertex>', '#include <beginnormal_vertex>\nobjectNormal = beats * objectNormal;')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\ntransformed = root + beats * (transformed - root);')
-      .replace('mat3 turn = mat3(modelViewMatrix);', 'mat3 turn = mat3(modelViewMatrix) * beats;');
+    Object.assign(sh.uniforms, uniforms);
+    sh.vertexShader = `${kinds.join(' ')}
+      mat3 aboutX(float a) { float c = cos(a), s = sin(a); return mat3(1.0, 0.0, 0.0, 0.0, c, s, 0.0, -s, c); }
+      mat3 aboutY(float a) { float c = cos(a), s = sin(a); return mat3(c, 0.0, -s, 0.0, 1.0, 0.0, s, 0.0, c); }
+      mat3 aboutZ(float a) { float c = cos(a), s = sin(a); return mat3(c, s, 0.0, -s, c, 0.0, 0.0, 0.0, 1.0); }
+      ${sh.vertexShader}`
+      .replace('void main() {', `void main() {\n${code}`)
+      .replace('#include <beginnormal_vertex>', '#include <beginnormal_vertex>\nobjectNormal = bent * objectNormal;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\ntransformed = root + bent * (transformed - root);')
+      .replace('mat3 turn = mat3(modelViewMatrix);', 'mat3 turn = mat3(modelViewMatrix) * bent;');
   };
-  m.customProgramCacheKey = () => `${of.customProgramCacheKey()}-beats`;
+  m.customProgramCacheKey = () => `${of.customProgramCacheKey()}-${key}`;
   return m;
 }
 

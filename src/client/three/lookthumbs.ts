@@ -5,8 +5,10 @@
 
 import * as THREE from 'three';
 import { decodeLook } from '../../shared/data/looks';
+import { FACES } from '../../shared/data/wardrobe';
 import { makeChibiRig, toLook } from './chibi';
 import { clothesOf, comingFor, faceOf, hatOf, neckOf, packOf } from './dress';
+import { FACE_PAINT } from './facepaint';
 import { animateRig } from './rig';
 import { inkUniforms } from './toon';
 import { wear } from './wear';
@@ -31,6 +33,8 @@ const ALONE: Record<'hat' | 'mask' | 'neck' | 'pack' | 'clothes', [number, numbe
   pack: [Math.PI - 0.5, 0.16, 0.34],
   clothes: [0.4, 0.12, 0.46],
 };
+/** things on the face that tell what they are only when they are turned more, or less (what sticks out in front; figures to read) */
+const TURNED: Record<string, number> = { newyear: 0.1, partyhorn: 1.05, grassblade: 0.95, toucan: 0.95 };
 
 /** finished pictures by look and view, kept between visits to the screen */
 const thumbs = new Map<string, string>();
@@ -46,7 +50,7 @@ interface Job {
 }
 
 /** a face thing that is painted on the skin has no shape of its own: it is shown on the face */
-export const paintedOn = (face: number) => face === 1 || face === 2;
+export const paintedOn = (face: number) => !!FACE_PAINT[FACES[face]?.id ?? ''];
 
 export class LookThumbs {
   private r: THREE.WebGLRenderer;
@@ -163,7 +167,9 @@ export class LookThumbs {
       : clothesOf(code);
     if (!g) return '';
     const [yaw, up, least] = ALONE[view];
-    g.rotation.y = yaw;
+    g.rotation.y = (view === 'mask' && TURNED[FACES[p.face].id]) || yaw;
+    // (what flies far about the figure is drawn close together: Hat.gather)
+    g.traverse((o) => o.userData.gather && new THREE.Matrix4().fromArray(o.userData.gather as number[]).decompose(o.position, o.quaternion, o.scale));
     g.updateMatrixWorld(true);
     const box = new THREE.Box3().setFromObject(g, true);
     if (box.isEmpty()) return '';
