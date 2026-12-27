@@ -61,8 +61,8 @@ const g = sheet.getContext('2d'); g.imageSmoothingEnabled = false; g.fillStyle =
 for (const [, l] of show) for (const [slot, d] of [['hat', HATS[l.hat]], ['face', FACES[l.face]], ['neck', NECKS[l.neck]], ['pack', PACKS[l.pack]], ['outfit', CLOTHES[OUTFITS[l.outfit]]]]) if (d?.model) await loadOneModel(`wear_${slot}_${d.id}`, '/assets/models/');
 const who = q.get('who');
 if (who) await loadModelManifest('/assets/models/');
-// frames=6&every=0.25&walk=2: what moves by itself, one picture after another (the clock is set by hand), the figure standing or going at that speed
-const frames = Number(q.get('frames') || 1), every = Number(q.get('every') || 0.2), going = Number(q.get('walk') || 0);
+// frames=6&every=0.25&walk=2: what moves by itself, one picture after another (the clock is set by hand), the figure standing or going at that speed; turn=0.13: turned by that much from one to the next
+const frames = Number(q.get('frames') || 1), every = Number(q.get('every') || 0.2), going = Number(q.get('walk') || 0), turn = Number(q.get('turn') || 0);
 let clock = 0;
 if (frames > 1) performance.now = () => clock * 1000;
 if (frames > 1) sheet.height = Math.ceil((show.length * frames) / cols) * (ch * mag + cap), g.fillStyle = '#fbf1da', g.fillRect(0, 0, sheet.width, sheet.height);
@@ -86,6 +86,7 @@ show.forEach(([name, look, yaw, on, pose], n0) => {
   rig.root.rotation.y = yaw; scene.add(rig.root); rig.root.updateMatrixWorld(true);
   cam.position.set(0, MID + Math.sin(pitch) * dist, Math.cos(pitch) * dist); cam.lookAt(0, MID, 0);
   for (let k = 0; k < frames; k++) {
+    if (turn && k) rig.root.rotation.y = yaw + turn * k, rig.root.updateMatrixWorld(true);
     if (frames > 1) for (let i = 0; i < (k ? 1 : 12); i++) for (let s = every; s > 1e-6; s -= 0.04) {
       const dt = Math.min(0.04, s);
       clock += dt;

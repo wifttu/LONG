@@ -17,7 +17,7 @@ import { CLOTHES, FACES, HATS, NECKS, PACKS, SOLD, rankOf, wearId, type WearSlot
 import type { Prefs } from '../prefs';
 import { GEM_NAME, STORE_ITEMS, itemPicture, ownedItems, owns, testPurchase, together, wearing } from '../store';
 import { LookPreview, type Focus, type ThumbView } from '../three/lookpreview';
-import { paintedOn } from '../three/lookthumbs';
+import { shownOnFace } from '../three/lookthumbs';
 import { thingSays } from '../three/wearfx';
 import { confirmBox, h, rarityLabel } from './core';
 import { openStore } from './storeui';
@@ -220,8 +220,8 @@ export function customizeView(hooks: CustomizeHooks): CustomizeView {
       return [on ? encodeLook({ ...DEFAULT_LOOK, outfit: d.n, top: parts.top, accent: parts.accent, pants: parts.pants, shoes: parts.shoes }) : wearing(slot, d.id, set), 'clothes'];
     }
     const color = isOn(slot, d.n) ? parts[`${slot}Color`] : colorAt(slot, d.id);
-    // freckles and plasters are painted on the skin: they show on this face; a beard has the hair's colour
-    const face = slot === 'face' && paintedOn(d.n);
+    // freckles and plasters are painted on the skin, a lollipop is held in the mouth: they show on this face; a beard has the hair's colour
+    const face = slot === 'face' && shownOnFace(d.n);
     if (!color && !face && (slot !== 'face' || FACES[d.n].colors[0][0])) return null;
     const base = face ? { ...DEFAULT_LOOK, skin: parts.skin, mouth: parts.mouth, hair: parts.hair, hairColor: parts.hairColor } : slot === 'face' ? { ...DEFAULT_LOOK, hairColor: parts.hairColor } : DEFAULT_LOOK;
     return [wearing(slot, d.id, color, base), face ? 'cheek' : VIEW[slot]];

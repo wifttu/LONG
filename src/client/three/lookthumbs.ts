@@ -34,7 +34,11 @@ const ALONE: Record<'hat' | 'mask' | 'neck' | 'pack' | 'clothes', [number, numbe
   clothes: [0.4, 0.12, 0.46],
 };
 /** things on the face that tell what they are only when they are turned more, or less (what sticks out in front; figures to read) */
-const TURNED: Record<string, number> = { newyear: 0.1, partyhorn: 1.05, grassblade: 0.95, toucan: 0.95 };
+const TURNED: Record<string, number> = { newyear: 0.1, toucan: 0.95 };
+/** small things in the mouth or under the nose: by themselves nobody can tell what they are, so they are shown on the face, turned this far */
+const AT_MOUTH: Record<string, number> = {
+  lolly: 0.5, bubblegum: 0.55, toast: 0.5, icepop: 0.5, sugarcane: 0.45, partyhorn: 0.75, pacifier: 0.5, tongue: 0.3, snot: 0.4, roseteeth: 0.35, grassblade: 0.5, fishbite: 0.3, fangs: 0.15,
+};
 
 /** finished pictures by look and view, kept between visits to the screen */
 const thumbs = new Map<string, string>();
@@ -49,8 +53,11 @@ interface Job {
   waited?: boolean;
 }
 
-/** a face thing that is painted on the skin has no shape of its own: it is shown on the face */
-export const paintedOn = (face: number) => !!FACE_PAINT[FACES[face]?.id ?? ''];
+/** a face thing whose picture is taken on the face: it is painted on the skin and has no shape of its own, or it is a small thing in the mouth */
+export const shownOnFace = (face: number) => {
+  const id = FACES[face]?.id ?? '';
+  return !!FACE_PAINT[id] || id in AT_MOUTH;
+};
 
 export class LookThumbs {
   private r: THREE.WebGLRenderer;
@@ -148,12 +155,14 @@ export class LookThumbs {
       const worn = wear(rig, '|', undefined, true);
       for (let i = 0; i < 8; i++) animateRig(rig, { ...IDLE, t: 0 }, 1 / 30);
       const [fov, cy, dist, ly, yaw] = FRAME[view];
-      rig.root.rotation.y = yaw;
+      // (what is in the mouth sticks out to one side: the picture moves over to it)
+      const held = view === 'cheek' ? (AT_MOUTH[FACES[decodeLook(code)?.face ?? 0].id] ?? 0) : 0, aside = Math.sin(held) * 0.19;
+      rig.root.rotation.y = held || yaw;
       // room above for a tall hat, or a flag
       const more = view === 'body' || view === 'behind' ? Math.max(0, (worn.top ?? 0) - 0.95, (worn.over ?? 0) - 0.95) : 0;
       this.cam.fov = fov;
-      this.cam.position.set(0, cy + more * 0.5, dist + more * 2.4);
-      this.cam.lookAt(0, ly + more * 0.5, 0);
+      this.cam.position.set(aside, cy + more * 0.5 - aside * 0.3, dist + more * 2.4);
+      this.cam.lookAt(aside, ly + more * 0.5 - aside * 0.3, 0);
       const url = this.shoot(rig.root);
       for (const m of rig.mats) m.dispose();
       return url;

@@ -17,7 +17,7 @@ h2{margin:6px 2px 10px;font-weight:normal;font-size:23px;color:#4a3626} h2 small
 import '/node_modules/@fontsource/jua/korean-400.css';
 import '/node_modules/@fontsource/jua/latin-400.css';
 import { loadOneModel } from '/src/client/three/models.ts';
-import { LookThumbs, paintedOn } from '/src/client/three/lookthumbs.ts';
+import { LookThumbs, shownOnFace } from '/src/client/three/lookthumbs.ts';
 import { wearing } from '/src/client/store.ts';
 import { HATS, FACES, NECKS, PACKS, CLOTHES, rankOf } from '/src/shared/data/wardrobe.ts';
 import { OFFERED, OUTFITS } from '/src/shared/data/looks.ts';
@@ -34,7 +34,7 @@ for (const s of (q.get('sets') ?? 'hat').split(',')) {
     const c = document.createElement('div'); c.className = 'c'; const r = rankOf(d.price);
     c.innerHTML = `<div class="p r-${r}"><img></div><div class="n">${d.name}</div><div class="k r-${r}">${RANK[r]}</div>`;
     page.lastElementChild.append(c); left++;
-    t.want(wearing(s, d.id), s === 'face' && paintedOn(list.indexOf(d) + 1) ? 'cheek' : view, (u) => { left--; if (u) c.querySelector('img').src = u; else console.error('no picture', d.id); });
+    t.want(wearing(s, d.id), s === 'face' && shownOnFace(list.indexOf(d) + 1) ? 'cheek' : view, (u) => { left--; if (u) c.querySelector('img').src = u; else console.error('no picture', d.id); });
   }
 }
 const go = () => { t.step(); if (left > 0) requestAnimationFrame(go); else document.fonts.ready.then(() => setTimeout(() => { document.title = 'done'; }, 400)); };
