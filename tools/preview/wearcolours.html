@@ -1,0 +1,41 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><base href="/"><style>html,body{margin:0;background:#fbf1da}canvas{display:block}</style></head>
+<body><script type="module">
+// Every colouring of the wardrobe's things side by side, to look them over: ?slot=hat&from=0&count=48&cell=88&cols=4 (&fresh=1: only the newest)
+// With &pics=<address of a folder> the picture each one was made from (<slot>_<id>.png) and only the first colouring beside it.
+import { LookThumbs } from '/src/client/three/lookthumbs.ts';
+import { wearing } from '/src/client/store.ts';
+import { OFFERED, OUTFITS } from '/src/shared/data/looks.ts';
+import { CLOTHES, FACES, HATS, NECKS, PACKS } from '/src/shared/data/wardrobe.ts';
+const q = new URLSearchParams(location.search), num = (k, d) => Number(q.get(k) || d), slot = q.get('slot'), cell = num('cell', 88), cols = num('cols', 4);
+const VIEW = { hat: 'hat', face: 'mask', neck: 'neck', pack: 'pack', outfit: 'clothes' };
+const all = (slot === 'outfit' ? OFFERED.outfit.map((n) => CLOTHES[OUTFITS[n]]) : { hat: HATS, face: FACES, neck: NECKS, pack: PACKS }[slot].slice(1)).filter((d) => !q.get('fresh') || d.fresh);
+const only = q.get('only')?.split(','), list = only ? all.filter((d) => only.includes(d.id)) : all.slice(num('from', 0), num('from', 0) + num('count', 48));
+const pics = q.get('pics'), wide = pics ? 2 : 4, LH = 13, c = document.createElement('canvas'), g = c.getContext('2d');
+c.width = cols * (wide * cell + 8); c.height = Math.ceil(list.length / cols) * (cell + LH); document.body.append(c);
+g.fillStyle = '#fbf1da'; g.fillRect(0, 0, c.width, c.height);
+const painter = new LookThumbs(undefined, cell * 2);
+let left = 0;
+list.forEach((d, i) => {
+  const x = (i % cols) * (wide * cell + 8), y = Math.floor(i / cols) * (cell + LH);
+  g.fillStyle = '#5a4630'; g.font = '700 10px sans-serif'; g.fillText(d.id, x + 3, y + cell + 10);
+  if (pics) {
+    const img = new Image();
+    left++;
+    img.onload = () => { const k = (cell - 6) / Math.max(img.width, img.height); g.drawImage(img, x + (cell - img.width * k) / 2, y + (cell - img.height * k) / 2, img.width * k, img.height * k); left--; };
+    img.onerror = () => left--;
+    img.src = `${pics}/${slot}_${d.id}.png`;
+  }
+  (pics ? [0] : (d.colors ?? d.sets)).forEach((_, k) => {
+    left++;
+    painter.want(wearing(slot, d.id, k), VIEW[slot], (url) => {
+      if (!url) { left--; return; }
+      const img = new Image();
+      img.onload = () => { g.drawImage(img, x + (pics ? 1 : k) * cell, y, cell, cell); left--; };
+      img.src = url;
+    });
+  });
+});
+while (left > 0) { painter.step(); await new Promise((f) => setTimeout(f, 0)); }
+document.title = 'done';
+</script></body></html>

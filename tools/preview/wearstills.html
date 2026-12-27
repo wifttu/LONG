@@ -1,0 +1,36 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><base href="/"></head>
+<body><script type="module">
+// Draws the wardrobe's ready-made pictures: every thing in its first colouring, in the order of its list
+// (?slot=hat&cell=160). tools/preview/wearstills.cjs saves the sheets in public/assets/store.
+import { LookThumbs } from '/src/client/three/lookthumbs.ts';
+import { STILLS } from '/src/client/ui/wearshelf.ts';
+import { wearing } from '/src/client/store.ts';
+import { OFFERED, OUTFITS } from '/src/shared/data/looks.ts';
+import { FACES, HATS, NECKS, PACKS } from '/src/shared/data/wardrobe.ts';
+const q = new URLSearchParams(location.search), slot = q.get('slot'), cell = Number(q.get('cell') || 160), { cols, rows } = STILLS, per = cols * rows;
+const VIEW = { hat: 'hat', face: 'mask', neck: 'neck', pack: 'pack', outfit: 'clothes' };
+const list = slot === 'outfit' ? OUTFITS.map((id, i) => (OFFERED.outfit.includes(i) ? id : '')) : { hat: HATS, face: FACES, neck: NECKS, pack: PACKS }[slot].slice(1).map((d) => d.id);
+const only = q.get('only') === null ? null : Number(q.get('only')), sheets = [];
+for (let i = 0; i < list.length; i += per) { const c = document.createElement('canvas'); c.width = cols * cell; c.height = rows * cell; sheets.push(c); document.body.append(c); }
+const painter = new LookThumbs(undefined, cell * 2);
+let left = 0;
+list.forEach((id, i) => {
+  if (!id || (only !== null && Math.floor(i / per) !== only)) return;
+  left++;
+  painter.want(wearing(slot, id), slot === 'face' && (id === 'freckles' || id === 'plaster') ? 'cheek' : VIEW[slot], (url) => {
+    if (!url) { console.error('no picture', slot, id); left--; return; }
+    const img = new Image();
+    img.onload = () => {
+      const g = sheets[Math.floor(i / per)].getContext('2d');
+      g.imageSmoothingQuality = 'high';
+      g.drawImage(img, (i % cols) * cell, (Math.floor(i / cols) % rows) * cell, cell, cell);
+      left--;
+    };
+    img.src = url;
+  });
+});
+while (left > 0) { painter.step(); await new Promise((f) => setTimeout(f, 0)); }
+window.sheets = sheets.map((c, i) => (only === null || only === i ? c.toDataURL('image/png') : null));
+document.title = 'done';
+</script></body></html>

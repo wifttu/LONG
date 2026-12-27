@@ -1523,20 +1523,40 @@ function made(key: string, build: () => THREE.Group | null): THREE.Group | null 
   return g ? g.clone() : null;
 }
 
+/** A strap round the back of the head, from one side of the face (th: how far round, in radians) to the other, at height y; r: how far off the head it starts; sunk: see FACE_MAKERS. */
+function strapRound(h: Hat, color: Paint, th0: number, y: number, wide: number, r: number, sunk: 0 | 1 | 2) {
+  h.add(slab(48, 3, (u, v) => {
+    const th = th0 + u * (TAU - 2 * th0);
+    const turn = Math.min(th, TAU - th);
+    return onHead(th, y + (v * 2 - 1) * wide, r + (1.135 - r) * smooth(th0, th0 + 0.35, turn) - [0, 0.055, 0.12][sunk] * smooth(1.75, 2.15, turn));
+  }, 0.012), color, 'ink', sunk ? { edge: 0.002 } : undefined);
+}
+/** the masks and goggles that are held by one: where it leaves them, how high and how wide it is, its colour */
+const STRAPS: Record<string, [th: number, y: number, wide: number, r: number, color: string]> = {
+  face_snorkel: [0.86, -0.12, 0.08, 1.12, '#3b3e47'],
+  face_steam: [0.74, -0.132, 0.09, 1.08, '#7a4f35'],
+  face_visor: [0.86, -0.117, 0.07, 1.07, '#3b3e4c'],
+  face_vr: [1.1, -0.118, 0.12, 1.12, '#bfc2cb'],
+};
+
 /** A thing that is a model of its own. Until its file has come it is an empty group, which then fills by itself. */
-function modelled(slot: 'hat' | 'pack', def: Wearable, color: number): THREE.Group | null {
+function modelled(slot: Exclude<WearSlot, 'outfit'>, def: Wearable, color: number, sunk: 0 | 1 | 2 = 0): THREE.Group | null {
   const id = wearId(slot, def.id);
   const colors = def.colors[color] ?? def.colors[0];
+  const strap = STRAPS[id];
   const whole = () =>
-    made(`${id}:${color}`, () => {
-      const g = wearModel(id, def.colors[0], colors, def.model!.keep);
+    made(`${id}:${color}${strap ? `:${sunk}` : ''}`, () => {
+      const g = wearModel(id, def.colors[0], colors, def.model);
       const more = EXTRAS[id];
-      if (!g || !more) return g;
+      if (!g || (!more && !strap)) return g;
       const { E, m } = frame(CHIBI_FIT);
       const h = new Hat(E);
-      const ray = new THREE.Raycaster();
-      more(h, colors, (x, y) => ray.intersectObject((ray.set(V(x, y - SPINE, -1), V(0, 0, 1)), g.children[0]), false)[0]?.point.z ?? 0);
-      g.add(...finish(h, slot === 'hat' ? m : new THREE.Matrix4().makeTranslation(0, -SPINE, 0)).children);
+      if (more) {
+        const ray = new THREE.Raycaster();
+        more(h, colors, (x, y) => ray.intersectObject((ray.set(V(x, y - SPINE, -1), V(0, 0, 1)), g.children[0]), false)[0]?.point.z ?? 0);
+      }
+      if (strap) strapRound(h, strap[4], strap[0], strap[1], strap[2], strap[3], sunk);
+      g.add(...finish(h, slot === 'hat' ? m : slot === 'face' ? new THREE.Matrix4() : new THREE.Matrix4().makeTranslation(0, -SPINE, 0)).children);
       return g;
     });
   if (wearReady(id)) return whole();
@@ -1549,9 +1569,9 @@ function modelled(slot: 'hat' | 'pack', def: Wearable, color: number): THREE.Gro
 }
 
 /** The models a look wears that have not come yet; null when all of it can be drawn. */
-export function comingFor(l: { hat: number; pack: number; outfit: number | string }): Promise<unknown> | null {
+export function comingFor(l: { hat: number; face: number; neck: number; pack: number; outfit: number | string }): Promise<unknown> | null {
   const clothes = CLOTHES[typeof l.outfit === 'number' ? OUTFITS[l.outfit] : l.outfit];
-  const worn: [WearSlot, { id: string; model?: unknown } | undefined][] = [['hat', HATS[l.hat]], ['pack', PACKS[l.pack]], ['outfit', clothes]];
+  const worn: [WearSlot, { id: string; model?: unknown } | undefined][] = [['hat', HATS[l.hat]], ['face', FACES[l.face]], ['neck', NECKS[l.neck]], ['pack', PACKS[l.pack]], ['outfit', clothes]];
   const ids = worn.flatMap(([slot, d]) => (d?.model && !wearReady(wearId(slot, d.id)) ? [wearId(slot, d.id)] : []));
   return ids.length ? Promise.all(ids.map(loadWear)) : null;
 }
@@ -1575,6 +1595,7 @@ export function hatOf(i: number, color: number): THREE.Group | null {
 /** something on the face for the head bone; hair: the hair's colour (beards); sunk: how its strap goes round the back (see FACE_MAKERS) */
 export function faceOf(i: number, color: number, hair: string, sunk: 0 | 1 | 2 = 0): THREE.Group | null {
   const def = FACES[i];
+  if (def?.model) return modelled('face', def, color, sunk);
   const make = def && FACE_MAKERS[def.id];
   if (!make) return null;
   return made(`face:${i}:${color}:${def.id === 'beard' ? hair : ''}:${sunk}`, () => {
@@ -1587,6 +1608,7 @@ export function faceOf(i: number, color: number, hair: string, sunk: 0 | 1 | 2 =
 /** a scarf or kerchief for the spine bone */
 export function neckOf(i: number, color: number): THREE.Group | null {
   const def = NECKS[i];
+  if (def?.model) return modelled('neck', def, color);
   const make = def && NECK_MAKERS[def.id];
   if (!make) return null;
   return made(`neck:${i}:${color}`, () => {

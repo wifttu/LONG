@@ -114,7 +114,7 @@ export function filter({ pos, idx }, keep) {
 }
 
 /** Fewer triangles: flat areas merge, edges stay where they are. */
-export function shrink({ pos, idx }, tris, error = 0.02, weight = 0.15) {
+export function shrink({ pos, idx }, tris, error = 0.02, weight = 0.15, small = ['Prune']) {
   const nor = new Float32Array(pos.length);
   for (let t = 0; t < idx.length; t += 3) {
     const q = [idx[t] * 3, idx[t + 1] * 3, idx[t + 2] * 3],
@@ -125,7 +125,7 @@ export function shrink({ pos, idx }, tris, error = 0.02, weight = 0.15) {
     const l = Math.hypot(nor[i], nor[i + 1], nor[i + 2]) || 1;
     for (let k = 0; k < 3; k++) nor[i + k] /= l;
   }
-  const [out, err] = MeshoptSimplifier.simplifyWithAttributes(idx, pos, 3, nor, 3, [weight, weight, weight], null, tris * 3, error, ['Prune']);
+  const [out, err] = MeshoptSimplifier.simplifyWithAttributes(idx, pos, 3, nor, 3, [weight, weight, weight], null, tris * 3, error, small);
   lap(`  ${idx.length / 3} -> ${out.length / 3} triangles, off by ${(err * 100).toFixed(2)}%`);
   return weldPlaces(pos, out);
 }

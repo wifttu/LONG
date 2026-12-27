@@ -1,9 +1,9 @@
 <!doctype html>
-<html><head><meta charset="utf-8"><style>html,body{margin:0;background:#fbf1da}canvas{display:block}</style></head>
+<html><head><meta charset="utf-8"><base href="/"><style>html,body{margin:0;background:#fbf1da}canvas{display:block}</style></head>
 <body><script type="module">
 // Worn things close up, at the same grain as the wardrobe's stage on a phone, then blown up without smoothing,
 // to look for broken or doubled lines.
-//   ?set=hat|face|neck|pack|outfit|hair  &only=1,2  &color=0|all  &yaws=0.35,1.6,2.8  &view=head|face|neck|torso|body|back  &mag=2  &cols=6
+//   ?set=hat|face|neck|pack|outfit|hair  &only=1,2 (or their names)  &color=0|all  &yaws=0.35,1.6,2.8  &view=head|face|neck|torso|body|back  &mag=2  &cols=6
 //   &l_hair=1 (any part of the look)  &detail=low  &alone=1 (the thing by itself, as in the lists)  &px=733 (pixels a unit)
 //   &worn=hat_x|bag_y (the game's own gear)  &codes=c...,c... (looks as they are)
 //   ?set=gear&gear=hat_x|,|bag_y,... (the game's own gear, one after another)  &who=player_orange (on a store character)
@@ -39,7 +39,7 @@ else if (set === 'outfit') {
     c.sets.forEach((s, j) => { if (q.get('color') === 'all' || j === Number(q.get('color') || 0)) items.push([c.name, { outfit: i, top: CLOTH_COLORS.indexOf(s[0]), accent: CLOTH_COLORS.indexOf(s[1]), pants: CLOTH_COLORS.indexOf(s[2]), shoes: CLOTH_COLORS.indexOf(s[3]) }, i]); });
   }
 } else LIST.forEach((d, i) => { if (i) d.colors.forEach((_, j) => { if (q.get('color') === 'all' || j === Number(q.get('color') || 0)) items.push([d.name, { [set]: i, [set + 'Color']: j }, i]); }); });
-const only = q.get('only') ? q.get('only').split(',').map(Number) : null;
+const only = q.get('only') ? q.get('only').split(',').map((k) => (/^\d+$/.test(k) || !{ hat: HATS, face: FACES, neck: NECKS, pack: PACKS }[set] ? Number(k) : { hat: HATS, face: FACES, neck: NECKS, pack: PACKS }[set].findIndex((d) => d.id === k))) : null;
 const poses = [JSON.parse(q.get('pose') || '{}')].flat();
 const show = items.filter((x) => !only || only.includes(x[2])).flatMap((x) => poses.flatMap((p) => yaws.map((y) => [p.name ? `${x[0]} ${p.name}` : x[0], { ...base, ...x[1] }, y, x[3] ?? worn, p])));
 const cw = Math.round(W * px), ch = Math.round(H * px);
@@ -56,7 +56,7 @@ const cap = 16;
 const sheet = document.createElement('canvas');
 sheet.width = cols * cw * mag; sheet.height = Math.ceil(show.length / cols) * (ch * mag + cap); document.body.append(sheet);
 const g = sheet.getContext('2d'); g.imageSmoothingEnabled = false; g.fillStyle = q.get('bg') ? '#' + q.get('bg') : '#fbf1da'; g.fillRect(0, 0, sheet.width, sheet.height);
-for (const [, l] of show) for (const [slot, d] of [['hat', HATS[l.hat]], ['pack', PACKS[l.pack]], ['outfit', CLOTHES[OUTFITS[l.outfit]]]]) if (d?.model) await loadOneModel(`wear_${slot}_${d.id}`, '/assets/models/');
+for (const [, l] of show) for (const [slot, d] of [['hat', HATS[l.hat]], ['face', FACES[l.face]], ['neck', NECKS[l.neck]], ['pack', PACKS[l.pack]], ['outfit', CLOTHES[OUTFITS[l.outfit]]]]) if (d?.model) await loadOneModel(`wear_${slot}_${d.id}`, '/assets/models/');
 const who = q.get('who');
 if (who) await loadModelManifest('/assets/models/');
 show.forEach(([name, look, yaw, on, pose], n) => {

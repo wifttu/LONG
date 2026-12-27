@@ -60,8 +60,8 @@ export class LookThumbs {
   private rt: THREE.WebGLRenderTarget | null = null;
   private pix: { buf: Uint8Array; g: CanvasRenderingContext2D; img: ImageData } | null = null;
 
-  /** r: a renderer to share; without one it makes its own (and throws when the browser cannot draw 3D) */
-  constructor(r?: THREE.WebGLRenderer) {
+  /** r: a renderer to share; without one it makes its own (and throws when the browser cannot draw 3D). size: how many dots across a picture is */
+  constructor(r?: THREE.WebGLRenderer, size = Math.round(84 * Math.min(2, window.devicePixelRatio || 1))) {
     this.own = !r;
     if (!r) {
       r = new THREE.WebGLRenderer({ alpha: true, antialias: false, powerPreference: 'low-power' });
@@ -70,7 +70,7 @@ export class LookThumbs {
       r.setClearColor(0x000000, 0);
     }
     this.r = r;
-    this.size = Math.round(84 * Math.min(2, window.devicePixelRatio || 1));
+    this.size = size;
     this.scene.add(new THREE.HemisphereLight(0xffffff, 0x9a8a78, 2.4));
     const sun = new THREE.DirectionalLight(0xffffff, 1.5);
     sun.position.set(1.5, 3, 2.5);
@@ -97,7 +97,7 @@ export class LookThumbs {
     const job = this.jobs.shift();
     if (!job) return this.coming > 0;
     let url = thumbs.get(job.key) ?? '';
-    const look = !url && !job.waited && job.view !== 'mask' && job.view !== 'neck' ? decodeLook(job.code) : null;
+    const look = !url && !job.waited ? decodeLook(job.code) : null;
     const late = look && comingFor(look);
     if (late) {
       const turn = this.turn;

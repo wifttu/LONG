@@ -15,6 +15,7 @@
 // size and shape.
 
 import * as THREE from 'three';
+import { wearNote } from './models';
 import { ITEMS } from '../../shared/data/items';
 import { HATS } from '../../shared/data/wardrobe';
 import {
@@ -697,7 +698,7 @@ export function wear(rig: Rig, key: string, prev?: Worn): Worn {
     const own = hatOf(look.hat, look.hatColor);
     put(own, 3);
     // (a hat that is a model may still be on its way: its height is known)
-    if (own) out.top = neckOf(rig) + (HATS[look.hat].model?.top ?? hatTop(`own:${look.hat}`, own));
+    if (own) out.top = neckOf(rig) + (HATS[look.hat].model?.top ?? wearNote(`hat_${HATS[look.hat].id}`).top ?? hatTop(`own:${look.hat}`, own));
   }
   if (look.face) put(faceOf(look.face, look.faceColor, look.hairColor, hat ? 1 : !hatFlattens(look.hat) ? 0 : HATS[look.hat].model?.gaps ? 2 : 1), 3);
   if (look.neck) put(scarfOf(look.neck, look.neckColor), 2);

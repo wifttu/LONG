@@ -1451,6 +1451,46 @@ body.editing #ui > *:not(.toasts):not(.pop-host):not(.sheet-host):not(.ed) { dis
 .store-grid.small .store-name { font-size: 13.5px; font-weight: normal; }
 .store-grid.small .store-buy { margin-top: 1px; padding: 5px 4px; font-size: 13.5px; }
 .store-grid.small .store-pic img { width: 92%; height: 92%; }
+/* hundreds of things: ready-made pictures (six across, eight down a sheet), a column of themes beside a shelf */
+.still { display: block; background-size: 600% 800%; background-repeat: no-repeat; }
+.cz-img.still { aspect-ratio: 1; animation: none; }
+.store-img { width: 92%; height: 92%; pointer-events: none; }
+.rail { flex: none; display: flex; flex-direction: column; gap: 4px; width: 64px; min-height: 0; overflow-y: auto; scrollbar-width: none; touch-action: pan-y; padding: 1px 1px 3px; }
+.rail::-webkit-scrollbar { display: none; }
+.rail-b { flex: none; height: 27px; padding: 0 2px; border: 0; border-radius: 9px; font: inherit; font-size: 12.5px; letter-spacing: -.3px; white-space: nowrap; color: var(--c-ink2); background: #f4e3bd; cursor: pointer; }
+.rail-b.new { color: #b23a1e; }
+.rail-b.on { color: #fff; background: var(--c-teal); box-shadow: 0 2px 0 var(--c-teal-dd); }
+.cz-shelf { flex: 1; min-height: 0; display: flex; gap: 6px; }
+.cz-shelf > .cz-grid { flex: 1; min-width: 0; }
+.cz-new { position: absolute; top: 5px; right: 5px; padding: 1.5px 5px 1px; border-radius: 7px; font-size: 10.5px; line-height: 1.15; font-weight: normal; color: #fff; background: #d8472b; pointer-events: none; }
+.store-row { flex: 1; min-height: 0; display: flex; gap: 7px; margin: 0 10px 0; }
+.store-row > .rail { padding: 3px 0 3px 1px; }
+.store-row > .rail .rail-b { color: #e9fbf7; background: rgba(255, 250, 235, .16); }
+.store-row > .rail .rail-b.new { color: #ffe08a; }
+.store-row > .rail .rail-b.on { color: var(--c-ink); background: var(--c-cream); box-shadow: 0 2px 0 var(--c-edge-d); }
+.store-row > .store-body { min-width: 0; margin: 0; }
+.store-head { flex-wrap: nowrap; }
+.store-tabs { flex: 1; min-width: 0; overflow-x: auto; scrollbar-width: none; touch-action: pan-x; padding: 2px 1px 5px; }
+.store-tabs::-webkit-scrollbar { display: none; }
+.store-tabs .chip { flex: none; padding: 5px 11px; white-space: nowrap; }
+.store-note { margin: 4px 14px 7px; text-align: center; font-size: 12px; line-height: 1.2; }
+.store-shelf { display: flex; align-items: center; gap: 8px; }
+.store-until { font-size: 12.5px; color: var(--c-ink2); }
+.store-more { margin-left: auto; height: 28px; padding: 0 12px; border: 0; border-radius: 999px; font: inherit; font-size: 13px; color: var(--c-teal-d); background: var(--c-paper); box-shadow: inset 0 0 0 2px var(--c-edge); cursor: pointer; }
+button.store-pic { padding: 0; border: 0; font: inherit; cursor: pointer; }
+button.store-pic:active { transform: scale(.97); }
+/* a thing on the player's own character */
+.try { position: absolute; inset: 0; z-index: 5; display: grid; place-items: center; background: rgba(6, 34, 38, .55); }
+.try-panel { display: flex; width: min(600px, 88%); height: min(330px, 88%); border-radius: 18px; overflow: hidden; background: var(--c-cream); box-shadow: 0 0 0 3px var(--c-teal-dd), 0 14px 40px rgba(0, 0, 0, .4); }
+.try-stage { position: relative; flex: 1.15; min-width: 0; background: #fbefd3; }
+.try-side { position: relative; flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 8px; padding: 18px 18px 14px; }
+.try-close { position: absolute; top: 10px; right: 10px; width: 34px; height: 34px; border: 0; border-radius: 50%; font-size: 15px; color: var(--c-ink); background: var(--c-paper); box-shadow: inset 0 0 0 2px var(--c-edge); cursor: pointer; }
+.try-name { font-size: 20px; line-height: 1.25; color: var(--c-ink); padding-right: 30px; }
+.try-sws { display: flex; gap: 12px; padding: 6px 5px; min-height: 44px; }
+.try-sws .cz-sw { width: 34px; height: 34px; }
+.try-buy { margin-top: auto; width: 100%; }
+.try-buy .store-buy { padding: 10px 6px; font-size: 16px; }
+.try-note { margin-top: 5px; text-align: center; font-size: 12px; color: var(--c-ink2); }
 .store-card.r-rare .store-pic { background: radial-gradient(circle at 50% 42%, #f6fbff 0%, #bfdcf7 100%); box-shadow: inset 0 0 0 2px #86b4e4; }
 .store-card.r-epic .store-pic { background: radial-gradient(circle at 50% 42%, #fcf7ff 0%, #dcc4f6 100%); box-shadow: inset 0 0 0 2px #b48be6; }
 .store-card.r-legendary .store-pic { background: radial-gradient(circle at 50% 42%, #fffbe9 0%, #f7d67c 100%); box-shadow: inset 0 0 0 2px #dda11c; }

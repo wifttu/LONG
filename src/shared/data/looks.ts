@@ -1,6 +1,7 @@
 // The parts-based player character: the hair, eyes, mouth, skin tone and
 // clothes a player picked (and their colours), packed into a short code that
-// travels as the player's `skin`: "c" and then one base-36 letter per part.
+// travels as the player's `skin`: "c" and then one base-36 letter per part, or
+// "d" with two letters for the parts whose lists have grown past 36 choices.
 // Everything here is free; the old made-up characters (player_orange …)
 // are store skins now (see skins.ts).
 
@@ -79,19 +80,31 @@ export const LOOK_SIZES: Record<keyof LookParts, number> = {
   packColor: 4,
 };
 
+/** the parts with two letters in a "d" code */
+const WIDE: ReadonlySet<keyof LookParts> = new Set(['outfit', 'hat', 'face', 'neck', 'pack']);
+const WIDE_LENGTH = 1 + LOOK_KEYS.length + WIDE.size;
+
 export function encodeLook(l: LookParts): string {
-  const code = 'c' + LOOK_KEYS.map((k) => Math.max(0, Math.min(LOOK_SIZES[k] - 1, Math.round(l[k]) || 0)).toString(36)).join('');
+  const at = LOOK_KEYS.map((k) => Math.max(0, Math.min(LOOK_SIZES[k] - 1, Math.round(l[k]) || 0)));
+  // (looks that fit keep the short form, which every saved look from before has)
+  if (at.some((n) => n >= 36)) return 'd' + at.map((n, i) => n.toString(36).padStart(WIDE.has(LOOK_KEYS[i]) ? 2 : 1, '0')).join('');
+  const code = 'c' + at.map((n) => n.toString(36)).join('');
   return /^0*$/.test(code.slice(PLAIN_KEYS + 1)) ? code.slice(0, PLAIN_KEYS + 1) : code;
 }
 
 /** The parts of a look code, or null if it is not one (or is broken). */
 export function decodeLook(code: unknown): LookParts | null {
-  if (typeof code !== 'string' || code[0] !== 'c' || (code.length !== LOOK_KEYS.length + 1 && code.length !== PLAIN_KEYS + 1)) return null;
+  if (typeof code !== 'string' || !/^[cd][0-9a-z]+$/.test(code)) return null;
+  const wide = code[0] === 'd';
+  if (wide ? code.length !== WIDE_LENGTH : code.length !== LOOK_KEYS.length + 1 && code.length !== PLAIN_KEYS + 1) return null;
   const out = {} as LookParts;
-  for (let i = 0; i < LOOK_KEYS.length; i++) {
-    const v = i + 1 < code.length ? parseInt(code[i + 1], 36) : 0;
-    if (!(v >= 0 && v < LOOK_SIZES[LOOK_KEYS[i]])) return null;
-    out[LOOK_KEYS[i]] = v;
+  let i = 1;
+  for (const k of LOOK_KEYS) {
+    const n = wide && WIDE.has(k) ? 2 : 1;
+    const v = i < code.length ? parseInt(code.slice(i, i + n), 36) : 0;
+    if (!(v >= 0 && v < LOOK_SIZES[k])) return null;
+    out[k] = v;
+    i += n;
   }
   for (const k of ['hair', 'eyes', 'mouth', 'outfit'] as const) if (!(OFFERED[k] as readonly number[]).includes(out[k])) out[k] = OFFERED[k][0];
   return out;

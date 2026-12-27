@@ -7,7 +7,7 @@
 import { EMOTES, type EmoteDef } from '../shared/data/emotes';
 import { DEFAULT_LOOK, CLOTH_COLORS, OUTFITS, encodeLook, type LookParts } from '../shared/data/looks';
 import { STORE_SKINS } from '../shared/data/skins';
-import { CLOTHES, FACES, HATS, NECKS, PACKS, SOLD, rankOf, type WearRank, type WearSlot } from '../shared/data/wardrobe';
+import { CLOTHES, FACES, HATS, NECKS, PACKS, SOLD, rankOf, wearId, type WearRank, type WearSlot } from '../shared/data/wardrobe';
 
 const KEY = 'nordvik-store';
 
@@ -51,6 +51,25 @@ export const STORE_ITEMS: StoreItem[] = [
   ...STORE_SKINS.map((id): StoreItem => ({ id, kind: 'skin', name: SKIN_NAMES[id] ?? id, price: SKIN_PRICE, grade: 'rare' })),
   ...[...SOLD].map(([id, d]): StoreItem => ({ id, kind: 'wear', name: d.name, price: d.price, grade: rankOf(d.price), slot: d.slot })),
 ];
+
+/** Today's picks for the store's front page: the same six for everybody until midnight, from different shelves, the
+ * special ones more often. What a player has already (`has`) makes room for the next on its shelf. */
+export function todaysPicks(day = Math.floor((Date.now() - new Date().getTimezoneOffset() * 60000) / 86400000), has: (id: string) => boolean = () => false): string[] {
+  let seed = (day * 48271 + 12345) % 2147483647;
+  const rnd = () => (seed = (seed * 48271) % 2147483647) / 2147483647;
+  for (let i = 0; i < 5; i++) rnd();
+  const wings = new Set(PACKS.filter((d) => d.theme === 'wing').map((d) => wearId('pack', d.id)));
+  const from: [WearSlot, (i: StoreItem) => boolean][] = [
+    ['pack', (i) => wings.has(i.id)], ['hat', (i) => i.price >= 1000], ['outfit', () => true], ['pack', (i) => !wings.has(i.id)], ['hat', (i) => i.price < 1000], ['face', () => true], ['neck', () => true],
+  ];
+  const out: string[] = [];
+  for (const [slot, ok] of from) {
+    const list = STORE_ITEMS.filter((i) => i.slot === slot && ok(i)).map((i) => i.id), at = Math.floor(rnd() * list.length);
+    const next = [...list.slice(at), ...list.slice(0, at)].filter((id) => !out.includes(id)), one = next.find((id) => !has(id)) ?? next[0];
+    if (one && out.length < 6) out.push(one);
+  }
+  return out;
+}
 
 /** The picture of a store item. */
 export function itemPicture(item: StoreItem): string {

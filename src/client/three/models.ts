@@ -779,6 +779,9 @@ interface Entry {
   yaw?: number;
   asMade?: boolean;
   later?: boolean;
+  /** (worn things) the colours its picture is made of, and how high a hat reaches over the head bone */
+  tones?: string[];
+  top?: number;
 }
 let manifest: Record<string, Entry> = {};
 
@@ -1261,6 +1264,8 @@ export function hasAsset(key: string): boolean {
 /** What is worn and is a model of its own (by its name in the store: hat_octopus, outfit_santa): whether its file has come, and fetching it. */
 export const wearReady = (id: string): boolean => hasAsset(`wear_${id}`);
 export const loadWear = (id: string): Promise<boolean> => loadOneModel(`wear_${id}`);
+/** What is known of it before its file has come. */
+export const wearNote = (id: string): { tones?: string[]; top?: number } => manifest[`wear_${id}`] ?? {};
 
 export function assetKeys(): string[] {
   return Object.keys(manifest);

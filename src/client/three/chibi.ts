@@ -76,7 +76,7 @@ export function lookOf(p: LookParts): Look {
 export const DEFAULT_LOOK: Look = lookOf(DEFAULT_PARTS);
 
 /** wardrobe hats that sit on the hair as it is; under the others it is pressed flat */
-const ON_HAIR = new Set(['wreath', 'phones', 'crown']);
+const ON_HAIR = new Set(['wreath', 'phones', 'crown', 'rosecrown', 'ramen', 'bow', 'flame']);
 export const hatFlattens = (hat: number) => hat > 0 && !ON_HAIR.has(HATS[hat]?.id ?? '');
 
 /** clothes with something behind (a hood, a tail) that makes room for a backpack */

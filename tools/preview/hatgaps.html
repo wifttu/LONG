@@ -1,0 +1,61 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><base href="/"><style>html,body{margin:0;background:#fbf1da;font:12px sans-serif}canvas{display:block}</style></head>
+<body><script type="module">
+// Finds hats the hair comes through: each one is drawn from all round twice, with two hair colours; what differs is hair,
+// and hair with the hat right below it is a gap. ?from=0&count=80 (&fresh=1: only the newest) &hair=1 &only=ids. The list is in window.gaps.
+import * as THREE from 'three';
+import { makeChibiRig } from '/src/client/three/chibi.ts';
+import { DEFAULT_LOOK, encodeLook } from '/src/shared/data/looks.ts';
+import { HATS } from '/src/shared/data/wardrobe.ts';
+import { animateRig } from '/src/client/three/rig.ts';
+import { loadOneModel } from '/src/client/three/models.ts';
+import { wear } from '/src/client/three/wear.ts';
+const q = new URLSearchParams(location.search), num = (k, d) => Number(q.get(k) ?? d), S = 150, YAWS = [0, 0.6, 1.2, 1.9, 2.5, 3.14, 3.8, 4.4, 5.1, 5.7], PITCH = [0.12, 0.5];
+const r = new THREE.WebGLRenderer({ antialias: false, preserveDrawingBuffer: true });
+r.setSize(S, S);
+const scene = new THREE.Scene(), cam = new THREE.OrthographicCamera(-0.36, 0.36, 0.36, -0.36, 0.1, 10);
+scene.background = new THREE.Color('#00ff66');
+scene.add(new THREE.AmbientLight(0xffffff, 3));
+const gl = r.getContext(), shoot = (rig) => {
+  const out = [];
+  scene.add(rig.root);
+  for (const p of PITCH) for (const y of YAWS) {
+    rig.root.rotation.y = y;
+    cam.position.set(0, 0.78 + Math.sin(p) * 2, Math.cos(p) * 2);
+    cam.lookAt(0, 0.78, 0);
+    r.render(scene, cam);
+    const b = new Uint8Array(S * S * 4);
+    gl.readPixels(0, 0, S, S, gl.RGBA, gl.UNSIGNED_BYTE, b);
+    out.push(b);
+  }
+  scene.remove(rig.root);
+  return out;
+};
+const list = HATS.map((d, i) => [d, i]).slice(1).filter(([d]) => (!q.get('fresh') || d.fresh) && (!q.get('only') || q.get('only').split(',').includes(d.id))).slice(num('from', 0), num('from', 0) + num('count', 999));
+const make = (look) => { const rig = makeChibiRig(encodeLook({ ...DEFAULT_LOOK, hair: num('hair', 1), ...look }), 1, 'high'); wear(rig, '|'); for (let i = 0; i < 3; i++) animateRig(rig, { speed: 0, walk: 1.5, run: 3.5, sprint: 6, t: 0.4 }, 1 / 30); return rig; };
+const far = (a, b, i) => Math.abs(a[i] - b[i]) + Math.abs(a[i + 1] - b[i + 1]) + Math.abs(a[i + 2] - b[i + 2]);
+const bare = shoot(make({ hat: 0, hairColor: 0 })), gaps = [];
+for (const [d, n] of list) {
+  if (d.model) await loadOneModel(`wear_hat_${d.id}`, '/assets/models/');
+  const a = shoot(make({ hat: n, hairColor: 0 })), b = shoot(make({ hat: n, hairColor: 4 }));
+  let sum = 0, worst = [0, 0];
+  a.forEach((A, v) => {
+    const B = b[v], C = bare[v], hair = (x, y) => far(A, B, (y * S + x) * 4) > 24, hat = (x, y) => { const i = (y * S + x) * 4; return far(A, B, i) <= 6 && far(A, C, i) > 24; };
+    let c = 0;
+    // (rows count upwards) a run of hair, the hat above it and right below it
+    for (let x = 0; x < S; x++) for (let y = 1; y < S - 1; y++) if (hair(x, y) && !hair(x, y - 1)) {
+      let e = y; while (e < S - 1 && hair(x, e + 1)) e++;
+      let low = 0, up = 0;
+      for (let k = 1; k <= 7; k++) { if (y - k >= 0 && hat(x, y - k)) low++; if (e + k < S && hat(x, e + k)) up++; }
+      if (low >= 3 && up >= 3) c += e - y + 1;
+      y = e;
+    }
+    sum += c; if (c > worst[0]) worst = [c, v];
+  });
+  if (sum > 6) gaps.push([d.id, sum, worst[0], `yaw ${YAWS[worst[1] % YAWS.length]} pitch ${PITCH[Math.floor(worst[1] / YAWS.length)]}`]);
+}
+gaps.sort((a, b) => b[1] - a[1]);
+window.gaps = gaps;
+document.body.append(gaps.map((g) => g.join(' ')).join(' | ') || 'none');
+document.title = 'done';
+</script></body></html>

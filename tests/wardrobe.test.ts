@@ -8,7 +8,7 @@ import {
   CLOTH_COLORS, DEFAULT_LOOK, DEFAULT_LOOK_CODE, LOOK_SIZES, OFFERED, OUTFITS, decodeLook, encodeLook, ownedLook, randomLook, soldIn, type LookParts,
 } from '../src/shared/data/looks';
 import { STORE_SKINS, isStoreId } from '../src/shared/data/skins';
-import { CLOTHES, FACES, HATS, NECKS, PACKS, SOLD, rankOf, wearId } from '../src/shared/data/wardrobe';
+import { CLOTHES, FACES, HATS, NECKS, PACKS, SOLD, THEMES, rankOf, wearId } from '../src/shared/data/wardrobe';
 import { DEFAULT_CONFIG } from '../src/shared/config';
 import { createWorld } from '../src/shared/sim';
 
@@ -34,7 +34,7 @@ describe('the things in the wardrobe', () => {
     for (const slot of SLOTS) {
       const list = LISTS[slot];
       expect(list[0].id).toBe('');
-      expect(list.length).toBeLessThanOrEqual(36);
+      expect(list.length).toBeLessThanOrEqual(36 * 36);
       expect(new Set(list.map((d) => d.id)).size).toBe(list.length);
       expect(new Set(list.map((d) => d.name)).size).toBe(list.length);
       for (const d of list) {
@@ -71,13 +71,42 @@ describe('the things in the wardrobe', () => {
     expect(STORE_ITEMS.every((i) => isStoreId(i.id))).toBe(true);
   });
 
+  it('everything belongs to a theme, and has its ready-made picture', () => {
+    const themes = new Set(THEMES.map(([t]) => t));
+    const { cols, rows } = { cols: 6, rows: 8 }; // wearshelf.ts STILLS
+    for (const slot of [...SLOTS, 'outfit'] as const) {
+      const things = slot === 'outfit' ? OFFERED.outfit.map((i) => CLOTHES[OUTFITS[i]]) : LISTS[slot].slice(1);
+      for (const d of things) expect(themes.has(d.theme), `${slot} ${d.id}`).toBe(true);
+      const many = slot === 'outfit' ? OUTFITS.length : LISTS[slot].length - 1;
+      for (let n = 0; n < Math.ceil(many / (cols * rows)); n++) expect(existsSync(`public/assets/store/wear_${slot}_${n}.webp`), `${slot} ${n}`).toBe(true);
+    }
+    for (const [t, label] of THEMES) expect([label.length > 0, SLOTS.some((s) => LISTS[s].some((d) => d.theme === t)) || OFFERED.outfit.some((i) => CLOTHES[OUTFITS[i]].theme === t)], t).toEqual([true, true]);
+  });
+
+  it("today's picks: six different things for sale, the same all day, none that the player has", async () => {
+    const { todaysPicks } = await import('../src/client/store');
+    const seen = new Set<string>();
+    for (let day = 20800; day < 20860; day++) {
+      const six = todaysPicks(day);
+      expect(new Set(six).size).toBe(6);
+      expect(six.every((id) => SOLD.has(id))).toBe(true);
+      expect(todaysPicks(day)).toEqual(six);
+      const next = todaysPicks(day, (id) => six.includes(id));
+      expect(next.some((id) => six.includes(id))).toBe(false);
+      six.forEach((id) => seen.add(id));
+    }
+    expect(seen.size).toBeGreaterThan(100);
+    // (whoever has everything still sees something)
+    expect(todaysPicks(20800, () => true)).toHaveLength(6);
+  });
+
   it('what is a model of its own has its file, loaded only when somebody wears it', () => {
     const dir = 'public/assets/models/';
     const manifest = JSON.parse(readFileSync(dir + 'manifest.json', 'utf8')) as Record<string, { file: string; asMade?: boolean; later?: boolean }>;
-    const own = (['hat', 'pack'] as const).flatMap((slot) => LISTS[slot].filter((d) => d.model).map((d) => `wear_${wearId(slot, d.id)}`));
+    const own = SLOTS.flatMap((slot) => LISTS[slot].filter((d) => d.model).map((d) => `wear_${wearId(slot, d.id)}`));
     const suits = OFFERED.outfit.map((i) => CLOTHES[OUTFITS[i]]).filter((d) => d.model);
     own.push(...suits.map((d) => `wear_${wearId('outfit', d.id)}`));
-    expect(own.length).toBeGreaterThan(20);
+    expect(own.length).toBeGreaterThan(300);
     for (const key of own) {
       expect(manifest[key], key).toMatchObject({ asMade: true, later: true });
       expect(existsSync(dir + manifest[key].file), key).toBe(true);
@@ -112,8 +141,22 @@ describe('look codes with things from the wardrobe', () => {
     }
     const code = encodeLook({ ...DEFAULT_LOOK, hat: 1 });
     expect(code).toHaveLength(19);
-    expect(decodeLook(code.slice(0, 11) + 'z' + code.slice(12))).toBeNull();
+    expect(decodeLook(code.slice(0, 12) + 'z' + code.slice(13))).toBeNull(); // (no hat has 36 colourings)
     expect(decodeLook(code.slice(0, 15))).toBeNull();
+  });
+
+  it('a place past the 36th of a list takes two letters; codes from before stay as they were', () => {
+    const l: LookParts = { ...DEFAULT_LOOK, hat: at('hat', 'king'), pack: at('pack', 'angel'), packColor: 1 };
+    expect(Math.max(l.hat, l.pack)).toBeGreaterThan(35);
+    const code = encodeLook(l);
+    expect(code).toMatch(/^d.{23}$/);
+    expect(decodeLook(code)).toEqual(l);
+    expect(encodeLook(decodeLook(code)!)).toBe(code);
+    // past the end of the list, cut short, too long
+    for (const bad of [code.replace(/^(d.{10})../, '$1zz'), code.slice(0, 23), code + '0']) expect(decodeLook(bad), bad).toBeNull();
+    // a look from before the newest lot keeps its code
+    const before = encodeLook({ ...DEFAULT_LOOK, hat: at('hat', 'fox'), neck: at('neck', 'scarf') });
+    expect(before).toMatch(/^c.{18}$/);
   });
 
   it('only what was not bought comes off', () => {

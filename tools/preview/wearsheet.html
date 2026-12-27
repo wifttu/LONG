@@ -1,0 +1,71 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><style>html,body{margin:0;background:#fbf1da}canvas{display:block}</style></head>
+<body><script type="module">
+// Many worn things at once, on the player, straight from their files (not the game's lists): made by tools/fit_wear.mjs.
+//   ?dir=http://localhost:5305/&names=hat_cat,pack_boba,...  &yaws=0,0.7,1.6,2.8  &cw=150&ch=160  &cols=3
+//   &open=hat_king,...|all (these sit on the hair as it is)  &hair=0  &line=0 (no outlines: drafts)  &look=c... (the player)
+//   &view=head|body|back|neck|face  &label=0
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
+import { makeChibiRig } from '/src/client/three/chibi.ts';
+import { DEFAULT_LOOK, encodeLook, decodeLook } from '/src/shared/data/looks.ts';
+import { animateRig } from '/src/client/three/rig.ts';
+import { inkUniforms, toon } from '/src/client/three/toon.ts';
+import { outline } from '/src/client/three/hatkit.ts';
+import { evenEnd } from '/src/client/three/ink.ts';
+const q = new URLSearchParams(location.search);
+const dir = q.get('dir') || '/assets/models/wear_';
+const names = q.get('names').split(',');
+const yaws = (q.get('yaws') || '0,0.7,1.6,2.8').split(',').map(Number);
+const cw = Number(q.get('cw') || 150), ch = Number(q.get('ch') || 160), cols = Number(q.get('cols') || 3), dpr = Number(q.get('dpr') || 1);
+const open = new Set((q.get('open') || '').split(',')), lines = q.get('line') !== '0';
+const loader = new GLTFLoader(); loader.setMeshoptDecoder(MeshoptDecoder);
+const r = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true });
+r.setPixelRatio(1); r.outputColorSpace = THREE.SRGBColorSpace; r.setClearColor(0, 0); r.setSize(cw * dpr, ch * dpr, false);
+inkUniforms.uInkRes.value.set(cw * dpr, ch * dpr); inkUniforms.uInkPx.value = Number(q.get('ink') || 1.6) * dpr;
+const scene = new THREE.Scene(); scene.add(new THREE.HemisphereLight(0xffffff, 0x9a8a78, 2.4));
+const sun = new THREE.DirectionalLight(0xffffff, 1.5); sun.position.set(1.5, 3, 2.5); scene.add(sun);
+// width shown (units), the height of the middle
+const VIEW = { head: [0.92, 0.82], face: [0.56, 0.68], neck: [0.5, 0.46], back: [0.78, 0.44], body: [1.05, 0.56] };
+const wait = [];
+const cam = new THREE.PerspectiveCamera(20, cw / ch, 0.05, 20);
+const base = q.get('look') ? decodeLook(q.get('look')) : { ...DEFAULT_LOOK, hair: Number(q.get('hair') || 0) };
+const rows = Math.ceil(names.length / cols), LH = 14, sheet = document.createElement('canvas');
+sheet.width = cols * (yaws.length * cw * dpr + 8); sheet.height = rows * (ch * dpr + LH); document.body.append(sheet);
+const g = sheet.getContext('2d'); g.fillStyle = '#fbf1da'; g.fillRect(0, 0, sheet.width, sheet.height);
+const got = await Promise.all(names.map((n) => loader.loadAsync(`${dir}${n}.glb`).catch((e) => (console.warn(n, e), null))));
+function geometryOf(gltf) {
+  let mesh = null; gltf.scene.updateMatrixWorld(true); gltf.scene.traverse((o) => { if (o.isMesh) mesh ??= o; });
+  const src = mesh.geometry, out = new THREE.BufferGeometry();
+  for (const [k, a] of Object.entries(src.attributes)) { const n = new Float32Array(a.count * a.itemSize); for (let i = 0; i < a.count; i++) for (let j = 0; j < a.itemSize; j++) n[i * a.itemSize + j] = a.getComponent(i, j); out.setAttribute(k, new THREE.BufferAttribute(n, a.itemSize)); }
+  out.setIndex(src.index); out.applyMatrix4(mesh.matrixWorld);
+  mesh.material.map.colorSpace = THREE.SRGBColorSpace;
+  return [out, mesh.material.map];
+}
+for (let n = 0; n < names.length; n++) {
+  const name = names[n], slot = name.split('_')[0], head = slot === 'hat' || slot === 'face';
+  const x0 = (n % cols) * (yaws.length * cw * dpr + 8), y0 = Math.floor(n / cols) * (ch * dpr + LH);
+  g.fillStyle = '#5a4630'; g.font = '700 11px sans-serif'; g.fillText(name, x0 + 4, y0 + ch * dpr + 11);
+  if (!got[n]) continue;
+  const rig = makeChibiRig(encodeLook(base), 1, 'high');
+  rig.chibi.wearing(slot === 'hat' && !open.has('all') && !open.has(name), slot === 'pack' || slot === 'wing');
+  let [geo, map] = geometryOf(got[n]);
+  if (slot === 'hat') geo = evenEnd(geo);
+  const mesh = new THREE.Mesh(geo, toon({ map }, 0.2));
+  if (lines) mesh.add(outline(geo, { whole: true, even: 3, ...(slot === 'hat' ? { edge: 0.016, border: geo, low: [-0.02, 0.0125] } : { edge: 0.01 }) }));
+  rig.b[head ? 3 : 2].add(mesh);
+  for (let i = 0; i < 20; i++) animateRig(rig, { speed: 0, walk: 1.5, run: 3.5, sprint: 6, t: 0.4 + i / 30 }, 1 / 30);
+  scene.add(rig.root);
+  const [W, MID] = VIEW[q.get('view') || (slot === 'hat' ? 'head' : slot === 'face' ? 'face' : slot === 'neck' ? 'neck' : 'back')], up = Number(q.get('up') || 0), k = Number(q.get('zoom') || 1);
+  yaws.forEach((yaw, i) => {
+    rig.root.rotation.y = yaw; rig.root.updateMatrixWorld(true);
+    const dist = ((W / k) * (ch / cw)) / 2 / Math.tan((10 * Math.PI) / 180), pitch = Number(q.get('pitch') || 0.12);
+    cam.position.set(0, MID + up + Math.sin(pitch) * dist, Math.cos(pitch) * dist); cam.lookAt(0, MID + up, 0);
+    r.render(scene, cam);
+    g.drawImage(r.domElement, x0 + i * cw * dpr, y0);
+  });
+  scene.remove(rig.root); for (const m of rig.mats) m.dispose();
+}
+document.title = 'done';
+</script></body></html>
