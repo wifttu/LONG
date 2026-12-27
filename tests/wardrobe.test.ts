@@ -397,7 +397,7 @@ describe('the shapes of the wardrobe', async () => {
   };
 
   it('every hat, scarf, backpack and thing on the face is made in all its colours, and sits where it belongs', () => {
-    const make = { hat: (i: number, c: number) => hatOf(i, c), face: (i: number, c: number) => faceOf(i, c, '#5a3a24'), neck: (i: number, c: number) => neckOf(i, c), pack: (i: number, c: number) => packOf(i, c) };
+    const make = { hat: (i: number, c: number) => hatOf(i, c), face: (i: number, c: number) => faceOf(i, c, '#5a3a24'), neck: (i: number, c: number) => neckOf(i, c), pack: (i: number, c: number) => packOf(i, c, 'parka') };
     for (const slot of SLOTS) for (let i = 1; i < LISTS[slot].length; i++) {
       const d = LISTS[slot][i];
       // (stickers are painted on the skin; models have their own files)
@@ -405,6 +405,8 @@ describe('the shapes of the wardrobe', async () => {
       for (let c = 0; c < d.colors.length; c++) {
         const g = make[slot](i, c);
         expect(g, `${slot} ${d.id}`).not.toBeNull();
+        // (what a bag is carried by has its own rules, below)
+        g!.getObjectByName('straps')?.removeFromParent();
         const b = box(g!);
         const size = b.getSize(new THREE.Vector3());
         expect(Math.max(size.x, size.y, size.z), `${slot} ${d.id}`).toBeGreaterThan(0.05);
@@ -420,6 +422,22 @@ describe('the shapes of the wardrobe', async () => {
         if (slot === 'face') expect(b.max.z, d.id).toBeGreaterThan(0.15);
       }
     }
+  });
+
+  it('the straps of a bag are over no clothes seen from the front', () => {
+    const at = (id: string) => PACKS.findIndex((d) => d.id === id);
+    for (const o of OFFERED.outfit) for (const id of ['satchel', 'guitar', 'ferris', 'pixelsword']) {
+      const straps = packOf(at(id), 0, OUTFITS[o])!.getObjectByName('straps')!, b = box(straps), name = `${id} over ${OUTFITS[o]}`;
+      // they go no further round than the side of the body (its chest is at 0.12), end under the arms and the head, and do not stand off it
+      expect(b.max.z, name).toBeLessThan(0.02);
+      expect(b.min.z, name).toBeGreaterThan(-0.19);
+      expect(Math.max(b.max.x, -b.min.x), name).toBeLessThan(0.19);
+      expect(b.min.y + SPINE, name).toBeGreaterThan(0.2);
+      expect(b.max.y + SPINE, name).toBeLessThan(0.52);
+    }
+    // wings, capes, tails and what floats have none; nor has a picture of a long thing
+    for (const [i, d] of PACKS.entries()) if (i && !d.model && ['wing', 'cape', 'tail'].includes(d.theme!)) expect(packOf(i, 0, 'parka')!.getObjectByName('straps'), d.id).toBeUndefined();
+    expect(packOf(at('guitar'), 0)!.getObjectByName('straps')).toBeUndefined();
   });
 
   it('the backpacks found in the game have no straps over the chest either', async () => {

@@ -216,11 +216,11 @@ export const PACK_THINGS: Record<string, Maker> = {
   },
   ferris(h, c) {
     // a big wheel; the cabins stay upright
-    const at: [number, number, number] = [0, 0.435, -0.245], R = 0.155, [z0, z1] = [-0.208, -0.282];
-    h.add(rbox(0.25, 0.05, 0.16, 0.018).translate(0, 0.205, -0.21), c[1]);
-    h.add(rbox(0.252, 0.014, 0.162, 0.006).translate(0, 0.222, -0.21), c[2], 'bare');
-    h.add(rbox(0.13, 0.17, 0.03, 0.014).translate(0, 0.33, -0.142), shade(c[1], 0.86));
-    for (const z of [z0 + 0.016, z1 - 0.016]) for (const k of [-1, 1]) h.add(stick(V(k * 0.092, 0.225, z), V(0, at[1], z), 0.0085), c[2], 'ink', FINE);
+    const at: [number, number, number] = [0, 0.365, -0.23], R = 0.128, [z0, z1] = [-0.196, -0.264];
+    h.add(rbox(0.22, 0.045, 0.15, 0.018).translate(0, 0.182, -0.2), c[1]);
+    h.add(rbox(0.222, 0.012, 0.152, 0.006).translate(0, 0.198, -0.2), c[2], 'bare');
+    h.add(rbox(0.13, 0.17, 0.04, 0.016).translate(0, 0.315, -0.13), shade(c[1], 0.86));
+    for (const z of [z0 + 0.016, z1 - 0.016]) for (const k of [-1, 1]) h.add(stick(V(k * 0.08, 0.2, z), V(0, at[1], z), 0.0075), c[2], 'ink', FINE);
     h.add(stick(V(0, at[1], z0 + 0.03), V(0, at[1], z1 - 0.026), 0.0125), shade(c[2], 0.85), 'ink', FINE);
     const move = { way: 'turn', at, axis: [0, 0, 1] as const, rest: 0.055, run: 0.2 } as const;
     const w = h.moving(move);
@@ -237,9 +237,9 @@ export const PACK_THINGS: Record<string, Maker> = {
       const a = (i / 8) * TAU, [x, y, z] = [Math.sin(a) * R, at[1] + Math.cos(a) * R, (z0 + z1) / 2];
       const cabin = h.moving({ ...move, hang: [x, y, z] }), color = c[3 + (i % (c.length - 3))];
       cabin.add(stick(V(x, y, z0 - 0.004), V(x, y, z1 + 0.004), 0.0042), shade(c[2], 0.85), 'bare');
-      cabin.add(rbox(0.05, 0.03, 0.046, 0.009).translate(x, y - 0.042, z), color, 'ink', FINE);
-      for (const s of [-1, 1]) cabin.add(stick(V(x + s * 0.02, y - 0.03, z), V(x + s * 0.02, y - 0.006, z), 0.0034), shade(color, 0.75), 'bare');
-      cabin.add(new THREE.CylinderGeometry(0.008, 0.032, 0.016, 18).translate(x, y - 0.002, z), shade(color, 1.35), 'ink', FINE);
+      cabin.add(rbox(0.043, 0.026, 0.042, 0.008).translate(x, y - 0.037, z), color, 'ink', FINE);
+      for (const s of [-1, 1]) cabin.add(stick(V(x + s * 0.017, y - 0.027, z), V(x + s * 0.017, y - 0.006, z), 0.0032), shade(color, 0.75), 'bare');
+      cabin.add(new THREE.CylinderGeometry(0.007, 0.028, 0.014, 18).translate(x, y - 0.002, z), shade(color, 1.35), 'ink', FINE);
     }
   },
   magiccircle(h, c) {
@@ -355,9 +355,9 @@ export const PACK_THINGS: Record<string, Maker> = {
   },
   pixelsword(h, c) {
     // the first one every hero finds
-    const u = 0.0355;
+    const u = 0.029;
     // (seen from behind it points up to the right)
-    pixels(h, PIXEL_SWORD, { a: c[0], b: shade(c[0], 1.55), c: shade(c[1], 1.4), d: c[1], e: c[2] }, (x, y, out) => V((7.5 - x) * u, 0.4 + (7.5 - y) * u, -0.168 - out * 0.017));
+    pixels(h, PIXEL_SWORD, { a: c[0], b: shade(c[0], 1.55), c: shade(c[1], 1.4), d: c[1], e: c[2] }, (x, y, out) => V((7.5 - x) * u, 0.345 + (7.5 - y) * u, -0.162 - out * 0.015));
   },
   turntable(h, c) {
     // a record that goes round and round

@@ -47,7 +47,7 @@ export function wearModel(id: string, from: readonly string[], to: readonly stri
   const mesh = new THREE.Mesh(geo, toon({ map: from === to ? map : repainted(map, from, to, keep ?? [...others(id, from), ...stay], !keep) }, 0.2));
   mesh.castShadow = true;
   // (such a model's skin is bumpy: its ways out are evened out, and small dents have no line; a hat is open below, and there it ends in a line too)
-  mesh.add(outline(geo, { whole: true, even: 3, ...(id.startsWith('hat_') ? { edge: 0.016, border: geo, low: [-0.02, 0.0125], dips: DIPS[id] } : { edge: 0.01 }) }));
+  mesh.add(outline(geo, { whole: true, even: 3, ...(id.startsWith('hat_') ? { edge: 0.016, border: geo, low: [-0.02, 0.0125], dips: DIPS[id] } : { edge: id.startsWith('pack_') ? 0.006 : 0.01 }) }));
   const g = new THREE.Group();
   g.add(mesh);
   return g;

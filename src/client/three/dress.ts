@@ -10,7 +10,7 @@ import * as THREE from 'three';
 import { OUTFITS } from '../../shared/data/looks';
 import { CLOTHES, FACES, HATS, NECKS, PACKS, wearId, type Wearable, type WearSlot } from '../../shared/data/wardrobe';
 import { CAPE_MAKERS } from './capes';
-import { clothesPieces } from './chibi';
+import { clothesOver, clothesPieces } from './chibi';
 import { lined, type InkOpts } from './ink';
 import {
   CHIBI_FIT, Crown, Hat, SEG, TAU, V, ballR, band, blob, bowWing, brim, circle, cord, crownOf, curved, daisy, domePts, ellipse, finish, flap, fleece, frame,
@@ -22,6 +22,7 @@ import { NECK_THINGS } from './neckthings';
 import { PACK_THINGS } from './packthings';
 import { loadWear, wearReady } from './models';
 import { fan, surf } from './shapes';
+import { type Carry, type Lies, strapColor, straps } from './straps';
 import { toon } from './toon';
 import { atEye, candyCane, type Colors, EYE_TH, EYE_Y, flip, GOLD, HC, Horn, HR, jingle, onHead, PI, rbox, roundRect, shade, sheet, star, strapRound, woolBall } from './wearkit';
 import { wearModel } from './wearmodel';
@@ -980,7 +981,7 @@ const PACK_MAKERS: Record<string, (h: Hat, c: Colors) => void> = {
       return V(e.x * (1 - v), 0.415 + 0.028 * Math.sin((v * PI) / 2), z + (e.z - z) * (1 - v));
     }), (p) => (Math.sin(p.x * 210) * Math.sin((p.z - z) * 260) > 0 ? c[0] : shade(c[0], 0.84)));
     // the catch: a tail and its owner's back end, up out of the lid
-    const body = new Horn([V(0.03, 0.4, z), V(0.052, 0.452, z - 0.004), V(0.078, 0.5, z - 0.006)], [0.034, 0.029, 0.012], V(0, 0, 1), 1, 0.6);
+    const body = new Horn([V(0.03, 0.4, z), V(0.052, 0.448, z - 0.01), V(0.078, 0.488, z - 0.022)], [0.034, 0.029, 0.012], V(0, 0, 1), 1, 0.6);
     h.add(body.geo(16, 12), c[2]);
     const tail = new THREE.Shape();
     tail.moveTo(0, -0.012);
@@ -988,7 +989,7 @@ const PACK_MAKERS: Record<string, (h: Hat, c: Colors) => void> = {
     tail.quadraticCurveTo(-0.01, 0.052, 0, 0.034);
     tail.quadraticCurveTo(0.01, 0.052, 0.045, 0.062);
     tail.quadraticCurveTo(0.02, 0.03, 0, -0.012);
-    h.add(new THREE.ExtrudeGeometry([tail], { depth: 0.008, bevelEnabled: true, bevelSize: 0.003, bevelThickness: 0.003, bevelSegments: 1, curveSegments: 8 }).translate(0, 0, -0.004).rotateZ(-0.5).translate(0.08, 0.5, z - 0.006), shade(c[2], 0.82));
+    h.add(new THREE.ExtrudeGeometry([tail], { depth: 0.008, bevelEnabled: true, bevelSize: 0.003, bevelThickness: 0.003, bevelSegments: 1, curveSegments: 8 }).translate(0, 0, -0.004).rotateZ(-0.5).translate(0.08, 0.488, z - 0.024), shade(c[2], 0.82));
   },
   puffin(h, c) {
     // a plush puffin hugging the player's back, looking behind them
@@ -1266,7 +1267,7 @@ const EXTRAS: Record<string, (h: Hat, c: Colors, on: (x: number, y: number) => n
     }
   },
   pack_camping(h, c) {
-    const z = -0.2;
+    const z = -0.211;
     // a rolled mat on top, held by two straps
     const r = 0.043;
     const y = 0.519;
@@ -1300,10 +1301,6 @@ const EXTRAS: Record<string, (h: Hat, c: Colors, on: (x: number, y: number) => n
     mug(new THREE.CylinderGeometry(0.027, 0.027, 0.003, 20).translate(0, 0.0245, 0), '#e6ddcb', 'bare');
     mug(new THREE.TorusGeometry(0.0195, 0.0052, 8, 18).translate(-0.041, 0, 0), '#e4dac6', 'bare');
     h.add(cord([V(-0.118, 0.402, z), V(-0.145, 0.388, z), V(-0.176, 0.345, z)], 0.0045, false, 12), '#7a4f2e', 'bare');
-  },
-  pack_whale(h, c) {
-    // it sits on a soft pad
-    h.add(rbox(0.172, 0.215, 0.028, 0.044).translate(0, 0.342, -0.129), shade(c[0], 0.62));
   },
   pack_chest(h) {
     // the gold and a pearl in the gap under the lid
@@ -1341,8 +1338,67 @@ const STRAPS: Record<string, [th: number, y: number, wide: number, r: number, co
   face_vr: [1.1, -0.118, 0.12, 1.12, '#bfc2cb'],
 };
 
+/** how a thing on the back is carried: by two straps, by a belt across it when it is long, by nothing (wings, capes, tails) */
+function carryOf(def: Wearable): Carry | null {
+  if (def.theme === 'wing' || def.theme === 'cape' || def.theme === 'tail' || NO_STRAPS.has(def.id)) return null;
+  return BELTS[def.id] ?? 'two';
+}
+/** what goes with a belt, and from which shoulder (as seen from behind) */
+const BELTS: Record<string, Carry> = { greatsword: 'left', sword: 'left', eguitar: 'left', skateboard: 'left', broom: 'left', quiver: 'left', lollipop: 'left', fan: 'left', snowboard: 'left', goldfish: 'right', guitar: 'right', pixelsword: 'left' };
+/** what floats behind the player or is stuck on their back */
+const NO_STRAPS = new Set(['balloons', 'paperplanes', 'windupkey', 'magiccircle', 'swordwings']);
+/** where on the back a shape lies (what of it is nearest to the body), its heights raised by `up` */
+function lies(geos: THREE.BufferGeometry[], up = 0): Lies {
+  const at: THREE.Vector3[] = [];
+  for (const { attributes: { position: p } } of geos) for (let i = 0; i < p.count; i++) if (p.getZ(i) > -0.15) at.push(V(p.getX(i), p.getY(i) + up, 0));
+  const b = new THREE.Box3().setFromPoints(at), from = b.min.y, to = b.max.y;
+  // how far to both sides, in the part where a strap comes out from under it
+  const half = (y: number) => {
+    const near = at.filter((v) => Math.abs(v.y - y) < 0.03), c = near.length > 8 ? new THREE.Box3().setFromPoints(near) : b;
+    return Math.max(0.02, Math.min(c.max.x, -c.min.x));
+  };
+  return { from, to, top: half(Math.min(to - 0.075, 0.39)), low: half(Math.max(from + 0.045, 0.232)) };
+}
+
+type Suit = Parameters<typeof clothesOver>[0];
+const laid = new Map<string, Lies>();
+/** a bag with what it is carried by, both on the clothes they are worn over; outfit null: for a picture of the bag alone */
+function carried(def: Wearable, colors: readonly string[], bag: THREE.Group | null, outfit: Suit | null): THREE.Group | null {
+  const carry = carryOf(def);
+  if (!bag || !carry || (!outfit && carry !== 'two')) return bag;
+  let on = laid.get(def.id);
+  if (!on) laid.set(def.id, (on = lies(bag.children.flatMap((o) => (o instanceof THREE.Mesh ? [o.geometry as THREE.BufferGeometry] : [])), SPINE)));
+  const fit = () => {
+    const over = clothesOver(outfit ?? 'parka');
+    bag.position.z = -over.back;
+    const by = made(`straps:${def.id}:${colors[0]}:${outfit && over.key}`, () => {
+      const h = new Hat(0);
+      straps(h, carry, strapColor(colors[0]), on, over, !outfit);
+      return finish(h, new THREE.Matrix4().makeTranslation(0, -SPINE, 0));
+    })!;
+    by.name = 'straps';
+    return by;
+  };
+  const by = fit(), late = outfit && CLOTHES[outfit]?.model && !wearReady(`outfit_${outfit}`);
+  // (laid on again once the clothes have come)
+  if (late) void loadWear(`outfit_${outfit}`).then((ok) => {
+    if (!ok) return;
+    by.parent?.add(fit());
+    by.removeFromParent();
+  });
+  return new THREE.Group().add(bag, by);
+}
+/** what of a tall tail would be in the head is laid behind it */
+function behindHead(geo: THREE.BufferGeometry) {
+  const p = geo.attributes.position;
+  for (let i = 0; i < p.count; i++) {
+    const q = 1 - (p.getX(i) / 0.257) ** 2 - ((p.getY(i) - 0.68) / 0.222) ** 2;
+    if (q > 0 && p.getZ(i) < 0) p.setZ(i, Math.min(p.getZ(i), -0.25 * Math.sqrt(q)));
+  }
+}
+
 /** A thing that is a model of its own. Until its file has come it is an empty group, which then fills by itself. */
-function modelled(slot: Exclude<WearSlot, 'outfit'>, def: Wearable, color: number, sunk: 0 | 1 | 2 = 0): THREE.Group | null {
+function modelled(slot: Exclude<WearSlot, 'outfit'>, def: Wearable, color: number, sunk: 0 | 1 | 2 = 0, outfit?: Suit | null): THREE.Group | null {
   const id = wearId(slot, def.id);
   const colors = def.colors[color] ?? def.colors[0];
   const strap = STRAPS[id];
@@ -1361,10 +1417,11 @@ function modelled(slot: Exclude<WearSlot, 'outfit'>, def: Wearable, color: numbe
       g.add(...finish(h, slot === 'hat' ? m : slot === 'face' ? new THREE.Matrix4() : new THREE.Matrix4().makeTranslation(0, -SPINE, 0)).children);
       return g;
     });
-  if (wearReady(id)) return whole();
+  const put = () => (outfit === undefined ? whole() : carried(def, colors, whole(), outfit));
+  if (wearReady(id)) return put();
   const g = new THREE.Group();
   void loadWear(id).then((ok) => {
-    const w = ok ? whole() : null;
+    const w = ok ? put() : null;
     if (w) g.add(...w.children);
   });
   return g;
@@ -1421,17 +1478,19 @@ export function neckOf(i: number, color: number): THREE.Group | null {
   });
 }
 
-/** a backpack for the spine bone */
-export function packOf(i: number, color: number): THREE.Group | null {
+/** a backpack for the spine bone, over those clothes; without them: for a picture of it alone */
+export function packOf(i: number, color: number, outfit: Suit | null = null): THREE.Group | null {
   const def = PACKS[i];
-  if (def?.model) return modelled('pack', def, color);
+  if (def?.model) return modelled('pack', def, color, 0, outfit);
   const make = def && (PACK_MAKERS[def.id] ?? CAPE_MAKERS[def.id] ?? PACK_THINGS[def.id]);
   if (!make) return null;
-  return made(`pack:${i}:${color}`, () => {
+  const c = def.colors[color] ?? def.colors[0], bag = made(`pack:${i}:${color}`, () => {
     const h = new Hat(0);
-    make(h, def.colors[color] ?? def.colors[0]);
+    make(h, c);
+    if (def.theme === 'tail') for (const p of [h, ...h.loose.map((l) => l.hat)].flatMap((x) => x.parts)) behindHead(p.geo);
     return finish(h, new THREE.Matrix4().makeTranslation(0, -SPINE, 0));
   });
+  return carried(def, c, bag, outfit);
 }
 
 /** a look's clothes with nobody in them (for their pictures) */

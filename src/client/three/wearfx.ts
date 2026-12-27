@@ -252,7 +252,7 @@ type Of = (c: readonly string[]) => Flow[];
 
 /** a gleam here and there on a hat, on a pack; over the whole of a pair of wings */
 const onHat = (colors: readonly string[], n = 5, y = 0.92): Flow => gleams(colors, { n, at: [0, y, 0], box: [0.32, 0.16, 0.3], size: 0.095 });
-const onPack = (colors: readonly string[], n = 4): Flow => gleams(colors, { n, at: [0, 0.36, -0.24], box: [0.17, 0.17, 0.05], size: 0.075 });
+const onPack = (colors: readonly string[], n = 4): Flow => gleams(colors, { n, at: [0, 0.32, -0.24], box: [0.15, 0.15, 0.05], size: 0.075 });
 const onWings = (colors: readonly string[], n = 7): Flow => gleams(colors, { n, at: [0, 0.4, -0.24], box: [0.42, 0.2, 0.05], size: 0.08 });
 const offHat = (mote: Mote, colors: readonly string[], more: More = {}) => rises(mote, colors, { n: 5, at: [0, 0.98, 0], box: [0.3, 0.1, 0.24], go: [0, 0.2, 0], life: 1.7, size: 0.06, ...more });
 const offPack = (mote: Mote, colors: readonly string[], more: More = {}) => rises(mote, colors, { n: 4, at: [0, 0.5, -0.22], box: [0.12, 0.03, 0.05], go: [0, 0.2, -0.03], life: 1.6, size: 0.06, sway: 0.03, ...more });
@@ -335,9 +335,9 @@ const THING_FLOWS: Record<string, Of> = {
   pack_scallop: () => [onPack(['#ffffff', '#ffe0ea'], 5)],
   pack_beacon: () => [gleams(['#fff0a0'], { mote: 'glow', n: 2, at: [0, 0.45, -0.22], box: [0.02, 0.02, 0.02], size: 0.28, life: 2.2 })],
   pack_mushhouse: () => [offPack('glow', GLOW, { n: 6, at: [0, 0.36, -0.26], box: [0.2, 0.16, 0.06], go: [0, 0.06, 0], life: 2.4, size: 0.05 })],
-  pack_sun: () => [gleams(['#fff0a0', '#ffc23d'], { n: 8, at: [0, 0.35, -0.2], box: [0.25, 0.24, 0.03], size: 0.09 })],
+  pack_sun: () => [gleams(['#fff0a0', '#ffc23d'], { n: 8, at: [0, 0.32, -0.21], box: [0.19, 0.18, 0.03], size: 0.09 })],
   pack_crescent: (c) => [offPack('star', [pale(c[0], 0.1), '#ffd23f'], { n: 4, box: [0.18, 0.16, 0.04], at: [0, 0.36, -0.2], spin: 0.12, size: 0.055 }), onPack(WHITE, 2)],
-  pack_greatsword: (c) => [gleams([pale(c[1], 0.3), '#ffffff'], { n: 6, at: [0, 0.4, -0.2], box: [0.15, 0.32, 0.03], size: 0.085 })],
+  pack_greatsword: (c) => [gleams([pale(c[1], 0.3), '#ffffff'], { n: 6, at: [0, 0.31, -0.17], box: [0.16, 0.2, 0.02], size: 0.085 })],
   pack_sword: () => [onPack(['#ffffff', '#cfe6ff'], 4)],
   pack_dragonegg: (c) => [offPack('glow', [pale(c[0], 0.35), '#ffd98a'], { n: 6, at: [0, 0.36, -0.24], box: [0.17, 0.17, 0.06], go: [0, 0.08, 0], life: 1.9, size: 0.06 })],
   pack_spellbook: (c) => [offPack('star', ['#ffd23f', pale(c[0], 0.3)], { n: 5, spin: 0.15, size: 0.06 }), onPack(GOLD, 3)],
@@ -346,7 +346,7 @@ const THING_FLOWS: Record<string, Of> = {
   pack_crystals: () => [onPack(['#9fffe0', '#a9d4ff', '#dcb4ff', '#ffffff'], 8)],
   pack_lamp: () => [offPack('puff', ['#b58cff', '#d8b8ff', '#8fb8ff'], { n: 5, at: [0.1, 0.48, -0.22], box: [0.02, 0.01, 0.02], grow: 2.2, size: 0.06, life: 1.8 }), onPack(GOLD, 2)],
   pack_folktiger: () => [offPack('paw', ['#e8a23c', '#c98452'], { n: 3, size: 0.055 })],
-  pack_twinswords: () => [gleams(['#ffffff', '#cfe6ff'], { n: 5, at: [0, 0.36, -0.18], box: [0.24, 0.26, 0.02], size: 0.08 })],
+  pack_twinswords: () => [gleams(['#ffffff', '#cfe6ff'], { n: 5, at: [0, 0.32, -0.17], box: [0.18, 0.19, 0.02], size: 0.08 })],
   pack_jetpack: () => [...engine(0.095, 0.14), ...engine(-0.095, 0.14)],
   pack_rocket: () => engine(0, 0.16),
   pack_planet: () => [offPack('star', ['#ffd23f', '#ffe680'], { n: 4, box: [0.2, 0.12, 0.06], at: [0, 0.4, -0.24], spin: 0.12, size: 0.05 }), onPack(['#fff7d0'], 3)],
@@ -355,7 +355,7 @@ const THING_FLOWS: Record<string, Of> = {
   pack_carousel: () => [offPack('notes', ['#e2559a', '#8f5bff', '#ffb52e'], { n: 3, size: 0.075, at: [0, 0.54, -0.22], sway: 0.06 })],
   pack_coffin: () => [offPack('bat', ['#4b3466', '#5d3f80'], { n: 4, size: 0.09, flat: 2.6, go: [0, 0.26, -0.08], sway: 0.09 })],
   pack_cauldron: (c) => [offPack('bubble', [c[0], pale(c[0], 0.3)], { n: 7, grow: 1.5, size: 0.055 })],
-  pack_cupramen: () => [steam([0, 0.52, -0.2], 0.05)],
+  pack_cupramen: () => [steam([0, 0.46, -0.22], 0.05)],
   pack_potion: (c) => [offPack('bubble', [pale(c[0], 0.1)], { n: 5, grow: 1.4, size: 0.045, box: [0.03, 0.02, 0.03] })],
   pack_boombox: () => [offPack('note', ['#ff5d7e', '#5a7bff', '#36b58a'], { n: 3, size: 0.07, at: [0, 0.48, -0.2], sway: 0.06 })],
 
@@ -382,7 +382,7 @@ const THING_FLOWS: Record<string, Of> = {
   pack_neonwings: (c) => [onWings([pale(c[0], 0.3), pale(c[1], 0.3)], 9), offWings('glow', [c[0], c[1]], { n: 5, size: 0.05, spin: 0 })],
   pack_pixelwings: (c) => [offWings('pixel', [c[2], pale(c[0], 0.3)], { n: 6, go: [0, 0.18, 0], size: 0.06, spin: 0, sway: 0 })],
   pack_balloons: (c) => [falls('confetti', c, { n: 12, at: [0, 0.98, -0.26], box: [0.32, 0.1, 0.18], go: [0, -0.34, 0], life: 2.1, size: 0.042, spin: 0.4, flat: 1 })],
-  pack_ferris: () => [gleams(['#fff0b0', '#ffffff', '#ffd0e4'], { n: 7, at: [0, 0.435, -0.29], box: [0.17, 0.17, 0.01], size: 0.07 })],
+  pack_ferris: () => [gleams(['#fff0b0', '#ffffff', '#ffd0e4'], { n: 7, at: [0, 0.365, -0.275], box: [0.14, 0.14, 0.01], size: 0.07 })],
   pack_cuckoo: () => [offPack('notes', ['#e2559a', '#5a7bff', '#36b58a'], { n: 3, size: 0.07, at: [0, 0.5, -0.26], sway: 0.05 })],
   pack_paperplanes: () => [rounds('puff', ['#ffffff', '#eaf4ff'], { n: 4, at: [0, 0.4, 0], round: [0.5, 0.05, 0.05], size: 0.085 })],
   pack_magiccircle: (c) => [rises('glow', [c[0], c[1]], { n: 8, at: [0, 0.44, -0.27], box: [0.36, 0.22, 0.04], go: [0, 0.14, 0], life: 2, size: 0.05 }), gleams([c[0]], { n: 5, at: [0, 0.53, -0.28], box: [0.36, 0.34, 0.02], size: 0.08 })],

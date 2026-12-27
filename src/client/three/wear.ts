@@ -714,7 +714,7 @@ export function wear(rig: Rig, key: string, prev?: Worn, still = false): Worn {
   if (look.face) dress(faceOf(look.face, look.faceColor, look.hairColor, hat ? 1 : !hatFlattens(look.hat) ? 0 : HATS[look.hat].model?.gaps ? 2 : 1), 3);
   if (look.neck) dress(scarfOf(look.neck, look.neckColor), 2);
   if (!back && look.pack) {
-    const own = packOf(look.pack, look.packColor), d = PACKS[look.pack];
+    const own = packOf(look.pack, look.packColor, look.outfit), d = PACKS[look.pack];
     if (own && d.theme === 'wing' && !still) beatWings(own, d.id);
     if (own && !d.model) out.over = SPINE + hatTop(`pack:${look.pack}`, own);
     dress(own, 2);

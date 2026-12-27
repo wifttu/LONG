@@ -82,6 +82,7 @@ export const DEFAULT_LOOK: Look = lookOf(DEFAULT_PARTS);
 const ON_HAIR = new Set(['wreath', 'phones', 'crown', 'rosecrown', 'ramen', 'bow', 'flame', 'halo', 'aircrown', 'raincloud', 'dizzy', 'idea', 'solar', 'mohawk', 'hearthop', 'starhop', 'arrowband', 'fightband', 'catears', 'bunnyears', 'foxears', 'bearears', 'frogeyes', 'sprout', 'earflower', 'hairfly', 'imphorns', 'daenggi', 'mirror']);
 export const hatFlattens = (hat: number) => hat > 0 && !ON_HAIR.has(HATS[hat]?.id ?? '');
 
+const CLOTHES_WITH_MODEL = new Set<string>(OUTFITS.filter((o) => WARDROBE[o]?.model));
 /** clothes with something behind (a hood, a tail) that makes room for a backpack */
 const HANGS_BEHIND = new Set<string>(['raincoat', 'onesie', ...OUTFITS.filter(extraBehind)]);
 /** whether a look's clothes are made in the way that leaves room for the backpack on them */
@@ -966,7 +967,7 @@ function torsoR(y: number, prof: [number, number][] = TORSO): number {
 }
 const FLAT = 0.84;
 /** a point on the torso (or a profile over it) at a turn round it and a height, `out` off it */
-function onTorso(th: number, y: number, out = 0, prof?: [number, number][]): THREE.Vector3 {
+export function onTorso(th: number, y: number, out = 0, prof?: [number, number][]): THREE.Vector3 {
   const r = torsoR(y, prof) + out;
   return new THREE.Vector3(Math.sin(th) * r, y, Math.cos(th) * r * FLAT);
 }
@@ -1757,6 +1758,59 @@ export function clothesPieces(lookIn: string | Look): { geo: THREE.BufferGeometr
   const skin = new THREE.Color(look.skin);
   const map = suitMap(look);
   return pieces(look, false, Q.low).list.flatMap((p) => (p.bone === 3 || (!p.color && !p.suit) || p.color?.equals(skin) ? [] : [{ geo: p.geo, color: p.color ?? WHITE, map: p.suit ? map : null, ink: p.ink }]));
+}
+
+/** How far out over the bare torso clothes reach at the back: by turn (PI is the back) and height, and on the whole. */
+export interface Over {
+  key: string;
+  at(th: number, y: number): number;
+  back: number;
+}
+const overs = new Map<string, Over>();
+/** what straps and a bag have to lie on; of clothes that are a model only once that has come */
+export function clothesOver(outfit: Look['outfit']): Over {
+  const key = `${outfit}:${CLOTHES_WITH_MODEL.has(outfit) ? wearReady(`outfit_${outfit}`) : ''}`;
+  let o = overs.get(key);
+  if (o) return o;
+  // the furthest out of them in small squares, a hood's roll and what is below the hips left out
+  const [T0, T1, Y0, Y1, NT, NY] = [Math.PI - 1.75, Math.PI + 1.75, 0.2, 0.445, 44, 18], far = new Float32Array((NT + 1) * (NY + 1));
+  for (const p of pieces({ ...DEFAULT_LOOK, outfit }, false, Q.low, HANGS_BEHIND.has(outfit)).list) {
+    if ((p.bone !== 'torso' && p.bone !== 'skirt' && p.bone !== 1 && p.bone !== 2) || (!p.color && !p.suit)) continue;
+    const at = p.geo.attributes.position, ix = p.geo.index, n = ix ? ix.count : at.count;
+    for (let t = 0; t + 2 < n; t += 3) {
+      const c = [0, 1, 2].map((k) => {
+        const i = ix ? ix.getX(t + k) : t + k, x = at.getX(i), z = at.getZ(i) / FLAT, a = Math.atan2(x, z);
+        return [((a < 0 ? a + Math.PI * 2 : a) - T0) / (T1 - T0) * NT, ((at.getY(i) - Y0) / (Y1 - Y0)) * NY, Math.hypot(x, z)];
+      });
+      const [a, b, d] = c, det = (b[0] - a[0]) * (d[1] - a[1]) - (d[0] - a[0]) * (b[1] - a[1]);
+      if (Math.abs(det) < 1e-9 || Math.max(a[0], b[0], d[0]) - Math.min(a[0], b[0], d[0]) > NT) continue;
+      for (let j = Math.max(0, Math.ceil(Math.min(a[1], b[1], d[1]))); j <= Math.min(NY, Math.max(a[1], b[1], d[1])); j++) for (let i = Math.max(0, Math.ceil(Math.min(a[0], b[0], d[0]))); i <= Math.min(NT, Math.max(a[0], b[0], d[0])); i++) {
+        const u = ((i - a[0]) * (d[1] - a[1]) - (d[0] - a[0]) * (j - a[1])) / det, v = ((b[0] - a[0]) * (j - a[1]) - (i - a[0]) * (b[1] - a[1])) / det;
+        if (u < -1e-6 || v < -1e-6 || u + v > 1 + 1e-6) continue;
+        const k = j * (NT + 1) + i;
+        far[k] = Math.max(far[k], a[2] + (b[2] - a[2]) * u + (d[2] - a[2]) * v - torsoR(Y0 + (j / NY) * (Y1 - Y0)));
+      }
+    }
+  }
+  // (a tail is not lain on; and evened out, so that a strap does not follow every fold)
+  const near = (f: Float32Array, how: (v: number[]) => number) => f.map((_, k) => {
+    const i = k % (NT + 1), j = Math.floor(k / (NT + 1)), v: number[] = [];
+    for (let y = Math.max(0, j - 1); y <= Math.min(NY, j + 1); y++) for (let x = Math.max(0, i - 1); x <= Math.min(NT, i + 1); x++) v.push(f[y * (NT + 1) + x]);
+    return how(v);
+  });
+  const field = near(near(far.map((v) => Math.min(0.045, v)), (v) => Math.max(...v)), (v) => v.reduce((p, q) => p + q, 0) / v.length);
+  let [sum, count] = [0, 0];
+  for (let j = 4; j <= NY - 2; j++) for (let i = NT / 2 - 7; i <= NT / 2 + 7; i++) sum += far[j * (NT + 1) + i], count++;
+  o = {
+    key,
+    at(th, y) {
+      const x = Math.min(NT - 1e-6, Math.max(0, ((th - T0) / (T1 - T0)) * NT)), z = Math.min(NY - 1e-6, Math.max(0, ((y - Y0) / (Y1 - Y0)) * NY)), i = Math.floor(x), j = Math.floor(z), u = x - i, v = z - j, g = (a: number, b: number) => field[b * (NT + 1) + a];
+      return (g(i, j) * (1 - u) + g(i + 1, j) * u) * (1 - v) + (g(i, j + 1) * (1 - u) + g(i + 1, j + 1) * u) * v;
+    },
+    back: Math.min(0.03, (sum / count) * FLAT),
+  };
+  overs.set(key, o);
+  return o;
 }
 
 // ---------------------------------------------------------------- one skinned shape

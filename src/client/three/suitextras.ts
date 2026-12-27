@@ -121,9 +121,11 @@ const EXTRAS: Record<string, { back?: boolean; make: (b: Body) => Extra[] }> = {
       const [top, belly, spots] = b.colors;
       const nu = b.fine ? 22 : 12;
       const nv = b.fine ? 20 : 11;
-      // the tail: down behind the legs, its tip curled up to one side
-      const c = curve([[0, 0.275, -0.045], [0, 0.205, -0.15], [-0.008, 0.125, -0.225], [-0.045, 0.085, -0.285], [-0.115, 0.1, -0.31], [-0.165, 0.155, -0.3]]);
-      const rad = (v: number) => 0.09 * (1 - v) ** 0.85 + 0.016;
+      // the tail: down behind the legs, its tip curled up to one side (lower and thinner under a backpack)
+      const c = curve(b.laden
+        ? [[0, 0.185, -0.03], [0, 0.125, -0.12], [-0.01, 0.075, -0.2], [-0.05, 0.058, -0.275], [-0.115, 0.072, -0.305], [-0.165, 0.125, -0.295]]
+        : [[0, 0.275, -0.045], [0, 0.205, -0.15], [-0.008, 0.125, -0.225], [-0.045, 0.085, -0.285], [-0.115, 0.1, -0.31], [-0.165, 0.155, -0.3]]);
+      const rad = (v: number) => (b.laden ? 0.06 : 0.09) * (1 - v) ** 0.85 + (b.laden ? 0.014 : 0.016);
       const under = 0.12;
       const out: Extra[] = [
         { geo: along(c, rad, nu, nv, [0, 1], [0.25 + under, 1.25 - under]), color: tint(top), bone: HIPS, ink: { like: along(c, rad, nu, nv), crease: Infinity } },
@@ -136,6 +138,7 @@ const EXTRAS: Record<string, { back?: boolean; make: (b: Body) => Extra[] }> = {
         }
       }
       for (const [v, k] of [[0.17, 0.95], [0.36, 0.8], [0.55, 0.64], [0.73, 0.5]]) {
+        if (b.laden && v < 0.5) continue;
         const T = c.getTangent(v);
         const up = V().crossVectors(V(1, 0, 0).addScaledVector(T, -T.x).normalize(), T);
         out.push({ geo: thorn(c.getPoint(v).addScaledVector(up, rad(v) - 0.004), up, T, 0.06 * k, 0.03 * k, 0.05 * k, 0.012), color: tint(spots), bone: HIPS, ink: ON });
@@ -153,16 +156,16 @@ const EXTRAS: Record<string, { back?: boolean; make: (b: Body) => Extra[] }> = {
         const y = 0.372;
         out.push({ geo: thorn(V(0, y, backAt(b, y) + 0.012), V(0, 0.1, -1).normalize(), V(0, -1, 0), 0.15, 0.036, 0.125, 0.055, 20, 9), color: tint(top), bone: SPINE, ink: { crease: Infinity, back: 0.006 } });
       }
-      // a short tail with its two lobes
-      const c = curve([[0, 0.265, -0.06], [0, 0.215, -0.15], [0, 0.175, -0.215], [0, 0.17, -0.275]]);
-      out.push({ geo: along(c, (v) => 0.07 * (1 - v) ** 0.9 + 0.014, b.fine ? 18 : 10, 10), color: tint(top), bone: HIPS, ink: { crease: Infinity } });
+      // a short tail with its two lobes (below a backpack)
+      const c = curve(b.laden ? [[0, 0.18, -0.05], [0, 0.125, -0.13], [0, 0.09, -0.21], [0, 0.088, -0.285]] : [[0, 0.265, -0.06], [0, 0.215, -0.15], [0, 0.175, -0.215], [0, 0.17, -0.275]]);
+      out.push({ geo: along(c, (v) => (b.laden ? 0.056 : 0.07) * (1 - v) ** 0.9 + 0.014, b.fine ? 18 : 10, 10), color: tint(top), bone: HIPS, ink: { crease: Infinity } });
       const lobe = (up: number, long: number, wide: number) => {
         const X = V(0, up, -0.62).normalize();
         const Y = V(0, 0.62 * up, 1).normalize();
-        return lens(leaf(long, wide, 18, 0.45), 0.024, V(0, 0.17, -0.262).addScaledVector(X, long / 2 - 0.022), X, Y.addScaledVector(X, -Y.dot(X)).normalize());
+        return lens(leaf(long, wide, 18, 0.45), 0.024, V(0, b.laden ? 0.088 : 0.17, b.laden ? -0.272 : -0.262).addScaledVector(X, long / 2 - 0.022), X, Y.addScaledVector(X, -Y.dot(X)).normalize());
       };
-      out.push({ geo: lobe(1, 0.17, 0.074), color: tint(top), bone: HIPS, ink: { crease: Infinity, back: 0.004 } });
-      out.push({ geo: lobe(-0.8, 0.125, 0.062), color: tint(top), bone: HIPS, ink: { crease: Infinity, back: 0.004 } });
+      out.push({ geo: lobe(1, b.laden ? 0.125 : 0.17, 0.074), color: tint(top), bone: HIPS, ink: { crease: Infinity, back: 0.004 } });
+      out.push({ geo: lobe(-0.8, b.laden ? 0.1 : 0.125, 0.062), color: tint(top), bone: HIPS, ink: { crease: Infinity, back: 0.004 } });
       return out;
     },
   },
