@@ -1,0 +1,19 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><base href="/"><style>body{margin:0;background:#f4e8cc;font:12px sans-serif}</style></head>
+<body><canvas id="c" width="1200" height="1000"></canvas><script type="module">
+// The sheet of small pictures that fly round a figure, each in a colour of its own (motes.ts).
+import { MOTES, SHEET, moteSheet } from '/src/client/three/motes.ts';
+const cell = 128, img = moteSheet(cell).image, g = document.getElementById('c').getContext('2d');
+const COL = { gleam: '#ffd84a', glow: '#9ff06a', star: '#ffd23f', petal: '#ff9ec4', snow: '#7cc4f4', heart: '#ff5d7e', note: '#5a7bff', notes: '#e2559a', flame: '#ff7a1f', wisp: '#45a8ff', leaf: '#6cbf45', maple: '#e8622c', bubble: '#6fc6ef', drop: '#4fb4ef', bat: '#4b3466', confetti: '#42b8d4', coin: '#ffc52e', butterfly: '#8f6bff', bee: '#ffc62e', puff: '#dfe6ee', paw: '#c98452', fish: '#ff9a3c', gear: '#d2a045', planet: '#e98b4a', bolt: '#ffd92e', feather: '#ffffff', pixel: '#ff4d6d', ask: '#4a90e2', candy: '#ff6d9d', letter: '#fff4dc', card: '#e23b4e', moon: '#ffe36b' };
+const src = document.createElement('canvas'); src.width = src.height = cell; const s = src.getContext('2d', { willReadFrequently: true });
+MOTES.forEach((m, i) => {
+  s.clearRect(0, 0, cell, cell); s.drawImage(img, -(i % SHEET) * cell, -Math.floor(i / SHEET) * cell);
+  const d = s.getImageData(0, 0, cell, cell), c = [1, 3, 5].map((k) => parseInt(COL[m].slice(k, k + 2), 16)), ink = [42, 34, 48];
+  for (let p = 0; p < d.data.length; p += 4) { const [r, gl, b] = [d.data[p] / 255, d.data[p + 1] / 255, d.data[p + 2] / 255]; for (let k = 0; k < 3; k++) { let v = c[k] * r; v += (255 - v) * gl; v += (ink[k] - v) * b; d.data[p + k] = v; } }
+  s.putImageData(d, 0, 0);
+  const x = (i % 8) * 150, y = Math.floor(i / 8) * 240;
+  g.drawImage(src, x + 8, y + 4); g.drawImage(src, x + 12, y + 140, 40, 40); g.drawImage(src, x + 62, y + 148, 24, 24); g.drawImage(src, x + 96, y + 152, 16, 16);
+  g.fillStyle = '#333'; g.fillText(m, x + 12, y + 200);
+});
+document.title = 'done';
+</script></body></html>

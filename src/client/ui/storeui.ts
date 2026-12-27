@@ -1,31 +1,34 @@
 // The store screen, opened from the title screen (never inside a game):
-// things for the wardrobe (today's picks and the newest first, then a shelf
-// for each place on the body), rare emotes and character skins. A thing's
-// picture opens it on the player's own character, in all its colours.
+// things for the wardrobe (today's picks, sets and the newest first, then a
+// shelf of whole sets and one for each place on the body), rare emotes and
+// character skins. A thing's picture opens it on the player's own character, in
+// all its colours; a set's, with the list of what is in it.
 // Prices are in gems; for now buying is a test purchase that unlocks the item
 // without charging anything (real payments come with the app release).
 
 import { fullButton } from './fullscreen';
-import { DEFAULT_LOOK_CODE, decodeLook } from '../../shared/data/looks';
+import { DEFAULT_LOOK_CODE, decodeLook, encodeLook, type LookParts } from '../../shared/data/looks';
+import { SET_FX, SET_OFF, WEAR_SETS, missingOf, setOn, setPrice, setRank, type WearSet } from '../../shared/data/sets';
 import { CLOTHES, FACES, HATS, NECKS, PACKS, rankOf, wearId, type WearSlot } from '../../shared/data/wardrobe';
 import { loadPrefs } from '../prefs';
-import { GEM_NAME, STORE_ITEMS, itemPicture, ownedItems, owns, testPurchase, todaysPicks, wearing, type StoreItem } from '../store';
+import { GEM_NAME, STORE_ITEMS, itemPicture, ownedItems, owns, testPurchase, todaysPicks, todaysSets, wearing, type StoreItem } from '../store';
 import { LookPreview, type Focus } from '../three/lookpreview';
+import { thingSays } from '../three/wearfx';
 import { h, iconArt, rarityLabel } from './core';
 import { TITLE_BG } from './title';
-import { picked, shelfOf, stillOf, themeRail, type Pick, type ShelfItem } from './wearshelf';
+import { picked, shelfOf, stillOf, themeRail, type Pick, type Shelf, type ShelfItem } from './wearshelf';
 
-export type StoreTab = 'top' | WearSlot | 'emote' | 'skin';
-const TABS: [StoreTab, string][] = [['top', '추천'], ['outfit', '옷'], ['hat', '모자'], ['face', '얼굴'], ['neck', '목 장식'], ['pack', '가방·날개'], ['emote', '모션'], ['skin', '스킨']];
-const isSlot = (t: StoreTab): t is WearSlot => t !== 'top' && t !== 'emote' && t !== 'skin';
+export type StoreTab = 'top' | Shelf | 'emote' | 'skin';
+const TABS: [StoreTab, string][] = [['top', '추천'], ['set', '세트'], ['outfit', '옷'], ['hat', '모자'], ['face', '얼굴'], ['neck', '목 장식'], ['pack', '가방·날개'], ['emote', '모션'], ['skin', '스킨']];
+const isShelf = (t: StoreTab): t is Shelf => t !== 'top' && t !== 'emote' && t !== 'skin';
 /** what the front page calls the newest of each shelf */
 const NEWEST: [WearSlot, string][] = [['outfit', '새로 나온 옷'], ['hat', '새로 나온 모자'], ['pack', '새로 나온 가방·날개'], ['face', '새로 나온 얼굴 장식'], ['neck', '새로 나온 목 장식']];
 let tab: StoreTab = 'top';
 /** the part of each shelf that was looked at last */
-const partOf = new Map<WearSlot, Pick>();
+const partOf = new Map<Shelf, Pick>();
 
 const ITEM = new Map(STORE_ITEMS.map((i) => [i.id, i]));
-const forSale = (slot: WearSlot) => shelfOf(slot).filter((d) => d.price > 0);
+const forSale = (slot: Shelf) => shelfOf(slot).filter((d) => d.price > 0);
 
 /** `tab`: open on that tab; `onClose`: told when the player leaves the store (to show what they bought). */
 export function openStore(opts: { tab?: StoreTab; onClose?: () => void } = {}) {
@@ -33,6 +36,7 @@ export function openStore(opts: { tab?: StoreTab; onClose?: () => void } = {}) {
   if (opts.tab) tab = opts.tab;
   const mine = new Set(ownedItems());
   const today = todaysPicks(undefined, (id) => mine.has(id));
+  const todaySets = todaysSets(undefined, undefined, (id) => mine.has(id));
   const body = h('div', { class: 'store-body' });
   const row = h('div', { class: 'store-row' }, body);
   const tabs = h('div', { class: 'store-tabs' });
@@ -61,7 +65,7 @@ export function openStore(opts: { tab?: StoreTab; onClose?: () => void } = {}) {
 
   const go = (t: StoreTab, part?: Pick) => {
     tab = t;
-    if (part && isSlot(t)) partOf.set(t, part);
+    if (part && isShelf(t)) partOf.set(t, part);
     body.scrollTop = 0;
     draw();
   };
@@ -69,6 +73,7 @@ export function openStore(opts: { tab?: StoreTab; onClose?: () => void } = {}) {
     const have = new Set(ownedItems());
     return h('div', { class: 'store-grid' + (small ? ' small' : '') }, ...items.map((i) => card(i, have.has(i.id))));
   };
+  const setCards = (list: readonly WearSet[], cls = '') => h('div', { class: `store-grid small sets ${cls}` }, ...list.map((s) => setCard(s)));
   const things = (slot: WearSlot, list: readonly ShelfItem[]) => list.map((d) => ITEM.get(wearId(slot, d.id))!);
   const draw = () => {
     tabs.replaceChildren(...TABS.map(([id, label]) => h('button', { class: 'chip' + (tab === id ? ' on' : ''), onclick: () => go(id) }, label)));
@@ -79,20 +84,22 @@ export function openStore(opts: { tab?: StoreTab; onClose?: () => void } = {}) {
       body.replaceChildren(
         h('div', { class: 'store-shelf' }, '오늘의 추천', h('span', { class: 'store-until' }, '밤 12시에 바뀌어요')),
         cards(today.map((id) => ITEM.get(id)!)),
+        h('div', { class: 'store-shelf' }, '한 벌 세트', h('span', { class: 'store-off' }, `${SET_OFF * 100}% 할인`), h('button', { class: 'store-more', onclick: () => go('set', 'all') }, `모두 보기 ${WEAR_SETS.length}`)),
+        setCards(todaySets, 'five'),
         ...shelves.flatMap(([slot, label, list]) => [
           h('div', { class: 'store-shelf' }, label, h('button', { class: 'store-more', onclick: () => go(slot, 'new') }, `모두 보기 ${list.length}`)),
           // (one of every so many, so that a row shows how different they are)
           cards(things(slot, Array.from({ length: Math.min(6, list.length) }, (_, i) => list[Math.floor((i * list.length) / Math.min(6, list.length))]))),
         ]),
       );
-    } else if (isSlot(tab)) {
+    } else if (isShelf(tab)) {
       const slot = tab;
       const all = forSale(slot);
       let part = partOf.get(slot) ?? 'all';
       if (!picked(all, part).length) part = 'all';
       const old = row.querySelector('.rail')?.scrollTop ?? 0;
       rail = themeRail(all, part, (p) => go(slot, p));
-      body.replaceChildren(cards(things(slot, picked(all, part))));
+      body.replaceChildren(slot === 'set' ? setCards(picked(all, part).map((d) => WEAR_SETS[d.n])) : cards(things(slot, picked(all, part))));
       if (rail) requestAnimationFrame(() => (rail!.scrollTop = old));
     } else body.replaceChildren(cards(STORE_ITEMS.filter((i) => i.kind === tab), false));
     row.replaceChildren(...(rail ? [rail] : []), body);
@@ -108,12 +115,13 @@ function gem(cls: string): HTMLElement {
 const slotOf = (item: StoreItem) => item.id.slice(item.slot!.length + 1);
 const gradeOf = (item: StoreItem) => (item.kind === 'skin' ? '스킨' : item.kind === 'wear' ? rarityLabel(item.grade) : '레어');
 
-/** The button that asks once and then buys; `done`: told when it was bought. */
-function buyButton(item: StoreItem, have: boolean, done: () => void): HTMLButtonElement {
+const won = (n: number) => n.toLocaleString('ko-KR');
+/** The button that asks once and then buys (`act`); `price`: what it says before. */
+function askButton(have: boolean, price: () => (Node | string)[], ask: string, act: () => void): HTMLButtonElement {
   let asking = false;
   const buy = h('button', { class: 'btn store-buy' + (have ? ' owned' : '') }) as HTMLButtonElement;
   const label = () => {
-    buy.replaceChildren(...(have ? ['보유 중'] : asking ? [item.kind === 'wear' ? '구매할까요?' : '구매할까요? (테스트)'] : [gem('price-gem'), item.price.toLocaleString('ko-KR') + (item.kind === 'wear' ? '' : ` ${GEM_NAME}`)]));
+    buy.replaceChildren(...(have ? ['보유 중'] : asking ? [ask] : price()));
     buy.classList.toggle('asking', asking);
   };
   buy.disabled = have;
@@ -128,11 +136,24 @@ function buyButton(item: StoreItem, have: boolean, done: () => void): HTMLButton
       }, 3500);
       return;
     }
-    testPurchase(item.id);
-    done();
+    act();
   };
   label();
   return buy;
+}
+/** `done`: told when it was bought. */
+const buyButton = (item: StoreItem, have: boolean, done: () => void) =>
+  askButton(have, () => [gem('price-gem'), won(item.price) + (item.kind === 'wear' ? '' : ` ${GEM_NAME}`)], item.kind === 'wear' ? '구매할까요?' : '구매할까요? (테스트)', () => {
+    testPurchase(item.id);
+    done();
+  });
+/** What is missing of a set, for less than one by one. */
+function buySet(s: WearSet, done: () => void): HTMLButtonElement {
+  const { gems, before } = setPrice(s, owns);
+  return askButton(!missingOf(s, owns).length, () => [gem('price-gem'), won(gems), before > gems ? h('s', { class: 'store-was' }, won(before)) : ''], '구매할까요?', () => {
+    for (const p of missingOf(s, owns)) testPurchase(wearId(p.slot, p.id));
+    done();
+  });
 }
 
 function card(item: StoreItem, have: boolean): HTMLElement {
@@ -153,11 +174,31 @@ function card(item: StoreItem, have: boolean): HTMLElement {
   return el;
 }
 
+/** A whole set: the figure in it, from the front and from behind. */
+function setCard(s: WearSet): HTMLElement {
+  const rank = setRank(s), miss = missingOf(s, owns).length, paid = s.parts.filter((p) => p.price > 0).length;
+  const el = h('div', { class: `store-card wear set r-${rank}` + (miss ? '' : ' have') });
+  const again = () => el.replaceWith(setCard(s));
+  el.append(
+    h(
+      'button',
+      { class: 'store-pic', title: `${s.name} 세트 입어 보기`, onclick: () => tryOnSet(s, again) },
+      stillOf('set', WEAR_SETS.indexOf(s), 'store-img'),
+      h('span', { class: 'store-grade' }, rarityLabel(rank)),
+      miss > 1 ? h('span', { class: 'cz-new' }, `-${SET_OFF * 100}%`) : null,
+      miss && miss < paid ? h('span', { class: 'store-got' }, `${paid - miss}개 보유`) : null,
+    ),
+    h('div', { class: 'store-name' }, s.name),
+    buySet(s, again),
+  );
+  return el;
+}
+
 // ---------------------------------------------------------------- on the player's own character
 
 const LOOK_AT: Record<WearSlot, [Focus, number]> = { outfit: ['body', 0.35], hat: ['head', 0.4], face: ['head', 0.2], neck: ['chest', 0.3], pack: ['body', Math.PI - 0.55] };
-/** A thing on the player's own character, turning when dragged, with its colours and its price. */
-function tryOn(item: StoreItem, bought: () => void) {
+/** The player's own character on the left, turning when dragged; what is told about the thing on the right. */
+function onFigure(focus: [Focus, number], side: (show: (code: string) => void, mine: LookParts) => (HTMLElement | null)[]) {
   let view: LookPreview;
   try {
     view = new LookPreview();
@@ -165,12 +206,6 @@ function tryOn(item: StoreItem, bought: () => void) {
     console.warn('store: no 3D', err);
     return;
   }
-  const slot = item.slot!;
-  const id = slotOf(item);
-  const mine = decodeLook(loadPrefs().look) ?? decodeLook(DEFAULT_LOOK_CODE)!;
-  const colors = slot === 'outfit' ? CLOTHES[id].sets : { hat: HATS, face: FACES, neck: NECKS, pack: PACKS }[slot].find((d) => d.id === id)!.colors;
-  let color = 0;
-  const show = () => void view.setLook(wearing(slot, id, color, mine));
   const close = () => {
     document.removeEventListener('keydown', onKey, true);
     view.dispose();
@@ -181,6 +216,34 @@ function tryOn(item: StoreItem, bought: () => void) {
     e.stopPropagation();
     close();
   };
+  const round = h('button', { class: 'cz-turn', title: '뒤로 돌리기', 'aria-label': '뒤로 돌리기', onclick: () => view.turnRound() });
+  round.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" width="21" height="21"><path d="M4.6 12.2a7.4 7.4 0 1 0 2.3-5.4"/><path d="M7.6 2.9 6.6 7.2l4.3 1"/></svg>';
+  const mine = decodeLook(loadPrefs().look) ?? decodeLook(DEFAULT_LOOK_CODE)!;
+  const box = h(
+    'div',
+    { class: 'try', onclick: (e: Event) => e.target === box && close() },
+    h(
+      'div',
+      { class: 'try-panel' },
+      h('div', { class: 'try-stage' }, view.canvas, round),
+      h('div', { class: 'try-side' }, h('button', { class: 'try-close', 'aria-label': '닫기', onclick: close }, '✕'), ...side((code) => void view.setLook(code), mine)),
+    ),
+  );
+  document.addEventListener('keydown', onKey, true);
+  document.querySelector('.store')?.append(box);
+  view.setFocus(...focus);
+}
+
+/** what moves when it is on */
+const effect = (says: string | null): HTMLElement | null => (says ? h('div', { class: 'try-fx' }, h('b', {}, '효과'), says) : null);
+
+/** A thing in all its colours, with its price. */
+const tryOn = (item: StoreItem, bought: () => void) => onFigure(LOOK_AT[item.slot!], (put, mine) => {
+  const slot = item.slot!;
+  const id = slotOf(item);
+  const colors = slot === 'outfit' ? CLOTHES[id].sets : { hat: HATS, face: FACES, neck: NECKS, pack: PACKS }[slot].find((d) => d.id === id)!.colors;
+  let color = 0;
+  const show = () => put(wearing(slot, id, color, mine));
   const sws = h('div', { class: 'try-sws' });
   const drawColors = () =>
     sws.replaceChildren(
@@ -199,28 +262,31 @@ function tryOn(item: StoreItem, bought: () => void) {
   };
   drawColors();
   drawBuy();
-  const round = h('button', { class: 'cz-turn', title: '뒤로 돌리기', 'aria-label': '뒤로 돌리기', onclick: () => view.turnRound() });
-  round.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" width="21" height="21"><path d="M4.6 12.2a7.4 7.4 0 1 0 2.3-5.4"/><path d="M7.6 2.9 6.6 7.2l4.3 1"/></svg>';
-  const box = h(
-    'div',
-    { class: 'try', onclick: (e: Event) => e.target === box && close() },
-    h(
-      'div',
-      { class: 'try-panel' },
-      h('div', { class: 'try-stage' }, view.canvas, round),
-      h(
-        'div',
-        { class: 'try-side' },
-        h('button', { class: 'try-close', 'aria-label': '닫기', onclick: close }, '✕'),
-        h('span', { class: `cz-rank r-${rankOf(item.price)}` }, gradeOf(item)),
-        h('div', { class: 'try-name' }, item.name),
-        sws,
-        buy,
-      ),
-    ),
-  );
-  document.addEventListener('keydown', onKey, true);
-  document.querySelector('.store')?.append(box);
-  view.setFocus(...LOOK_AT[slot]);
   show();
-}
+  return [h('span', { class: `cz-rank r-${rankOf(item.price)}` }, gradeOf(item)), h('div', { class: 'try-name' }, item.name), effect(thingSays(item.id)), sws, buy];
+});
+
+/** A whole set, with what is in it (and what of it the player has). */
+const tryOnSet = (s: WearSet, bought: () => void) => onFigure(['body', 0.35], (put, mine) => {
+  const list = h('div', { class: 'try-parts' });
+  const buy = h('div', { class: 'try-buy' });
+  const draw = () => {
+    const miss = missingOf(s, owns);
+    list.replaceChildren(
+      ...s.parts.map((p) => {
+        const d = shelfOf(p.slot).find((x) => x.id === p.id)!, have = !miss.includes(p);
+        return h('div', { class: 'try-part' + (have ? ' have' : '') }, stillOf(p.slot, d.n, 'try-still'), h('span', { class: 'try-pname' }, p.name), h('span', { class: 'try-pp' }, have ? '✓ 보유' : won(p.price)));
+      }),
+    );
+    buy.replaceChildren(
+      buySet(s, () => {
+        draw();
+        bought();
+      }),
+      h('div', { class: 'try-note' }, !miss.length ? '옷장의 "세트"에서 한 번에 입어요' : miss.length < s.parts.filter((p) => p.price > 0).length ? '가진 것은 빼고 계산했어요' : '산 뒤에는 따로따로 입을 수도 있어요'),
+    );
+  };
+  draw();
+  put(encodeLook(setOn(s, mine)));
+  return [h('span', { class: `cz-rank r-${setRank(s)}` }, `세트 · ${rarityLabel(setRank(s))}`), h('div', { class: 'try-name' }, s.name), effect(SET_FX[s.fx]), list, buy];
+});

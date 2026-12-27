@@ -6,6 +6,7 @@
 
 import { EMOTES, type EmoteDef } from '../shared/data/emotes';
 import { DEFAULT_LOOK, CLOTH_COLORS, OUTFITS, encodeLook, type LookParts } from '../shared/data/looks';
+import { WEAR_SETS, missingOf, priceTogether, type WearSet } from '../shared/data/sets';
 import { STORE_SKINS } from '../shared/data/skins';
 import { CLOTHES, FACES, HATS, NECKS, PACKS, SOLD, rankOf, wearId, type WearRank, type WearSlot } from '../shared/data/wardrobe';
 
@@ -71,6 +72,18 @@ export function todaysPicks(day = Math.floor((Date.now() - new Date().getTimezon
   return out;
 }
 
+/** The sets on the store's front page: five of five themes, others every day; the first fits the time of the year. */
+export function todaysSets(day = Math.floor((Date.now() - new Date().getTimezoneOffset() * 60000) / 86400000), month = new Date().getMonth(), has: (id: string) => boolean = () => false): WearSet[] {
+  const season = month === 11 || month < 2 ? 'winter' : month < 5 ? 'nature' : month < 8 ? 'sea' : 'spooky';
+  const themes = [...new Set(WEAR_SETS.map((s) => s.theme))].filter((t) => t !== season);
+  const from = [season, ...themes.map((_, i) => themes[(i + day * 4) % themes.length]).slice(0, 4)];
+  return from.map((t, i) => {
+    const list = WEAR_SETS.filter((s) => s.theme === t);
+    const turn = list.map((_, k) => list[(k + day * 3 + i) % list.length]);
+    return turn.find((s) => missingOf(s, has).length > 0) ?? turn[0];
+  });
+}
+
 /** The picture of a store item. */
 export function itemPicture(item: StoreItem): string {
   return item.kind === 'skin' ? `assets/chars/${item.id}.webp` : `assets/store/${item.id}.webp`;
@@ -95,6 +108,10 @@ export function ownedItems(): string[] {
 export function owns(id: string): boolean {
   return load().owned.includes(id);
 }
+
+const PRICE = new Map(STORE_ITEMS.map((i) => [i.id, i.price]));
+/** What some things cost together (less when they make a set whole). */
+export const together = (ids: readonly string[]) => priceTogether(ids, (id) => PRICE.get(id) ?? 0, owns);
 
 /** A test purchase: unlocked at once, nothing charged. */
 export function testPurchase(id: string): boolean {

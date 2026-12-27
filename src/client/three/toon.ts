@@ -130,6 +130,31 @@ export function inkMat(color = 0x2a2230, back = 0.03): THREE.MeshBasicMaterial {
 }
 
 /**
+ * A copy of a material of a pair of wings (or of their ink) in which they beat: each
+ * side turns about an upright line at its root, more the further out it is, and
+ * its tip goes a little up and down. beat: how far back they are now, and how
+ * far up (radians). Wings lie across the back in the spine bone's own space.
+ */
+export function beating<M extends THREE.Material>(of: M, beat: { value: THREE.Vector2 }): M {
+  const m = of.clone() as M;
+  m.onBeforeCompile = (sh, r) => {
+    of.onBeforeCompile(sh, r);
+    sh.uniforms.uBeat = beat;
+    sh.vertexShader = `uniform vec2 uBeat;\n${sh.vertexShader}`
+      .replace('void main() {', `void main() {
+        float side = position.x < 0.0 ? -1.0 : 1.0, far = smoothstep(0.03, 0.26, abs(position.x)) * side;
+        vec4 bt = vec4(cos(uBeat.x * far), sin(uBeat.x * far), cos(uBeat.y * far), sin(uBeat.y * far));
+        mat3 beats = mat3(bt.x, 0.0, -bt.y, 0.0, 1.0, 0.0, bt.y, 0.0, bt.x) * mat3(bt.z, bt.w, 0.0, -bt.w, bt.z, 0.0, 0.0, 0.0, 1.0);
+        vec3 root = vec3(side * 0.03, 0.06, -0.14);`)
+      .replace('#include <beginnormal_vertex>', '#include <beginnormal_vertex>\nobjectNormal = beats * objectNormal;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\ntransformed = root + beats * (transformed - root);')
+      .replace('mat3 turn = mat3(modelViewMatrix);', 'mat3 turn = mat3(modelViewMatrix) * beats;');
+  };
+  m.customProgramCacheKey = () => `${of.customProgramCacheKey()}-beats`;
+  return m;
+}
+
+/**
  * The ink line of the player and of what is worn, for the shapes made by inkLine
  * (ink.ts): pushed out a set width on screen like inkMat's.
  */

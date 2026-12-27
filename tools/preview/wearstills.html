@@ -2,22 +2,49 @@
 <html><head><meta charset="utf-8"><base href="/"></head>
 <body><script type="module">
 // Draws the wardrobe's ready-made pictures: every thing in its first colouring, in the order of its list
-// (?slot=hat&cell=160). tools/preview/wearstills.cjs saves the sheets in public/assets/store.
+// (?slot=hat&cell=160); slot=set: whole sets on the figure, from the front and from behind.
+// tools/preview/wearstills.cjs saves the sheets in public/assets/store.
 import { LookThumbs } from '/src/client/three/lookthumbs.ts';
 import { STILLS } from '/src/client/ui/wearshelf.ts';
 import { wearing } from '/src/client/store.ts';
-import { OFFERED, OUTFITS } from '/src/shared/data/looks.ts';
+import { DEFAULT_LOOK, OFFERED, OUTFITS, encodeLook } from '/src/shared/data/looks.ts';
+import { WEAR_SETS, setOn } from '/src/shared/data/sets.ts';
 import { FACES, HATS, NECKS, PACKS } from '/src/shared/data/wardrobe.ts';
 const q = new URLSearchParams(location.search), slot = q.get('slot'), cell = Number(q.get('cell') || 160), { cols, rows } = STILLS, per = cols * rows;
 const VIEW = { hat: 'hat', face: 'mask', neck: 'neck', pack: 'pack', outfit: 'clothes' };
-const list = slot === 'outfit' ? OUTFITS.map((id, i) => (OFFERED.outfit.includes(i) ? id : '')) : { hat: HATS, face: FACES, neck: NECKS, pack: PACKS }[slot].slice(1).map((d) => d.id);
+const list = slot === 'set' ? WEAR_SETS.map((s) => s.id) : slot === 'outfit' ? OUTFITS.map((id, i) => (OFFERED.outfit.includes(i) ? id : '')) : { hat: HATS, face: FACES, neck: NECKS, pack: PACKS }[slot].slice(1).map((d) => d.id);
 const only = q.get('only') === null ? null : Number(q.get('only')), sheets = [];
 for (let i = 0; i < list.length; i += per) { const c = document.createElement('canvas'); c.width = cols * cell; c.height = rows * cell; sheets.push(c); document.body.append(c); }
 const painter = new LookThumbs(undefined, cell * 2);
 let left = 0;
+/** what of a picture is not empty */
+const cut = async (url) => {
+  const img = new Image();
+  await new Promise((f) => { img.onload = f; img.src = url; });
+  const c = new OffscreenCanvas(img.width, img.height), g = c.getContext('2d', { willReadFrequently: true });
+  g.drawImage(img, 0, 0);
+  const d = g.getImageData(0, 0, c.width, c.height).data;
+  let [x0, y0, x1, y1] = [c.width, c.height, 0, 0];
+  for (let y = 0; y < c.height; y++) for (let x = 0; x < c.width; x++) if (d[(y * c.width + x) * 4 + 3] > 20) [x0, y0, x1, y1] = [Math.min(x0, x), Math.min(y0, y), Math.max(x1, x + 1), Math.max(y1, y + 1)];
+  return { c, x0, y0, w: x1 - x0, h: y1 - y0, u: c.width };
+};
+/** a whole set: the figure from the front, and smaller beside it from behind */
+const duo = async (s, i) => {
+  const code = encodeLook(setOn(s, DEFAULT_LOOK)), view = (v) => new Promise((f) => painter.want(code, v, f));
+  const [a, b] = (await Promise.all([view('body'), view('behind')])).map((u) => cut(u)), f = await a, k = await b;
+  const g = sheets[Math.floor(i / per)].getContext('2d'), X = (i % cols) * cell, Y = (Math.floor(i / cols) % rows) * cell, pad = cell * 0.03, room = cell - pad * 2;
+  // the front one as tall as it goes (not wider than two thirds); the back one four fifths of it, as far beside it as there is room
+  const kf = Math.min(room / f.h, (room * 0.72) / f.w), kb = Math.min(kf * 0.84, (room * 0.66) / k.w), wf = f.w * kf, wb = k.w * kb;
+  const wide = Math.min(room, wf + wb * 0.9), x = X + pad + (room - wide) / 2, base = Y + cell - pad;
+  g.imageSmoothingQuality = 'high';
+  g.drawImage(k.c, k.x0, k.y0, k.w, k.h, x + wide - wb, base - cell * 0.045 - k.h * kb, wb, k.h * kb);
+  g.drawImage(f.c, f.x0, f.y0, f.w, f.h, x, base - f.h * kf, wf, f.h * kf);
+  left--;
+};
 list.forEach((id, i) => {
   if (!id || (only !== null && Math.floor(i / per) !== only)) return;
   left++;
+  if (slot === 'set') return void duo(WEAR_SETS[i], i);
   painter.want(wearing(slot, id), slot === 'face' && (id === 'freckles' || id === 'plaster') ? 'cheek' : VIEW[slot], (url) => {
     if (!url) { console.error('no picture', slot, id); left--; return; }
     const img = new Image();

@@ -1316,6 +1316,11 @@ button.greet { font: inherit; text-align: left; cursor: pointer; border: 0; }
 .cz-gap { flex: 1; min-width: 0; text-align: right; }
 .cz-warn { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; font-size: 12px; line-height: 1.25; color: var(--c-ink2); }
 .cz-warn b { font-weight: normal; color: #7133ad; }
+.cz-in { flex: 1; min-width: 0; font-size: 12px; line-height: 1.3; color: var(--c-ink2); }
+.cz-in > * { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* what moves when it is on */
+.cz-fx { color: var(--c-ink2); font-size: 12px; }
+.cz-fx b, .try-fx b { display: inline-block; margin-right: 6px; padding: 1px 6px; border-radius: 6px; font-size: 11px; font-weight: 400; color: #fff; background: linear-gradient(100deg, #b86bff, #ff7fb0); }
 .cz-test { margin: -4px 0 10px; font-size: 13px; opacity: .8; }
 .cz-btn { display: inline-flex; align-items: center; justify-content: center; gap: 4px; height: 40px; padding: 0 14px; border: 0; border-radius: 12px; font: inherit; font-size: 16px; cursor: pointer; white-space: nowrap; flex: none; }
 .cz-btn:active { transform: translateY(2px); }
@@ -1479,6 +1484,13 @@ body.editing #ui > *:not(.toasts):not(.pop-host):not(.sheet-host):not(.ed) { dis
 .store-more { margin-left: auto; height: 28px; padding: 0 12px; border: 0; border-radius: 999px; font: inherit; font-size: 13px; color: var(--c-teal-d); background: var(--c-paper); box-shadow: inset 0 0 0 2px var(--c-edge); cursor: pointer; }
 button.store-pic { padding: 0; border: 0; font: inherit; cursor: pointer; }
 button.store-pic:active { transform: scale(.97); }
+/* whole sets: the figure from the front and from behind */
+.store-grid.sets { grid-template-columns: repeat(auto-fill, minmax(132px, 1fr)); }
+.store-grid.sets.five { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+.store-grid.sets .store-pic .store-img { width: 97%; height: 97%; }
+.store-off { padding: 1px 8px; border-radius: 999px; font-size: 12.5px; color: #fff; background: #d8472b; }
+.store-was { margin-left: 6px; font-size: .86em; opacity: .78; text-decoration-thickness: 1.5px; }
+.store-got { position: absolute; left: 4px; bottom: 4px; padding: 1px 6px; border-radius: 7px; font-size: 11.5px; line-height: 1.3; color: #fff; background: var(--c-teal-d); }
 /* a thing on the player's own character */
 .try { position: absolute; inset: 0; z-index: 5; display: grid; place-items: center; background: rgba(6, 34, 38, .55); }
 .try-panel { display: flex; width: min(600px, 88%); height: min(330px, 88%); border-radius: 18px; overflow: hidden; background: var(--c-cream); box-shadow: 0 0 0 3px var(--c-teal-dd), 0 14px 40px rgba(0, 0, 0, .4); }
@@ -1486,8 +1498,16 @@ button.store-pic:active { transform: scale(.97); }
 .try-side { position: relative; flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 8px; padding: 18px 18px 14px; }
 .try-close { position: absolute; top: 10px; right: 10px; width: 34px; height: 34px; border: 0; border-radius: 50%; font-size: 15px; color: var(--c-ink); background: var(--c-paper); box-shadow: inset 0 0 0 2px var(--c-edge); cursor: pointer; }
 .try-name { font-size: 20px; line-height: 1.25; color: var(--c-ink); padding-right: 30px; }
+.try-fx { font-size: 13.5px; line-height: 1.35; color: var(--c-ink2); }
 .try-sws { display: flex; gap: 12px; padding: 6px 5px; min-height: 44px; }
 .try-sws .cz-sw { width: 34px; height: 34px; }
+/* what a set is made of */
+.try-parts { width: 100%; display: flex; flex-direction: column; gap: 3px; }
+.try-part { display: flex; align-items: center; gap: 8px; height: 29px; padding: 0 9px 0 4px; border-radius: 9px; background: var(--c-paper); font-size: 14px; color: var(--c-ink); }
+.try-still { flex: none; width: 27px; height: 27px; }
+.try-pname { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.try-pp { flex: none; font-size: 13px; color: var(--c-ink2); }
+.try-part.have .try-pp { color: var(--c-teal-d); }
 .try-buy { margin-top: auto; width: 100%; }
 .try-buy .store-buy { padding: 10px 6px; font-size: 16px; }
 .try-note { margin-top: 5px; text-align: center; font-size: 12px; color: var(--c-ink2); }

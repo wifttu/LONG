@@ -1,8 +1,8 @@
 // The wardrobe on the title: the character stands in a small room on the left
 // and turns when dragged; on the right, a tab for each kind of thing (clothes,
-// hats, things on the face, scarves, backpacks and wings, hair, skin, store
-// skins), with a column of themes beside a long shelf. What is picked is put
-// on at once; its colours are in the bar over the choices.
+// whole sets, hats, things on the face, scarves, backpacks and wings, hair,
+// skin, store skins), with a column of themes beside a long shelf. What is
+// picked is put on at once; its colours are in the bar over the choices.
 // Things not owned can be tried on and bought here. Nothing is kept until
 // 적용 (apply); 취소 (cancel) or 뒤로 (back) leave it all as it was.
 
@@ -11,22 +11,25 @@ import {
   CLOTH_COLORS, DEFAULT_LOOK, DEFAULT_LOOK_CODE, HAIR_COLORS, HAIR_STYLES, MOUTH_STYLES, OFFERED, OUTFITS, SKIN_TONES,
   decodeLook, encodeLook, ownedLook, randomLook, soldIn, type LookParts,
 } from '../../shared/data/looks';
+import { SET_FX, WEAR_SETS, missingOf, setOf, setOn, setPrice, setRank } from '../../shared/data/sets';
 import { STORE_SKINS } from '../../shared/data/skins';
 import { CLOTHES, FACES, HATS, NECKS, PACKS, SOLD, rankOf, wearId, type WearSlot } from '../../shared/data/wardrobe';
 import type { Prefs } from '../prefs';
-import { GEM_NAME, STORE_ITEMS, itemPicture, ownedItems, owns, testPurchase, wearing } from '../store';
+import { GEM_NAME, STORE_ITEMS, itemPicture, ownedItems, owns, testPurchase, together, wearing } from '../store';
 import { LookPreview, type Focus, type ThumbView } from '../three/lookpreview';
 import { paintedOn } from '../three/lookthumbs';
+import { thingSays } from '../three/wearfx';
 import { confirmBox, h, rarityLabel } from './core';
 import { openStore } from './storeui';
-import { picked, shelfOf, stillOf, themeRail, type Pick as Part, type ShelfItem } from './wearshelf';
+import { picked, shelfOf, stillOf, themeRail, type Pick as Part, type Shelf, type ShelfItem } from './wearshelf';
 
-type Tab = 'outfit' | 'hat' | 'face' | 'neck' | 'pack' | 'hair' | 'skin' | 'skins';
+type Tab = Shelf | 'hair' | 'skin' | 'skins';
 type ColorPart = 'top' | 'accent' | 'pants' | 'shoes';
 
 /** focus: how close the camera comes; turn: which way the character turns for it (backpacks from behind) */
 const TABS: { id: Tab; label: string; focus: Focus; turn: number }[] = [
   { id: 'outfit', label: '옷', focus: 'body', turn: 0.35 },
+  { id: 'set', label: '세트', focus: 'body', turn: 0.35 },
   { id: 'hat', label: '모자', focus: 'head', turn: 0.4 },
   { id: 'face', label: '얼굴', focus: 'head', turn: 0.2 },
   { id: 'neck', label: '목 장식', focus: 'chest', turn: 0.3 },
@@ -51,7 +54,7 @@ const COLOR_PARTS: Record<ColorPart, string> = { top: '윗옷', accent: '포인�
 let lastTab: Tab = 'outfit';
 let showAll = false;
 /** the part of each shelf that was looked at last */
-const partOf = new Map<WearSlot, Part>();
+const partOf = new Map<Shelf, Part>();
 
 export interface CustomizeHooks {
   prefs: Prefs;
@@ -142,7 +145,8 @@ export function customizeView(hooks: CustomizeHooks): CustomizeView {
   /** the store names of what is on and not owned yet (only being tried on) */
   const trying = (): string[] => (skinSel ? (owns(skinSel) ? [] : [skinSel]) : soldIn(parts).filter((id) => !owns(id)));
   const nameOf = (id: string) => SOLD.get(id)?.name ?? STORE_ITEMS.find((i) => i.id === id)?.name ?? id;
-  const priceOf = (id: string) => STORE_ITEMS.find((i) => i.id === id)?.price ?? 0;
+  /** what is being tried on costs together (a set whole: less) */
+  const cost = (ids: readonly string[]) => (skinSel ? { gems: STORE_ITEMS.find((i) => i.id === ids[0])?.price ?? 0, before: 0, set: null } : together(ids));
   const changed = () => code() !== start.look || (skinSel ?? code()) !== start.skin || name.value.trim() !== start.name;
 
   const put = (next: Partial<LookParts>) => {
@@ -164,6 +168,8 @@ export function customizeView(hooks: CustomizeHooks): CustomizeView {
     pick: () => void;
     pic?: (img: HTMLImageElement) => void;
     price?: number;
+    /** how special it is, when its price does not tell */
+    rank?: ReturnType<typeof rankOf>;
     /** not owned: its price shows, and it is only tried on */
     lock?: boolean;
     /** came with the newest lot */
@@ -173,7 +179,7 @@ export function customizeView(hooks: CustomizeHooks): CustomizeView {
   const tile = (o: TileOpts) => {
     const img = h('img', { class: 'cz-img', alt: '', draggable: false }) as HTMLImageElement;
     img.hidden = true;
-    const rank = rankOf(o.price ?? 0);
+    const rank = o.rank ?? rankOf(o.price ?? 0);
     const el = h(
       'button',
       { class: `cz-item r-${rank}` + (o.on ? ' on' : '') + (o.lock ? ' lock' : ''), onclick: o.pick, title: o.label, 'aria-label': o.label + (o.lock ? `, ${won(o.price ?? 0)} ${GEM_NAME}` : ''), 'aria-pressed': String(o.on) },
@@ -198,17 +204,18 @@ export function customizeView(hooks: CustomizeHooks): CustomizeView {
 
   // ---- a shelf of things to wear (clothes, hats, face, neck, backs)
   const colorAt = (slot: WearSlot, id: string) => colorOf.get(wearId(slot, id)) ?? 0;
-  const setOf = (id: string, l: LookParts) => CLOTHES[id].sets.findIndex((s) => s.every((c, i) => c === CLOTH_COLORS[l[(['top', 'accent', 'pants', 'shoes'] as const)[i]]]));
+  const dyeOf = (id: string, l: LookParts) => CLOTHES[id].sets.findIndex((s) => s.every((c, i) => c === CLOTH_COLORS[l[(['top', 'accent', 'pants', 'shoes'] as const)[i]]]));
   const dressIn = (id: string, set: number): Partial<LookParts> => {
     const l = decodeLook(wearing('outfit', id, set))!;
     return { outfit: l.outfit, top: l.top, accent: l.accent, pants: l.pants, shoes: l.shoes };
   };
-  const isOn = (slot: WearSlot, n: number) => !skinSel && parts[slot] === n;
+  const isOn = (slot: Shelf, n: number) => !skinSel && (slot === 'set' ? setOf(parts) === WEAR_SETS[n] : parts[slot] === n);
   /** What a thing's picture shows when its ready-made one will not do (another colouring; what is painted on the skin or takes the hair's colour). */
-  const drawnAs = (slot: WearSlot, d: ShelfItem): [string, ThumbView] | null => {
+  const drawnAs = (slot: Shelf, d: ShelfItem): [string, ThumbView] | null => {
+    if (slot === 'set') return null;
     if (slot === 'outfit') {
       const on = isOn(slot, d.n);
-      const set = on ? setOf(d.id, parts) : colorAt(slot, d.id);
+      const set = on ? dyeOf(d.id, parts) : colorAt(slot, d.id);
       if (!set) return null;
       return [on ? encodeLook({ ...DEFAULT_LOOK, outfit: d.n, top: parts.top, accent: parts.accent, pants: parts.pants, shoes: parts.shoes }) : wearing(slot, d.id, set), 'clothes'];
     }
@@ -219,19 +226,26 @@ export function customizeView(hooks: CustomizeHooks): CustomizeView {
     const base = face ? { ...DEFAULT_LOOK, skin: parts.skin, mouth: parts.mouth, hair: parts.hair, hairColor: parts.hairColor } : slot === 'face' ? { ...DEFAULT_LOOK, hairColor: parts.hairColor } : DEFAULT_LOOK;
     return [wearing(slot, d.id, color, base), face ? 'cheek' : VIEW[slot]];
   };
-  const wearIt = (slot: WearSlot, d: ShelfItem) => put(slot === 'outfit' ? dressIn(d.id, colorAt(slot, d.id)) : { [slot]: d.n, [`${slot}Color`]: colorAt(slot, d.id) });
+  const wearSet = (n: number) => {
+    for (const p of WEAR_SETS[n].parts) colorOf.set(wearId(p.slot, p.id), p.color);
+    put(setOn(WEAR_SETS[n], parts));
+  };
+  const wearIt = (slot: Shelf, d: ShelfItem) => slot === 'set' ? wearSet(d.n) : put(slot === 'outfit' ? dressIn(d.id, colorAt(slot, d.id)) : { [slot]: d.n, [`${slot}Color`]: colorAt(slot, d.id) });
 
   /** the shelf on show: what it was drawn for, and how each of its tiles is brought up to date */
   let shelf: { key: string; fresh: (() => void)[] } | null = null;
-  const drawShelf = (slot: WearSlot) => {
+  const drawShelf = (slot: Shelf) => {
     const have = new Set(ownedItems());
-    const mine = (d: ShelfItem) => d.price <= 0 || have.has(wearId(slot, d.id));
+    const has = (id: string) => have.has(id);
+    const mine = (d: ShelfItem) => (slot === 'set' ? !missingOf(WEAR_SETS[d.n], has).length : d.price <= 0 || have.has(wearId(slot, d.id)));
+    // (a set costs what is missing of it)
+    const costs = (d: ShelfItem) => (slot === 'set' ? setPrice(WEAR_SETS[d.n], has).gems : d.price);
     const every = shelfOf(slot);
     const all = showAll ? every : every.filter(mine);
     let part = partOf.get(slot) ?? 'all';
     if (all.length < 14 || !picked(all, part).length) part = 'all';
     const list = picked(all, part);
-    const key = `${slot}|${showAll}|${part}|${list.map((d) => (mine(d) ? d.n : -d.n)).join()}|${parts.skin}|${parts.hairColor}`;
+    const key = `${slot}|${showAll}|${part}|${list.map((d) => (mine(d) ? d.n : `-${d.n}${slot === 'set' ? `:${costs(d)}` : ''}`)).join()}|${parts.skin}|${parts.hairColor}`;
     if (shelf?.key === key && grid.childElementCount) {
       for (const f of shelf.fresh) f();
       return;
@@ -245,13 +259,13 @@ export function customizeView(hooks: CustomizeHooks): CustomizeView {
     });
     const keep = shelfRow.querySelector('.rail')?.scrollTop ?? 0;
     const tiles: HTMLElement[] = [];
-    if (slot !== 'outfit') {
+    if (slot !== 'outfit' && slot !== 'set') {
       const none = noneTile(NOTHING[slot], isOn(slot, 0), () => put({ [slot]: 0, [`${slot}Color`]: 0 }));
       tiles.push(none);
       shelf.fresh.push(() => mark(none, isOn(slot, 0)));
     }
     for (const d of list) {
-      const el = tile({ label: d.name, on: isOn(slot, d.n), price: d.price, lock: !mine(d), fresh: d.fresh, pick: () => wearIt(slot, d) });
+      const el = tile({ label: d.name, on: isOn(slot, d.n), price: costs(d), rank: slot === 'set' ? setRank(WEAR_SETS[d.n]) : undefined, lock: !mine(d), fresh: d.fresh, pick: () => wearIt(slot, d) });
       let shown = '-';
       const paint = () => {
         mark(el, isOn(slot, d.n));
@@ -342,6 +356,7 @@ export function customizeView(hooks: CustomizeHooks): CustomizeView {
 
   /** the bar over the choices: the name of what is on, how special it is, and its colours */
   const drawBar = () => {
+    const fx = (says: string | null) => (says ? h('span', { class: 'cz-fx' }, h('b', {}, '효과'), says) : '');
     const say = (label: string, price: number | null, ...colors: (HTMLElement | null)[]) =>
       bar.replaceChildren(
         tab === 'face' ? h('div', { class: 'cz-parts' }, part('wear', '꾸밈'), part('mouth', '입')) : '',
@@ -350,10 +365,15 @@ export function customizeView(hooks: CustomizeHooks): CustomizeView {
         h('div', { class: 'cz-sws' }, ...colors),
       );
     if (skinSel && tab !== 'skins') return say('스토어 스킨을 입고 있어요', null);
+    if (tab === 'set') {
+      const s = setOf(parts);
+      if (!s) return say('모자부터 가방까지 한 번에 입어요', null);
+      return bar.replaceChildren(h('b', { class: 'cz-what' }, s.name), h('span', { class: `cz-rank r-${setRank(s)}` }, rarityLabel(setRank(s))), h('div', { class: 'cz-in' }, h('span', {}, s.parts.map((p) => p.name).join(' · ')), fx(SET_FX[s.fx])));
+    }
     if (tab === 'outfit') {
       const id = OUTFITS[parts.outfit];
       const d = CLOTHES[id];
-      const now = setOf(id, parts);
+      const now = dyeOf(id, parts);
       const mine = [parts.top, parts.accent].map((i) => CLOTH_COLORS[i]);
       return say(
         d.name, d.price,
@@ -366,8 +386,10 @@ export function customizeView(hooks: CustomizeHooks): CustomizeView {
       const slot = tab;
       const d = LISTS[slot][parts[slot]];
       if (!parts[slot]) return say(NOTHING[slot], null);
+      const says = thingSays(wearId(slot, d.id));
       return say(
         d.name, d.price,
+        ...(says ? [fx(says) as HTMLElement] : []),
         ...(d.colors.length < 2 ? [] : d.colors.map((c, i) => swatch(c[0] ? c : [HAIR_COLORS[parts.hairColor], c[1]], parts[`${slot}Color`] === i, () => { colorOf.set(wearId(slot, d.id), i); put({ [`${slot}Color`]: i }); }, `${d.name} ${i + 1}번 색`))),
       );
     }
@@ -380,7 +402,7 @@ export function customizeView(hooks: CustomizeHooks): CustomizeView {
   const drawGrid = () => {
     preview?.prewarm([]);
     grid.className = 'cz-grid';
-    if (tab === 'outfit' || tab === 'hat' || tab === 'face' || tab === 'neck' || tab === 'pack') {
+    if (tab === 'outfit' || tab === 'set' || tab === 'hat' || tab === 'face' || tab === 'neck' || tab === 'pack') {
       if (!(tab === 'outfit' && byHand) && !(tab === 'face' && faceOn === 'mouth')) {
         drawShelf(tab);
         // the fine shapes of what is likely to be picked next: other plain clothes; the hair pressed flat under a hat, and as it is
@@ -453,9 +475,9 @@ export function customizeView(hooks: CustomizeHooks): CustomizeView {
 
   const buy = () => {
     const ids = trying();
-    const sum = ids.reduce((n, id) => n + priceOf(id), 0);
+    const { gems, set } = cost(ids);
     confirmBox(
-      `${ids.map(nameOf).join(', ')}: ${won(sum)} ${GEM_NAME}에 살까요?`,
+      `${set ? `${set.name} 세트 할인! ` : ''}${ids.map(nameOf).join(', ')}: ${won(gems)} ${GEM_NAME}에 살까요?`,
       () => {
         for (const id of ids) testPurchase(id);
         draw();
@@ -477,13 +499,14 @@ export function customizeView(hooks: CustomizeHooks): CustomizeView {
 
   const drawFoot = () => {
     const ids = trying();
+    const { gems, before, set } = cost(ids);
     foot.replaceChildren(
       h('button', { class: 'cz-btn plain', onclick: () => { byHand = false; skinSel = null; put(decodeLook(randomLook(Math.random, ownedItems()))!); }, title: '가진 옷으로 무작위로 꾸미기' }, '무작위'),
       h('button', { class: 'cz-btn shop', onclick: () => shop(), title: '상점 열기' }, hooks.gem(), '상점'),
-      h('div', { class: 'cz-gap' }, ids.length ? h('span', { class: 'cz-warn' }, h('b', null, '입어 보는 중'), ` ${ids.map(nameOf).join(', ')}`) : null),
+      h('div', { class: 'cz-gap' }, ids.length ? h('span', { class: 'cz-warn' }, h('b', null, set ? '세트 할인' : '입어 보는 중'), ` ${set ? `${set.name} ${won(before)} → ${won(gems)}` : ids.map(nameOf).join(', ')}`) : null),
       h('button', { class: 'cz-btn plain', onclick: back }, '취소'),
       ids.length
-        ? h('button', { class: 'cz-btn buy', onclick: buy }, hooks.gem(), `${won(ids.reduce((n, id) => n + priceOf(id), 0))} 구매`)
+        ? h('button', { class: 'cz-btn buy', onclick: buy }, hooks.gem(), `${won(gems)} 구매`)
         : h('button', { class: 'cz-btn apply', onclick: apply }, '적용'),
     );
   };
@@ -510,7 +533,7 @@ export function customizeView(hooks: CustomizeHooks): CustomizeView {
 
   // what is worn already keeps its colouring
   for (const slot of ['hat', 'face', 'neck', 'pack'] as const) if (parts[slot]) colorOf.set(wearId(slot, LISTS[slot][parts[slot]].id), parts[`${slot}Color`]);
-  const set0 = setOf(OUTFITS[parts.outfit], parts);
+  const set0 = dyeOf(OUTFITS[parts.outfit], parts);
   if (set0 >= 0) colorOf.set(wearId('outfit', OUTFITS[parts.outfit]), set0);
 
   drawSeg();

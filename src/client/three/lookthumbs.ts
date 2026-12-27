@@ -11,16 +11,17 @@ import { animateRig } from './rig';
 import { inkUniforms } from './toon';
 import { wear } from './wear';
 
-/** on the character: the hair from a little behind the side, the mouth or a cheek close up, the whole figure; by itself: a thing worn */
-export type ThumbView = 'hair' | 'mouth' | 'cheek' | 'body' | 'hat' | 'mask' | 'neck' | 'pack' | 'clothes';
+/** on the character: the hair from a little behind the side, the mouth or a cheek close up, the whole figure (and from behind); by itself: a thing worn */
+export type ThumbView = 'hair' | 'mouth' | 'cheek' | 'body' | 'behind' | 'hat' | 'mask' | 'neck' | 'pack' | 'clothes';
 
 const IDLE = { speed: 0, walk: 1.5, run: 3.5, sprint: 6 };
 /** field of view, camera height, distance, look-at height, and how far the figure is turned */
-const FRAME: Record<'hair' | 'mouth' | 'cheek' | 'body', [number, number, number, number, number]> = {
+const FRAME: Record<'hair' | 'mouth' | 'cheek' | 'body' | 'behind', [number, number, number, number, number]> = {
   hair: [21, 0.8, 1.9, 0.7, 0.85],
   mouth: [14, 0.66, 1.72, 0.625, 0.12],
   cheek: [14.5, 0.68, 1.72, 0.655, -0.3],
   body: [22, 0.66, 2.95, 0.52, 0.4],
+  behind: [22, 0.66, 2.95, 0.52, Math.PI - 0.5],
 };
 /** a thing by itself: how far it is turned, from how high it is seen, and the least width its picture shows (so small things stay small) */
 const ALONE: Record<'hat' | 'mask' | 'neck' | 'pack' | 'clothes', [number, number, number]> = {
@@ -138,14 +139,14 @@ export class LookThumbs {
   }
 
   private make(code: string, view: ThumbView): string {
-    if (view === 'hair' || view === 'mouth' || view === 'cheek' || view === 'body') {
+    if (view === 'hair' || view === 'mouth' || view === 'cheek' || view === 'body' || view === 'behind') {
       const rig = makeChibiRig(code, 1, 'low');
-      const worn = wear(rig, '|');
+      const worn = wear(rig, '|', undefined, true);
       for (let i = 0; i < 8; i++) animateRig(rig, { ...IDLE, t: 0 }, 1 / 30);
       const [fov, cy, dist, ly, yaw] = FRAME[view];
       rig.root.rotation.y = yaw;
       // room above for a tall hat
-      const more = view === 'body' && worn.top ? Math.max(0, worn.top - 0.95) : 0;
+      const more = (view === 'body' || view === 'behind') && worn.top ? Math.max(0, worn.top - 0.95) : 0;
       this.cam.fov = fov;
       this.cam.position.set(0, cy + more * 0.5, dist + more * 2.4);
       this.cam.lookAt(0, ly + more * 0.5, 0);

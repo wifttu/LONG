@@ -3,7 +3,7 @@
 <body><script type="module">
 // Worn things close up, at the same grain as the wardrobe's stage on a phone, then blown up without smoothing,
 // to look for broken or doubled lines.
-//   ?set=hat|face|neck|pack|outfit|hair  &only=1,2 (or their names)  &color=0|all  &yaws=0.35,1.6,2.8  &view=head|face|neck|torso|body|back  &mag=2  &cols=6
+//   ?set=hat|face|neck|pack|outfit|hair|sets  &only=1,2 (or their names)  &color=0|all  &yaws=0.35,1.6,2.8  &view=head|face|neck|torso|body|back|whole  &mag=2  &cols=6
 //   &l_hair=1 (any part of the look)  &detail=low  &alone=1 (the thing by itself, as in the lists)  &px=733 (pixels a unit)
 //   &worn=hat_x|bag_y (the game's own gear)  &codes=c...,c... (looks as they are)
 //   ?set=gear&gear=hat_x|,|bag_y,... (the game's own gear, one after another)  &who=player_orange (on a store character)
@@ -12,6 +12,7 @@ import * as THREE from 'three';
 import { makeChibiRig } from '/src/client/three/chibi.ts';
 import { DEFAULT_LOOK, OFFERED, OUTFITS, CLOTH_COLORS, HAIR_STYLES, decodeLook, encodeLook } from '/src/shared/data/looks.ts';
 import { HATS, FACES, NECKS, PACKS, CLOTHES } from '/src/shared/data/wardrobe.ts';
+import { WEAR_SETS, setOn } from '/src/shared/data/sets.ts';
 import { animateRig, makeRig } from '/src/client/three/rig.ts';
 import { inkUniforms } from '/src/client/three/toon.ts';
 import { wear } from '/src/client/three/wear.ts';
@@ -25,13 +26,14 @@ const px = Number(q.get('px') || 733);
 const detail = q.get('detail') || 'high';
 const worn = q.get('worn') || '|';
 // what is in the picture: width, height (units), the height of its middle
-const [W, H, MID] = { head: [0.72, 0.72, 0.76], face: [0.5, 0.32, 0.64], neck: [0.42, 0.26, 0.44], torso: [0.5, 0.42, 0.36], back: [0.56, 0.5, 0.36], body: [0.9, 1.1, 0.5], legs: [0.5, 0.34, 0.14], tall: [0.95, 0.95, 0.9] }[q.get('view') || 'head'];
+const [W, H, MID] = { head: [0.72, 0.72, 0.76], face: [0.5, 0.32, 0.64], neck: [0.42, 0.26, 0.44], torso: [0.5, 0.42, 0.36], back: [0.56, 0.5, 0.36], body: [0.9, 1.1, 0.5], legs: [0.5, 0.34, 0.14], tall: [0.95, 0.95, 0.9], whole: [1.16, 1.42, 0.62] }[q.get('view') || 'head'];
 const items = [];
 const base = { ...DEFAULT_LOOK };
 for (const [k, v] of q) if (k.startsWith('l_')) base[k.slice(2)] = Number(v);
 const LIST = { hat: HATS, face: FACES, neck: NECKS, pack: PACKS }[set];
 if (q.get('gear')) q.get('gear').split(',').forEach((w, i) => items.push([w, {}, i, w]));
 else if (q.get('codes')) for (const c of q.get('codes').split(',')) items.push([c, decodeLook(c), 0]);
+else if (set === 'sets') WEAR_SETS.forEach((s, i) => items.push([s.name, setOn(s, base), i]));
 else if (set === 'hair') for (const i of OFFERED.hair) items.push([HAIR_STYLES[i], { hair: i }, i]);
 else if (set === 'outfit') {
   for (const i of OFFERED.outfit) {
@@ -59,7 +61,12 @@ const g = sheet.getContext('2d'); g.imageSmoothingEnabled = false; g.fillStyle =
 for (const [, l] of show) for (const [slot, d] of [['hat', HATS[l.hat]], ['face', FACES[l.face]], ['neck', NECKS[l.neck]], ['pack', PACKS[l.pack]], ['outfit', CLOTHES[OUTFITS[l.outfit]]]]) if (d?.model) await loadOneModel(`wear_${slot}_${d.id}`, '/assets/models/');
 const who = q.get('who');
 if (who) await loadModelManifest('/assets/models/');
-show.forEach(([name, look, yaw, on, pose], n) => {
+// frames=6&every=0.25&walk=2: what moves by itself, one picture after another (the clock is set by hand), the figure standing or going at that speed
+const frames = Number(q.get('frames') || 1), every = Number(q.get('every') || 0.2), going = Number(q.get('walk') || 0);
+let clock = 0;
+if (frames > 1) performance.now = () => clock * 1000;
+if (frames > 1) sheet.height = Math.ceil((show.length * frames) / cols) * (ch * mag + cap), g.fillStyle = '#fbf1da', g.fillRect(0, 0, sheet.width, sheet.height);
+show.forEach(([name, look, yaw, on, pose], n0) => {
   const rig = who ? makeRig(who, 1, 0, true) : makeChibiRig(encodeLook(look), 1, detail);
   wear(rig, on);
   for (let i = 0; i < (pose.n ?? 30); i++) animateRig(rig, { speed: 0, walk: 1.5, run: 3.5, sprint: 6, t: 0.4 + i / 30, ...pose }, 1 / 30);
@@ -78,10 +85,18 @@ show.forEach(([name, look, yaw, on, pose], n) => {
   });
   rig.root.rotation.y = yaw; scene.add(rig.root); rig.root.updateMatrixWorld(true);
   cam.position.set(0, MID + Math.sin(pitch) * dist, Math.cos(pitch) * dist); cam.lookAt(0, MID, 0);
-  r.render(scene, cam);
-  const x = (n % cols) * cw * mag, y = Math.floor(n / cols) * (ch * mag + cap);
-  g.drawImage(r.domElement, x, y, cw * mag, ch * mag);
-  g.fillStyle = '#5a4630'; g.font = '700 12px sans-serif'; g.fillText(`${name} ${yaw}`, x + 4, y + ch * mag + 12);
+  for (let k = 0; k < frames; k++) {
+    if (frames > 1) for (let i = 0; i < (k ? 1 : 12); i++) for (let s = every; s > 1e-6; s -= 0.04) {
+      const dt = Math.min(0.04, s);
+      clock += dt;
+      if (going) animateRig(rig, { speed: going, walk: 1.5, run: 3.5, sprint: 6, t: clock }, dt), rig.root.position.set(Math.sin(yaw) * going * clock, 0, Math.cos(yaw) * going * clock), rig.root.updateMatrixWorld(true);
+      cam.position.set(rig.root.position.x, MID + Math.sin(pitch) * dist, rig.root.position.z + Math.cos(pitch) * dist); cam.lookAt(rig.root.position.x, MID, rig.root.position.z);
+      r.render(scene, cam);
+    } else r.render(scene, cam);
+    const n = n0 * frames + k, x = (n % cols) * cw * mag, y = Math.floor(n / cols) * (ch * mag + cap);
+    g.drawImage(r.domElement, x, y, cw * mag, ch * mag);
+    g.fillStyle = '#5a4630'; g.font = '700 12px sans-serif'; g.fillText(`${name} ${yaw}`, x + 4, y + ch * mag + 12);
+  }
   scene.remove(rig.root); for (const m of rig.mats) m.dispose();
 });
 document.title = 'done';

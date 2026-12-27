@@ -138,6 +138,124 @@ describe('the things in the wardrobe', () => {
   });
 });
 
+describe('whole sets', async () => {
+  const { SET_FX, WEAR_SETS, missingOf, priceTogether, setOf, setOn, setPrice } = await import('../src/shared/data/sets');
+  const ids = (s: (typeof WEAR_SETS)[number]) => s.parts.map((p) => wearId(p.slot, p.id));
+
+  it('each is made of things there are, has a name, a theme and a picture of its own, and is not like another', () => {
+    const themes = new Set(THEMES.map(([t]) => t));
+    expect(new Set(WEAR_SETS.map((s) => s.id)).size).toBe(WEAR_SETS.length);
+    expect(new Set(WEAR_SETS.map((s) => s.name)).size).toBe(WEAR_SETS.length);
+    expect(new Set(WEAR_SETS.map((s) => ids(s).join())).size).toBe(WEAR_SETS.length);
+    for (const s of WEAR_SETS) {
+      expect(themes.has(s.theme), s.id).toBe(true);
+      expect(s.parts.length, s.id).toBeGreaterThanOrEqual(3);
+      expect(s.parts[0].slot, s.id).toBe('outfit');
+      // (an outfit nobody is offered cannot be picked by itself afterwards)
+      expect(OFFERED.outfit, s.id).toContain(outfit(s.parts[0].id));
+      expect(new Set(s.parts.map((p) => p.slot)).size, s.id).toBe(s.parts.length);
+    }
+    for (const fx of Object.keys(SET_FX)) expect(WEAR_SETS.some((s) => s.fx === fx), fx).toBe(true);
+    const { cols, rows } = { cols: 6, rows: 8 }; // wearshelf.ts STILLS
+    for (let n = 0; n < Math.ceil(WEAR_SETS.length / (cols * rows)); n++) expect(existsSync(`public/assets/store/wear_set_${n}.webp`), String(n)).toBe(true);
+  });
+
+  it('costs less than its pieces, and nothing is paid twice', () => {
+    for (const s of WEAR_SETS) {
+      const paid = s.parts.filter((p) => p.price > 0), all = setPrice(s);
+      expect(paid.length, s.id).toBeGreaterThanOrEqual(2);
+      expect(all.before).toBe(paid.reduce((a, p) => a + p.price, 0));
+      expect(all.gems / all.before, s.id).toBeCloseTo(0.8, 1);
+      // piece by piece it only gets cheaper; the last piece costs what it costs alone
+      const own = new Set<string>();
+      let before = all.gems;
+      for (const p of paid.slice(0, -1)) {
+        own.add(wearId(p.slot, p.id));
+        const now = setPrice(s, (i) => own.has(i));
+        expect(now.gems, s.id).toBeLessThanOrEqual(before);
+        before = now.gems;
+      }
+      expect(before).toBe(paid[paid.length - 1].price);
+      own.add(wearId(paid[paid.length - 1].slot, paid[paid.length - 1].id));
+      expect(setPrice(s, (i) => own.has(i))).toEqual({ gems: 0, before: 0 });
+      expect(missingOf(s, (i) => own.has(i))).toEqual([]);
+    }
+  });
+
+  it('things bought together in the wardrobe cost what the set costs when they make one', () => {
+    const price = (i: string) => SOLD.get(i)!.price, none = () => false;
+    const s = WEAR_SETS.find((x) => x.id === 'pirateking')!, buy = missingOf(s).map((p) => wearId(p.slot, p.id));
+    expect(priceTogether(buy, price, none)).toEqual({ ...setPrice(s), set: s });
+    // with something else on top, that is paid in full; with a piece missing there is no set
+    expect(priceTogether([...buy, 'neck_pearls'], price, none)).toEqual({ gems: setPrice(s).gems + 1000, before: setPrice(s).before + 1000, set: s });
+    const less = priceTogether(buy.slice(1), price, none);
+    expect([less.gems, less.set]).toEqual([less.before, null]);
+    // one piece at home already: the rest of the set is still a set
+    expect(priceTogether(buy.slice(1), price, (i) => i === buy[0]).set).toBe(s);
+  });
+
+  it('putting one on is seen as that set, in any colours, and leaves the character itself alone', () => {
+    const me: LookParts = { ...DEFAULT_LOOK, hair: 4, skin: 3, eyes: OFFERED.eyes.at(-1)!, mouth: OFFERED.mouth.at(-1)!, hairColor: 5, pack: at('pack', 'satchel') };
+    for (const s of WEAR_SETS) {
+      const l = setOn(s, me), code = encodeLook(l);
+      expect(decodeLook(code), s.id).toEqual(l);
+      expect([l.hair, l.skin, l.eyes, l.mouth, l.hairColor]).toEqual([me.hair, me.skin, me.eyes, me.mouth, me.hairColor]);
+      expect(setOf(l), s.id).toBe(s);
+      expect(setOf({ ...l, hatColor: 1, top: 3 } as LookParts), s.id).toBe(s);
+      // what of it was not bought comes off, like everything else
+      expect(soldIn(l).sort()).toEqual(missingOf(s).map((p) => wearId(p.slot, p.id)).sort());
+    }
+    expect(setOf(me)).toBeNull();
+  });
+
+  it("the store's front page: five sets of five themes, the same all day, the first of the season, none that is owned", async () => {
+    const { todaysSets } = await import('../src/client/store');
+    const seen = new Set<string>();
+    for (let day = 20800; day < 20900; day++) {
+      const five = todaysSets(day, 11);
+      expect(new Set(five.map((s) => s.theme)).size).toBe(5);
+      expect(five[0].theme).toBe('winter');
+      expect(todaysSets(day, 11)).toEqual(five);
+      const mine = new Set(five.flatMap(ids)), next = todaysSets(day, 11, (i) => mine.has(i));
+      expect(next.every((s) => missingOf(s, (i) => mine.has(i)).length > 0)).toBe(true);
+      five.forEach((s) => seen.add(s.id));
+    }
+    expect(seen.size).toBeGreaterThan(60);
+    expect(todaysSets(20800, 6)[0].theme).toBe('sea');
+    expect(todaysSets(20800, 6, () => true)).toHaveLength(5);
+  });
+});
+
+describe('what moves about a figure', async () => {
+  const { setFlow, thingFlow, thingSays } = await import('../src/client/three/wearfx');
+  const { SET_FX } = await import('../src/shared/data/sets');
+
+  it('everything legendary has something of its own that flies, in every colour, and the store says what', () => {
+    for (const slot of SLOTS)
+      for (const d of LISTS[slot].slice(1)) {
+        const id = wearId(slot, d.id), says = thingSays(id);
+        if (d.price >= 1000) expect(says, id).toMatch(/요$/);
+        if (!says) continue;
+        d.colors.forEach((c, i) => {
+          const p = thingFlow([[id, i, c]], 0.45)!, n = p.geometry.attributes.position.count;
+          expect(n, id).toBeGreaterThan(0);
+          expect(n, id).toBeLessThanOrEqual(20);
+          for (const a of Object.values(p.geometry.attributes)) for (const v of a.array) if (!Number.isFinite(v)) throw new Error(`${id} ${i}`);
+        });
+        if (d.theme === 'wing') expect(says).toContain('날개가 펄럭이고');
+      }
+    expect(thingFlow([['hat_beret', 0, ['#ffffff']]], 0.45)).toBeNull();
+  });
+
+  it('every set has its own, few enough for a phone', () => {
+    for (const fx of Object.keys(SET_FX) as (keyof typeof SET_FX)[]) {
+      const n = setFlow(fx).geometry.attributes.position.count;
+      expect(n, fx).toBeGreaterThan(2);
+      expect(n, fx).toBeLessThanOrEqual(24);
+    }
+  });
+});
+
 describe('look codes with things from the wardrobe', () => {
   it('a code from before the wardrobe still gives the same character, and a plain look still gives that code', () => {
     const old = 'c4202307321';

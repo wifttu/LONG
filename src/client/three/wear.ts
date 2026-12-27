@@ -17,7 +17,8 @@
 import * as THREE from 'three';
 import { wearNote } from './models';
 import { ITEMS } from '../../shared/data/items';
-import { HATS } from '../../shared/data/wardrobe';
+import { setOf } from '../../shared/data/sets';
+import { FACES, HATS, NECKS, PACKS, wearId } from '../../shared/data/wardrobe';
 import {
   CHIBI_FIT, Crown, type Fit, Hat, ROOM, SEG, TAU, V, type V3, anchor, ballR, band, blob, bow, brim, clover, cord, crownOf, curved, daisy, deer, domePts, ellipse, finish, fish, flap, flapAt, fleece, frame, holding, laurel, mount, picture, plate, poly, rimR, shadeWhole, slab, smooth, sticker, stroke, visor, visorAt, wings,
 } from './hatkit';
@@ -26,6 +27,7 @@ import { hatFlattens } from './chibi';
 import { lined } from './ink';
 import type { Rig } from './rig';
 import { surf } from './shapes';
+import { beatWings, setFlow, thingFlow } from './wearfx';
 
 // ---------------------------------------------------------------- fitting
 
@@ -667,9 +669,9 @@ function hatTop(key: string, g: THREE.Object3D): number {
 
 /**
  * Put on what the snapshot says ('hat|back'), replacing what was worn before.
- * Only bipeds wear things.
+ * Only bipeds wear things. still: for a picture (nothing flies about it).
  */
-export function wear(rig: Rig, key: string, prev?: Worn): Worn {
+export function wear(rig: Rig, key: string, prev?: Worn, still = false): Worn {
   for (const o of prev?.parts ?? []) o.removeFromParent();
   const out: Worn = { key, parts: [] };
   if (rig.kind !== 'biped') return out;
@@ -703,6 +705,24 @@ export function wear(rig: Rig, key: string, prev?: Worn): Worn {
   }
   if (look.face) put(faceOf(look.face, look.faceColor, look.hairColor, hat ? 1 : !hatFlattens(look.hat) ? 0 : HATS[look.hat].model?.gaps ? 2 : 1), 3);
   if (look.neck) put(scarfOf(look.neck, look.neckColor), 2);
-  if (!back && look.pack) put(packOf(look.pack, look.packColor), 2);
+  if (!back && look.pack) {
+    const own = packOf(look.pack, look.packColor), d = PACKS[look.pack];
+    if (own && d.theme === 'wing' && !still) beatWings(own, d.id);
+    put(own, 2);
+  }
+  if (still) return out;
+  // what flies about it: from each legendary thing, and round the whole figure when it wears a whole set
+  const from = (slot: 'hat' | 'face' | 'neck' | 'pack', list: typeof HATS) => {
+    const d = list[look[slot]], k = look[`${slot}Color`];
+    return d && look[slot] ? [[wearId(slot, d.id), k, d.colors[k] ?? d.colors[0]] as const] : [];
+  };
+  put(thingFlow([...(hat ? [] : from('hat', HATS)), ...from('face', FACES)], neckOf(rig)), 3);
+  put(thingFlow([...from('neck', NECKS), ...(back ? [] : from('pack', PACKS))], SPINE), 2);
+  const set = setOf(look);
+  if (set) {
+    const fx = setFlow(set.fx);
+    rig.root.add(fx);
+    out.parts.push(fx);
+  }
   return out;
 }

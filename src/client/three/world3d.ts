@@ -1804,7 +1804,7 @@ export class World3D implements SceneApi {
     const urls = new Map<string, string>();
     const rig = playerRig(skin, 1);
     if (!rig) return urls;
-    wear(rig, '');
+    wear(rig, '', undefined, true);
     const scene = new THREE.Scene();
     scene.add(new THREE.HemisphereLight(0xffffff, 0x9a8a78, 2.4));
     const sun = new THREE.DirectionalLight(0xffffff, 1.5);
