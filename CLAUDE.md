@@ -46,5 +46,6 @@ npm run dev           # 개발 서버 :5173
 - 아티팩트는 .glb/.bin을 올릴 수 없다. 그래서
   - 모델은 `{"data": base64}` 형태의 `.json`으로 바꾸고, 매니페스트의 파일 이름도 .json으로 쓴다.
   - 맵은 gzip된 .bin을 base64로 감싸 `assets/map/<버전>.json`으로 올린다. `mapload.ts`가 .bin → .json 순으로 찾으므로 .bin 404는 정상이다.
+- 옷장 모델(`wear_*`)은 수백 개라 목록 순서대로 몇 개씩 한 파일에 묶어 올린다(`{"<모델 이름>": base64, …}`, 매니페스트의 `file`이 그 묶음을 가리킨다).
 - 페이지 구성: `play.html` + `game/` (index.html, assets). 새 세션에서는 아티팩트를 먼저 `read`해서 받아 온다.
 - 올리기 전에 `list`(scope: files)로 현재 파일을 확인한 뒤 바뀐 파일만 보내고, 지워진 빌드 파일은 null로 뺀다.

@@ -769,7 +769,8 @@ const loader = new GLTFLoader();
 loader.setMeshoptDecoder(MeshoptDecoder);
 const models = new Map<string, Model>();
 /** file: a .glb next to the manifest; data: the same bytes inline as base64
- * (used where .glb files can't be hosted). asMade: its size and its origin are its
+ * (used where .glb files can't be hosted; a .json file has them as {data}, or
+ * those of several models by their keys, so that worn things come a few at a time). asMade: its size and its origin are its
  * own (a gun's grip lies at the origin); others get their height and stand on y = 0.
  * later: not loaded with the rest but when it is first asked for (wardrobe things). */
 interface Entry {
@@ -802,6 +803,20 @@ function fetchManifest(base: string): Promise<void> {
   return manifestLoad;
 }
 
+const sheaves = new Map<string, Promise<Record<string, string>>>();
+async function fromJson(url: string, key: string): Promise<string> {
+  let all = sheaves.get(url);
+  if (!all) sheaves.set(url, (all = fetch(url).then((r) => r.json())));
+  try {
+    const got = await all;
+    if (got.data) sheaves.delete(url); // (one by itself is asked for once)
+    return got.data ?? got[key];
+  } catch (err) {
+    sheaves.delete(url);
+    throw err;
+  }
+}
+
 /** Each model loads once, whoever asks first (the customize screen can ask for a store skin before the game loads them all). */
 const loading = new Map<string, Promise<void>>();
 function loadEntry(key: string, base: string): Promise<void> {
@@ -813,7 +828,7 @@ function loadEntry(key: string, base: string): Promise<void> {
       try {
         let src: string | ArrayBuffer = base + m.file;
         if (m.data) src = base64ToBuffer(m.data);
-        else if (m.file?.endsWith('.json')) src = base64ToBuffer(((await (await fetch(base + m.file)).json()) as { data: string }).data);
+        else if (m.file?.endsWith('.json')) src = base64ToBuffer(await fromJson(base + m.file, key));
         await loadGlb(key, src, m);
       } catch (err) {
         console.warn('model', key, err);
