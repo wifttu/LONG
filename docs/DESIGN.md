@@ -168,14 +168,14 @@
 
 ### 옷장 (게임 밖에서 고르는 모습)
 - 타이틀의 [옷장]에서 얼굴·모자·머리·옷·가방·스킨을 골라 두면 그 모습으로 게임에 들어가고, 다른 사람에게도 보인다. 모습만 바뀌고 능력은 없다.
-- 394가지: 모자 160, 얼굴 장식 34, 목 장식 30, 가방·날개 154(날개 12), 옷 16. 색은 한 가지에 최대 네 가지. 값은 네 가지뿐이고(테스트로 확인), 보석은 지금은 시험 구매라 돈이 들지 않는다.
+- 436가지: 모자 160, 얼굴 장식 34, 목 장식 30, 가방·날개 154(날개 12), 옷 58. 색은 한 가지에 최대 네 가지. 값은 네 가지뿐이고(테스트로 확인), 보석은 지금은 시험 구매라 돈이 들지 않는다.
 
 | 등급 | 보석 | 모자 | 얼굴 | 목 | 가방·날개 | 옷 |
 |---|---|---|---|---|---|---|
 | 일반 | 무료 | 3 | 3 | 2 | 1 | 4 |
-| 희귀 | 300 | 19 | 12 | 10 | 7 | 1 |
-| 에픽 | 500 | 104 | 15 | 15 | 106 | 11 |
-| 전설 | 1,000 | 34 | 4 | 3 | 40 | 0 |
+| 희귀 | 300 | 19 | 12 | 10 | 7 | 3 |
+| 에픽 | 500 | 104 | 15 | 15 | 106 | 36 |
+| 전설 | 1,000 | 34 | 4 | 3 | 40 | 15 |
 
 - 물건마다 종류(`theme`)가 하나 있다: 날개·동물·바다·음식·자연·판타지·직업·전통·우주·기계·놀이·으스스·겨울·일상. 옷장과 상점의 각 칸 왼쪽에 종류가 세로로 나와 골라 볼 수 있고, 새로 나온 것(`fresh`)은 맨 앞에 NEW로 보인다.
 - 상점은 [추천]에서 시작한다: 오늘의 추천 6개(밤 12시에 바뀌고, 이미 가진 것은 건너뛴다)와 새로 나온 것. 그림을 누르면 내 캐릭터에 입혀 돌려 보고 색을 바꿔 볼 수 있다.
@@ -185,7 +185,8 @@
 - 상점 스킨 8종은 그대로 있고, 스킨을 입으면 옷장 아이템은 보이지 않는다.
 - 가방은 등에만 있다: 앞쪽 끈은 그리지 않는다(옷장 가방과 게임의 배낭 3종 모두).
 - 테두리 선: 사람, 입는 것, 손에 든 도구는 `ink.ts`가 만든 선(화면에서 굵기가 일정하고 끊기거나 겹치지 않음)을 쓴다. 몸은 뒤집어 부풀린 껍질에 모서리 띠를 더해 그리고, 입는 것은 몸에 바짝 붙어 있어 껍질을 쓰면 선이 점선처럼 끊기므로 모서리 띠로만 그린다(`whole`). 새 물건은 `tools/preview/closeup.html`에서 크게 보고, `tools/preview/linecheck.html`로 사방에서 끊긴 곳을 찾는다.
-- 목록은 `src/shared/data/wardrobe.ts`, 모양은 `src/client/three/dress.ts`. `model`이 붙은 것은 모델 파일(`wear_<종류>_<id>.glb`)이 따로 있고, 누가 입었을 때만 받는다. 처음 것들은 `tools/remake_wear.mjs`로 하나씩 맞췄고, 그 뒤의 324가지(`src/shared/data/wearlist.ts`)는 `tools/fit_wear.mjs`가 스스로 재서 몸에 맞춘다(물건별 설정 `wearfit.mjs`, 코드로 더한 부분 `wearadds.mjs`·`wearnecks.mjs`). 다 된 모델은 `tools/put_wear.mjs`로 게임에 넣는다. 색 바꾸기는 `wearmodel.ts`: 첫 색에 적은 색만 바뀌고, `|` 뒤에 적은 색은 그대로 남는다. 모자를 넣은 뒤에는 `tools/preview/hatgaps.html`로 머리카락이 비쳐 나오는 곳을 찾고, `wearcolours.html`로 모든 색을 한눈에 본다. 옷은 몸에 맞춘 윗옷·소매·바지 한 벌로, 앞뒤 그림 두 장에서 `tools/remake_outfit.mjs`(옷마다의 설정은 `outfits.mjs`, 바탕 인형은 `tools/preview/outfitdoll.html`)가 만들고 `suitmodel.ts`가 몸에 입힌다. 옷 그림의 네 번째 값이 옷장 색 네 가지 중 무엇으로 물드는지를 뜻한다. 모습은 짧은 코드(`looks.ts`)로 전해지므로 목록에는 끝에만 추가한다(35번까지는 한 글자 `c…`, 그 뒤는 두 글자 `d…` 코드, 한 목록에 최대 1,296개).
+- 목록은 `src/shared/data/wardrobe.ts`, 모양은 `src/client/three/dress.ts`. `model`이 붙은 것은 모델 파일(`wear_<종류>_<id>.glb`)이 따로 있고, 누가 입었을 때만 받는다. 처음 것들은 `tools/remake_wear.mjs`로 하나씩 맞췄고, 그 뒤의 모자·얼굴·목·가방 324가지(`src/shared/data/wearlist.ts`)는 `tools/fit_wear.mjs`가 스스로 재서 몸에 맞춘다(물건별 설정 `wearfit.mjs`, 코드로 더한 부분 `wearadds.mjs`·`wearnecks.mjs`). 다 된 모델은 `tools/put_wear.mjs`로 게임에 넣는다. 색 바꾸기는 `wearmodel.ts`: 첫 색에 적은 색만 바뀌고, `|` 뒤에 적은 색은 그대로 남는다. 모자를 넣은 뒤에는 `tools/preview/hatgaps.html`로 머리카락이 비쳐 나오는 곳을 찾고, `wearcolours.html`로 모든 색을 한눈에 본다. 모습은 짧은 코드(`looks.ts`)로 전해지므로 목록에는 끝에만 추가한다(35번까지는 한 글자 `c…`, 그 뒤는 두 글자 `d…` 코드, 한 목록에 최대 1,296개).
+- 옷은 몸에 맞춘 한 벌로, 인형(`tools/preview/outfitdoll.html`)에 입힌 앞뒤 그림 두 장에서 만들고 `suitmodel.ts`가 몸에 입힌다. 처음 6벌(윗옷·소매·바지)은 `tools/remake_outfit.mjs`(설정 `outfits.mjs`), 그 뒤의 의상 42벌(장갑과 신발까지)은 `tools/wrap_outfit.mjs`(설정 `wraps.mjs`)로 만든다. 의상마다 색 한 벌이 네 가지이고(`wearlist.ts`의 `COSTUMES`), 옷 그림의 네 번째 값이 그 점이 네 색 중 무엇으로 얼마나 물드는지를 뜻한다. 그림으로 안 되는 것(공룡·상어 꼬리와 지느러미, 꿀벌 날개, 악마 꼬리, 영웅 망토, 로봇 태엽, 뱀파이어 깃, 어릿광대 방울)은 `suitextras.ts`가 코드로 붙인다.
 
 ### 서버 설정 (원작 Game.ini 항목)
 `ServerName`, `ServerMOTD`, `MaxPlayers`, `Password`, `CommunityWebsite`, `ServerTag`, `CoopPlay`, `CoopSpawn`, `PVP`, `TentDecay`, `MaxTents`, `ChestRespawnTime`, `DisableWanderingTraders`, `AdminIDs`, `SaveBackups` + 추가 `Hardcore`, `DayLengthMinutes`.

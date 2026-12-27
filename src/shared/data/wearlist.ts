@@ -7,7 +7,7 @@
 // the model change (all others stay), the next what they become. After a bar: more
 // colours that stay, though they are of the same kind as one that changes.
 
-import type { Wearable, WearTheme } from './wardrobe';
+import type { Clothes, Wearable, WearTheme } from './wardrobe';
 
 type Row = readonly [id: string, name: string, price: number, ...colorings: string[]];
 const lot = (theme: WearTheme, rows: readonly Row[]): Wearable[] =>
@@ -421,3 +421,52 @@ export const LOT_PACKS: readonly Wearable[] = [
     ['saunapail', '사우나 물통', 500, '#b38154'],
   ]),
 ];
+
+/** Costumes, painted ones (tools/wrap_outfit.mjs): name, what they are about, price, then four sets of [top, accent, trousers, shoes]. */
+const COSTUMES: readonly (readonly [id: string, name: string, theme: WearTheme, price: number, ...sets: [string, string, string, string]])[] = [
+  ['captain', '해적 선장 옷', 'sea', 1000, '#8a2c33 #d9a441 #2f2a2a #6e4630', '#1f3274 #d9a441 #2f2a2a #5a3a26', '#2f2a2a #bcc4ca #8a2c33 #2f2a2a', '#fbf6ec #d9a441 #1f3274 #6e4630'],
+  ['astronaut', '우주복', 'space', 1000, '#f4f0e6 #f39c3d #f4f0e6 #9aa3ad', '#f1f6fa #3f6fb5 #f1f6fa #3d4a63', '#f6b6c0 #fbf6ec #f6b6c0 #ee86ad', '#3d4a63 #4fb3c9 #3d4a63 #2f2a2a'],
+  ['divesuit', '심해 잠수복', 'sea', 1000, '#cdb58a #d9a441 #6e4630 #5a3a26', '#3f8f5f #d9a441 #5a3a26 #5a3a26', '#3d4a63 #c58448 #6e4630 #2f2a2a', '#cf3b36 #bcc4ca #2f2a2a #2f2a2a'],
+  ['knightarmor', '은빛 기사 갑옷', 'fantasy', 1000, '#9aa3ad #d9a441 #3f6fb5 #9aa3ad', '#d9a441 #fbf6ec #cf3b36 #d9a441', '#2f2a2a #cf3b36 #8a2c33 #2f2a2a', '#f6b6c0 #fbf6ec #ee86ad #f6b6c0'],
+  ['ninjasuit', '닌자 옷', 'job', 500, '#3d4a63 #cf3b36 #2f2a2a #2f2a2a', '#2f2a2a #7a4fa0 #2f2a2a #2f2a2a', '#cf3b36 #2f2a2a #2f2a2a #2f2a2a', '#f1f6fa #4fb3c9 #9aa3ad #9aa3ad'],
+  ['magerobe', '별빛 마법사 로브', 'fantasy', 1000, '#3a2a5c #d9a441 #7a4fa0 #6e4630', '#1f3274 #bcc4ca #3f6fb5 #5a3a26', '#2f2a2a #cf3b36 #8a2c33 #2f2a2a', '#3f8f5f #d9a441 #9fd36a #5a3a26'],
+  ['doryeong', '도령 한복', 'korea', 500, '#3d4a63 #6aa9d6 #f4f0e6 #3f6fb5', '#8a2c33 #f6b6c0 #f4f0e6 #8a2c33', '#3f8f5f #9fd36a #f4f0e6 #5a3a26', '#7a4fa0 #b48ad8 #f4f0e6 #3a2a5c'],
+  ['kkot', '꽃 한복', 'korea', 1000, '#f6cf55 #8a2c33 #ee86ad #ee86ad', '#9fd8c3 #ee86ad #fbf6ec #9fd8c3', '#fbf6ec #cf3b36 #3f6fb5 #3f6fb5', '#f6b6c0 #7a4fa0 #b48ad8 #b48ad8'],
+  ['royalrobe', '임금님 곤룡포', 'korea', 1000, '#cf3b36 #d9a441 #3d4a63 #2f2a2a', '#3f6fb5 #d9a441 #8a2c33 #2f2a2a', '#2f2a2a #d9a441 #cf3b36 #2f2a2a', '#d9a441 #cf3b36 #3d4a63 #2f2a2a'],
+  ['policesuit', '경찰 제복', 'job', 500, '#3d4a63 #6aa9d6 #3d4a63 #2f2a2a', '#2f6f9a #fbf6ec #3d4a63 #2f2a2a', '#cdb58a #5a3a26 #cdb58a #5a3a26', '#2f2a2a #9aa3ad #2f2a2a #2f2a2a'],
+  ['firesuit', '소방관 방화복', 'job', 500, '#d9a441 #dfe352 #2f2a2a #f6cf55', '#3d4a63 #dfe352 #2f2a2a #f6cf55', '#cf3b36 #f6cf55 #2f2a2a #f6cf55', '#2f2a2a #f39c3d #2f2a2a #f39c3d'],
+  ['chefsuit', '요리사 옷', 'job', 500, '#fbf6ec #cf3b36 #2f2a2a #2f2a2a', '#fbf6ec #3f6fb5 #3d4a63 #2f2a2a', '#2f2a2a #d9a441 #2f2a2a #2f2a2a', '#fbf6ec #4f9a6a #6e4630 #5a3a26'],
+  ['doctorcoat', '의사 가운', 'job', 500, '#fbf6ec #9fd8c3 #9fd8c3 #fbf6ec', '#fbf6ec #6aa9d6 #6aa9d6 #fbf6ec', '#fbf6ec #f6b6c0 #f6b6c0 #fbf6ec', '#fbf6ec #3d4a63 #3d4a63 #fbf6ec'],
+  ['cowboysuit', '카우보이 옷', 'job', 500, '#a5683c #e05a4f #2f6f9a #a5683c', '#2f2a2a #9aa3ad #3d4a63 #2f2a2a', '#6e4630 #4f9a6a #5a3a26 #6e4630', '#fbf6ec #ee86ad #6aa9d6 #fbf6ec'],
+  ['explorer', '정글 탐험가 옷', 'job', 500, '#cdb58a #4f9a6a #a5683c #a5683c', '#9fd36a #cf3b36 #6e4630 #5a3a26', '#fbf6ec #3f6fb5 #3d4a63 #6e4630', '#9aa3ad #f39c3d #4a4060 #2f2a2a'],
+  ['vampiresuit', '뱀파이어 백작 옷', 'spooky', 1000, '#2f2a2a #8a2c33 #2f2a2a #2f2a2a', '#3a2a5c #cf3b36 #2f2a2a #2f2a2a', '#2f2a2a #7a4fa0 #2f2a2a #2f2a2a', '#fbf6ec #8a2c33 #2f2a2a #2f2a2a'],
+  ['bones', '해골 옷', 'spooky', 500, '#2f2a2a #f4f0e6 #2f2a2a #2f2a2a', '#3a2a5c #dfe352 #3a2a5c #3a2a5c', '#fbf6ec #2f2a2a #fbf6ec #fbf6ec', '#ee86ad #fbf6ec #ee86ad #ee86ad'],
+  ['mummysuit', '미라 옷', 'spooky', 500, '#f4f0e6 #6e4630 #f4f0e6 #f4f0e6', '#9fd8c3 #3f8f5f #9fd8c3 #9fd8c3', '#b48ad8 #3a2a5c #b48ad8 #b48ad8', '#2f2a2a #cf3b36 #2f2a2a #2f2a2a'],
+  ['dinosuit', '공룡 잠옷', 'animal', 500, '#9fd36a #e8c48c #f39c3d #9fd36a', '#6aa9d6 #fbf6ec #3f6fb5 #6aa9d6', '#ee86ad #fbf6ec #7a4fa0 #ee86ad', '#b48ad8 #f6cf55 #4fb3c9 #b48ad8'],
+  ['pandasuit', '판다 잠옷', 'animal', 500, '#2f2a2a #fbf6ec #2f2a2a #2f2a2a', '#a5683c #e8c48c #a5683c #a5683c', '#ee86ad #fbf6ec #ee86ad #ee86ad', '#9aa3ad #fbf6ec #9aa3ad #9aa3ad'],
+  ['sharksuit', '상어 잠옷', 'animal', 500, '#6aa9d6 #f1f6fa #6aa9d6 #6aa9d6', '#3d4a63 #f1f6fa #3d4a63 #3d4a63', '#ee86ad #fbf6ec #ee86ad #ee86ad', '#f39c3d #fbf6ec #f39c3d #f39c3d'],
+  ['beesuit', '꿀벌 옷', 'animal', 500, '#f6cf55 #5a3a26 #2f2a2a #f6cf55', '#f6b6c0 #8a2c33 #6b3f4f #ee86ad', '#9fd36a #3f8f5f #3f8f5f #9fd36a', '#6aa9d6 #3d4a63 #3d4a63 #6aa9d6'],
+  ['berrysuit', '딸기 옷', 'food', 500, '#cf3b36 #4f9a6a #9fd36a #cf3b36', '#fbf6ec #4f9a6a #9fd36a #cf3b36', '#7a4fa0 #4f9a6a #9fd36a #7a4fa0', '#f6cf55 #4f9a6a #9fd36a #f6cf55'],
+  ['penguinsuit', '펭귄 잠옷', 'animal', 500, '#3d4a63 #f39c3d #3d4a63 #f39c3d', '#2f2a2a #f6cf55 #2f2a2a #f6cf55', '#ee86ad #f39c3d #ee86ad #f39c3d', '#4fb3c9 #f6cf55 #4fb3c9 #f6cf55'],
+  ['tuxedo', '턱시도', 'daily', 500, '#2f2a2a #cf3b36 #2f2a2a #2f2a2a', '#fbf6ec #2f2a2a #fbf6ec #fbf6ec', '#3d4a63 #d9a441 #3d4a63 #2f2a2a', '#8a2c33 #2f2a2a #2f2a2a #2f2a2a'],
+  ['princess', '공주 드레스', 'fantasy', 1000, '#6aa9d6 #d9a441 #f1f6fa #6aa9d6', '#ee86ad #d9a441 #fbf6ec #ee86ad', '#b48ad8 #bcc4ca #fbf6ec #b48ad8', '#f6cf55 #fbf6ec #fbf6ec #f6cf55'],
+  ['royalcoat', '왕실 예복', 'fantasy', 1000, '#1f3274 #d9a441 #cf3b36 #2f2a2a', '#8a2c33 #d9a441 #1f3274 #2f2a2a', '#fbf6ec #d9a441 #3f6fb5 #2f2a2a', '#3f8f5f #d9a441 #8a2c33 #5a3a26'],
+  ['hawaii', '하와이안 셔츠', 'daily', 500, '#4fb3c9 #f39c3d #e8c48c #f39c3d', '#cf3b36 #f6cf55 #fbf6ec #6e4630', '#2f2a2a #ee86ad #2f2a2a #fbf6ec', '#f6cf55 #3f6fb5 #6aa9d6 #3f6fb5'],
+  ['skisuit', '스키복', 'winter', 500, '#ee86ad #4fb3c9 #7a4fa0 #fbf6ec', '#f39c3d #fbf6ec #3d4a63 #2f2a2a', '#9fd36a #2f2a2a #2f6f9a #fbf6ec', '#cf3b36 #f6cf55 #2f2a2a #2f2a2a'],
+  ['street', '스트릿 후드티', 'daily', 500, '#dfe352 #7a4fa0 #2f2a2a #7a4fa0', '#2f2a2a #cf3b36 #9aa3ad #cf3b36', '#f6b6c0 #3f6fb5 #3d4a63 #3f6fb5', '#9fd8c3 #f39c3d #fbf6ec #f39c3d'],
+  ['varsity', '야구 점퍼', 'daily', 500, '#3f8f5f #f4f0e6 #2f6f9a #cf3b36', '#cf3b36 #f4f0e6 #3d4a63 #2f2a2a', '#3d4a63 #f6cf55 #9aa3ad #fbf6ec', '#7a4fa0 #f6b6c0 #2f2a2a #7a4fa0'],
+  ['school', '교복', 'daily', 500, '#3d4a63 #cf3b36 #8a2c33 #6e4630', '#2f2a2a #3f6fb5 #3d4a63 #2f2a2a', '#9aa3ad #ee86ad #9aa3ad #5a3a26', '#fbf6ec #3d4a63 #3d4a63 #5a3a26'],
+  ['soccer', '축구 유니폼', 'daily', 300, '#6aa9d6 #3d4a63 #3d4a63 #f39c3d', '#cf3b36 #2f2a2a #2f2a2a #fbf6ec', '#3f8f5f #fbf6ec #fbf6ec #f6cf55', '#f6cf55 #4f9a6a #4f9a6a #fbf6ec'],
+  ['angelrobe', '천사 옷', 'fantasy', 1000, '#fbf6ec #d9a441 #fbf6ec #d9a441', '#f6b6c0 #d9a441 #fbf6ec #d9a441', '#6aa9d6 #fbf6ec #fbf6ec #bcc4ca', '#2f2a2a #cf3b36 #2f2a2a #8a2c33'],
+  ['impsuit', '꼬마 악마 옷', 'spooky', 500, '#8a2c33 #2f2a2a #2f2a2a #8a2c33', '#7a4fa0 #2f2a2a #2f2a2a #7a4fa0', '#2f2a2a #cf3b36 #cf3b36 #2f2a2a', '#ee86ad #6b3f4f #6b3f4f #ee86ad'],
+  ['herosuit', '영웅 슈트', 'fantasy', 1000, '#4f9a6a #f39c3d #fbf6ec #f39c3d', '#cf3b36 #f6cf55 #fbf6ec #f6cf55', '#3f6fb5 #cf3b36 #fbf6ec #cf3b36', '#2f2a2a #7a4fa0 #9aa3ad #7a4fa0'],
+  ['robosuit', '로봇 옷', 'space', 1000, '#bcc4ca #f39c3d #6aa9d6 #f39c3d', '#cf3b36 #f6cf55 #9aa3ad #f6cf55', '#3d4a63 #4fb3c9 #9aa3ad #4fb3c9', '#f6b6c0 #ee86ad #fbf6ec #ee86ad'],
+  ['taekwondo', '태권도복', 'korea', 300, '#fbf6ec #2f2a2a #fbf6ec #e8c48c', '#fbf6ec #cf3b36 #fbf6ec #e8c48c', '#fbf6ec #3f6fb5 #fbf6ec #e8c48c', '#2f2a2a #d9a441 #2f2a2a #2f2a2a'],
+  ['leafdress', '숲 요정 드레스', 'nature', 1000, '#9fd36a #f6b6c0 #9fd8c3 #a5683c', '#4f9a6a #f6cf55 #e8c48c #6e4630', '#b48ad8 #f1f6fa #f6b6c0 #7a4fa0', '#4fb3c9 #fbf6ec #f1f6fa #3f6fb5'],
+  ['shogunarmor', '무사 갑옷', 'fantasy', 1000, '#2f2a2a #d9a441 #8a2c33 #2f2a2a', '#8a2c33 #d9a441 #2f2a2a #2f2a2a', '#3d4a63 #bcc4ca #3f6fb5 #2f2a2a', '#fbf6ec #d9a441 #cf3b36 #2f2a2a'],
+  ['jestersuit', '어릿광대 옷', 'fun', 500, '#f6cf55 #7a4fa0 #cf3b36 #cf3b36', '#fbf6ec #2f2a2a #cf3b36 #2f2a2a', '#ee86ad #4fb3c9 #f6cf55 #4fb3c9', '#9fd36a #f39c3d #7a4fa0 #f39c3d'],
+  ['aviatorsuit', '비행사 옷', 'job', 500, '#6e4630 #e8c48c #cdb58a #5a3a26', '#2f2a2a #fbf6ec #9aa3ad #2f2a2a', '#3d4a63 #fbf6ec #cdb58a #5a3a26', '#4f9a6a #e8c48c #6e4630 #5a3a26'],
+];
+export const LOT_CLOTHES: Record<string, Clothes> = Object.fromEntries(
+  COSTUMES.map(([id, name, theme, price, ...sets]) => [id, { id, name, theme, price, fresh: true, model: true, sets: sets.map((s) => s.split(' ') as [string, string, string, string]) }]),
+);

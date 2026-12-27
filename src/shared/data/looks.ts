@@ -10,7 +10,13 @@ import { CLOTHES, FACES, HATS, NECKS, PACKS, SOLD, wearId, type WearSlot } from 
 export const HAIR_STYLES = ['neat', 'swept', 'spiky', 'buzz', 'bob', 'ponytail', 'bun', 'curly'] as const;
 export const EYE_STYLES = ['dot', 'sparkle', 'happy', 'sleepy', 'wink'] as const;
 export const MOUTH_STYLES = ['smile', 'open', 'cat', 'flat'] as const;
-export const OUTFITS = ['parka', 'hoodie', 'tee', 'overalls', 'sweater', 'sailor', 'raincoat', 'waders', 'festive', 'vest', 'folk', 'onesie', 'santa', 'elf', 'snowman', 'gingerbread', 'soldier', 'viking'] as const;
+export const OUTFITS = [
+  'parka', 'hoodie', 'tee', 'overalls', 'sweater', 'sailor', 'raincoat', 'waders', 'festive', 'vest', 'folk', 'onesie', 'santa', 'elf', 'snowman', 'gingerbread', 'soldier', 'viking',
+  'captain', 'astronaut', 'divesuit', 'knightarmor', 'ninjasuit', 'magerobe', 'doryeong', 'kkot', 'royalrobe', 'policesuit', 'firesuit',
+  'chefsuit', 'doctorcoat', 'cowboysuit', 'explorer', 'vampiresuit', 'bones', 'mummysuit', 'dinosuit', 'pandasuit', 'sharksuit', 'beesuit',
+  'berrysuit', 'penguinsuit', 'tuxedo', 'princess', 'royalcoat', 'hawaii', 'skisuit', 'street', 'varsity', 'school', 'soccer',
+  'angelrobe', 'impsuit', 'herosuit', 'robosuit', 'taekwondo', 'leafdress', 'shogunarmor', 'jestersuit', 'aviatorsuit',
+] as const;
 
 /** The hair, eyes, mouths and clothes on offer (indices into the lists above).
  * The others are retired: a saved look that used one gets the first of these. */
@@ -18,7 +24,7 @@ export const OFFERED = {
   hair: [0, 1, 4], // neat, swept, bob
   eyes: [0], // dot
   mouth: [0, 2, 3], // smile, cat, flat
-  outfit: [0, 2, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17], // all but the hoodie and the overalls
+  outfit: OUTFITS.map((_, i) => i).filter((i) => i !== 1 && i !== 3), // all but the hoodie and the overalls
 } as const satisfies Partial<Record<'hair' | 'eyes' | 'mouth' | 'outfit', readonly number[]>>;
 
 export const SKIN_TONES = ['#ffe3c8', '#f8d0aa', '#eab68a', '#cf9567', '#a06a45', '#704632'];
@@ -28,6 +34,7 @@ export const CLOTH_COLORS = [
   '#b48ad8', '#a5683c', '#5a3a26', '#3d4a63', '#4a4060', '#2f2a2a', '#9aa3ad', '#f4f0e6', '#6b3f4f',
   '#cf3b36', '#3f8f5f', '#fbf6ec', '#f1f6fa', '#6aa9d6',
   '#c58448', '#6e4630', '#e8c48c', '#d9a441', '#cdb58a',
+  '#8a2c33', '#3a2a5c', '#1f3274', '#dfe352', '#f6b6c0', '#9fd8c3', '#bcc4ca', // (36: a look's code has no room for more)
 ];
 
 /** A look as indices into the lists above. */

@@ -1,8 +1,10 @@
 // Clothes that are models of their own (assets/models/wear_outfit_*.glb, made
-// by tools/remake_outfit.mjs on the player's own body): a coat, a sleeve and a
-// trouser leg (one of each, used for both sides). The look's four colours are
-// painted into their picture: its fourth value says which dot takes which of
-// them, and how much of the dot that is.
+// by tools/remake_outfit.mjs and tools/wrap_outfit.mjs on the player's own
+// body): a coat, a sleeve and a trouser leg, and with the painted costumes a
+// hand and a shoe (one of each, used for both sides, or one for each side where
+// they are not alike). The look's four colours are painted into their picture:
+// its fourth value says which dot takes which of them, and how much of the dot
+// that is.
 
 import * as THREE from 'three';
 import { getModel, wearReady } from './models';
@@ -10,14 +12,20 @@ import { gam, lab, lin, rgb, rgbOf, type C3 } from './oklab';
 
 /** what the file says about itself: where in the picture each part has its room (left, top, right, bottom), and the colours the picture has where the look's are to go */
 interface Notes {
-  rooms: Record<PartName, [number, number, number, number]>;
+  rooms: { coat: Room } & Partial<Record<RoomName, Room>>;
   /** how far down in the picture the outside of each part goes; below that is what closes its end */
-  ends: Record<PartName, number>;
+  ends: Partial<Record<RoomName, number>>;
   /** the coat's hem is cut to points */
   pointed?: boolean;
   dyes: (string | null)[];
+  /** what those colours really are in the picture, on the whole (else as in `dyes`) */
+  seen?: (string | null)[];
 }
-type PartName = 'coat' | 'arm' | 'leg';
+type Room = [number, number, number, number];
+type Limb = 'arm' | 'leg' | 'hand' | 'foot';
+export type PartName = 'coat' | Limb;
+/** (R: the character's right, where it is not the other's mirror image) */
+type RoomName = PartName | `${Limb}R`;
 export interface SuitPart {
   part: PartName;
   /** 1: the character's left, -1: the right (the coat: 0) */
@@ -37,15 +45,20 @@ export function suitParts(id: string): SuitPart[] | null {
   let parts = parted.get(m.geometry);
   if (!parts) {
     const { rooms, ends, pointed } = (m.material as THREE.Material).userData as Notes;
-    const outside = (part: PartName) => {
-      const [u0, v0, u1] = rooms[part];
-      return inRoom(m.geometry, [u0, v0, u1, ends[part]]);
+    const outside = (part: RoomName) => {
+      const [u0, v0, u1] = rooms[part]!;
+      return inRoom(m.geometry, [u0, v0, u1, ends[part]!]);
     };
     parts = [{ part: 'coat', side: 0, geo: inRoom(m.geometry, rooms.coat), sheet: pointed ? outside('coat') : undefined }];
-    for (const part of ['arm', 'leg'] as const) {
+    for (const part of ['arm', 'leg', 'hand', 'foot'] as const) {
+      if (!rooms[part]) continue;
+      const open = part === 'arm' || part === 'leg';
       const geo = inRoom(m.geometry, rooms[part]);
-      const sheet = outside(part);
-      parts.push({ part, side: 1, geo, sheet }, { part, side: -1, geo: mirrored(geo), sheet: mirrored(sheet) });
+      const sheet = open ? outside(part) : undefined;
+      const right = rooms[`${part}R`];
+      parts.push({ part, side: 1, geo, sheet });
+      if (right) parts.push({ part, side: -1, geo: inRoom(m.geometry, right), sheet: open ? outside(`${part}R`) : undefined });
+      else parts.push({ part, side: -1, geo: mirrored(geo), sheet: sheet && mirrored(sheet) });
     }
     parted.set(m.geometry, parts);
   }
@@ -53,7 +66,7 @@ export function suitParts(id: string): SuitPart[] | null {
 }
 
 /** the faces whose colours are in one room of the picture */
-function inRoom(geo: THREE.BufferGeometry, [u0, v0, u1, v1]: [number, number, number, number]): THREE.BufferGeometry {
+function inRoom(geo: THREE.BufferGeometry, [u0, v0, u1, v1]: Room): THREE.BufferGeometry {
   const { position, normal, uv } = geo.attributes;
   const index = geo.index!;
   const at = new Map<number, number>();
@@ -86,6 +99,12 @@ function mirrored(geo: THREE.BufferGeometry): THREE.BufferGeometry {
   return g;
 }
 
+/** A look's four colours as a suit shows them: one that is the picture's own is seen as it is painted. */
+export function suitColors(id: string, colors: readonly [string, string, string, string]): [string, string, string, string] {
+  const { dyes, seen } = ((model(id)?.material as THREE.Material | undefined)?.userData ?? { dyes: [] }) as Notes;
+  return colors.map((c, i) => (dyes[i] === c ? (seen?.[i] ?? c) : c)) as [string, string, string, string];
+}
+
 /** the pictures in the colours worn last */
 const pictures = new Map<string, THREE.Texture>();
 const KEPT = 10;
@@ -95,12 +114,14 @@ export function suitPicture(id: string, colors: readonly [string, string, string
   const m = model(id);
   const map = m && (m.material as THREE.MeshToonMaterial).map;
   if (!m || !map) return null;
-  const { dyes } = (m.material as THREE.Material).userData as Notes;
+  const { dyes, seen } = (m.material as THREE.Material).userData as Notes;
   if (dyes.every((d, i) => !d || d === colors[i])) return map;
-  const key = `${id}|${dyes.map((d, i) => d && colors[i]).join('|')}`;
+  // (a colour that stays as the picture has it is not painted anew)
+  const to = dyes.map((d, i) => (d && d !== colors[i] ? colors[i] : null));
+  const key = `${id}|${to.join('|')}`;
   let tex = pictures.get(key);
   if (tex) pictures.delete(key);
-  else tex = dyed(map, dyes, colors);
+  else tex = dyed(map, seen ?? dyes, to);
   pictures.set(key, tex);
   for (const [k, old] of pictures) {
     if (pictures.size <= KEPT) break;
@@ -110,7 +131,7 @@ export function suitPicture(id: string, colors: readonly [string, string, string
   return tex;
 }
 
-function dyed(map: THREE.Texture, from: readonly (string | null)[], to: readonly string[]): THREE.Texture {
+function dyed(map: THREE.Texture, from: readonly (string | null)[], to: readonly (string | null)[]): THREE.Texture {
   const img = map.image as CanvasImageSource & { width: number; height: number };
   const cv = document.createElement('canvas');
   cv.width = img.width;
@@ -120,8 +141,9 @@ function dyed(map: THREE.Texture, from: readonly (string | null)[], to: readonly
   const data = g.getImageData(0, 0, cv.width, cv.height);
   const d = data.data;
   const moves = from.map((hex, i) => {
-    if (!hex || hex === to[i]) return null;
-    const [a, b] = [rgbOf(hex), rgbOf(to[i])];
+    const next = to[i];
+    if (!hex || !next || hex === next) return null;
+    const [a, b] = [rgbOf(hex), rgbOf(next)];
     const [p, q] = [lab(...a), lab(...b)];
     return { way: p.map((v, k) => q[k] - v), light: a.map((v, k) => lin(b[k] / 255) - lin(v / 255)), seen: new Map<number, C3>() };
   });

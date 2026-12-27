@@ -9,110 +9,18 @@
 // they are on the body, and a picture whose fourth value says which of the look's colours a dot takes
 // (src/client/three/suitmodel.ts reads it). The game's files are public/assets/models/wear_outfit_<id>.glb.
 
-import { MeshoptSimplifier } from 'meshoptimizer';
 import sharp from 'sharp';
 import { OUTFITS } from './outfits.mjs';
 import { write } from './remake.mjs';
+import { TAU, add, clamp, gam, hex, lab, len, lin, maskOf, median, mix, nearest, net, rgbOf } from './suitcloth.mjs';
 
-await MeshoptSimplifier.ready;
 const [name, front, behind, out, picture] = process.argv.slice(2),
   C = OUTFITS[name];
 if (!C || !out) {
   console.error('node tools/remake_outfit.mjs <outfit> <front.png> <back.png> <out.glb> [picture.png]');
   process.exit(1);
 }
-const TAU = Math.PI * 2,
-  INK = '#3a2a22';
-const clamp = (x, a, b) => Math.min(b, Math.max(a, x)),
-  mix = (a, b, t) => a + (b - a) * t;
-const lin = (v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4),
-  gam = (v) => (v <= 0.0031308 ? v * 12.92 : 1.055 * v ** (1 / 2.4) - 0.055);
-/** [lightness, green-red, blue-yellow], even to the eye */
-function lab(c) {
-  const [r, g, b] = c.map((v) => lin(v / 255)),
-    l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b),
-    m = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b),
-    s = Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b);
-  return [
-    0.2104542553 * l + 0.793617785 * m - 0.0040720468 * s,
-    1.9779984951 * l - 2.428592205 * m + 0.4505937099 * s,
-    0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s,
-  ];
-}
-const hex = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
-/** where a picture on plain grey shows the figure */
-function maskOf({ data, w, h }, near = 14) {
-  const bg = [data[24], data[25], data[26]],
-    m = new Uint8Array(w * h);
-  for (let i = 0; i < w * h; i++)
-    m[i] = Math.max(Math.abs(data[i * 4] - bg[0]), Math.abs(data[i * 4 + 1] - bg[1]), Math.abs(data[i * 4 + 2] - bg[2])) > near ? 1 : 0;
-  return m;
-}
-const add = (a, b, k = 1) => [a[0] + b[0] * k, a[1] + b[1] * k, a[2] + b[2] * k],
-  dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2],
-  len = (a) => Math.hypot(...a),
-  cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
-const median = (l) => {
-  const s = [...l].sort((a, b) => a - b);
-  return s[s.length >> 1];
-};
-/** For every dot the nearest one that is (1): its place and how far off it is. wide: the picture goes round; row: how much further off a row is than a column. */
-function nearest(is, w, h, { wide = false, row = 1 } = {}) {
-  const from = new Int32Array(w * h).fill(-1),
-    D = new Float32Array(w * h).fill(1e9),
-    up = new Int32Array(w * h).fill(-1),
-    rr = row * row;
-  for (let x = 0; x < w; x++) {
-    let y0 = -1;
-    for (let y = 0; y < h; y++) {
-      if (is[y * w + x]) y0 = y;
-      up[y * w + x] = y0;
-    }
-    y0 = -1;
-    for (let y = h - 1; y >= 0; y--) {
-      if (is[y * w + x]) y0 = y;
-      const u = up[y * w + x];
-      if (y0 >= 0 && (u < 0 || y0 - y < y - u)) up[y * w + x] = y0;
-    }
-  }
-  const pad = wide ? w >> 1 : 0,
-    n = w + 2 * pad,
-    at = new Int32Array(n),
-    z = new Float64Array(n + 1);
-  for (let y = 0; y < h; y++) {
-    let k = -1;
-    const f = (q) => {
-      const x = wide ? (q - pad + w) % w : q;
-      return (up[y * w + x] - y) ** 2 * rr;
-    };
-    for (let q = 0; q < n; q++) {
-      const x = wide ? (q - pad + w) % w : q;
-      if (up[y * w + x] < 0) continue;
-      const fq = f(q) + q * q;
-      let s = -Infinity;
-      while (k >= 0) {
-        const v = at[k];
-        s = (fq - f(v) - v * v) / (2 * (q - v));
-        if (s > z[k]) break;
-        k--;
-      }
-      k++;
-      at[k] = q;
-      z[k] = k ? s : -Infinity;
-      z[k + 1] = Infinity;
-    }
-    if (k < 0) continue;
-    for (let x = 0, j = 0; x < w; x++) {
-      const q = x + pad;
-      while (z[j + 1] < q) j++;
-      const v = at[j],
-        X = wide ? (v - pad + w) % w : v;
-      from[y * w + x] = up[y * w + X] * w + X;
-      D[y * w + x] = Math.sqrt((q - v) ** 2 + f(v));
-    }
-  }
-  return { from, D };
-}
+const INK = '#3a2a22';
 
 // ------------------------------------------------ the pictures: what every dot is
 const tones = [...C.tones, { id: 'ink', to: INK, keep: 0 }].map((t) => ({ ...t, at: t.seen?.map((h) => lab(hex(h))), goal: lab(hex(t.to)) })),
@@ -609,23 +517,8 @@ const W = 768,
   rgb = new Float32Array(W * H * 3),
   dye = new Uint8Array(W * H),
   DYES = ['top', 'accent', 'pants', 'shoes'];
-const rgbOf = ([L, A, B]) => {
-  const l = (L + 0.3963377774 * A + 0.2158037573 * B) ** 3,
-    m = (L - 0.1055613458 * A - 0.0638541728 * B) ** 3,
-    s = (L - 0.0894841775 * A - 1.291485548 * B) ** 3;
-  return [
-    4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s,
-    -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s,
-    -0.0041960863 * l - 0.7034186147 * m + 1.707614701 * s,
-  ].map((v) => clamp(gam(Math.max(0, v)) * 255, 0, 255));
-};
 const kindOf = (id) => tones.findIndex((t) => t.id === id);
-const pos = [],
-  uv = [],
-  nor = [],
-  idx = [],
-  groups = [],
-  ends = {};
+const to = { pos: [], uv: [], nor: [], idx: [], ends: {} };
 for (const P of parts) {
   const nR = P.rows.length,
     nC = P.cols,
@@ -1012,132 +905,37 @@ for (const P of parts) {
     }
 
   // ---------------------------------------------- the net, thinned out where it is flat
-  const p = [],
-    q = [],
-    I = [],
-    NC = nC + 1;
-  for (let r = 0; r < nR; r++)
-    for (let c = 0; c <= nC; c++) {
-      p.push(...pts[r][c % nC]);
-      q.push((x0 + (c / nC) * (x1 - x0)) / W, (y0 + v[r] * (y1 - y0)) / H);
-    }
-  const out = P.rows.findLastIndex((R) => R.see || (R.from !== undefined && !R.same)); // (the last row of the outside)
-  for (let r = 0; r + 1 < nR; r++)
-    for (let c = 0; c < nC; c++) {
-      const a = r * NC + c,
-        b = a + 1,
-        d = a + NC,
-        e = d + 1;
-      I.push(a, d, b, b, d, e);
-    }
-  let vol = 0;
-  for (let t = 0; t < I.length; t += 3) {
-    const [a, b, c] = [I[t] * 3, I[t + 1] * 3, I[t + 2] * 3];
-    vol += dot(p.slice(a, a + 3), cross(p.slice(b, b + 3), p.slice(c, c + 3)));
-  }
-  if (vol < 0) for (let t = 0; t < I.length; t += 3) [I[t + 1], I[t + 2]] = [I[t + 2], I[t + 1]];
-  const n = normals(p, I, nR, NC),
-    plain = normals(base.flatMap((row) => [...row, row[0]]).flat(), I, nR, NC); // (the light falls mostly on the round body, a little on what lies on it)
-  for (let i = 0; i < n.length; i += 3) {
-    const k = C.relief ?? 0.16,
-      m = [0, 1, 2].map((c) => mix(plain[i + c], n[i + c], k)),
-      l = len(m) || 1;
-    for (let c = 0; c < 3; c++) n[i + c] = m[c] / l;
-  }
-  const at = new Float32Array((p.length / 3) * 5);
-  for (let i = 0; i < p.length / 3; i++) {
-    at.set(n.subarray(i * 3, i * 3 + 3), i * 5);
-    at[i * 5 + 3] = q[i * 2];
-    at[i * 5 + 4] = q[i * 2 + 1];
-  }
-  const lock = new Uint8Array(p.length / 3);
-  for (let c = 0; c <= nC; c += T.hemAt || P.id !== 'coat' ? 6 : 12) lock[out * NC + c] = 1; // (its end stays round, or pointed)
   const most = { coat: 2000, arm: 420, leg: 360, ...C.tris }[P.id],
-    outside = I.slice(0, out * nC * 6);
-  const [thin0, err] = MeshoptSimplifier.simplifyWithAttributes(
-    new Uint32Array(outside),
-    new Float32Array(p),
-    3,
-    at,
-    5,
-    C.weights ?? [0.35, 0.35, 0.35, 0.4, 0.4],
-    lock,
-    Math.round(most * (P.id === 'coat' ? (T.hemAt ? 0.72 : 0.9) : 0.8)) * 3,
-    0.05,
-    [],
-  );
-  const left = [...new Set(thin0)]
-      .filter((i) => Math.floor(i / NC) === out)
-      .map((i) => i % NC)
-      .sort((a, b) => a - b),
-    thin = [...thin0];
-  if (left[0] !== 0 || left.at(-1) !== nC) throw new Error('the end of ' + P.id + ' is open');
-  const turned = outside[0] === 0 && outside[1] === NC;
-  for (let r = out; r + 1 < nR; r++)
-    for (let k = 0; k + 1 < left.length; k++) {
-      const a = r * NC + left[k],
-        b = r * NC + left[k + 1],
-        d = a + NC,
-        e = b + NC;
-      thin.push(...(turned ? [a, d, b, b, d, e] : [a, b, d, b, e, d]));
-    }
-  ends[P.id] = (y0 + v[out] * (y1 - y0)) / H;
-  const map = new Map(),
-    g0 = pos.length / 3,
-    start = idx.length;
-  for (const i of thin) {
-    if (!map.has(i)) {
-      map.set(i, g0 + map.size);
-      pos.push(p[i * 3], p[i * 3 + 1], p[i * 3 + 2]);
-      nor.push(n[i * 3], n[i * 3 + 1], n[i * 3 + 2]);
-      uv.push(q[i * 2], q[i * 2 + 1]);
-    }
-    idx.push(map.get(i));
-  }
-  groups.push({ id: P.id, start, count: idx.length - start, first: g0, verts: map.size });
+    got = net(to, P, {
+      pts,
+      base,
+      v,
+      room: [x0, y0, x1, y1],
+      W,
+      H,
+      tris: Math.round(most * (P.id === 'coat' ? (T.hemAt ? 0.72 : 0.9) : 0.8)),
+      step: T.hemAt || P.id !== 'coat' ? 6 : 12,
+      relief: C.relief,
+      weights: C.weights,
+    });
   console.log(
     P.id,
     `${(1 / dotLen).toFixed(0)} rows and ${(1 / dotWide).toFixed(0)} columns of dots each unit,`,
-    I.length / 3,
+    got.was,
     '->',
-    thin.length / 3,
+    got.is,
     'triangles (the end of',
-    left.length - 1,
+    got.corners,
     'corners), off by',
-    (err * 100).toFixed(2) + '%',
+    (got.off * 100).toFixed(2) + '%',
   );
-}
-function normals(p, I, nR, NC) {
-  const n = new Float32Array(p.length);
-  for (let t = 0; t < I.length; t += 3) {
-    const [a, b, c] = [I[t] * 3, I[t + 1] * 3, I[t + 2] * 3],
-      u = [0, 1, 2].map((k) => p[b + k] - p[a + k]),
-      v = [0, 1, 2].map((k) => p[c + k] - p[a + k]),
-      x = cross(u, v);
-    for (const o of [a, b, c]) for (let k = 0; k < 3; k++) n[o + k] += x[k];
-  }
-  for (let r = 0; r < nR; r++) {
-    const a = r * NC * 3,
-      b = (r * NC + NC - 1) * 3;
-    for (let k = 0; k < 3; k++) n[a + k] = n[b + k] = n[a + k] + n[b + k];
-  }
-  for (const r of [0, nR - 1]) {
-    const s = [0, 0, 0];
-    for (let c = 0; c < NC; c++) for (let k = 0; k < 3; k++) s[k] += n[(r * NC + c) * 3 + k];
-    for (let c = 0; c < NC; c++) for (let k = 0; k < 3; k++) n[(r * NC + c) * 3 + k] = s[k];
-  }
-  for (let i = 0; i < n.length; i += 3) {
-    const l = Math.hypot(n[i], n[i + 1], n[i + 2]) || 1;
-    for (let k = 0; k < 3; k++) n[i + k] /= l;
-  }
-  return n;
 }
 
 // ------------------------------------------------ the file
 const dyes = DYES.map((d) => tones.find((t) => (typeof t.dye === 'object' ? Object.values(t.dye).includes(d) : t.dye === d))?.to ?? null);
 await write(
   out,
-  { pos: new Float32Array(pos), nor: new Float32Array(nor), uv: new Float32Array(uv.map((v, i) => v * (i % 2 ? H : W))), idx: new Uint32Array(idx), W, H },
+  { pos: new Float32Array(to.pos), nor: new Float32Array(to.nor), uv: new Float32Array(to.uv.map((v, i) => v * (i % 2 ? H : W))), idx: new Uint32Array(to.idx), W, H },
   { rgb, wt: new Float32Array(W * H).fill(1) },
   90,
   picture,
@@ -1145,6 +943,6 @@ await write(
   {
     turned: false,
     marks: dye.map((v) => 255 - v),
-    notes: { rooms: Object.fromEntries(parts.map((P) => [P.id, P.box])), ends, ...(T.hemAt && { pointed: true }), dyes },
+    notes: { rooms: Object.fromEntries(parts.map((P) => [P.id, P.box])), ends: to.ends, ...(T.hemAt && { pointed: true }), dyes },
   },
 );

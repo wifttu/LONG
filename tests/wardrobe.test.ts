@@ -117,10 +117,23 @@ describe('the things in the wardrobe', () => {
     // clothes tell where their parts are, and their picture has the colours of their first set
     for (const d of suits) {
       const file = readFileSync(dir + manifest[`wear_${wearId('outfit', d.id)}`].file);
-      const gltf = JSON.parse(file.subarray(20, 20 + file.readUInt32LE(12)).toString('utf8')) as { materials: { extras: { rooms: object; ends: object; dyes: (string | null)[] } }[] };
-      const { rooms, ends, dyes } = gltf.materials[0].extras;
-      expect([Object.keys(rooms).sort(), Object.keys(ends).sort()], d.id).toEqual([['arm', 'coat', 'leg'], ['arm', 'coat', 'leg']]);
+      const gltf = JSON.parse(file.subarray(20, 20 + file.readUInt32LE(12)).toString('utf8')) as { materials: { extras: { rooms: Record<string, [number, number, number, number]>; ends: Record<string, number>; dyes: (string | null)[]; seen?: (string | null)[] } }[] };
+      const { rooms, ends, dyes, seen } = gltf.materials[0].extras;
+      const names = Object.keys(rooms);
+      // (the painted costumes have a hand and a shoe of their own too, and the right side's where it is not the left's mirror image)
+      expect(names, d.id).toEqual(expect.arrayContaining(['coat', 'arm', 'leg']));
+      expect(names.filter((n) => !/^(coat|(arm|leg|hand|foot)R?)$/.test(n)), d.id).toEqual([]);
+      expect(names.filter((n) => n.endsWith('R') && !rooms[n.slice(0, -1)]), d.id).toEqual([]);
+      expect(Object.keys(ends).sort(), d.id).toEqual([...names].sort());
+      for (const [i, a] of names.entries()) {
+        const [u0, v0, u1, v1] = rooms[a];
+        expect(u0 >= 0 && v0 >= 0 && u1 <= 1 && v1 <= 1 && u0 < u1 && v0 < v1, `${d.id} ${a}`).toBe(true);
+        expect(ends[a] > v0 && ends[a] <= v1, `${d.id} ${a}`).toBe(true);
+        for (const b of names.slice(i + 1)) expect(rooms[b][0] < u1 - 1e-9 && rooms[b][2] > u0 + 1e-9 && rooms[b][1] < v1 - 1e-9 && rooms[b][3] > v0 + 1e-9, `${d.id} ${a} ${b}`).toBe(false);
+      }
+      expect(dyes, d.id).toHaveLength(4);
       dyes.forEach((c, i) => expect(c === null || c === d.sets[0][i], `${d.id} ${i}`).toBe(true));
+      if (seen) dyes.forEach((c, i) => expect(c === null ? seen[i] === null : /^#[0-9a-f]{6}$/.test(seen[i]!), `${d.id} ${i}`).toBe(true));
     }
   });
 });

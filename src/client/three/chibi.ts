@@ -11,7 +11,9 @@ import { CLOTHES as WARDROBE, FACES, HATS } from '../../shared/data/wardrobe';
 import { inkLine, lined, type InkOpts } from './ink';
 import { loadWear, wearReady } from './models';
 import type { Rig } from './rig';
-import { suitParts, suitPicture } from './suitmodel';
+import { fan, surf } from './shapes';
+import { extraBehind, suitExtras } from './suitextras';
+import { suitColors, suitParts, suitPicture } from './suitmodel';
 import { lineMat, toon } from './toon';
 
 export { SKIN_TONES };
@@ -80,7 +82,7 @@ const ON_HAIR = new Set(['wreath', 'phones', 'crown', 'rosecrown', 'ramen', 'bow
 export const hatFlattens = (hat: number) => hat > 0 && !ON_HAIR.has(HATS[hat]?.id ?? '');
 
 /** clothes with something behind (a hood, a tail) that makes room for a backpack */
-const HANGS_BEHIND = new Set<string>(['raincoat', 'onesie']);
+const HANGS_BEHIND = new Set<string>(['raincoat', 'onesie', ...OUTFITS.filter(extraBehind)]);
 /** whether a look's clothes are made in the way that leaves room for the backpack on them */
 const makesRoom = (look: Look, laden = look.pack > 0) => laden && HANGS_BEHIND.has(look.outfit);
 
@@ -999,57 +1001,6 @@ function onTorso(th: number, y: number, out = 0, prof?: [number, number][]): THR
   return new THREE.Vector3(Math.sin(th) * r, y, Math.cos(th) * r * FLAT);
 }
 
-/** One smooth surface over a grid: P(u, v) with u going to the character's left and v up, seen from outside. */
-export function surf(nu: number, nv: number, P: (u: number, v: number) => THREE.Vector3, wrapU = true): THREE.BufferGeometry {
-  const cols = wrapU ? nu : nu + 1;
-  const pos: number[] = [];
-  const idx: number[] = [];
-  for (let j = 0; j <= nv; j++) for (let i = 0; i < cols; i++) {
-    const p = P(i / nu, j / nv);
-    pos.push(p.x, p.y, p.z);
-  }
-  for (let j = 0; j < nv; j++) for (let i = 0; i < nu; i++) {
-    const a = j * cols + i;
-    const b = j * cols + (wrapU ? (i + 1) % nu : i + 1);
-    idx.push(a, b, b + cols, a, b + cols, a + cols);
-  }
-  const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  g.setIndex(idx);
-  g.computeVertexNormals();
-  g.userData.grid = [nv + 1, cols, wrapU]; // (its rows and columns, for its line: ink.ts)
-  return g;
-}
-
-/** A flat picture (facing +z) with points inside it too, so that it follows a
- * round surface when it is wrapped on one. The outline goes counter-clockwise and
- * can be seen whole from its middle. */
-export function fan(pts: [number, number][], rings = 4): THREE.BufferGeometry {
-  const n = pts.length;
-  let cx = 0;
-  let cy = 0;
-  for (const [x, y] of pts) {
-    cx += x / n;
-    cy += y / n;
-  }
-  const pos: number[] = [cx, cy, 0];
-  const idx: number[] = [];
-  for (let r = 1; r <= rings; r++) for (const [x, y] of pts) pos.push(cx + ((x - cx) * r) / rings, cy + ((y - cy) * r) / rings, 0);
-  for (let i = 0; i < n; i++) {
-    const j = (i + 1) % n;
-    idx.push(0, 1 + i, 1 + j);
-    for (let r = 1; r < rings; r++) {
-      const a = 1 + (r - 1) * n;
-      idx.push(a + i, a + n + i, a + n + j, a + i, a + n + j, a + j);
-    }
-  }
-  const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  g.setIndex(idx);
-  g.computeVertexNormals();
-  return g;
-}
-
 /** a flat outline (x round the body, y up it) wrapped on the torso at a turn and height */
 function patch(pts: [number, number][], th: number, y: number, lift: number, prof?: [number, number][], rings = 3): THREE.BufferGeometry {
   const g = fan(pts, rings);
@@ -1257,8 +1208,12 @@ class Tailor {
     for (const s of [-1, 1]) {
       const m = armAt(s);
       this.add(new THREE.SphereGeometry(0.046, limb, Math.round(limb * 0.75)).translate(0, -0.185, 0).applyMatrix4(m), color, s > 0 ? 6 : 7, { round: 'ball', ...ARM });
-      if (s < 0) this.hand.set(0, -0.2, 0).applyMatrix4(m).sub(JOINTS[7]);
     }
+    this.grip();
+  }
+  /** where the right hand holds a thing, from its shoulder joint */
+  grip() {
+    this.hand.set(0, -0.2, 0).applyMatrix4(armAt(-1)).sub(JOINTS[7]);
   }
   /** both legs: trousers, and shoes or tall boots */
   legs(o: { leg: string | THREE.Color; r?: number } & Feet) {
@@ -1662,9 +1617,10 @@ const CLOTHES: Partial<Record<Outfit, (look: Look, q: Quality, list: Piece[], la
 
 /**
  * Clothes that are a model of their own (suitmodel.ts): the coat, the sleeves and the trouser legs come out of its
- * file, `more` adds the hands and what is on the feet. Until the file has come they are made like `stand`.
+ * file, and with the painted costumes the hands and the shoes too; `more` adds what is not in it, and so does
+ * suitextras.ts (tails, wings, a cape). Until the file has come they are made like `stand`.
  */
-function suit(stand: Outfit, more: (t: Tailor, look: Look) => void) {
+function suit(stand: Outfit, more?: (t: Tailor, look: Look) => void) {
   return (look: Look, q: Quality, list: Piece[], laden: boolean): THREE.Vector3 => {
     const parts = suitParts(look.outfit);
     if (!parts) return CLOTHES[stand]!(look, q, list, laden);
@@ -1672,15 +1628,21 @@ function suit(stand: Outfit, more: (t: Tailor, look: Look) => void) {
     for (const { part, side, geo, sheet } of parts) {
       const left = side > 0 ? 0 : 1;
       const [bone, ink]: [Piece['bone'], InkOpts] =
-        part === 'coat' ? ['skirt', { round: 'axis', even: 4, crease: Infinity, like: sheet }]
+        part === 'coat' ? ['skirt', { ...(sheet ? { like: sheet, border: sheet, full: true } : { round: 'axis' }), even: 4, crease: Infinity }]
         : part === 'arm' ? [6 + left, { round: 0.048, even: 2, like: sheet, ...ARM }]
+        : part === 'hand' ? [6 + left, { round: 'ball', ...ARM }]
+        : part === 'foot' ? [4 + left, { round: 'axis', even: 2, crease: Infinity }]
         : [4 + left, { round: 0.058, even: 2, like: sheet }];
       list.push({ geo, color: null, bone, ink, suit: true });
     }
-    more(t, look);
+    list.push(...suitExtras(look.outfit, { colors: suitColors(look.outfit, [look.top, look.accent, look.pants, look.shoes]), laden, fine: q === Q.high, parts }));
+    more?.(t, look);
+    t.grip();
     return t.hand;
   };
 }
+/** the costumes that need nothing but their file */
+const PAINTED = suit('sweater');
 /** the look's clothes are such a model */
 const isSuit = (look: Look) => !!WARDROBE[look.outfit]?.model;
 const suitReady = (look: Look) => isSuit(look) && wearReady(`outfit_${look.outfit}`);
@@ -1717,7 +1679,8 @@ function pieces(look: Look, hat: boolean, q: Quality, laden = false): { list: Pi
   }
   hairPieces(look, hat, q, list);
 
-  if (CLOTHES[look.outfit]) return { list, hand: CLOTHES[look.outfit]!(look, q, list, laden) };
+  const make = CLOTHES[look.outfit] ?? (isSuit(look) ? PAINTED : null);
+  if (make) return { list, hand: make(look, q, list, laden) };
 
   // body and clothes
   const torso = new THREE.LatheGeometry(TORSO.map(([r, y]) => new THREE.Vector2(r, y)), Math.round(q.ring * 1.1));

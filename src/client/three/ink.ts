@@ -36,6 +36,8 @@ export interface InkOpts {
   /** a sheet (in the same place): where it ends there is a line, as along the rims (within: on the sheet's side of its edge, not beyond it) */
   border?: THREE.BufferGeometry;
   within?: boolean;
+  /** along the border the line is as wide as elsewhere however its edge is seen, and whole at its corners (a hem cut to points) */
+  full?: boolean;
   /** a simpler shape (in the same place) whose line is drawn instead: ribs and tufts would each get one */
   like?: THREE.BufferGeometry;
   /** the line is never wider than this: seen from afar, small things close together would be all line */
@@ -545,6 +547,7 @@ export function inkLine(geo: THREE.BufferGeometry, o: InkOpts = geo.userData.ink
     for (let i = 0; i < count; i++) out.strip(row[i], row[(i + 1) % count], back, o.whole ? 'rim' : 'soft');
   }
   if (o.border) {
+    const full = o.whole || o.full;
     const b = o.border === plain ? s : read(o.border);
     const ends = (hem ?? b.edges().filter((e) => e.faces.length === 1)).map((e) => {
       const at = b.point(e.a);
@@ -574,13 +577,13 @@ export function inkLine(geo: THREE.BufferGeometry, o: InkOpts = geo.userData.ink
     const corners = new Map<number, [Edge, number][]>();
     for (const e of ends) {
       const [p, q] = [e.a, e.b].map((w): Edge => {
-        const { f, g } = o.whole && at[w].g.dot(e.g) > 0.8 && at[w].f.dot(e.f) > 0.8 ? at[w] : e;
+        const { f, g } = full && at[w].g.dot(e.g) > 0.8 && at[w].f.dot(e.f) > 0.8 ? at[w] : e;
         const way = o.within ? g.clone().negate() : g;
-        return { at: b.point(w), out: off(o.whole ? way : at[w].g, f), f, g: way };
+        return { at: b.point(w), out: off(full ? way : at[w].g, f), f, g: way };
       });
       const deep = low ? low.end(p.at, q.at, e.g, e.f) : edge;
-      out.strip(p, q, deep, o.whole ? 'rim' : 'soft');
-      if (o.whole) for (const [w, k] of [[e.a, p], [e.b, q]] as const) corners.set(w, [...(corners.get(w) ?? []), [k, deep]]);
+      out.strip(p, q, deep, full ? 'rim' : 'soft');
+      if (full) for (const [w, k] of [[e.a, p], [e.b, q]] as const) corners.set(w, [...(corners.get(w) ?? []), [k, deep]]);
     }
     // (there, a piece from the one way out to the other: the line would have a small gap)
     for (const two of corners.values()) {

@@ -9,13 +9,14 @@
 import * as THREE from 'three';
 import { OUTFITS } from '../../shared/data/looks';
 import { CLOTHES, FACES, HATS, NECKS, PACKS, wearId, type Wearable, type WearSlot } from '../../shared/data/wardrobe';
-import { clothesPieces, fan, surf } from './chibi';
+import { clothesPieces } from './chibi';
 import { lined, type InkOpts } from './ink';
 import {
   CHIBI_FIT, Crown, Hat, SEG, TAU, V, ballR, band, blob, bowWing, brim, circle, cord, crownOf, curved, daisy, domePts, ellipse, finish, flap, fleece,
   frame, holding, hug, join, mount, outline, picture, plate, poly, rimR, slab, smooth, stroke, type Paint, type V3,
 } from './hatkit';
 import { loadWear, wearReady } from './models';
+import { fan, surf } from './shapes';
 import { toon } from './toon';
 import { wearModel } from './wearmodel';
 

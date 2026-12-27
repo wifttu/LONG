@@ -22,9 +22,10 @@ import {
   CHIBI_FIT, Crown, type Fit, Hat, ROOM, SEG, TAU, V, type V3, anchor, ballR, band, blob, bow, brim, clover, cord, crownOf, curved, daisy, deer, domePts, ellipse, finish, fish, flap, flapAt, fleece, frame, holding, laurel, mount, picture, plate, poly, rimR, shadeWhole, slab, smooth, sticker, stroke, visor, visorAt, wings,
 } from './hatkit';
 import { SPINE, bagFlap, faceOf, hatOf, neckOf as scarfOf, packOf, rbox, roundRect } from './dress';
-import { hatFlattens, surf } from './chibi';
+import { hatFlattens } from './chibi';
 import { lined } from './ink';
 import type { Rig } from './rig';
+import { surf } from './shapes';
 
 // ---------------------------------------------------------------- fitting
 

@@ -5,7 +5,7 @@
 // Each list starts with "nothing"; a look code (looks.ts) holds a thing's place
 // in its list and its colouring, so things are only ever added at the end.
 
-import { LOT_FACES, LOT_HATS, LOT_NECKS, LOT_PACKS } from './wearlist';
+import { LOT_CLOTHES, LOT_FACES, LOT_HATS, LOT_NECKS, LOT_PACKS } from './wearlist';
 
 export interface Wearable {
   id: string;
@@ -149,6 +149,7 @@ export const CLOTHES: Record<string, Clothes> = {
   gingerbread: { id: 'gingerbread', name: '생강쿠키 옷', theme: 'winter', price: 500, sets: [['#c58448', '#fbf6ec', '#c58448', '#a5683c'], ['#6e4630', '#ee86ad', '#6e4630', '#5a3a26'], ['#e8c48c', '#6aa9d6', '#e8c48c', '#c58448'], ['#ee86ad', '#fbf6ec', '#ee86ad', '#a5683c']], model: true },
   soldier: { id: 'soldier', name: '호두까기 병정 옷', theme: 'winter', price: 500, sets: [['#cf3b36', '#3f6fb5', '#fbf6ec', '#2f2a2a'], ['#3f6fb5', '#cf3b36', '#fbf6ec', '#2f2a2a'], ['#3f8f5f', '#3d4a63', '#fbf6ec', '#5a3a26'], ['#fbf6ec', '#cf3b36', '#3d4a63', '#2f2a2a']], model: true },
   viking: { id: 'viking', name: '바이킹 옷', theme: 'job', price: 500, sets: [['#2f6f9a', '#d9a441', '#cdb58a', '#6e4630'], ['#6b3f4f', '#d9a441', '#cdb58a', '#5a3a26'], ['#3f8f5f', '#fbf6ec', '#a5683c', '#5a3a26'], ['#3d4a63', '#cf3b36', '#9aa3ad', '#2f2a2a']], model: true },
+  ...LOT_CLOTHES,
 };
 
 /** Every thing that has to be bought, by its store name. */
