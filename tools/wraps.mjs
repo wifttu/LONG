@@ -168,7 +168,7 @@ export const WRAPS = {
     leg: { edge: 0.89 },
   },
   bones: {
-    mitten: true,
+    mitten: 0.84,
     top: ['#212121~#1b1c1b~#272727~#2f2f2e~#131312'],
     accent: ['#b2b3b1~#e0e0de>#f1efe8'],
     stay: ['#ca383b'],
@@ -176,7 +176,8 @@ export const WRAPS = {
     coat: { beside: 0.93 },
   },
   mummysuit: {
-    mitten: true,
+    mitten: 0.93,
+    arm: { end: 'on' },
     top: ['#d3cab8~#c6bba9~#b6aa98~#a79b87'],
     accent: ['#765b46~#5e4635'],
     stay: ['#466d90', '#b89555'],
@@ -185,7 +186,7 @@ export const WRAPS = {
     coat: { beside: 0.93 },
   },
   dinosuit: {
-    mitten: true,
+    mitten: 0.84,
     top: ['#99c26a~#789955~#85a85f~#4d6931@coat,arm,hand,leg'],
     accent: ['#f8e6a4~#d5c186'],
     pants: ['#e59259~#c87b48', '#f6b48b~#f0c39a>#e9a070@arm'],
@@ -200,7 +201,7 @@ export const WRAPS = {
     coat: { beside: 0.93 },
   },
   pandasuit: {
-    mitten: true,
+    mitten: 0.84,
     top: ['#393936~#2a2a2a~#323130~#4f4c48'],
     accent: ['#f8f4e9~#cdc4b9'],
     stay: ['#9bc16d~#80a45c', '#ac7a7c'],

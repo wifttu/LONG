@@ -4,7 +4,7 @@
 //   npx tsx tools/wrap_outfit.mjs <outfit> <front.png> <back.png> <out.glb> [picture.png]
 //
 // (C.not: what hangs beside the body and is no part of it, [x0, y0, x1, y1, on the picture from behind?], or a shape with more
-// corners; C.fold: one half of a picture for both sides, 1 or -1; C.mitten: hands that are one with the sleeves; C.draw: what is painted over it; C.fill: what is painted over with what is beside it; C.behind 'front': the front is used on the back too)
+// corners; C.fold: one half of a picture for both sides, 1 or -1; C.mitten: hands that are one with the sleeves (how much of the sleeve's width they have at its end: less than 0.9 leaves its line whole); C.draw: what is painted over it; C.fill: what is painted over with what is beside it; C.behind 'front': the front is used on the back too)
 // (906 x 906 dots each, 1125 of them the player's height, cut out round the doll's middle.)
 // The body is as wide at every height as the pictures show it. What a picture shows at its very edge is stretched round to
 // the side, where the one from behind goes on: bands that lie a little higher in one of them are drawn together there, and
@@ -794,11 +794,13 @@ for (const side of both ? [1, -1] : [C.from ?? 1]) {
       const a = (k / 9) * (Math.PI / 2);
       rows.push(ring(-Math.cos(a) * r0, Math.max(0.0005, Math.sin(a) * r0), see(0.012 * (1 - Math.cos(a)))));
     }
-    for (let s = 0; s <= A.to + 1e-6; s += STEP) rows.push(ring(s, arm.R(s) * A.fat, { ...see(Math.max(s, 0.012)), ink: A.end !== false && s > A.to - 0.0015 }));
+    // ('on': the hand goes on from the sleeve, with no line between them)
+    const on = A.end === 'on';
+    for (let s = 0; s <= A.to + 1e-6; s += STEP) rows.push(ring(s, arm.R(s) * A.fat, { ...see(Math.max(s, 0.012)), ink: (A.end ?? true) === true && s > A.to - 0.0015 }));
     const e = arm.R(A.to) * A.fat,
       dark = within(arm.go(A.to - 0.012, 0), false),
-      INK = [58, 42, 34];
-    rows.push(ring(A.to + 0.003, e * 0.95, { tone: INK }), ring(A.to + 0.0042, e * 0.82, { tone: INK }), ring(A.to - 0.002, e * 0.62, { tone: dark }), ring(A.to - 0.004, 0.0005, { tone: dark }));
+      last = on ? { pic: see(A.to).pic } : { tone: [58, 42, 34] };
+    rows.push(ring(A.to + 0.003, e * (on ? 0.93 : 0.95), last), ring(A.to + 0.0042, e * (on ? 0.8 : 0.82), last), ring(A.to - 0.002, e * 0.62, { tone: dark }), ring(A.to - 0.004, 0.0005, { tone: dark }));
     parts.push({ id: 'arm' + end, cols, rows, tris: C.tris?.arm ?? 420, step: 6 });
     if (!end) {
       // the hand: a ball, in the colour the picture has it in, or as it is painted
@@ -812,7 +814,8 @@ for (const side of both ? [1, -1] : [C.from ?? 1]) {
       for (let i = 0; i <= R; i++) {
         const a = mix(0.35, Math.PI, i / R),
           s = HAND - Math.cos(a) * r,
-          w = Math.max(0.0004, Math.sin(a) * r, C.mitten && s < HAND ? mix(e * 0.96, r, clamp((s - A.to) / (HAND - A.to), 0, 1)) : 0);
+          full = clamp((s - A.to) / (HAND - A.to), C.mitten === true ? 0 : -1, 1),
+          w = Math.max(0.0004, Math.sin(a) * r, C.mitten && s < HAND ? mix(e * (C.mitten === true ? 0.96 : C.mitten), r, full) : 0);
         balls.push(
           ring(s, w, {
             see: true,

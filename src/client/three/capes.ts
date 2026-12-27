@@ -3,9 +3,9 @@
 // and the legs; from the front it is seen beside them.
 
 import * as THREE from 'three';
-import { TAU, V, blob, bowWing, ellipse, fleece, type Hat, picture, poly, slab, stroke, type V3 } from './hatkit';
+import { TAU, V, blob, bowWing, ellipse, fleece, type Hat, picture, poly, shadeWhole, slab, stroke, type V3 } from './hatkit';
 import { surf } from './shapes';
-import { type Colors, Horn, jingle, PI, shade, sheet, star, woolBall } from './wearkit';
+import { type Colors, Horn, jingle, PI, shade, sheet, star } from './wearkit';
 
 // ---------------------------------------------------------------- capes
 
@@ -329,8 +329,9 @@ const TAILS: Record<string, (h: Hat, c: Colors) => void> = {
   },
   squirreltail(h, c) {
     // big and curled over at the top; a stripe up its outside
-    const { t, horn, along } = tail(h, [[0, 0.245, -0.085], [0.045, 0.21, -0.2], [0.115, 0.33, -0.255], [0.165, 0.49, -0.245], [0.215, 0.61, -0.25], [0.315, 0.615, -0.255], [0.375, 0.545, -0.25]], [0.032, 0.066, 0.098, 0.1, 0.082, 0.056, 0.014], 0.45, 0.8);
-    t.add(horn.geo(30, 44), (p) => {
+    // (thin where it turns up and where it curls over: a thick thing that bends that much folds through itself)
+    const { t, horn, along } = tail(h, [[0, 0.25, -0.085], [0.028, 0.165, -0.19], [0.09, 0.2, -0.285], [0.145, 0.35, -0.295], [0.165, 0.5, -0.282], [0.21, 0.625, -0.27], [0.302, 0.675, -0.264], [0.392, 0.63, -0.26], [0.424, 0.555, -0.258], [0.428, 0.5, -0.258]], [0.026, 0.034, 0.06, 0.094, 0.097, 0.086, 0.077, 0.069, 0.052, 0.004], 0.45, 0.8);
+    t.add(horn.geo(30, 63), (p) => {
       const { c: m, N } = horn.at(along(p));
       return p.clone().sub(m).normalize().dot(N) > 0.62 - 0.04 * Math.cos(along(p) * 60) ? c[1] : c[0];
     });
@@ -371,9 +372,24 @@ const TAILS: Record<string, (h: Hat, c: Colors) => void> = {
     t.add(new THREE.ExtrudeGeometry([s], { depth: 0.012, bevelEnabled: true, bevelSize: 0.006, bevelThickness: 0.006, bevelSegments: 3, curveSegments: 10 }).translate(0, 0, -0.006).rotateY(0.3).applyQuaternion(new THREE.Quaternion().setFromUnitVectors(V(0, 1, 0), T)).translate(end.x, end.y, end.z), c[1]);
   },
   bunnytail(h, c) {
-    // a ball of wool that wiggles
+    // a ball of cotton that wiggles: one skin over tufts all round it, so that only its outline has a line
     const t = h.moving({ way: 'swing', at: [0, 0.262, -0.1], axis: [0, 1, 0], far: 0.16, often: 1.4, kick: 1.6 });
-    t.add(woolBall(0.066, 9).translate(0, 0.262, -0.168), c[0]);
+    const N = 14, r = 0.034, far = 0.036;
+    const tufts = Array.from({ length: N }, (_, i) => {
+      const y = 1 - ((i + 0.5) / N) * 2, w = Math.sqrt(1 - y * y);
+      return V(w * Math.sin(i * 2.39996), y, w * Math.cos(i * 2.39996));
+    });
+    const g = new THREE.SphereGeometry(1, 40, 28), p = g.attributes.position, d = V();
+    for (let i = 0; i < p.count; i++) {
+      d.fromBufferAttribute(p, i).normalize();
+      let out = 0.055;
+      for (const q of tufts) {
+        const k = d.dot(q) * far, in2 = r * r - far * far + k * k;
+        if (k > 0 && in2 > 0) out = Math.max(out, k + Math.sqrt(in2));
+      }
+      p.setXYZ(i, d.x * out, d.y * out, d.z * out);
+    }
+    t.add(shadeWhole(g).translate(0, 0.262, -0.184), c[0], 'ink', { edge: 0.038 });
   },
   peacock(h, c) {
     // a peacock's: a great fan with an eye on every feather
