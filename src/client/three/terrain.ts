@@ -260,7 +260,7 @@ export class Terrain {
 
   constructor(private map: WorldMap) {
     this.topMat = peeking(toon({ vertexColors: true, map: noiseTexture() }, 0));
-    this.sideMat = peeking(toon({ vertexColors: true, map: cliffTexture(), side: THREE.DoubleSide }, 0.1));
+    this.sideMat = peeking(toon({ vertexColors: true, map: cliffTexture(), side: THREE.DoubleSide }, 0.1), true);
     this.builtMat = peeking(toon({ vertexColors: true, map: stripeTexture(), side: THREE.DoubleSide }, 0.1));
     const stone = rockTexture();
     this.caveRock = new CaveRock((x, y) => this.isCaveRock(x, y), stone);

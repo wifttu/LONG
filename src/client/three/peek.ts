@@ -58,21 +58,31 @@ float peeks(vec3 at, float from) {
 }
 `;
 
-/** Let what this material draws make way (a built-in material, its geometry where it is in the world). */
-export function peeking<M extends THREE.Material>(m: M): M {
+/** The stones at a cliff's foot (no higher than 0.36) go down into the ground where they lie between the lens and the player's legs. */
+const STONES = /* glsl */ `
+if (uPeek.w > 0.0 && abs(normal.y) >= 0.001 && abs(transformed.y - uPeek.y - 0.14) < 0.24) {
+  vec2 off = transformed.xz - uPeek.xz;
+  float near = 1.0 - smoothstep(uPeek.w, uPeek.w + 0.5, length(off));
+  float front = smoothstep(-0.1, 0.25, dot(off, normalize(cameraPosition.xz - uPeek.xz)));
+  transformed.y = mix(transformed.y, uPeek.y - 0.1, near * front);
+}`;
+
+/** Let what this material draws make way (a built-in material, its geometry where it is in the world). `stones`: the cliffs' faces, with the stones at their foot. */
+export function peeking<M extends THREE.Material>(m: M, stones = false): M {
   const base = m.onBeforeCompile;
   m.onBeforeCompile = (sh, r) => {
     base.call(m, sh, r);
     Object.assign(sh.uniforms, uniforms);
-    sh.vertexShader = sh.vertexShader.replace('void main() {', 'varying vec4 vPeekAt;\nvoid main() {')
-      // (a cliff's face makes way down to its foot; the stones lying there, no higher than 0.36, stay whole)
+    sh.vertexShader = sh.vertexShader.replace('void main() {', 'varying vec4 vPeekAt;\nuniform vec4 uPeek;\nvoid main() {')
+      .replace('#include <begin_vertex>', `#include <begin_vertex>${stones ? STONES : ''}`)
+      // (a cliff's face makes way down to its foot; the stones lying there stay whole)
       .replace('#include <project_vertex>', '#include <project_vertex>\nvPeekAt = vec4((modelMatrix * vec4(transformed, 1.0)).xyz, abs(normal.y) < 0.001 ? 0.004 : 0.37);');
     sh.fragmentShader = sh.fragmentShader.replace('void main() {', `varying vec4 vPeekAt;\n${GLSL}\nvoid main() {\nfloat peekOff = peeks(vPeekAt.xyz, vPeekAt.w);\nif (peekOff <= 0.0) discard;`)
       // (a soft shade round the opening: it is seen through the edge, not on top of it)
       .replace('#include <map_fragment>', '#include <map_fragment>\ndiffuseColor.rgb *= mix(0.78, 1.0, smoothstep(0.0, EDGE, peekOff));');
   };
   const key = m.customProgramCacheKey.bind(m);
-  m.customProgramCacheKey = () => key() + 'peek';
+  m.customProgramCacheKey = () => `${key()}-peek-${stones}`;
   return m;
 }
 

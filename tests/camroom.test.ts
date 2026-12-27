@@ -218,15 +218,16 @@ describe('the camera behind the player', () => {
 
 describe('a cliff that makes way for the player at its foot', () => {
   it('is drawn with the shaders that leave it out', () => {
-    const m = peeking(toon({ vertexColors: true }, 0));
+    const m = peeking(toon({ vertexColors: true }, 0), true);
     const { vertexShader, fragmentShader } = THREE.ShaderLib.toon;
     const sh = { uniforms: {} as Record<string, unknown>, vertexShader, fragmentShader };
     m.onBeforeCompile(sh as never, null as never);
     expect(sh.vertexShader).toContain('vPeekAt = vec4(');
+    expect(sh.vertexShader).toMatch(/#include <begin_vertex>\s*if \(uPeek\.w > 0\.0/);
     expect(sh.fragmentShader).toMatch(/void main\(\) \{\s*float peekOff = peeks\(/);
     expect(sh.fragmentShader).toContain('smoothstep(0.0, EDGE, peekOff)');
     for (const k of Object.keys(peekUniforms)) expect(sh.uniforms).toHaveProperty(k);
-    expect(m.customProgramCacheKey()).not.toBe(toon({}, 0).customProgramCacheKey());
+    expect(new Set([m, peeking(toon({}, 0)), toon({}, 0)].map((q) => q.customProgramCacheKey())).size).toBe(3);
   });
 
   it('knows the ground around the player, and nothing makes way indoors', () => {
