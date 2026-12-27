@@ -38,6 +38,7 @@ import { STRIKE_HIT, animateRig, makeRig, reachFor, slashHold, toolGrip, type At
 import { fadeUniforms, inkUniforms, toon } from './toon';
 import { paintPiece } from './paint';
 import { Lift, type HeightAt, type View } from './camroom';
+import { peekAt, peekForget } from './peek';
 import { comingFor } from './dress';
 import { outline } from './hatkit';
 import { wear, type Worn } from './wear';
@@ -1556,8 +1557,8 @@ export class World3D implements SceneApi {
   }
 
   /** How high things around the player are, for the camera: the ground, walls and houses (not the cave's rock, which makes way). */
-  private camHeights(): HeightAt {
-    if (this.interior) return (x, z) => this.roomTop(x * TILE, z * TILE);
+  private camHeights(): Pick<View, 'height' | 'ground' | 'built'> {
+    if (this.interior) return { height: (x, z) => this.roomTop(x * TILE, z * TILE) };
     // houses and the like nearby, and the walled buildings (not the one the player is in)
     const near: Block[] = [];
     const reach = this.camDist + 1.5;
@@ -1567,13 +1568,17 @@ export class World3D implements SceneApi {
     for (const r of this.roofs) if (close(r) && (tx < r.x0 || tx > r.x1 || tz < r.z0 || tz > r.z1)) near.push(r);
     const m = state.map;
     const cave = this.underground;
-    return (x, z) => {
-      const i = Math.floor(z) * m.w + Math.floor(x);
-      let h = cave && m.tiles[i] === T.CLIFF ? baseHeight(T.CAVE) : groundAt(m, x * TILE, z * TILE);
-      if (m.tiles[i] === T.WALL) h += WALL_H;
+    const tile = (x: number, z: number) => m.tiles[Math.floor(z) * m.w + Math.floor(x)];
+    const ground: HeightAt = (x, z) => (cave && tile(x, z) === T.CLIFF ? baseHeight(T.CAVE) : groundAt(m, x * TILE, z * TILE));
+    let walls = near.length > 0;
+    for (let z = Math.floor(tz - reach); !walls && z <= tz + reach; z++) for (let x = Math.floor(tx - reach); !walls && x <= tx + reach; x++) walls = tile(x, z) === T.WALL;
+    if (!walls) return { height: ground, ground };
+    const built: HeightAt = (x, z) => {
+      let h = tile(x, z) === T.WALL ? ground(x, z) + WALL_H : -9;
       for (const b of near) if (x > b.x0 && x < b.x1 && z > b.z0 && z < b.z1) h = Math.max(h, b.top);
       return h;
     };
+    return { height: (x, z) => Math.max(ground(x, z), built(x, z)), ground, built };
   }
 
   /** How far over my feet the camera looks: higher in the saddle of a tall animal. */
@@ -1605,7 +1610,7 @@ export class World3D implements SceneApi {
       was.x = x;
       was.z = z;
       const view: View = {
-        height: this.camHeights(), x, z, feet: gy, vx: was.vx, vz: was.vz, tx: this.camTarget.x, ty: this.camTarget.y, tz: this.camTarget.z,
+        ...this.camHeights(), x, z, feet: gy, vx: was.vx, vz: was.vz, tx: this.camTarget.x, ty: this.camTarget.y, tz: this.camTarget.z,
         yaw: this.camYaw, pitch: this.camPitch, dist, gap: 0.22,
       };
       this.lift.tilt(this.camPitch - this.camPitchWas);
@@ -1637,6 +1642,10 @@ export class World3D implements SceneApi {
     // looking down from above, it looks a little ahead of the player: more of the way in front shows
     const ahead = this.lift.up ? Math.max(0.25 * dist * Math.min(1, this.lift.up / 0.9), 0.02 * dist - back) : 0;
     this.camera.lookAt(this.camTarget.x - sinY * ahead, this.camTarget.y, this.camTarget.z - cosY * ahead);
+    // a cliff's edge between us makes way for my body, where it is drawn
+    const mine = this.ents.get(state.myId);
+    const at = mine?.root.position;
+    peekAt(state.map, at?.x ?? this.myX, gy, at?.z ?? this.myZ, 1 + (mine?.mount?.rise ?? 0), mine?.mount ? 0.25 : 0, !this.interior && !cave && !this.editMode);
     this.camera.updateMatrixWorld();
     this.projView.multiplyMatrices(this.camera.projectionMatrix, this.camera.matrixWorldInverse);
     fadeUniforms.uFadeOn.value = 1;
@@ -5604,6 +5613,7 @@ export class World3D implements SceneApi {
    * shading and the posts under the piers. */
   editRefresh(x0: number, y0: number, x1: number, y1: number, done = false) {
     this.terrain.refresh(x0, y0, x1, y1);
+    peekForget();
     this.grass.refresh(x0, y0, x1, y1);
     this.editProps(x0 - 1, y0 - 1, x1 + 1, y1 + 1);
     if (done) {

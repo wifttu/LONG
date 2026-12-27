@@ -1,0 +1,109 @@
+// A cliff's edge makes way for the player at its foot. The camera looks down
+// over the edge (camroom.ts), but right under a cliff even that shows no more
+// than their hair. So whatever of the ground is still between the lens and
+// their body is left out, just around the body: they show whole, standing on
+// the ground at the foot. Only ground, never houses, and only down to the
+// line where the cliff meets that ground: nothing of its inside ever shows.
+
+import * as THREE from 'three';
+import { tileCorners } from '../../shared/world/height';
+import type { WorldMap } from '../../shared/world/mapgen';
+
+/** Tiles around the player whose heights the shaders know. */
+const LAND = 32;
+/** Room around the body (tiles). */
+const ROOM = 0.44;
+
+const land = new Float32Array(LAND * LAND);
+const landTex = new THREE.DataTexture(land, LAND, LAND, THREE.RedFormat, THREE.FloatType);
+landTex.needsUpdate = true;
+
+const uniforms = {
+  /** the player: x, feet, z; and how much room around them (0: nothing makes way) */
+  uPeek: { value: new THREE.Vector4(0, 0, 0, 0) },
+  /** how high over the feet their head ends; the corner of the known tiles */
+  uPeekTo: { value: new THREE.Vector3(1, 0, 0) },
+  uPeekLand: { value: landTex },
+};
+
+/**
+ * `float peeks(vec3 at, float from)`: how far this bit of the ground is outside
+ * of what makes way (0: it makes way itself). Below `from` over the player's
+ * feet it never does.
+ */
+const GLSL = /* glsl */ `
+#define EDGE 0.14
+uniform vec4 uPeek; uniform vec3 uPeekTo; uniform highp sampler2D uPeekLand;
+float peeks(vec3 at, float from) {
+  if (uPeek.w <= 0.0 || at.y < uPeek.y + from) return 9.0;
+  vec3 v = at - cameraPosition;
+  vec2 to = uPeek.xz - cameraPosition.xz;
+  float far = length(to);
+  float along = dot(v.xz, to) / far;
+  // (behind the player it stays)
+  if (along >= far || along <= 0.0) return 9.0;
+  // where the line through it passes the player: beside, over or under them
+  vec3 p = cameraPosition + v * (far / along);
+  float side = dot(p.xz - uPeek.xz, vec2(-to.y, to.x)) / far;
+  float up = p.y - clamp(p.y, uPeek.y + 0.28, uPeek.y + uPeekTo.x - 0.25);
+  float lean = far / length(vec2(far, cameraPosition.y - uPeek.y - 0.5));
+  float off = length(vec2(side, up * lean)) - uPeek.w;
+  if (off > EDGE) return 9.0;
+  // and where it comes down to the ground they stand on: still under the cliff?
+  float down = v.y < -0.0001 ? (uPeek.y - cameraPosition.y) / v.y : 1e6;
+  vec2 g = cameraPosition.xz + v.xz * min(down, far / along);
+  ivec2 t = ivec2(floor(g - uPeekTo.yz));
+  if (t.x < 0 || t.y < 0 || t.x >= ${LAND} || t.y >= ${LAND}) return 9.0;
+  return texelFetch(uPeekLand, t, 0).r < uPeek.y + 0.3 ? max(off, 0.0) : 9.0;
+}
+`;
+
+/** Let what this material draws make way (a built-in material, its geometry where it is in the world). */
+export function peeking<M extends THREE.Material>(m: M): M {
+  const base = m.onBeforeCompile;
+  m.onBeforeCompile = (sh, r) => {
+    base.call(m, sh, r);
+    Object.assign(sh.uniforms, uniforms);
+    sh.vertexShader = sh.vertexShader.replace('void main() {', 'varying vec4 vPeekAt;\nvoid main() {')
+      // (a cliff's face makes way down to its foot; the stones lying there, no higher than 0.36, stay whole)
+      .replace('#include <project_vertex>', '#include <project_vertex>\nvPeekAt = vec4((modelMatrix * vec4(transformed, 1.0)).xyz, abs(normal.y) < 0.001 ? 0.004 : 0.37);');
+    sh.fragmentShader = sh.fragmentShader.replace('void main() {', `varying vec4 vPeekAt;\n${GLSL}\nvoid main() {\nfloat peekOff = peeks(vPeekAt.xyz, vPeekAt.w);\nif (peekOff <= 0.0) discard;`)
+      // (a soft shade round the opening: it is seen through the edge, not on top of it)
+      .replace('#include <map_fragment>', '#include <map_fragment>\ndiffuseColor.rgb *= mix(0.78, 1.0, smoothstep(0.0, EDGE, peekOff));');
+  };
+  const key = m.customProgramCacheKey.bind(m);
+  m.customProgramCacheKey = () => key() + 'peek';
+  return m;
+}
+
+/** For the grass, which has shaders of its own. */
+export const peekUniforms = uniforms;
+export const PEEK_GLSL = GLSL;
+
+let around = '';
+let of: WorldMap | null = null;
+
+/** Each frame: where the player is. `rise`: how high over their feet their head ends; `wide`: how much wider than a person. */
+export function peekAt(map: WorldMap, x: number, feet: number, z: number, rise: number, wide: number, on: boolean) {
+  const p = uniforms.uPeek.value;
+  if (!on) {
+    p.w = 0;
+    return;
+  }
+  const x0 = Math.floor(x) - LAND / 2;
+  const z0 = Math.floor(z) - LAND / 2;
+  if (of !== map || around !== `${x0},${z0}`) {
+    of = map;
+    around = `${x0},${z0}`;
+    for (let j = 0; j < LAND; j++) for (let i = 0; i < LAND; i++) land[j * LAND + i] = Math.max(...tileCorners(map, x0 + i, z0 + j));
+    landTex.needsUpdate = true;
+    uniforms.uPeekTo.value.set(rise, x0, z0);
+  }
+  uniforms.uPeekTo.value.x = rise;
+  p.set(x, feet, z, ROOM + wide);
+}
+
+/** The map was edited: look at the ground again. */
+export function peekForget() {
+  around = '';
+}

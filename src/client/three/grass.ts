@@ -6,6 +6,7 @@ import { TILE } from '../../shared/constants';
 import { hash2 } from '../../shared/rng';
 import { T, type WorldMap } from '../../shared/world/mapgen';
 import { groundAt } from '../../shared/world/height';
+import { PEEK_GLSL, peekUniforms } from './peek';
 
 const CELL = 8;
 const RADIUS = 24; // tiles
@@ -29,6 +30,7 @@ export class GrassField {
     uFogFar: { value: 34 },
     uLight: { value: 1 },
     uRadius: { value: RADIUS },
+    ...peekUniforms,
   };
   /** the grown cells, each with the covered ground it was grown around */
   private cells = new Map<string, { mesh: THREE.Mesh; around: string }>();
@@ -53,7 +55,10 @@ export class GrassField {
         uniform float uTime; uniform vec3 uPlayer; uniform float uFogNear; uniform float uFogFar; uniform float uRadius;
         attribute vec4 aOff; attribute vec3 aTint;
         varying float vH; varying float vFog; varying vec3 vTint;
+        ${PEEK_GLSL}
         void main(){
+          // what grows on a cliff's edge makes way with it, blade by blade (not what grows round the player's feet)
+          if (min(peeks(aOff.xyz, 0.5), peeks(aOff.xyz + vec3(0.0, 0.26 * aOff.w, 0.0), 0.5)) <= 0.0) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
           vec2 p = aOff.xz;
           float d = length(p - uPlayer.xz);
           float fade = 1.0 - smoothstep(uRadius * 0.7, uRadius, d);

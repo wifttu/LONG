@@ -4,6 +4,7 @@
 import * as THREE from 'three';
 import { CAVE_COLS, CAVE_FLOOR_Y, CAVE_ROWS, CaveRock, caveBend } from './caverock';
 import { toon } from './toon';
+import { peeking } from './peek';
 import { Biome, T, isWaterTile, type WorldMap } from '../../shared/world/mapgen';
 import { LEVEL_H, SEABED_Y, WATER_Y, baseHeight, tileCorners } from '../../shared/world/height';
 import { hash2, fbm } from '../../shared/rng';
@@ -258,9 +259,9 @@ export class Terrain {
   private tmpC = new THREE.Color();
 
   constructor(private map: WorldMap) {
-    this.topMat = toon({ vertexColors: true, map: noiseTexture() }, 0);
-    this.sideMat = toon({ vertexColors: true, map: cliffTexture(), side: THREE.DoubleSide }, 0.1);
-    this.builtMat = toon({ vertexColors: true, map: stripeTexture(), side: THREE.DoubleSide }, 0.1);
+    this.topMat = peeking(toon({ vertexColors: true, map: noiseTexture() }, 0));
+    this.sideMat = peeking(toon({ vertexColors: true, map: cliffTexture(), side: THREE.DoubleSide }, 0.1));
+    this.builtMat = peeking(toon({ vertexColors: true, map: stripeTexture(), side: THREE.DoubleSide }, 0.1));
     const stone = rockTexture();
     this.caveRock = new CaveRock((x, y) => this.isCaveRock(x, y), stone);
     this.caveMat = this.caveRock.sinking(toon({ vertexColors: true, map: stone, side: THREE.DoubleSide }, 0.05), 'wall', 0.08);
