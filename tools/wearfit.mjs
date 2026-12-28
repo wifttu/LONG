@@ -6,6 +6,9 @@
 // want: how wide the opening becomes (1: the head).  tall: how high it may be.  less: what is left out (own: only of the
 // original).  tones: [a colour of the original, what it becomes], where its picture was read wrong.
 // open: sits on the hair as it is (the hair is not pressed flat under it).
+// room, lined, sunk: how a hat keeps clear of the head (room 0: not let out; lined 0: the lining seen in its opening stays;
+// sunk: how deep in the head its inside may lie and still stay, 1: the skin).
+// form: its shape changed a little, in the original's own measures; its colours, and how it sits, are read before.
 // kinds for the rest: face (bent round the face), mask (keeps its shape), neck (a ring round the neck), chest (hangs on
 // it), bone (given on the bone itself).  bone: the parts from ADD are given on the bone.  flat: made from its picture
 // (tools/wearflat.mjs).  mesh: a shape of its own with its own picture.
@@ -84,8 +87,29 @@ export const FIT = {
     tris: 3200,
     error: 0.012,
   },
-  hat_diver: { kind: 'set', s: [3.6, 3, 4.3], from: [0, 0, 0], to: [0, 0, 0], ys: [[-0.5, -1.3], [-0.25, -0.95], [-0.07, -0.55], [0.24, 0.42], [0.38, 1.12], [0.5, 1.34]], tip: 0.2 },
-  hat_ninja: { kind: 'set', s: [3.8, 3, 3.7], from: [0, 0, 0.085], to: [0, 0, 0], ys: [[-0.41, -1.2], [-0.3, -0.95], [-0.06, -0.34], [0.12, 0.2], [0.33, 1.1], [0.41, 1.35]], tip: 0.3 },
+  hat_diver: {
+    kind: 'set', s: [3.1, 3, 3.75], from: [0, 0, 0], to: [0, 0, 0], tip: 0.2, room: 0, lined: 0, tris: 3000,
+    ys: [[-0.5, -0.96], [-0.3, -0.76], [-0.2, -0.65], [-0.07, -0.5], [0.24, 0.42], [0.38, 1], [0.5, 1.2]],
+    // (its collar: narrower, and not so high at the sides)
+    form: ([x, y, z]) => {
+      const r = Math.hypot(x, z) || 1, rim = ease((-0.205 - y) / 0.015) * ease((r - 0.31) / 0.06), t = Math.max(rim, ease((-0.18 - y) / 0.12));
+      return [x * (1 - 0.35 * t), y - 0.08 * rim * (x / r) ** 2, z * (1 - 0.37 * t)];
+    },
+  },
+  hat_ninja: {
+    kind: 'set', s: [3.15, 3, 3.25], from: [0, 0, 0.08], to: [0, 0, 0], tip: 0.3, room: 0, lined: 0, sunk: 0.7, tris: 3000,
+    ys: [[-0.41, -0.97], [-0.3, -0.82], [-0.06, -0.34], [0.12, 0.2], [0.33, 1.08], [0.41, 1.3]],
+    // (its neck: narrower, and wider behind; the edge over the eyes: a little off the forehead)
+    form: ([x, y, z]) => {
+      const t = ease((-0.22 - y) / 0.1), b = z < 0 ? ease((-0.14 - y) / 0.07) : 0, brow = ease((z - 0.2) / 0.1) * ease((y - 0.02) / 0.03) * ease((0.1 - y) / 0.04);
+      return [x * (1 - 0.18 * t), y, z * (1 + 0.22 * b) + 0.012 * brow];
+    },
+  },
+  hat_gumiho: {
+    kind: 'set', s: [4.2, 3, 4.75], from: [0, 0, 0], to: [0, 0, 0], tip: 0.6, room: 0, lined: 0, sunk: 0.7, tris: 3000,
+    ys: [[-0.363, -0.98], [-0.25, -0.74], [-0.06, 0.06], [0.22, 1.13], [0.366, 1.7]],
+  },
+  hat_aviator: { form: ([x, y, z]) => [x, y < 0 ? y + 0.628 * y * y : y, z] },
   hat_racer: { kind: 'set', s: [2.95, 3, 2.9], from: [0, 0, 0], to: [0, 0, 0], ys: [[-0.46, -0.95], [0, 0.2], [0.33, 1.1], [0.46, 1.5]], tip: 0.3 },
   hat_giftbox: { kind: 'set', s: [3.05, 3, 3.2], from: [0, 0, 0], to: [0, 0, 0], ys: [[-0.5, -0.95], [-0.07, 0.22], [0.15, 1.12], [0.5, 2.1]], tip: 0.3 },
   hat_shogun: { kind: 'set', s: [3.25, 3.1, 3.6], from: [0, -0.06, -0.02], to: [0, 0.14, 0] },

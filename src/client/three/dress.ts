@@ -1338,29 +1338,55 @@ const STRAPS: Record<string, [th: number, y: number, wide: number, r: number, co
   face_vr: [1.1, -0.118, 0.12, 1.12, '#bfc2cb'],
 };
 
-/** the window of a helmet that is closed all round, seen from the front (head bone): its middle, half its width, half its height */
-export const WINDOWS: Record<string, readonly [x: number, y: number, a: number, b: number]> = { astronaut: [-0.005, 0.21, 0.16, 0.095] };
-/** the masks that cover the whole face: under such a helmet they are seen through its window, so much smaller and higher than else that eyes, nose and mouth fit in it */
-export const MASKS: Record<string, readonly [size: number, up: number]> = { foxmask: [0.8, 0], dokkaebi: [0.78, -0.012], hahoe: [0.78, 0.005], tigermask: [0.8, 0], spirit: [0.88, -0.004], flowerskull: [0.78, 0.004] };
+/** the opening of a hat that is closed round the face, seen from the front (head bone): its middle, half its width, half its height; how big a mask is in it (1: as in `MASKS`) and how high the middle of its face then is */
+export const WINDOWS: Record<string, readonly [x: number, y: number, a: number, b: number, big: number, mid: number]> = {
+  astronaut: [-0.005, 0.21, 0.16, 0.095, 1, 0.21],
+  diver: [0.0025, 0.237, 0.132, 0.116, 1, 0.235],
+  gumiho: [0, 0.168, 0.216, 0.112, 1.25, 0.2],
+  ninja: [0, 0.212, 0.21, 0.036, 1, 0.21],
+};
+/** what covers the whole face: under such a hat it is seen in its opening, so much smaller and higher than else that eyes, nose and mouth fit in it (null: it stays as it is, the player's own eyes or mouth are seen with it) */
+export const MASKS: Record<string, readonly [size: number, up: number] | null> = {
+  foxmask: [0.8, 0], dokkaebi: [0.78, -0.012], hahoe: [0.78, 0.005], tigermask: [0.8, 0], spirit: [0.88, -0.004], flowerskull: [0.78, 0.004],
+  opera: null, masque: null, heromask: null, beard: null, santa: null,
+};
 /** the place on the head straight behind p (beside the head: on its side), k: how far off it (1: on the skin) */
 function behind(p: V3, k = 1) {
   const u = (p.x - HC.x) / HR.x, v = (p.y - HC.y) / HR.y, side = Math.min(1, 0.95 / Math.hypot(u, v));
   return V(u * side, v * side, Math.sqrt(1 - (u * u + v * v) * side * side)).multiplyScalar(k).multiply(HR).add(HC);
 }
-/** A mask under a helmet: towards the window's edge it lies down on the face, and what of it is wider than the window (ears, horns, the chin) stays under the shell. */
-export function inWindow([x, y, a, b]: readonly [number, number, number, number], [size, up]: readonly [number, number]) {
+/** A mask under a hat with an opening: towards the edge of it the mask lies down on the face, and what of it is wider than the opening (ears, horns, the chin) stays under the hat. */
+export function inWindow([x, y, a, b, big, mid]: (typeof WINDOWS)[string], fit: (typeof MASKS)[string]) {
+  const size = fit ? Math.min(1, fit[0] * big) : 1;
   return (geo: THREE.BufferGeometry) => {
     const g = geo.clone(), from = geo.attributes.position, at = new Float32Array(from.count * 3), p = V();
     for (let i = 0; i < from.count; i++) {
       p.fromBufferAttribute(from, i);
       const off = p.clone().sub(behind(p)), side = p.z < 0.02;
-      p.set(x + (p.x - x) * size, y + up + (p.y - y) * size, 0);
-      const out = side ? 2 : Math.hypot(((p.x - x) / a) ** 2, ((p.y - y) / b) ** 2) ** 0.5;
-      behind(p, 1.03 - 0.07 * smooth(1, 1.15, out)).addScaledVector(off, 1 - 0.92 * smooth(0.4, 1, out)).toArray(at, i * 3);
+      if (fit) p.set(x + (p.x - x) * size, mid + fit[1] + (p.y - 0.21) * size, 0);
+      const out = side ? 2 : Math.hypot(((p.x - x) / a) ** 2, ((p.y - y) / b) ** 2) ** 0.5, gone = smooth(1, 1.15, out);
+      behind(p, fit ? 1.03 - 0.07 * gone : 1 - 0.04 * gone).addScaledVector(off, fit ? 1 - 0.92 * smooth(0.4, 1, out) : 1 - gone).toArray(at, i * 3);
     }
     g.setAttribute('position', new THREE.BufferAttribute(at, 3));
     return g;
   };
+}
+
+/** what is worn on top of a hat, not under it (the ninja's hood leaves only a slit for the eyes): how much bigger, how much further out and how much lower it is there, and how far it leans out towards its lower end (less than 0: towards its upper end) */
+export const OVER: Record<string, Record<string, readonly [big: number, out: number, down?: number, lean?: number]>> = {
+  ninja: {
+    foxmask: [1.08, 0.028], dokkaebi: [1.08, 0.028], hahoe: [1.08, 0.028], tigermask: [1.08, 0.038], spirit: [1.08, 0.028], flowerskull: [1.08, 0.028],
+    plague: [1.1, 0.055, 0, -0.18], gasmask: [1.08, 0.055], ninjamask: [1.03, 0.004, 0.016, 0.3], pacifier: [1, 0.03], fishbite: [1, 0.035], roseteeth: [1, 0.02],
+  },
+};
+function onTop([big, out, down = 0, lean = 0]: (typeof OVER)[string][string]): THREE.Matrix4 {
+  const at = (x: number, y: number, z: number) => new THREE.Matrix4().makeTranslation(x, y, z);
+  return at(HC.x, HC.y - down, HC.z + out).multiply(new THREE.Matrix4().makeShear(0, 0, 0, -lean, 0, 0)).scale(V(big, big, big)).multiply(at(-HC.x, -HC.y, -HC.z));
+}
+/** how a thing on the face lies with a hat on: on top of it, or in its opening */
+function withHat(id: string, hat: string): { on?: THREE.Matrix4; under?: ReturnType<typeof inWindow>; key: string } {
+  const over = OVER[hat]?.[id], hole = !over && id in MASKS ? WINDOWS[hat] : undefined;
+  return { on: over && onTop(over), under: hole && inWindow(hole, MASKS[id]), key: over || hole ? `:${hat}` : '' };
 }
 
 /** how a thing on the back is carried: by two straps, by a belt across it when it is long, by nothing (wings, capes, tails) */
@@ -1426,10 +1452,10 @@ function behindHead(geo: THREE.BufferGeometry) {
 function modelled(slot: Exclude<WearSlot, 'outfit'>, def: Wearable, color: number, sunk: 0 | 1 | 2 = 0, outfit?: Suit | null, hat = ''): THREE.Group | null {
   const id = wearId(slot, def.id);
   const colors = def.colors[color] ?? def.colors[0];
-  const strap = STRAPS[id], hole = slot === 'face' && MASKS[def.id] ? WINDOWS[hat] : undefined;
+  const strap = STRAPS[id], { on, under, key } = withHat(slot === 'face' ? def.id : '', hat);
   const whole = () =>
-    made(`${id}:${color}${strap ? `:${sunk}` : ''}${hole ? `:${hat}` : ''}`, () => {
-      const g = wearModel(id, def.colors[0], colors, def.model, hole && inWindow(hole, MASKS[def.id]));
+    made(`${id}:${color}${strap ? `:${sunk}` : ''}${key}`, () => {
+      const g = wearModel(id, def.colors[0], colors, def.model, on ? (geo) => geo.clone().applyMatrix4(on) : under);
       const more = EXTRAS[id];
       if (!g || (!more && !strap)) return g;
       const { E, m } = frame(CHIBI_FIT);
@@ -1483,10 +1509,15 @@ export function faceOf(i: number, color: number, hair: string, sunk: 0 | 1 | 2 =
   if (def?.model) return modelled('face', def, color, sunk, undefined, hat);
   const make = def && (FACE_MAKERS[def.id] ?? FACE_THINGS[def.id]);
   if (!make) return null;
-  return made(`face:${i}:${color}:${def.id === 'beard' ? hair : ''}:${sunk}`, () => {
+  const { on, under, key } = withHat(def.id, hat);
+  return made(`face:${i}:${color}:${def.id === 'beard' ? hair : ''}:${sunk}${key}`, () => {
     const h = new Hat(0);
     make(h, def.colors[color] ?? def.colors[0], hair, sunk);
-    return finish(h, new THREE.Matrix4());
+    if (under) for (const part of h.parts) {
+      part.geo = under(part.geo);
+      for (const k of ['like', 'border'] as const) if (part.line[k]) part.line[k] = under(part.line[k]);
+    }
+    return finish(h, on ?? new THREE.Matrix4());
   });
 }
 

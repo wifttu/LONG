@@ -379,7 +379,7 @@ describe('dressed players in the game', () => {
 
 describe('the shapes of the wardrobe', async () => {
   const THREE = await import('three');
-  const { MASKS, SPINE, WINDOWS, clothesOf, faceOf, hatOf, inWindow, neckOf, packOf } = await import('../src/client/three/dress');
+  const { MASKS, OVER, SPINE, WINDOWS, clothesOf, faceOf, hatOf, inWindow, neckOf, packOf } = await import('../src/client/three/dress');
   const { HC, HR } = await import('../src/client/three/wearkit');
   const { FACE_PAINT } = await import('../src/client/three/facepaint');
   type Obj = InstanceType<typeof THREE.Object3D>;
@@ -425,32 +425,48 @@ describe('the shapes of the wardrobe', async () => {
     }
   });
 
-  it('the space helmet ends at the chin: shoulders, arms and hands show under it', () => {
-    const file = readFileSync('public/assets/models/wear_hat_astronaut.glb');
-    const gltf = JSON.parse(file.subarray(20, 20 + file.readUInt32LE(12)).toString('utf8')) as {
-      nodes: { mesh?: number; scale?: number[]; translation?: number[] }[]; meshes: { primitives: { attributes: { POSITION: number } }[] }[]; accessors: { min: number[]; componentType: number; normalized?: boolean }[];
-    };
-    const node = gltf.nodes.find((n) => n.mesh !== undefined)!, a = gltf.accessors[gltf.meshes[node.mesh!].primitives[0].attributes.POSITION];
-    const unit = a.normalized ? (a.componentType === 5122 ? 32767 : 127) : 1;
-    // (over the head's bone, which is at the neck)
-    expect((a.min[1] / unit) * (node.scale?.[1] ?? 1) + (node.translation?.[1] ?? 0)).toBeGreaterThan(-0.005);
+  it('the helmets and hoods end at the chin: shoulders, arms and hands show under them', () => {
+    for (const id of ['astronaut', 'aviator', 'diver', 'gumiho', 'ninja']) {
+      const file = readFileSync(`public/assets/models/wear_hat_${id}.glb`);
+      const gltf = JSON.parse(file.subarray(20, 20 + file.readUInt32LE(12)).toString('utf8')) as {
+        nodes: { mesh?: number; scale?: number[]; translation?: number[] }[]; meshes: { primitives: { attributes: { POSITION: number } }[] }[]; accessors: { min: number[]; componentType: number; normalized?: boolean }[];
+      };
+      const node = gltf.nodes.find((n) => n.mesh !== undefined)!, a = gltf.accessors[gltf.meshes[node.mesh!].primitives[0].attributes.POSITION];
+      const unit = a.normalized ? (a.componentType === 5122 ? 32767 : 127) : 1;
+      // (over the head's bone, which is at the neck)
+      expect((a.min[1] / unit) * (node.scale?.[1] ?? 1) + (node.translation?.[1] ?? 0), id).toBeGreaterThan(-0.005);
+    }
   });
 
-  it('a mask over the whole face is seen through the window of a closed helmet, and nothing of it comes out beside it', () => {
+  it('a mask or a beard is seen in the opening of a closed hat, and nothing of it comes out beside it', () => {
     for (const [hat, [x, y, a, b]] of Object.entries(WINDOWS)) {
       expect(at('hat', hat), hat).toBeGreaterThan(0);
       for (const [id, fit] of Object.entries(MASKS)) {
-        expect(FACES[at('face', id)].model, id).toBeTruthy();
+        expect(at('face', id), id).toBeGreaterThan(0);
         // (a mask bigger than any: half a ball in front of the head)
         const p = inWindow(WINDOWS[hat], fit)(new THREE.SphereGeometry(0.33, 64, 48, 0, Math.PI).translate(HC.x, HC.y, HC.z)).attributes.position, v = new THREE.Vector3();
         let seen = 0;
         for (let i = 0; i < p.count; i++) {
           v.fromBufferAttribute(p, i);
           const out = Math.hypot(((v.x - x) / a) ** 2, ((v.y - y) / b) ** 2) ** 0.5, off = v.clone().sub(HC).divide(HR).length();
-          if (out < 0.97) seen++, expect(off, id).toBeGreaterThan(1);
-          else if (out > 1.2) expect(off, id).toBeLessThan(1.03);
+          // (what was beside the head lies down on its side: an opening can be as wide as the face)
+          const side = Math.hypot((v.x - HC.x) / HR.x, (v.y - HC.y) / HR.y);
+          if (out < 0.97 && side < 0.9) seen++, expect(off, `${id} with ${hat}`).toBeGreaterThan(1);
+          else if (out > 1.2) expect(off, `${id} with ${hat}`).toBeLessThan(1.03);
         }
-        expect(seen, id).toBeGreaterThan(20);
+        expect(seen, `${id} with ${hat}`).toBeGreaterThan(20);
+      }
+    }
+  });
+
+  it('what is worn on top of a hood lies further out than without it', () => {
+    for (const [hat, things] of Object.entries(OVER)) {
+      expect(at('hat', hat), hat).toBeGreaterThan(0);
+      for (const id of Object.keys(things)) {
+        const i = at('face', id);
+        expect(i, id).toBeGreaterThan(0);
+        // (the models are not loaded here; they go out in the same way)
+        if (!FACES[i].model) expect(box(faceOf(i, 0, '#5a3a24', 0, hat)!).max.z, id).toBeGreaterThan(box(faceOf(i, 0, '#5a3a24')!).max.z + 0.015);
       }
     }
   });

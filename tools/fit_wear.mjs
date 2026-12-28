@@ -243,7 +243,7 @@ function sit(name, set, P, idx) {
     };
   }
   if (kind === 'set') {
-    // laid on by hand: s: how much bigger; from -> to: this place goes there (in head sizes); ys: or heights piece by piece, [here, there] from below; form: its shape changed a little first
+    // laid on by hand: s: how much bigger; from -> to: this place goes there (in head sizes); ys: or heights piece by piece, [here, there] from below
     const [sx, sy, sz] = (Array.isArray(set.s) ? set.s : [set.s, set.s * 0.94, set.s]).map((v) => v * S), [fx, fy, fz] = set.from ?? [b.mid[0], b.lo[1], b.mid[2]], [tx, ty, tz] = set.to ?? [0, EDGE - 0.05, 0];
     const Y = (y) => {
       if (!set.ys) return ty + (y - fy) * sy;
@@ -252,8 +252,7 @@ function sit(name, set, P, idx) {
       while (i < t.length - 2 && y > t[i + 1][0]) i++;
       return t[i][1] + ((y - t[i][0]) * (t[i + 1][1] - t[i][1])) / (t[i + 1][0] - t[i][0]);
     };
-    const form = set.form ?? ((p) => p);
-    return { note: `by hand`, place: (p) => { const [x, y, z] = form(p); return onHead([tx + (x - fx) * sx, Y(y), tz + (z - fz) * sz], set.tip ?? 1); } };
+    return { note: `by hand`, place: ([x, y, z]) => onHead([tx + (x - fx) * sx, Y(y), tz + (z - fz) * sz], set.tip ?? 1) };
   }
   if (kind === 'wing') {
     const s = (set.wide ?? 0.92) * S, [sx, sy] = [s / b.size[0], (s / b.size[0]) * (set.h ?? 1)];
@@ -602,8 +601,9 @@ async function make(name) {
   if (add && !set.plain) o = paintParts(o, add());
 
   // onto the bone
-  const s = sit(name, set, set.bone ? own.P : o.P, set.bone ? own.idx : o.idx), pos = new Float32Array(o.P.length);
-  for (let i = 0; i < pos.length; i += 3) pos.set(set.bone && i >= own.P.length ? [o.P[i], o.P[i + 1], o.P[i + 2]] : s.place([o.P[i], o.P[i + 1], o.P[i + 2]]), i);
+  // (form: its shape changed a little on the way; its colours and its measures are read before)
+  const s = sit(name, set, set.bone ? own.P : o.P, set.bone ? own.idx : o.idx), form = set.form ?? ((p) => p), pos = new Float32Array(o.P.length);
+  for (let i = 0; i < pos.length; i += 3) pos.set(set.bone && i >= own.P.length ? [o.P[i], o.P[i + 1], o.P[i + 2]] : s.place(form([o.P[i], o.P[i + 1], o.P[i + 2]])), i);
   let idx = o.idx;
   if (set.less) idx = Uint32Array.from([...Array(idx.length / 3).keys()].map((t) => t * 3).flatMap((t) => (!((set.bone || set.own) && t >= own.idx.length) && set.less([0, 1, 2].map((k) => (o.P[idx[t] * 3 + k] + o.P[idx[t + 1] * 3 + k] + o.P[idx[t + 2] * 3 + k]) / 3)) ? [] : [idx[t], idx[t + 1], idx[t + 2]])));
   const room = set.room ?? (slot === 'hat' && !['ring', 'top'].includes(set.kind) && !set.open ? 1.05 : slot === 'face' ? 1.0 : 0);
