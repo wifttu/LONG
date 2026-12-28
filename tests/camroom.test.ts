@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
-import { camLift, CAM_SEE, CAM_STEEP, caveCut, CLIFF_AHEAD, CLIFF_STEEP, lensAngle, Lift, lookBehind, tileKey, type HeightAt, type View } from '../src/client/three/camroom';
+import { camLift, CAM_SEE, CAM_STEEP, caveCut, CLIFF_AHEAD, lensAngle, Lift, lookBehind, tileKey, type HeightAt, type View } from '../src/client/three/camroom';
 import { CaveRock } from '../src/client/three/caverock';
 import { peekAt, peeking, peekUniforms } from '../src/client/three/peek';
 import { toon } from '../src/client/three/toon';
@@ -64,46 +64,84 @@ describe('the camera behind the player', () => {
     expect(camLift(wall(7, 5))).toBe(0);
   });
 
-  it('looks over a low cliff at the player', () => {
+  it('looks over a low wall at the player', () => {
     for (const at of [0.4, 0.8, 1.5, 3]) {
       const v = wall(at, LEVEL_H);
       const p = PITCH + camLift(v);
       const c = lens(v, p);
       // the line from the lens to the player's shoulders clears the edge
       const see = CAM_SEE + ((c.y - CAM_SEE) * at) / c.x;
-      if (at < c.x) expect(see, `${at} tiles from the cliff`).toBeGreaterThan(LEVEL_H);
+      if (at < c.x) expect(see, `${at} tiles from the wall`).toBeGreaterThan(LEVEL_H);
       expect(headHidden(v, p)).toBe(false);
     }
   });
 
-  it('over a cliff, whose edge makes way, goes only as high as they show whole, or as the ground ahead of them shows', () => {
-    const cliff = (at: number, h: number) => {
-      const v = wall(at, h);
-      return { ...v, ground: v.height, built: null };
-    };
-    let last = 9;
-    for (const at of [0.3, 0.5, 0.8, 1.2, 1.6, 2, 3, 4]) {
-      const v = cliff(at, LEVEL_H);
-      const p = PITCH + camLift(v);
-      expect(p, `${at} tiles from the cliff`).toBeLessThanOrEqual(CLIFF_STEEP + 0.001);
-      expect(p, `${at} tiles from the cliff`).toBeLessThanOrEqual(last);
-      last = p;
-      const c = lens(v, p);
-      expect(at > c.x || c.y > LEVEL_H + 0.29).toBe(true);
-      // not as steep as it could be: they show down to their shoes over the edge by themselves
-      if (p < CLIFF_STEEP - 0.001 && at < c.x) expect(0.12 + ((c.y - 0.12) * at) / c.x, `${at} tiles from the cliff`).toBeGreaterThan(LEVEL_H);
-    }
-    // a high one: steeper, but the ground in front of them shows from CLIFF_AHEAD on, and it is less steep than over a house
-    for (const at of [0.35, 1, 2]) {
-      const v = cliff(at, LEVEL_H * 2);
-      const p = PITCH + camLift(v);
-      const c = lens(v, p);
-      expect((c.y * (at + CLIFF_AHEAD)) / (c.x + CLIFF_AHEAD)).toBeGreaterThan(LEVEL_H * 2);
-      expect(p).toBeLessThan(PITCH + camLift(wall(at, LEVEL_H * 2)));
+  /** the same, but it is the land that rises there */
+  const land = (v: View): View => ({ ...v, ground: v.height, built: null });
+
+  it('leaves the view as the player set it under a cliff', () => {
+    for (const at of [0.3, 0.5, 0.8, 1.2, 1.6, 2, 3, 4, 5]) for (const yaw of [0.6, 1.2, Math.PI / 2, 2.2]) {
+      const v = wall(at, LEVEL_H);
+      expect(camLift(land({ ...v, yaw })), `${at} tiles from the cliff, yaw ${yaw}`).toBe(0);
+      // (over a wall as high it goes up)
+      if (at < 2 && yaw === Math.PI / 2) expect(camLift(v)).toBeGreaterThan(0.1);
     }
     // a house on top of it all: looked over as ever
     const house = wall(1, 4);
     expect(camLift({ ...house, ground: () => 0, built: house.height })).toBeCloseTo(camLift(house), 6);
+  });
+
+  it('leaves it alone on slopes, up and down, wherever the camera is', () => {
+    // three tiles long and one or three wide, up to a wide terrace, with cliffs on both sides
+    for (const wide of [1, 3]) {
+      const slope: HeightAt = (x, z) => (x >= 3 ? LEVEL_H : x > 0 && Math.abs(z) < wide / 2 ? (x / 3) * LEVEL_H : 0);
+      for (let k = 0; k < 8; k++) for (const way of [1, -1]) {
+        const lift = new Lift();
+        const v = land(view(slope, 0, 0, (k * Math.PI) / 4));
+        for (let i = 0; i <= 150; i++) {
+          v.x = way > 0 ? -2 + i * 0.06 : 7 - i * 0.06;
+          v.vx = way * 3.6;
+          v.feet = slope(v.x, 0);
+          v.tx += (v.x - v.tx) * (i ? 0.15 : 1);
+          v.ty += (v.feet + HEAD - v.ty) * (i ? 0.1 : 1);
+          lift.follow(v, 1 / 60);
+          expect(lift.up, `${wide} wide, camera ${k * 45}°, ${v.x.toFixed(1)} along`).toBe(0);
+        }
+      }
+    }
+  });
+
+  it('goes up only over a cliff two steps high, until the ground shows not too far ahead', () => {
+    let last = 9;
+    for (const at of [0.35, 1, 2, 3, 4]) {
+      const v = land(wall(at, LEVEL_H * 2));
+      const p = PITCH + camLift(v);
+      const c = lens(v, p);
+      if (at < c.x) expect((c.y * (at + CLIFF_AHEAD)) / (c.x + CLIFF_AHEAD), `${at} tiles from the cliff`).toBeGreaterThan(LEVEL_H * 2);
+      expect(p).toBeLessThan(0.95);
+      expect(p).toBeLessThan(last);
+      last = p;
+    }
+    // the higher it stands over them the more, without a jump: they walk up beside it
+    let was = 0;
+    for (let h = LEVEL_H; h < LEVEL_H * 2; h += 0.02) {
+      const up = camLift(land(wall(1.5, h)));
+      expect(up - was, `${h.toFixed(2)} high`).toBeLessThan(0.05);
+      expect(up).toBeGreaterThanOrEqual(was - 0.001);
+      was = up;
+    }
+    expect(was).toBeGreaterThan(0.2);
+  });
+
+  it('keeps the lens over the ground when it is set low, and only just', () => {
+    for (const pitch of [0, 0.06, 0.2]) for (const at of [0.4, 1.5, 3, 4.2]) {
+      const v = land({ ...wall(at, LEVEL_H), pitch });
+      const p = pitch + camLift(v);
+      const c = lens(v, p);
+      expect(c.y).toBeGreaterThan(LEVEL_H + 0.29);
+      expect(c.y).toBeLessThan(LEVEL_H + 0.36);
+      expect(lensAngle(v, p)).toBeCloseTo(p, 3);
+    }
   });
 
   it('goes up and down like a soft spring', () => {
@@ -155,7 +193,7 @@ describe('the camera behind the player', () => {
   const map = generateWorld(DEFAULT_CONFIG.Seed);
   const H: HeightAt = (x, z) => Math.max(0, groundAt(map, x * TILE, z * TILE));
 
-  it.each([['cliffs that make way', true], ['only looking over them', false]])('glides on a long walk over the main island: no jumps, no lens in the ground, the head in view (%s)', (_, open) => {
+  it.each([['ground that makes way', true], ['looking over everything', false]])('glides on a long walk over the main island: no jumps, no lens in the ground, the head in view (%s)', (_, open) => {
     // a steady pseudo-random walk, turning now and then, like a player crossing cliffs and ramps
     let seed = 7;
     const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
@@ -166,6 +204,7 @@ describe('the camera behind the player', () => {
     };
     let frames = 0;
     let hidden = 0;
+    let turned = 0;
     for (let trip = 0; trip < 40; trip++) {
       let x = 0;
       let z = 0;
@@ -206,17 +245,19 @@ describe('the camera behind the player', () => {
         expect(Math.abs(p - was) * DEG, `trip ${trip}, frame ${f}`).toBeLessThan(5);
         const c = lens(v, p);
         expect(H(c.x, c.z), `trip ${trip}, frame ${f}`).toBeLessThan(c.y);
-        // (from as steep as it goes for a cliff, the edge makes way: peek.ts)
-        if (headHidden(v, p) && !(open && p > CLIFF_STEEP - 0.05)) hidden++;
+        if (headHidden(v, p)) hidden++;
+        turned += Math.abs(p - was);
         was = p;
         frames++;
       }
     }
-    expect(hidden / frames).toBeLessThan(0.02);
+    // the ground makes way itself (peek.ts): the view hardly ever turns by itself. Else it goes up, so that the head shows
+    if (open) expect((turned * DEG) / (frames * dt)).toBeLessThan(1);
+    else expect(hidden / frames).toBeLessThan(0.02);
   });
 });
 
-describe('a cliff that makes way for the player at its foot', () => {
+describe('ground that makes way for the player', () => {
   it('is drawn with the shaders that leave it out', () => {
     const m = peeking(toon({ vertexColors: true }, 0), true);
     const { vertexShader, fragmentShader } = THREE.ShaderLib.toon;
@@ -234,12 +275,28 @@ describe('a cliff that makes way for the player at its foot', () => {
     const map = generateWorld(DEFAULT_CONFIG.Seed);
     const [x, z] = [506.5, 488.6];
     peekAt(map, x, 0.3, z, 1, 0, true);
-    const { uPeek, uPeekTo, uPeekLand } = peekUniforms;
+    const { uPeek, uPeekTo, uPeekOn, uPeekLand } = peekUniforms;
     const { width, data } = uPeekLand.value.image as unknown as { width: number; data: Float32Array };
-    const high = (tx: number, tz: number) => data[(tz - uPeekTo.value.z) * width + tx - uPeekTo.value.y];
-    expect(high(506, 488)).toBeCloseTo(groundAt(map, x * TILE, z * TILE), 5);
-    expect(high(506, 489) - high(506, 488)).toBeCloseTo(LEVEL_H, 5);
+    /** as the shaders look it up: between the four corners of the tile */
+    const high = (px: number, pz: number) => {
+      const [tx, tz] = [Math.floor(px), Math.floor(pz)];
+      const i = ((tz - uPeekTo.value.z) * width + tx - uPeekTo.value.y) * 4;
+      const [u, v] = [px - tx, pz - tz];
+      return (data[i] * (1 - u) + data[i + 1] * u) * (1 - v) + (data[i + 3] * (1 - u) + data[i + 2] * u) * v;
+    };
+    const H = (px: number, pz: number) => groundAt(map, px * TILE, pz * TILE);
+    expect(high(506.5, 489.5) - high(506.5, 488.5)).toBeCloseTo(LEVEL_H, 5);
     expect(uPeek.value.w).toBeGreaterThan(0.3);
+    expect(uPeekOn.value.toArray().map((q) => +q.toFixed(4))).toEqual([+H(x, z).toFixed(4), 0, 0]);
+    // on a slope: the ground under them and which way it rises, and every bit of the land around
+    const top = map.ramp.findIndex((r, i) => r > 0 && ((r >> 3) & 3) === 0 && (r & 7) === 2 && i % map.w > 400);
+    const [rx, rz] = [(top % map.w) + 1.3, Math.floor(top / map.w) + 0.4];
+    peekAt(map, rx, H(rx, rz), rz, 1, 0, true);
+    expect(uPeekOn.value.x).toBeCloseTo(H(rx, rz), 5);
+    expect(uPeekOn.value.y).toBeCloseTo((H(rx + 0.2, rz) - H(rx - 0.2, rz)) / 0.4, 4);
+    expect(uPeekOn.value.y).toBeCloseTo(-LEVEL_H / 3, 4);
+    expect(uPeekOn.value.z).toBeCloseTo(0, 5);
+    for (let dz = -5; dz <= 5; dz += 0.7) for (let dx = -5; dx <= 5; dx += 0.7) expect(high(rx + dx, rz + dz)).toBeCloseTo(H(rx + dx, rz + dz), 4);
     peekAt(map, x, 0.3, z, 1, 0, false);
     expect(uPeek.value.w).toBe(0);
   });

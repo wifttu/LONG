@@ -1,9 +1,9 @@
-// A cliff's edge makes way for the player at its foot. The camera looks down
-// over the edge (camroom.ts), but right under a cliff even that shows no more
-// than their hair. So whatever of the ground is still between the lens and
-// their body is left out, just around the body: they show whole, standing on
-// the ground at the foot. Only ground, never houses, and only down to the
-// line where the cliff meets that ground: nothing of its inside ever shows.
+// The ground makes way for the player. The camera stays as they set it on
+// slopes and under cliffs (camroom.ts), so the land can come between it and
+// them. Whatever of it lies between the lens and their body is left out, just
+// around the body: they show whole, standing on the ground they stand on. Only
+// ground, never houses, and only where one looks out of it again on the
+// player's side: nothing of its inside ever shows.
 
 import * as THREE from 'three';
 import { tileCorners } from '../../shared/world/height';
@@ -14,8 +14,9 @@ const LAND = 32;
 /** Room around the body (tiles). */
 const ROOM = 0.44;
 
-const land = new Float32Array(LAND * LAND);
-const landTex = new THREE.DataTexture(land, LAND, LAND, THREE.RedFormat, THREE.FloatType);
+/** each tile's height at its four corners: nw, ne, se, sw */
+const land = new Float32Array(LAND * LAND * 4);
+const landTex = new THREE.DataTexture(land, LAND, LAND, THREE.RGBAFormat, THREE.FloatType);
 landTex.needsUpdate = true;
 
 const uniforms = {
@@ -23,6 +24,8 @@ const uniforms = {
   uPeek: { value: new THREE.Vector4(0, 0, 0, 0) },
   /** how high over the feet their head ends; the corner of the known tiles */
   uPeekTo: { value: new THREE.Vector3(1, 0, 0) },
+  /** the ground they stand on: its height there, and how it rises along x and z */
+  uPeekOn: { value: new THREE.Vector3() },
   uPeekLand: { value: landTex },
 };
 
@@ -33,7 +36,15 @@ const uniforms = {
  */
 const GLSL = /* glsl */ `
 #define EDGE 0.14
-uniform vec4 uPeek; uniform vec3 uPeekTo; uniform highp sampler2D uPeekLand;
+uniform vec4 uPeek; uniform vec3 uPeekTo; uniform vec3 uPeekOn; uniform highp sampler2D uPeekLand;
+float landAt(vec2 g) {
+  vec2 q = g - uPeekTo.yz;
+  ivec2 t = ivec2(floor(q));
+  if (t.x < 0 || t.y < 0 || t.x >= ${LAND} || t.y >= ${LAND}) return 1e6;
+  vec4 h = texelFetch(uPeekLand, t, 0);
+  q = fract(q);
+  return mix(mix(h.x, h.y, q.x), mix(h.w, h.z, q.x), q.y);
+}
 float peeks(vec3 at, float from) {
   if (uPeek.w <= 0.0 || at.y < uPeek.y + from) return 9.0;
   vec3 v = at - cameraPosition;
@@ -49,12 +60,15 @@ float peeks(vec3 at, float from) {
   float lean = far / length(vec2(far, cameraPosition.y - uPeek.y - 0.5));
   float off = length(vec2(side, up * lean)) - uPeek.w;
   if (off > EDGE) return 9.0;
-  // and where it comes down to the ground they stand on: still under the cliff?
-  float down = v.y < -0.0001 ? (uPeek.y - cameraPosition.y) / v.y : 1e6;
-  vec2 g = cameraPosition.xz + v.xz * min(down, far / along);
-  ivec2 t = ivec2(floor(g - uPeekTo.yz));
-  if (t.x < 0 || t.y < 0 || t.x >= ${LAND} || t.y >= ${LAND}) return 9.0;
-  return texelFetch(uPeekLand, t, 0).r < uPeek.y + 0.3 ? max(off, 0.0) : 9.0;
+  // and is it out of the hill again on its way there, or where it comes down to the ground they stand on?
+  float fall = v.y - dot(uPeekOn.yz, v.xz);
+  float down = fall < -0.0001 ? (uPeekOn.x + dot(uPeekOn.yz, cameraPosition.xz - uPeek.xz) - cameraPosition.y) / fall : 1e6;
+  float end = min(down, far / along);
+  for (int i = 0; i < 6; i++) {
+    vec3 g = cameraPosition + v * mix(end, 1.0, float(i) / 6.0);
+    if (landAt(g.xz) < g.y + (i == 0 ? 0.02 : -0.02)) return max(off, 0.0);
+  }
+  return 9.0;
 }
 `;
 
@@ -105,11 +119,16 @@ export function peekAt(map: WorldMap, x: number, feet: number, z: number, rise: 
   if (of !== map || around !== `${x0},${z0}`) {
     of = map;
     around = `${x0},${z0}`;
-    for (let j = 0; j < LAND; j++) for (let i = 0; i < LAND; i++) land[j * LAND + i] = Math.max(...tileCorners(map, x0 + i, z0 + j));
+    for (let j = 0; j < LAND; j++) for (let i = 0; i < LAND; i++) land.set(tileCorners(map, x0 + i, z0 + j), (j * LAND + i) * 4);
     landTex.needsUpdate = true;
     uniforms.uPeekTo.value.set(rise, x0, z0);
   }
   uniforms.uPeekTo.value.x = rise;
+  const [nw, ne, se, sw] = tileCorners(map, Math.floor(x), Math.floor(z));
+  const u = x - Math.floor(x);
+  const v = z - Math.floor(z);
+  const [ax, az] = [(ne - nw) * (1 - v) + (se - sw) * v, (sw - nw) * (1 - u) + (se - ne) * u];
+  uniforms.uPeekOn.value.set(nw + (ne - nw) * u + ((sw - nw) * (1 - u) + (se - ne) * u) * v, ax, az);
   p.set(x, feet, z, ROOM + wide);
 }
 

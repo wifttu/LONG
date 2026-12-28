@@ -379,7 +379,8 @@ describe('dressed players in the game', () => {
 
 describe('the shapes of the wardrobe', async () => {
   const THREE = await import('three');
-  const { SPINE, clothesOf, faceOf, hatOf, neckOf, packOf } = await import('../src/client/three/dress');
+  const { MASKS, SPINE, WINDOWS, clothesOf, faceOf, hatOf, inWindow, neckOf, packOf } = await import('../src/client/three/dress');
+  const { HC, HR } = await import('../src/client/three/wearkit');
   const { FACE_PAINT } = await import('../src/client/three/facepaint');
   type Obj = InstanceType<typeof THREE.Object3D>;
   /** the room a thing takes up (what of it is further forward than `from`); no point of it may be broken */
@@ -420,6 +421,36 @@ describe('the shapes of the wardrobe', async () => {
           expect(b.max.z, d.id).toBeLessThan(0.1);
         } else if (slot === 'pack' && d.id !== 'paperplanes') expect(b.max.z, d.id).toBeLessThan(d.theme === 'tail' ? -0.02 : -0.09);
         if (slot === 'face') expect(b.max.z, d.id).toBeGreaterThan(0.15);
+      }
+    }
+  });
+
+  it('the space helmet ends at the chin: shoulders, arms and hands show under it', () => {
+    const file = readFileSync('public/assets/models/wear_hat_astronaut.glb');
+    const gltf = JSON.parse(file.subarray(20, 20 + file.readUInt32LE(12)).toString('utf8')) as {
+      nodes: { mesh?: number; scale?: number[]; translation?: number[] }[]; meshes: { primitives: { attributes: { POSITION: number } }[] }[]; accessors: { min: number[]; componentType: number; normalized?: boolean }[];
+    };
+    const node = gltf.nodes.find((n) => n.mesh !== undefined)!, a = gltf.accessors[gltf.meshes[node.mesh!].primitives[0].attributes.POSITION];
+    const unit = a.normalized ? (a.componentType === 5122 ? 32767 : 127) : 1;
+    // (over the head's bone, which is at the neck)
+    expect((a.min[1] / unit) * (node.scale?.[1] ?? 1) + (node.translation?.[1] ?? 0)).toBeGreaterThan(-0.005);
+  });
+
+  it('a mask over the whole face is seen through the window of a closed helmet, and nothing of it comes out beside it', () => {
+    for (const [hat, [x, y, a, b]] of Object.entries(WINDOWS)) {
+      expect(at('hat', hat), hat).toBeGreaterThan(0);
+      for (const [id, fit] of Object.entries(MASKS)) {
+        expect(FACES[at('face', id)].model, id).toBeTruthy();
+        // (a mask bigger than any: half a ball in front of the head)
+        const p = inWindow(WINDOWS[hat], fit)(new THREE.SphereGeometry(0.33, 64, 48, 0, Math.PI).translate(HC.x, HC.y, HC.z)).attributes.position, v = new THREE.Vector3();
+        let seen = 0;
+        for (let i = 0; i < p.count; i++) {
+          v.fromBufferAttribute(p, i);
+          const out = Math.hypot(((v.x - x) / a) ** 2, ((v.y - y) / b) ** 2) ** 0.5, off = v.clone().sub(HC).divide(HR).length();
+          if (out < 0.97) seen++, expect(off, id).toBeGreaterThan(1);
+          else if (out > 1.2) expect(off, id).toBeLessThan(1.03);
+        }
+        expect(seen, id).toBeGreaterThan(20);
       }
     }
   });

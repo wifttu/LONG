@@ -513,7 +513,7 @@
   "wear_hat_alien": {"file":"wear_hat_alien.glb","asMade":true,"later":true,"tones":["#89ceae","#91d6ac","#272e2b","#fa9bb4","#ff8685","#a3dfad","#93d6bf"],"top":0.692},
   "wear_hat_angler": {"file":"wear_hat_angler.glb","asMade":true,"later":true,"tones":["#545986","#1f1b23","#8889b0","#9b8f9c","#d5cdc8","#f4f2f0"],"top":0.703},
   "wear_hat_antlers": {"file":"wear_hat_antlers.glb","asMade":true,"later":true,"tones":["#c59368","#957255","#b6a356","#bcb5ae","#e9e7e3","#7fae4c","#94c25a","#5f9440","#fffaf0","#f3c446","#d9453f","#7a5a35","#c59a45","#ffe9a0"],"top":0.73},
-  "wear_hat_astronaut": {"file":"wear_hat_astronaut.glb","asMade":true,"later":true,"tones":["#e0d7cc","#6a5f5b","#beb5b1","#7a6f68","#fed57a","#c97448","#a05c49","#f3843d"],"top":0.56},
+  "wear_hat_astronaut": {"file":"wear_hat_astronaut.glb","asMade":true,"later":true,"tones":["#e0d7cc","#6a5f5b","#beb5b1","#7a6f68","#fed57a","#c97448","#a05c49","#f3843d"],"top":0.537},
   "wear_hat_aurora": {"file":"wear_hat_aurora.glb","asMade":true,"later":true,"tones":["#868e93","#b5c2d0","#c6d5dc","#a3a2d3","#94e5a7","#91bed3","#9ce2bf","#d29ced","#79a89a"],"top":0.664},
   "wear_hat_aviator": {"file":"wear_hat_aviator.glb","asMade":true,"later":true,"tones":["#915837","#b47c54","#3c3024","#b08f6e","#d0b491","#bbcfce"],"top":0.51},
   "wear_hat_avocado": {"file":"wear_hat_avocado.glb","asMade":true,"later":true,"tones":["#51623d","#bac86b","#eee992","#bfaa70","#648957","#80a655","#a86535"],"top":0.679},

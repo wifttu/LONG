@@ -243,7 +243,7 @@ function sit(name, set, P, idx) {
     };
   }
   if (kind === 'set') {
-    // laid on by hand: s: how much bigger; from -> to: this place goes there (in head sizes); ys: or heights piece by piece, [here, there] from below
+    // laid on by hand: s: how much bigger; from -> to: this place goes there (in head sizes); ys: or heights piece by piece, [here, there] from below; form: its shape changed a little first
     const [sx, sy, sz] = (Array.isArray(set.s) ? set.s : [set.s, set.s * 0.94, set.s]).map((v) => v * S), [fx, fy, fz] = set.from ?? [b.mid[0], b.lo[1], b.mid[2]], [tx, ty, tz] = set.to ?? [0, EDGE - 0.05, 0];
     const Y = (y) => {
       if (!set.ys) return ty + (y - fy) * sy;
@@ -252,7 +252,8 @@ function sit(name, set, P, idx) {
       while (i < t.length - 2 && y > t[i + 1][0]) i++;
       return t[i][1] + ((y - t[i][0]) * (t[i + 1][1] - t[i][1])) / (t[i + 1][0] - t[i][0]);
     };
-    return { note: `by hand`, place: ([x, y, z]) => onHead([tx + (x - fx) * sx, Y(y), tz + (z - fz) * sz], set.tip ?? 1) };
+    const form = set.form ?? ((p) => p);
+    return { note: `by hand`, place: (p) => { const [x, y, z] = form(p); return onHead([tx + (x - fx) * sx, Y(y), tz + (z - fz) * sz], set.tip ?? 1); } };
   }
   if (kind === 'wing') {
     const s = (set.wide ?? 0.92) * S, [sx, sy] = [s / b.size[0], (s / b.size[0]) * (set.h ?? 1)];

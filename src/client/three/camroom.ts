@@ -1,27 +1,28 @@
-// Where the camera stands: behind the player and always as far away as they
-// set it. It never moves in by itself. With a cliff or a house between them it
-// goes up instead, just far enough to look over the edge at the player, and
-// gently. It never stands inside either. In the cave there is no going up, with
-// a roof on it: there the rock in the way sinks into the ground. Distances are
-// in tiles, angles in radians. No three.js in here, so the tests use it as it is.
+// Where the camera stands: behind the player, as far away as they set it and
+// looking the way they set it. It never moves in by itself, and slopes and
+// cliffs don't turn it either: what of the ground hides the player makes way
+// (peek.ts). Only with a house or a wall between them it goes up, just far
+// enough to look over the edge at the player, and gently. It never stands
+// inside anything. In the cave there is no going up, with a roof on it: there
+// the rock in the way sinks into the ground. Distances are in tiles, angles in
+// radians. No three.js in here, so the tests use it as it is.
 
 /** The lens stays this far above whatever is under it. */
 const CLEAR = 0.3;
 /** What has to show of the player over a house or a wall: everything from this high above their feet (the head and a bit of the shoulders). */
 export const CAM_SEE = 0.6;
 /**
- * Over a cliff they should show down to their shoes, but for that the camera
- * goes no steeper than CLIFF_STEEP: from higher up only their hair would show.
- * What the edge still hides then, makes way (peek.ts). Only so that the ground
- * shows from CLIFF_AHEAD in front of them, it goes higher: over high cliffs.
+ * Only a cliff higher than this over their feet, two steps of the land, would
+ * fill the whole picture. There it goes up just so far that the ground shows
+ * from CLIFF_AHEAD in front of them, as it does behind a cliff one step high.
  */
-export const CLIFF_SEE = 0.12;
-export const CLIFF_STEEP = 0.8;
-export const CLIFF_AHEAD = 2.8;
+export const CLIFF_HIGH = 1.7;
+export const CLIFF_AHEAD = 8;
 /** The steepest the camera goes by itself: straight above, a hand's width past it for a player with their back to a house. */
 export const CAM_STEEP = 1.63;
-/** It starts to go up this far before the lens would touch a wall. */
+/** It starts to go up this far before the lens would touch a wall, and before higher ground on any side of it. */
 const EARLY = 1;
+const EARLY_GROUND = 2.2;
 /** How long it takes to go up, and to come down again (seconds). */
 const RISE = 0.26;
 const FALL = 0.8;
@@ -38,7 +39,7 @@ export type Behind = number[];
 export interface View {
   /** everything: the lens is never in it */
   height: HeightAt;
-  /** outdoors, the two parts of it: the ground, whose edges make way, and what is built on it (none near: null) */
+  /** outdoors, the two parts of it: the ground, which makes way, and what is built on it (none near: null) */
   ground?: HeightAt;
   built?: HeightAt | null;
   /** the player's body: where it is, how high its feet are, how it moves (tiles a second) */
@@ -116,10 +117,9 @@ function lowest(from: number, ok: (p: number) => boolean): number {
  * stands behind them, or with the lens in front of it. `y`: height of the point
  * the camera looks at; `see`: the height from which on the player has to show;
  * `gap`: how far the lens stays off a wall; `lag`: how much further back that
- * point is than the player; `cliff`: how high their feet are, if it is a
- * cliff's edge that stands there, which makes way.
+ * point is than the player.
  */
-export function camAngle(b: Behind, pitch: number, dist: number, y: number, see: number, gap: number, lag = 0, cliff?: number): number {
+export function camAngle(b: Behind, pitch: number, dist: number, y: number, see: number, gap: number, lag = 0): number {
   const low = y + Math.sin(pitch) * dist - CLEAR; // where the lens is without going up
   return lowest(pitch, (p) => {
     const back = Math.cos(p) * dist + lag;
@@ -134,10 +134,57 @@ export function camAngle(b: Behind, pitch: number, dist: number, y: number, see:
         if (h > low && low + (h - low) * (1 - off / EARLY) > lens) return false;
       } else if (d >= back) {
         if (h > lens) return false;
-      } else if (d > 0 && h > see + ((lens - see) * d) / back) {
-        // between them, above the line from the lens to the player
-        if (cliff === undefined || p < CLIFF_STEEP || h > cliff + ((lens - cliff) * (d + CLIFF_AHEAD)) / (back + CLIFF_AHEAD)) return false;
-      }
+      } else if (d > 0 && h > see + ((lens - see) * d) / back) return false; // between them, above the line from the lens to the player
+    }
+    return true;
+  });
+}
+
+/** The same for the ground, which makes way itself: over a high cliff only (`feet`: how high the player's are). */
+function cliffAngle(b: Behind, pitch: number, dist: number, y: number, feet: number, lag: number): number {
+  let high = false;
+  for (let i = 1; i < b.length && !high; i += 2) high = b[i] > feet + CLIFF_HIGH;
+  if (!high) return pitch;
+  return lowest(pitch, (p) => {
+    const back = Math.cos(p) * dist + lag;
+    const lens = y + Math.sin(p) * dist - CLEAR - feet;
+    for (let i = 0; i < b.length; i += 2) {
+      const d = b[i];
+      if (d >= back) break;
+      const h = b[i + 1] - feet;
+      if (d <= 0 || h <= CLIFF_HIGH) continue;
+      // (the lower the cliff, the less it asks for)
+      const ahead = CLIFF_AHEAD / Math.min(1, h - CLIFF_HIGH);
+      if (h > (lens * (d + ahead)) / (back + ahead)) return false;
+    }
+    return true;
+  });
+}
+
+/**
+ * The lowest angle with the lens over the ground around where it will be when
+ * it has got up there: the nearer higher ground is, on whatever side, the more
+ * of it counts. So the camera rises slowly while the player walks along, and is
+ * up when the lens gets there.
+ */
+function groundAngle(v: View, ground: HeightAt): number {
+  const low = v.ty + Math.sin(v.pitch) * v.dist - CLEAR;
+  const sin = Math.sin(v.yaw);
+  const cos = Math.cos(v.yaw);
+  const far = v.gap + EARLY_GROUND;
+  return lowest(v.pitch, (p) => {
+    const back = Math.cos(p) * v.dist;
+    const lens = v.ty + Math.sin(p) * v.dist - CLEAR;
+    const x = v.tx + v.vx * RISE + sin * back;
+    const z = v.tz + v.vz * RISE + cos * back;
+    for (let tz = Math.floor(z - far); tz <= z + far; tz++) for (let tx = Math.floor(x - far); tx <= x + far; tx++) {
+      // the nearest bit of this tile
+      const nx = Math.max(tx + 0.001, Math.min(tx + 0.999, x));
+      const nz = Math.max(tz + 0.001, Math.min(tz + 0.999, z));
+      const k = 1 - Math.max(0, Math.hypot(nx - x, nz - z) - v.gap) / EARLY_GROUND;
+      if (k <= 0) continue;
+      const h = ground(nx, nz);
+      if (h > lens && low + (h - low) * k * k * (3 - 2 * k) > lens) return false;
     }
     return true;
   });
@@ -164,17 +211,17 @@ const found: Behind = [];
 /** How much higher than the player's own angle the camera should be. */
 export function camLift(v: View): number {
   if (!v.ground) return liftOver(v, v.height, false);
-  const up = liftOver(v, v.ground, true);
+  const up = Math.max(groundAngle(v, v.ground) - v.pitch, liftOver(v, v.ground, true));
   return v.built ? Math.max(up, liftOver(v, v.built, false)) : up;
 }
 
 /** The same for one part of what is around. */
-function liftOver(v: View, height: HeightAt, cliff: boolean): number {
-  const see = v.feet + (cliff ? CLIFF_SEE : CAM_SEE);
+function liftOver(v: View, height: HeightAt, ground: boolean): number {
+  const see = v.feet + CAM_SEE;
   const sin = Math.sin(v.yaw);
   const cos = Math.cos(v.yaw);
   const lag = (v.tx - v.x) * sin + (v.tz - v.z) * cos;
-  const reach = v.dist + v.gap + EARLY + Math.max(0, lag);
+  const reach = v.dist + (ground ? 0 : v.gap + EARLY) + Math.max(0, lag);
   let up = 0;
   for (const l of LOOKS) {
     if (l.soon && !v.vx && !v.vz) continue;
@@ -184,7 +231,8 @@ function liftOver(v: View, height: HeightAt, cliff: boolean): number {
     if ((l.side || l.soon) && height(x, z) > v.feet + CAM_SEE) continue;
     const a = v.yaw + l.turn;
     lookBehind(height, x, z, Math.sin(a), Math.cos(a), reach, found, l.turn ? 0.2 : 0.1);
-    up = Math.max(up, l.part * (camAngle(found, v.pitch, v.dist, v.ty, see, v.gap, lag, cliff ? v.feet : undefined) - v.pitch));
+    const angle = ground ? cliffAngle(found, v.pitch, v.dist, v.ty, v.feet, lag) : camAngle(found, v.pitch, v.dist, v.ty, see, v.gap, lag);
+    up = Math.max(up, l.part * (angle - v.pitch));
   }
   return up;
 }

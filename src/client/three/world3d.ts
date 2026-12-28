@@ -765,7 +765,7 @@ export class World3D implements SceneApi {
   camPitch = 0.38;
   camDist = 4.6;
   private camDistTarget = 4.6;
-  /** how much steeper than camPitch the camera looks, to see the player over what stands behind them */
+  /** how much steeper than camPitch the camera looks, to see the player over a house or a wall behind them */
   private lift = new Lift();
   private camPitchWas = 0.38;
   /** where my body was drawn last frame, and how it moves (tiles a second) */
@@ -1592,9 +1592,10 @@ export class World3D implements SceneApi {
     this.camTarget.z += (this.myZ - this.camTarget.z) * k;
     this.camTarget.y += (gy + this.eyeUp() - this.camTarget.y) * (1 - Math.exp(-6 * dt));
     this.camDist += (this.camDistTarget - this.camDist) * (1 - Math.exp(-8 * dt));
-    // always as far away as the player set it. With a cliff or a house between
-    // them it goes up, just enough to see the player over it (not in the map
-    // editor, which looks down from high above anyway)
+    // always as far away as the player set it, and on slopes and under cliffs at
+    // the angle they set. With a house or a wall between them it goes up, just
+    // enough to see the player over it (not in the map editor, which looks down
+    // from high above anyway)
     const dist = this.camDist;
     const cave = this.underground;
     if (this.editMode) this.lift.set(0);
@@ -1642,7 +1643,7 @@ export class World3D implements SceneApi {
     // looking down from above, it looks a little ahead of the player: more of the way in front shows
     const ahead = this.lift.up ? Math.max(0.25 * dist * Math.min(1, this.lift.up / 0.9), 0.02 * dist - back) : 0;
     this.camera.lookAt(this.camTarget.x - sinY * ahead, this.camTarget.y, this.camTarget.z - cosY * ahead);
-    // a cliff's edge between us makes way for my body, where it is drawn
+    // the ground between us makes way for my body, where it is drawn
     const mine = this.ents.get(state.myId);
     const at = mine?.root.position;
     peekAt(state.map, at?.x ?? this.myX, gy, at?.z ?? this.myZ, 1 + (mine?.mount?.rise ?? 0), mine?.mount ? 0.25 : 0, !this.interior && !cave && !this.editMode);

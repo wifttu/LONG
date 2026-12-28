@@ -62,7 +62,8 @@ export class GrassField {
           vec2 p = aOff.xz;
           float d = length(p - uPlayer.xz);
           float fade = 1.0 - smoothstep(uRadius * 0.7, uRadius, d);
-          float h = position.y * aOff.w * fade;
+          // (right in front of a lens that stands low over it, a blade would fill the picture)
+          float h = position.y * aOff.w * fade * smoothstep(0.4, 1.6, distance(aOff.xyz, cameraPosition));
           float c = cos(p.x * 7.13 + p.y * 3.7), s = sin(p.x * 7.13 + p.y * 3.7);
           vec3 lp = vec3(position.x * c, h, position.x * s);
           float k = h * h * 14.0;

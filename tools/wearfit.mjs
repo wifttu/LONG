@@ -12,6 +12,8 @@
 import { knitted } from './wearnecks.mjs';
 
 const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
+/** from 0 to 1, softly */
+const ease = (t) => { const x = clamp(t, 0, 1); return x * x * (3 - 2 * x); };
 
 /** A flat ring (a mane, petals) round the player's face: rx, ry: half its hole; wide: how wide the ring becomes; z: where it lies. */
 const ringed = ({ rx, ry, y: cy, wide, z: at, d }) => ([x, y, z]) => {
@@ -67,7 +69,21 @@ export const FIT = {
   hat_elephant: { inner: '#e3aeb4' },
   hat_gat: { inner: '#56504d' },
   // ---------------------------------------------------------------- helmets and hoods
-  hat_astronaut: { kind: 'set', s: [3.1, 3, 3.15], from: [0, 0.33, 0], to: [0, 1.12, -0.05], tip: 0.2 },
+  // (its rim ends at the chin and is narrower than the shell, so that shoulders, arms and hands show under it: the bar below
+  // the opening is pressed together, the opening stays as high as it was; at the back it still goes round the jetpack's tips)
+  hat_astronaut: {
+    kind: 'set',
+    s: [2.7, 1, 2.74],
+    to: [0.035, 0, 0.02],
+    from: [0, 0, 0],
+    ys: [[-0.428, -0.92], [-0.219, -0.5], [0.14, 0.485], [0.426, 1.319]],
+    form: ([x, y, z]) => { const t = ease((-0.13 - y) / 0.2); return [x * (1 - 0.12 * t), y, z * (1 - (z < 0 ? 0.05 : 0.12) * t)]; },
+    tip: 0.2,
+    room: 0,
+    lined: 0,
+    tris: 3200,
+    error: 0.012,
+  },
   hat_diver: { kind: 'set', s: [3.6, 3, 4.3], from: [0, 0, 0], to: [0, 0, 0], ys: [[-0.5, -1.3], [-0.25, -0.95], [-0.07, -0.55], [0.24, 0.42], [0.38, 1.12], [0.5, 1.34]], tip: 0.2 },
   hat_ninja: { kind: 'set', s: [3.8, 3, 3.7], from: [0, 0, 0.085], to: [0, 0, 0], ys: [[-0.41, -1.2], [-0.3, -0.95], [-0.06, -0.34], [0.12, 0.2], [0.33, 1.1], [0.41, 1.35]], tip: 0.3 },
   hat_racer: { kind: 'set', s: [2.95, 3, 2.9], from: [0, 0, 0], to: [0, 0, 0], ys: [[-0.46, -0.95], [0, 0.2], [0.33, 1.1], [0.46, 1.5]], tip: 0.3 },
