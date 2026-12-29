@@ -18,7 +18,7 @@ const DIPS: Record<string, InkOpts['dips']> = {
 };
 
 /** hats with pleats, frills, folds or grains (each would have a line of its own) */
-const FOLDS: Record<string, InkOpts['folds']> = Object.fromEntries(Object.entries({ bonnet: 0.08, bow: 0.08, bucket: 0.08, coral: 0.08, cupcake: 0.12, maple: 0.08, sushi: 0.08, towel: 0.08 }).map(([id, within]) => [`hat_${id}`, { middle: [0, 0.23, 0], size: [0.24, 0.215, 0.225], within }]));
+const FOLDS: Record<string, InkOpts['folds']> = Object.fromEntries(Object.entries({ bonnet: 0.08, bow: 0.08, bucket: 0.08, coral: 0.08, cupcake: 0.12, maple: 0.08, sushi: 0.08, towel: 0.22 }).map(([id, within]) => [`hat_${id}`, { middle: [0, 0.23, 0], size: [0.24, 0.215, 0.225], within }]));
 
 const shapes = new WeakMap<THREE.BufferGeometry, THREE.BufferGeometry>();
 function shapeOf(id: string, geo: THREE.BufferGeometry): THREE.BufferGeometry {
