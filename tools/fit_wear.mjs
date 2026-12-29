@@ -11,7 +11,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import sharp from 'sharp';
 import { Caster } from './original.mjs';
-import { bake, filter, io, shrink, unwrap, weldPlaces, write } from './remake.mjs';
+import { bake, filter, io, shrink, split, unwrap, weldPlaces, write } from './remake.mjs';
 import { BALL, EDGE, SPINE, inBall, onHead, ofHead } from './wearspace.mjs';
 import { lab, labHex, rgbOf, hexOf } from './wearcolour.mjs';
 import { flat } from './wearflat.mjs';
@@ -608,6 +608,12 @@ async function make(name) {
   if (set.calm) calm(pos, idx, o, ...[set.calm].flat());
   if (set.less) idx = Uint32Array.from([...Array(idx.length / 3).keys()].map((t) => t * 3).flatMap((t) => (!((set.bone || set.own) && t >= own.idx.length) && set.less([0, 1, 2].map((k) => (o.P[idx[t] * 3 + k] + o.P[idx[t + 1] * 3 + k] + o.P[idx[t + 2] * 3 + k]) / 3)) ? [] : [idx[t], idx[t + 1], idx[t + 2]])));
   if (set.bits) idx = bigPieces(o.P, idx, set.bits);
+  if (set.seen) {
+    // (by place: the corners are split along the seams of the picture)
+    const { at } = places(pos), first = new Map([...at].map((p, i) => [p, i])), by = idx.map((i) => first.get(at[i])), see = split({ pos, idx: by }, { lowest: -0.5, rings: set.seen })[0].idx, name3 = (I, t) => I.slice(t, t + 3).join(), stays = new Set();
+    for (let t = 0; t < see.length; t += 3) stays.add(name3(see, t));
+    idx = Uint32Array.from([...idx.keys()].filter((i) => stays.has(name3(by, i - (i % 3)))).map((i) => idx[i]));
+  }
   const room = set.room ?? (slot === 'hat' && !['ring', 'top'].includes(set.kind) && !set.open ? 1.05 : slot === 'face' ? 1.0 : 0);
   let grown = 0;
   if (slot === 'hat' && room) grown = swell(pos, idx, room);

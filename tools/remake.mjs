@@ -131,7 +131,7 @@ export function shrink({ pos, idx }, tris, error = 0.02, weight = 0.15, small = 
 }
 
 /** Splits what can be seen from round about (a little below level to right above; through a door too) from what can't. */
-export function split({ pos, idx }, { views = 90, px = 420, lowest = -0.2 } = {}) {
+export function split({ pos, idx }, { views = 90, px = 420, lowest = -0.2, rings = 2 } = {}) {
   const n = pos.length / 3,
     F = idx.length / 3,
     seen = new Uint8Array(F),
@@ -202,11 +202,13 @@ export function split({ pos, idx }, { views = 90, px = 420, lowest = -0.2 } = {}
       if ((Z[a] + Z[b] + Z[c]) / 3 > depth[o] - eps) seen[t] = 1;
     }
   }
-  // and what touches it
-  for (let g = 0; g < 2; g++) {
+  // and what touches it (rings: so many rings of it; or as many as this says for a place)
+  const many = (t) => (typeof rings === 'number' ? rings : rings([0, 1, 2].map((k) => (pos[idx[t * 3] * 3 + k] + pos[idx[t * 3 + 1] * 3 + k] + pos[idx[t * 3 + 2] * 3 + k]) / 3)));
+  for (let g = 0, more = true; more; g++) {
+    more = false;
     const on = new Uint8Array(n);
     for (let t = 0; t < F; t++) if (seen[t]) for (let j = 0; j < 3; j++) on[idx[t * 3 + j]] = 1;
-    for (let t = 0; t < F; t++) if (on[idx[t * 3]] || on[idx[t * 3 + 1]] || on[idx[t * 3 + 2]]) seen[t] = 1;
+    for (let t = 0; t < F; t++) if (!seen[t] && (on[idx[t * 3]] || on[idx[t * 3 + 1]] || on[idx[t * 3 + 2]]) && g < many(t)) seen[t] = 1, more = true;
   }
   const see = [],
     hid = [];

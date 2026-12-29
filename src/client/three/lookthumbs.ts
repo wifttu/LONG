@@ -5,7 +5,7 @@
 
 import * as THREE from 'three';
 import { decodeLook } from '../../shared/data/looks';
-import { FACES } from '../../shared/data/wardrobe';
+import { FACES, HATS } from '../../shared/data/wardrobe';
 import { makeChibiRig, toLook } from './chibi';
 import { clothesOf, comingFor, faceOf, hatOf, neckOf, packOf } from './dress';
 import { FACE_PAINT } from './facepaint';
@@ -35,6 +35,8 @@ const ALONE: Record<'hat' | 'mask' | 'neck' | 'pack' | 'clothes', [number, numbe
 };
 /** things on the face that tell what they are only when they are turned more, or less (what sticks out in front; figures to read) */
 const TURNED: Record<string, number> = { newyear: 0.1, toucan: 0.95 };
+/** hats that reach lower behind than in front are seen from higher up: the edge behind would be a loose line under the front one */
+const HIGHER: Record<string, number> = { towel: 0.46 };
 /** small things in the mouth or under the nose: by themselves nobody can tell what they are, so they are shown on the face, turned this far */
 const AT_MOUTH: Record<string, number> = {
   lolly: 0.5, bubblegum: 0.55, toast: 0.5, icepop: 0.5, sugarcane: 0.45, partyhorn: 0.75, pacifier: 0.5, tongue: 0.3, snot: 0.4, roseteeth: 0.35, grassblade: 0.5, fishbite: 0.3, fangs: 0.15,
@@ -175,7 +177,8 @@ export class LookThumbs {
       : view === 'pack' ? packOf(p.pack, p.packColor)
       : clothesOf(code);
     if (!g) return '';
-    const [yaw, up, least] = ALONE[view];
+    const [yaw, high, least] = ALONE[view];
+    const up = (view === 'hat' && HIGHER[HATS[p.hat].id]) || high;
     g.rotation.y = (view === 'mask' && TURNED[FACES[p.face].id]) || yaw;
     // (what flies far about the figure is drawn close together: Hat.gather)
     g.traverse((o) => o.userData.gather && new THREE.Matrix4().fromArray(o.userData.gather as number[]).decompose(o.position, o.quaternion, o.scale));

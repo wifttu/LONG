@@ -10,6 +10,8 @@
 // sunk: how deep in the head its inside may lie and still stay, 1: the skin).
 // form: its shape changed a little, in the original's own measures; its colours, and how it sits, are read before.
 // level: cut off by a plane ({ at, up }: what is above it stays).  bits: loose pieces shorter than this are left out.
+// seen: what can't be seen from outside (a dark inner side) is left out, but for so many rings of triangles round what can
+// (or as many as this says for a place on the bone).
 // calm: [how often, where (0..1, by its place in the original and its colour)]: small bumps and a ragged end are smoothed.
 // kinds for the rest: face (bent round the face), mask (keeps its shape), neck (a ring round the neck), chest (hangs on
 // it), bone (given on the bone itself).  bone: the parts from ADD are given on the bone.  flat: made from its picture
@@ -58,6 +60,10 @@ const wound = ([sx, sz]) => {
     let R = r * k;
     R *= 1 + rim * ((1.2 - (0.112 + 0.035 * ease((d - 30) / 20) * ease((115 - d) / 20)) * ease((was - end) / -0.06 + 1)) / (out(d, was) * k) - 1);
     if (R > 1.12) R = 1.12 + (R - 1.12) * (0.6 + 0.4 * bun);
+    // its front round, seen from the side: what is over the fold filled out, the fold itself no ledge
+    const front = 1 - ease((d - 50) / 30);
+    y += 0.07 * front * ease((R - 0.42) / 0.35) * (1 - ease((R - 0.95) / 0.25)) * ease((y - 0.04) / 0.06);
+    if (R > 1.16) R -= (R - 1.16) * 0.75 * front;
     // its two buns round, and nearer the head
     const f = R / (r * k || 1), X = Math.abs(x * f), near = X > 0.35 ? 0.35 + (X - 0.35) * 0.8 : X;
     return [Math.sign(x) * near, y + bun * (y - 0.01) * 0.2, z * f + bun * (0.02 - z * f) * 0.4];
@@ -150,7 +156,7 @@ export const FIT = {
   hat_sunflower: { kind: 'set', s: [3.8, 4.6, 5], from: [0, 0.2, -0.15], to: [0, 1.12, -1.08], tip: 0.2, tones: [['#cdb020', '#fcd24a'], ['#bd8015', '#f2b13a'], ['#834412', '#a9683c'], ['#4f2107', '#7e4b2e'], ['#270b01', '#5a3524']] },
   // (made like a helmet round the face: its opening closed, so that it is a towel wound round the head)
   hat_towel: {
-    kind: 'set', s: [3.45, 2.3, 4.7], from: [0, -0.34, 0], to: [0, -0.06, 0], tip: 0.5, room: 0, lined: 0, sunk: 0.7, tris: 3000, inner: ['#efe6d2', 1.09, 0.35],
+    kind: 'set', s: [3.45, 2.3, 4.7], from: [0, -0.34, 0], to: [0, -0.06, 0], tip: 0.5, room: 0, lined: 0, sunk: 0.7, seen: ([x, y, z]) => (Math.hypot(x - 0.2, y - 0.46, z - 0.17) < 0.07 ? 10 : 4), tris: 3000, inner: ['#efe6d2', 1.09, 0.35], tones: [['#0a0907', '#e3d3bd']],
     form: wound([3.45, 4.7]),
     calm: [30, ([x, y, z]) => { const d = (Math.abs(Math.atan2(x, z)) * 180) / Math.PI; return ease((d - 38) / 9) * ease((74 - d) / 10) * ease((y + 0.08) / 0.05); }],
   },
