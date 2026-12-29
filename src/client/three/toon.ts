@@ -186,7 +186,8 @@ export function lineMat(color: number): THREE.MeshBasicMaterial {
             if (olA.w < -0.9) wide = smoothstep(-0.1, -0.05, max(f, g)) * smoothstep(0.0, 0.025, -min(f, g));
             else if (olA.w < -0.7) wide = max(f, g) > 0.0 && min(f, g) <= 0.0 ? 1.0 : 0.0;
             else if (olA.w < -0.5) wide = f > -0.05 ? 1.0 : 0.0; // (on a little, until the edge across from it has its own)
-            else wide = smoothstep(0.0, 0.1, f);
+            else if (olA.w < -0.35) wide = smoothstep(0.0, 0.1, f);
+            else wide = f > 0.0 && g <= 0.0 ? 1.0 : 0.0; // (its other side has a strip of its own)
             if (wide < 0.3) wide = 0.0; // (a line thinner than that would be dots)
           } else {
             // the far side of a round thing comes up to its middle (where that is known at each corner, its near side goes back

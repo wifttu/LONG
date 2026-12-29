@@ -22,7 +22,7 @@ import { FACES, HATS, NECKS, PACKS, wearId } from '../../shared/data/wardrobe';
 import {
   CHIBI_FIT, Crown, type Fit, Hat, ROOM, SEG, TAU, V, type V3, anchor, ballR, band, blob, bow, brim, clover, cord, crownOf, curved, daisy, deer, domePts, ellipse, finish, fish, flap, flapAt, fleece, frame, holding, laurel, mount, picture, plate, poly, rimR, shadeWhole, slab, smooth, sticker, stroke, visor, visorAt, wings,
 } from './hatkit';
-import { SPINE, bagFlap, faceOf, hatOf, neckOf as scarfOf, packOf } from './dress';
+import { SPINE, bagFlap, faceOf, type HatOver, hatOf, masks, neckOf as scarfOf, packOf } from './dress';
 import { hatFlattens } from './chibi';
 import { lined } from './ink';
 import type { Rig } from './rig';
@@ -705,13 +705,18 @@ export function wear(rig: Rig, key: string, prev?: Worn, still = false): Worn {
     if (o && !still) moveParts(o);
     put(o, bone);
   };
+  const wardrobeHat = () => hatOf(look.hat, look.hatColor, masks(look.face));
   if (!hat && look.hat) {
-    const own = hatOf(look.hat, look.hatColor);
+    const own = wardrobeHat();
     dress(own, 3);
     // (a hat that is a model may still be on its way: its height is known)
     if (own) out.top = neckOf(rig) + (HATS[look.hat].model?.top ?? wearNote(`hat_${HATS[look.hat].id}`).top ?? hatTop(`own:${look.hat}`, own));
   }
-  if (look.face) dress(faceOf(look.face, look.faceColor, look.hairColor, hat ? 1 : !hatFlattens(look.hat) ? 0 : HATS[look.hat].model?.gaps ? 2 : 1, hat ? '' : HATS[look.hat]?.id), 3);
+  if (look.face) {
+    const d = look.hat ? HATS[look.hat] : undefined;
+    const over: HatOver | null = hat ? { id: `own:${hatId}`, hat: () => hat } : d ? { id: d.id, model: d.model && wearId('hat', d.id), hat: wardrobeHat } : null;
+    dress(faceOf(look.face, look.faceColor, look.hairColor, hat ? 1 : !hatFlattens(look.hat) ? 0 : d?.model?.gaps ? 2 : 1, over), 3);
+  }
   if (look.neck) dress(scarfOf(look.neck, look.neckColor), 2);
   if (!back && look.pack) {
     const own = packOf(look.pack, look.packColor, look.outfit), d = PACKS[look.pack];

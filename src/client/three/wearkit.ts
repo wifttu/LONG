@@ -171,6 +171,11 @@ export const onHead = (th: number, y: number, k = 1) => {
   const r = Math.sqrt(Math.max(0, 1 - y * y));
   return V(Math.sin(th) * r * HR.x * k, HC.y + y * HR.y * k, Math.cos(th) * r * HR.z * k);
 };
+/** the place on the head straight behind p (beside the head: on its side), k: how far off it (1: on the skin) */
+export function behind(p: V3, k = 1): V3 {
+  const u = (p.x - HC.x) / HR.x, v = (p.y - HC.y) / HR.y, side = Math.min(1, 0.95 / Math.hypot(u, v));
+  return V(u * side, v * side, Math.sqrt(1 - (u * u + v * v) * side * side)).multiplyScalar(k).multiply(HR).add(HC);
+}
 /** where the eyes are painted */
 export const EYE_TH = 0.3375;
 export const EYE_Y = -0.159;

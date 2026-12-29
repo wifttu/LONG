@@ -9,6 +9,8 @@
 // room, lined, sunk: how a hat keeps clear of the head (room 0: not let out; lined 0: the lining seen in its opening stays;
 // sunk: how deep in the head its inside may lie and still stay, 1: the skin).
 // form: its shape changed a little, in the original's own measures; its colours, and how it sits, are read before.
+// level: cut off by a plane ({ at, up }: what is above it stays).  bits: loose pieces shorter than this are left out.
+// calm: [how often, where (0..1, by its place in the original and its colour)]: small bumps and a ragged end are smoothed.
 // kinds for the rest: face (bent round the face), mask (keeps its shape), neck (a ring round the neck), chest (hangs on
 // it), bone (given on the bone itself).  bone: the parts from ADD are given on the bone.  flat: made from its picture
 // (tools/wearflat.mjs).  mesh: a shape of its own with its own picture.
@@ -32,6 +34,35 @@ const fold = ([x, y, z], z0, R, deg) => {
   const a = Math.min(end, s / R), rest = Math.max(0, s - end * R);
   return [x, y * Math.cos(a) - R * (1 - Math.cos(a)) - rest * Math.sin(a), z0 + (R + y) * Math.sin(a) + rest * Math.cos(a)];
 };
+/** The bath towel. OUT: how far out its rim is in the original, by the way round (AROUND, degrees from the front) and the height (HIGH). */
+const AROUND = [0, 20, 40, 50, 60, 70, 80, 90, 100, 110, 125, 140, 160, 180], HIGH = [-0.04, -0.1, -0.14, -0.18, -0.22, -0.26, -0.3, -0.34], OUT = [
+  [26, 27.5, 33.5, 38, 39, 40, 41, 42, 38, 36, 33, 30, 28, 27],
+  [27, 29, 33, 35, 36, 39, 40, 39, 38, 35, 32, 29, 26, 25],
+  [25, 27, 31, 33, 35, 38, 39, 39, 37, 34, 31, 27, 24, 23],
+  [23, 24, 28, 30, 32, 36, 37, 38, 36, 33, 29, 26, 22, 21],
+  [20.5, 21.5, 24, 28, 30, 35, 37, 36, 35, 32, 27, 23, 20, 19],
+  [20, 21, 23, 26, 29, 33, 35, 34, 33, 29, 24, 20, 17, 16],
+  [20, 21, 23, 25, 28, 31, 33, 31, 29, 25, 20, 16, 14, 13],
+  [20, 21, 23, 25, 27, 29, 30, 28, 24, 20, 15, 12, 10.5, 10],
+];
+const wound = ([sx, sz]) => {
+  const at = (l, v) => { let i = 0; while (i < l.length - 2 && (l[1] > l[0] ? v > l[i + 1] : v < l[i + 1])) i++; return [i, clamp((v - l[i]) / (l[i + 1] - l[i]), 0, 1)]; };
+  const out = (d, y) => { const [i, s] = at(AROUND, d), [j, t] = at(HIGH, y), row = (n) => OUT[n][i] * (1 - s) + OUT[n][i + 1] * s; return (row(j) * (1 - t) + row(j + 1) * t) / 100; };
+  return ([x, y, z]) => {
+    const a = Math.abs(Math.atan2(x, z)), d = (a * 180) / Math.PI, r = Math.hypot(x, z), k = Math.hypot(sx * Math.sin(a), sz * Math.cos(a)), bun = ease((Math.abs(x) - 0.345) / 0.05), was = y;
+    // its opening closed: the fold above it comes down onto its rim
+    const gap = d < 51 ? 0.24 * Math.sqrt(1 - (d / 51) ** 2.3) : 0, high = y - (gap ? -0.037 + 0.05 * ease((d - 38) / 14) + gap : 0.02);
+    if (gap ? high > -gap / 2 : high > 0) y -= (gap + (gap ? 0.015 : 0) + Math.min(0.6 * Math.max(0, high), Math.max(0, 0.24 * (1 - (d / 75) ** 2) - gap))) * ease((r - 0.06) / 0.2);
+    // its rim as wide as the head all round
+    const rim = ease((-0.02 - was) / 0.07) * (1 - bun), end = d < 90 ? -0.21 - 0.08 * ease((d - 50) / 40) : -0.29 - 0.05 * ease((d - 90) / 30);
+    let R = r * k;
+    R *= 1 + rim * ((1.2 - (0.112 + 0.035 * ease((d - 30) / 20) * ease((115 - d) / 20)) * ease((was - end) / -0.06 + 1)) / (out(d, was) * k) - 1);
+    if (R > 1.12) R = 1.12 + (R - 1.12) * (0.6 + 0.4 * bun);
+    // its two buns round, and nearer the head
+    const f = R / (r * k || 1), X = Math.abs(x * f), near = X > 0.35 ? 0.35 + (X - 0.35) * 0.8 : X;
+    return [Math.sign(x) * near, y + bun * (y - 0.01) * 0.2, z * f + bun * (0.02 - z * f) * 0.4];
+  };
+};
 /** a pendant: how high it is, where its top hangs (from the feet), how far beside its middle */
 const hung = (high, y, hang = 0) => ({ kind: 'chest', wide: 0.2, high, y, hang, bone: true, tris: 3600 });
 
@@ -44,7 +75,7 @@ export const FIT = {
   hat_bonnet: { turn: [0, 180, 0], kind: 'hood', want: 1.1 },
   hat_box: { turn: [0, 90, 0], kind: 'set', s: [3.3, 2.7, 3.3], from: [0, -0.2, 0], to: [0, 0.02, 0] },
   hat_tinpot: { turn: [180, 0, 0], kind: 'set', s: [3.05, 2.5, 3.5], from: [0, -0.24, 0], to: [0, 0.05, 0] },
-  hat_coral: { turn: [180, 0, 0], kind: 'set', s: [3.1, 2.6, 3.7], from: [0, -0.27, 0], to: [0, 0.12, 0], tones: [['#ae4e08', '#e6aa55'], ['#bb7716', '#f3c565'], ['#b73632', '#ef7b70'], ['#a2365d', '#dd7095'], ['#ab9c93', '#fbf3ea'], ['#cf8f72', '#f9bba4'], ['#c8a02b', '#fbd678']] },
+  hat_coral: { bits: 0.12, turn: [180, 0, 0], kind: 'set', s: [3.1, 2.6, 3.7], from: [0, -0.27, 0], to: [0, 0.12, 0], tones: [['#ae4e08', '#e6aa55'], ['#bb7716', '#f3c565'], ['#b73632', '#ef7b70'], ['#a2365d', '#dd7095'], ['#ab9c93', '#fbf3ea'], ['#cf8f72', '#f9bba4'], ['#c8a02b', '#fbd678']] },
   hat_laurel: { turn: [180, 0, 0], kind: 'set', s: [2.75, 2.5, 3.8], from: [0, -0.32, 0], to: [0, 0.12, 0] },
   hat_jester: { turn: [45, 0, 0] },
   hat_takoyaki: { turn: [64, 0, 0], kind: 'set', s: [2.35, 2.1, 2.4], to: [0, 0, 0], tones: [['#430e01', '#7c3b26'], ['#46630c', '#7fae4c'], ['#c5bb7c', '#fff3cf']] },
@@ -117,7 +148,12 @@ export const FIT = {
   hat_demonking: { kind: 'set', s: [3.9, 3, 5.2], from: [0, 0.22, 0], to: [0, 1.12, 0], tip: 0.3 },
   hat_knight: { kind: 'set', s: [3.75, 3.1, 3.7], from: [0, 0.16, 0], to: [0, 1.12, 0], tip: 0.3 },
   hat_sunflower: { kind: 'set', s: [3.8, 4.6, 5], from: [0, 0.2, -0.15], to: [0, 1.12, -1.08], tip: 0.2, tones: [['#cdb020', '#fcd24a'], ['#bd8015', '#f2b13a'], ['#834412', '#a9683c'], ['#4f2107', '#7e4b2e'], ['#270b01', '#5a3524']] },
-  hat_towel: { kind: 'set', s: [3.7, 3, 4.6], from: [0, 0, 0.02], to: [0, 0, 0], ys: [[-0.34, -0.95], [0, -0.35], [0.16, 0.4], [0.28, 1.1], [0.34, 1.3]], tip: 0.3 },
+  // (made like a helmet round the face: its opening closed, so that it is a towel wound round the head)
+  hat_towel: {
+    kind: 'set', s: [3.45, 2.3, 4.7], from: [0, -0.34, 0], to: [0, -0.06, 0], tip: 0.5, room: 0, lined: 0, sunk: 0.7, tris: 3000, inner: ['#efe6d2', 1.09, 0.35],
+    form: wound([3.45, 4.7]),
+    calm: [30, ([x, y, z]) => { const d = (Math.abs(Math.atan2(x, z)) * 180) / Math.PI; return ease((d - 38) / 9) * ease((74 - d) / 10) * ease((y + 0.08) / 0.05); }],
+  },
   hat_satgat: { kind: 'set', s: [3.5, 3.1, 3.5], from: [0, -0.08, 0], to: [0, 0.16, 0], less: ([, y]) => y < -0.095 },
 
   // ---------------------------------------------------------------- solid ones and those that stand on the head
@@ -129,12 +165,35 @@ export const FIT = {
   hat_shark: { kind: 'set', s: [3.1, 2.8, 3.3], from: [0, -0.25, 0], to: [0, 0.06, 0] },
   hat_spider: { turn: [16, 0, 0], kind: 'set', s: [3.8, 3.5, 5], from: [0, -0.13, -0.08], to: [0, 0.02, 0], less: ([x, y, z]) => y < -0.088 && z > 0.02 && Math.abs(x) < 0.175 },
   hat_skull: { kind: 'set', s: [2.55, 2.4, 2.35], from: [0, -0.24, 0], to: [0, 0.05, 0], inner: '#3a3440' },
-  hat_sushi: { kind: 'set', s: [2.4, 2.1, 2.5], from: [0, -0.27, 0], to: [0, 0.05, 0] },
+  // (cut straight below, its rice one smooth block; the slice hangs over it a little less on one side)
+  hat_sushi: {
+    kind: 'set', s: [2.45, 2.45, 2.55], from: [0, -0.205, 0], to: [0, 0.05, 0], level: { at: [0, -0.2, 0], up: [0, 1, 0] },
+    form: ([x, y, z]) => [x, y - 0.055 * ease((x - 0.26) / 0.14) * ease((y + 0.01) / 0.03), z],
+    calm: [500, ([, y], [r, g, b]) => (r > 0.55 && b > 0.5 * r ? clamp((0.1 - y) / 0.05, 0, 1) : 0)],
+  },
+  // (a flat leaf: bent round the head like a cap, its stalk at the back)
+  hat_maple: {
+    kind: 'set', s: [1, 1, 1], from: [0, 0, 0], to: [0, 0, 0], room: 0, lined: 0, tris: 3600,
+    form: ([x, y, z]) => {
+      const r = Math.hypot(x, z) || 1e-6, a = r * (3.25 - (0.15 * z) / r), out = 1.07 + Math.max(-0.02, y - 0.075 + r * r) * 2.2 + 1.6 * r ** 4;
+      return [(Math.sin(a) * x * out) / r, Math.cos(a) * out, (Math.sin(a) * z * out) / r];
+    },
+  },
+  hat_cupcake: { bits: 0.09 },
   hat_boat: { kind: 'set', s: [3.3, 2.3, 2.9], from: [0, -0.1, 0], to: [0, 0.98, 0] },
   hat_nest: { kind: 'set', s: [2.6, 2.5, 3.2], from: [0, -0.2, 0], to: [0, 0.12, 0] },
   hat_popcorn: { tris: 4200, error: 0.008, kind: 'set', s: [2.7, 2.2, 2.65], from: [0, -0.25, 0], to: [0, 0.04, 0], tones: [['#c73d1b', '#ea5b4a'], ['#901d12', '#cc3c37']] },
   hat_ramen: { also: [{ file: '../glb/hat_ramen.2', scale: [0.93, 1.7, 0.93], move: [0, 0.26, 0], turn: [0, 200, 0] }], kind: 'set', s: [2.15, 2.1, 2.15], from: [0, -0.27, 0], to: [0, 0.78, 0], tip: 0.5, open: true },
-  hat_bow: { kind: 'set', s: [2.95, 2.95, 2.95], from: [0, 0.08, 0], to: [0, 1.06, 0], tip: 0.2, open: true },
+  // (its two tails in front: shorter, and laid over the hair; the inside of its band is seen in the shop's picture)
+  hat_bow: {
+    kind: 'set', s: [2.95, 2.95, 2.95], from: [0, 0.08, 0], to: [0, 1.06, 0], tip: 0.2, open: true, lined: 0, sunk: 0.4,
+    form: ([x, y, z]) => {
+      const t = ease((z - 0.03) / 0.05) * ease((0.03 - y) / 0.08);
+      if (!t) return [x, y, z];
+      const v = [x * 2.95, 1.06 + (y + t * 0.3 * (0.02 - y) - 0.08) * 2.95, z * 2.95], R = Math.hypot(...v), k = 1 + t * ((1.13 + Math.log(1 + Math.exp((R - 0.95) * 6)) * 0.058) / R - 1);
+      return [x * k, (v[1] * k - 1.06) / 2.95 + 0.08, z * k];
+    },
+  },
   hat_jellyfish: { kind: 'set', s: [2.4, 2.2, 3], from: [0, -0.12, 0], to: [0, 0.12, 0], less: ([, y, z]) => z > 0.12 && y < -0.13, inner: '#c98cbc' },
   hat_dino: { kind: 'set', s: [3.6, 3.2, 3], from: [0, -0.15, -0.02], to: [0, 0.1, 0], less: ([, y, z]) => z > -0.05 && y < -0.19 + (z + 0.05) * 0.1 },
   hat_lighthouse: { h: 0.72 },

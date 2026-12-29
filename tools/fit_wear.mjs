@@ -605,7 +605,9 @@ async function make(name) {
   const s = sit(name, set, set.bone ? own.P : o.P, set.bone ? own.idx : o.idx), form = set.form ?? ((p) => p), pos = new Float32Array(o.P.length);
   for (let i = 0; i < pos.length; i += 3) pos.set(set.bone && i >= own.P.length ? [o.P[i], o.P[i + 1], o.P[i + 2]] : s.place(form([o.P[i], o.P[i + 1], o.P[i + 2]])), i);
   let idx = o.idx;
+  if (set.calm) calm(pos, idx, o, ...[set.calm].flat());
   if (set.less) idx = Uint32Array.from([...Array(idx.length / 3).keys()].map((t) => t * 3).flatMap((t) => (!((set.bone || set.own) && t >= own.idx.length) && set.less([0, 1, 2].map((k) => (o.P[idx[t] * 3 + k] + o.P[idx[t + 1] * 3 + k] + o.P[idx[t + 2] * 3 + k]) / 3)) ? [] : [idx[t], idx[t + 1], idx[t + 2]])));
+  if (set.bits) idx = bigPieces(o.P, idx, set.bits);
   const room = set.room ?? (slot === 'hat' && !['ring', 'top'].includes(set.kind) && !set.open ? 1.05 : slot === 'face' ? 1.0 : 0);
   let grown = 0;
   if (slot === 'hat' && room) grown = swell(pos, idx, room);
@@ -682,6 +684,56 @@ async function make(name) {
   const h = boxOf(U.pos), parts = add && !set.plain ? add().map((q) => q.c).filter(Boolean) : [];
   note(name, [...tones.filter((t) => t.share > 0.004 || (t.by === 'hand' && t.share)).map((t) => [hexOf(t.to), t.share]), ...[...new Set(parts)].map((c) => [c, 0])], slot === 'hat' ? h.hi[1] : undefined);
   say(`${text}\n    ${colours}\n    ${U.idx.length / 3} triangles, ${(readFileSync(file).length / 1024).toFixed(0)}KB${slot === 'hat' ? `, top ${h.hi[1].toFixed(3)}` : ''}, ${((performance.now() - T0) / 1000).toFixed(1)}s`);
+}
+
+/** each corner's place (the originals' corners are split along the seams of their picture), and how many places there are */
+function places(P) {
+  const ids = new Map(), at = new Int32Array(P.length / 3);
+  for (let i = 0; i < at.length; i++) {
+    const k = [0, 1, 2].map((q) => Math.round(P[i * 3 + q] * 2e4)).join();
+    if (!ids.has(k)) ids.set(k, ids.size);
+    at[i] = ids.get(k);
+  }
+  return { at, n: ids.size };
+}
+
+/** The triangles without the loose pieces that are nowhere as long as `least`. */
+function bigPieces(P, idx, least) {
+  const { at, n } = places(P), up = Int32Array.from({ length: n }, (_, i) => i), root = (i) => { while (up[i] !== i) i = up[i] = up[up[i]]; return i; };
+  for (let t = 0; t < idx.length; t += 3) for (const k of [1, 2]) up[root(at[idx[t]])] = root(at[idx[t + k]]);
+  const box = new Map();
+  for (const i of idx) {
+    const r = root(at[i]), b = box.get(r) ?? box.set(r, [9e9, 9e9, 9e9, -9e9, -9e9, -9e9]).get(r);
+    for (let k = 0; k < 3; k++) { b[k] = Math.min(b[k], P[i * 3 + k]); b[k + 3] = Math.max(b[k + 3], P[i * 3 + k]); }
+  }
+  const big = (i) => { const b = box.get(root(at[i])); return Math.max(b[3] - b[0], b[4] - b[1], b[5] - b[2]) >= least; };
+  return idx.filter((_, i) => big(idx[i - (i % 3)]));
+}
+
+/** Small bumps (grains of rice) are smoothed out: this often each corner goes to and fro between where it is and the middle of those beside it. where: how much of that, by its place in the original and its colour (0..1 each). */
+function calm(pos, idx, { P, UV, tex }, rounds, where = () => 1) {
+  const { at, n } = places(P), beside = Array.from({ length: n }, () => new Set()), one = new Int32Array(n);
+  at.forEach((a, i) => (one[a] = i));
+  const sides = new Map();
+  for (let t = 0; t < idx.length; t += 3) for (let k = 0; k < 3; k++) { const [a, b] = [at[idx[t + k]], at[idx[t + ((k + 1) % 3)]]], key = Math.min(a, b) * n + Math.max(a, b); beside[a].add(b); beside[b].add(a); sides.set(key, (sides.get(key) ?? 0) + 1); }
+  // (where it ends it is evened out along its end only)
+  const ends = Array.from({ length: n }, () => null);
+  for (const [key, faces] of sides) if (faces === 1) { const [a, b] = [Math.floor(key / n), key % n]; (ends[a] ??= new Set()).add(b); (ends[b] ??= new Set()).add(a); }
+  ends.forEach((e, a) => e && (beside[a] = e));
+  const how = Array.from(one, (i) => {
+    const q = (Math.min(tex.h - 1, Math.floor(UV[i * 2 + 1] * tex.h)) * tex.w + Math.min(tex.w - 1, Math.floor(UV[i * 2] * tex.w))) * 4;
+    return where([P[i * 3], P[i * 3 + 1], P[i * 3 + 2]], [tex.data[q] / 255, tex.data[q + 1] / 255, tex.data[q + 2] / 255]);
+  });
+  let now = Float64Array.from({ length: n * 3 }, (_, i) => pos[one[Math.floor(i / 3)] * 3 + (i % 3)]);
+  for (let r = 0; r < rounds; r++) {
+    const next = now.slice(), by = r % 2 ? -0.52 : 0.5;
+    for (let a = 0; a < n; a++) {
+      if (!how[a] || !beside[a].size) continue;
+      for (let k = 0; k < 3; k++) { let s = 0; for (const b of beside[a]) s += now[b * 3 + k]; next[a * 3 + k] += (s / beside[a].size - now[a * 3 + k]) * by * how[a]; }
+    }
+    now = next;
+  }
+  at.forEach((a, i) => { for (let k = 0; k < 3; k++) pos[i * 3 + k] = now[a * 3 + k]; });
 }
 
 /** Where a hat's outside would sink into the hair it is let out, a whole patch at a time, so its shape stays. Gives how far. */

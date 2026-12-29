@@ -24,7 +24,8 @@ import { loadWear, wearReady } from './models';
 import { fan, surf } from './shapes';
 import { type Carry, type Lies, strapColor, straps } from './straps';
 import { toon } from './toon';
-import { atEye, candyCane, type Colors, EYE_TH, EYE_Y, flip, GOLD, HC, Horn, HR, jingle, onHead, PI, rbox, roundRect, shade, sheet, star, strapRound, woolBall } from './wearkit';
+import { roomUnder, tucked, untied, type Room } from './tuck';
+import { atEye, behind, candyCane, type Colors, EYE_TH, EYE_Y, flip, GOLD, HC, Horn, HR, jingle, onHead, PI, rbox, roundRect, shade, sheet, star, strapRound, woolBall } from './wearkit';
 import { wearModel } from './wearmodel';
 
 // ---------------------------------------------------------------- shapes
@@ -1329,6 +1330,19 @@ function made(key: string, build: () => THREE.Group | null): THREE.Group | null 
   const g = cache.get(key);
   return g ? g.clone() : null;
 }
+/** the same for a mask made to go under one hat: there are thousands of those, so only the last few are kept (one that is still worn stays with whoever wears it) */
+const lately = new Map<string, THREE.Group | null>();
+function madeLately(key: string, build: () => THREE.Group | null): THREE.Group | null {
+  const g = lately.has(key) ? lately.get(key)! : build();
+  lately.delete(key);
+  lately.set(key, g);
+  if (lately.size > 24) {
+    const [old, thing] = lately.entries().next().value!;
+    lately.delete(old);
+    thing?.traverse((o) => (o as THREE.Mesh).geometry?.dispose());
+  }
+  return g ? g.clone() : null;
+}
 
 /** the masks and goggles that are held by one: where it leaves them, how high and how wide it is, its colour */
 const STRAPS: Record<string, [th: number, y: number, wide: number, r: number, color: string]> = {
@@ -1347,14 +1361,9 @@ export const WINDOWS: Record<string, readonly [x: number, y: number, a: number, 
 };
 /** what covers the whole face: under such a hat it is seen in its opening, so much smaller and higher than else that eyes, nose and mouth fit in it (null: it stays as it is, the player's own eyes or mouth are seen with it) */
 export const MASKS: Record<string, readonly [size: number, up: number] | null> = {
-  foxmask: [0.8, 0], dokkaebi: [0.78, -0.012], hahoe: [0.78, 0.005], tigermask: [0.8, 0], spirit: [0.88, -0.004], flowerskull: [0.78, 0.004],
+  foxmask: [0.8, 0], dokkaebi: [0.78, -0.012], hahoe: [0.78, 0.005], tigermask: [0.8, 0], spirit: [0.88, -0.004], flowerskull: [0.78, 0.004], plague: [0.7, -0.002], gasmask: [0.68, 0.014],
   opera: null, masque: null, heromask: null, beard: null, santa: null,
 };
-/** the place on the head straight behind p (beside the head: on its side), k: how far off it (1: on the skin) */
-function behind(p: V3, k = 1) {
-  const u = (p.x - HC.x) / HR.x, v = (p.y - HC.y) / HR.y, side = Math.min(1, 0.95 / Math.hypot(u, v));
-  return V(u * side, v * side, Math.sqrt(1 - (u * u + v * v) * side * side)).multiplyScalar(k).multiply(HR).add(HC);
-}
 /** A mask under a hat with an opening: towards the edge of it the mask lies down on the face, and what of it is wider than the opening (ears, horns, the chin) stays under the hat. */
 export function inWindow([x, y, a, b, big, mid]: (typeof WINDOWS)[string], fit: (typeof MASKS)[string]) {
   const size = fit ? Math.min(1, fit[0] * big) : 1;
@@ -1383,10 +1392,45 @@ function onTop([big, out, down = 0, lean = 0]: (typeof OVER)[string][string]): T
   const at = (x: number, y: number, z: number) => new THREE.Matrix4().makeTranslation(x, y, z);
   return at(HC.x, HC.y - down, HC.z + out).multiply(new THREE.Matrix4().makeShear(0, 0, 0, -lean, 0, 0)).scale(V(big, big, big)).multiply(at(-HC.x, -HC.y, -HC.z));
 }
-/** how a thing on the face lies with a hat on: on top of it, or in its opening */
-function withHat(id: string, hat: string): { on?: THREE.Matrix4; under?: ReturnType<typeof inWindow>; key: string } {
-  const over = OVER[hat]?.[id], hole = !over && id in MASKS ? WINDOWS[hat] : undefined;
-  return { on: over && onTop(over), under: hole && inWindow(hole, MASKS[id]), key: over || hole ? `:${hat}` : '' };
+/** What lies on the face and has parts that stand up or out into a hat (ears, horns, a forehead, petals): they go in under it. Goggles and the like are worn in front of it. A number: how high the upper edge of its eyes is; they stay in sight under the hat. */
+export const TUCKED: Record<string, number | 'mask' | 'ring'> = {
+  foxmask: 0.272, dokkaebi: 0.311, hahoe: 0.25, tigermask: 0.26, spirit: 0.255, flowerskull: 0.25, plague: 0.326, gasmask: 0.265,
+  opera: 'mask', masque: 'mask', heromask: 'mask', petals: 'ring', mane: 'ring',
+};
+/** the masks that hang out over the edge of a hat's opening */
+export const OUT: Record<string, readonly string[]> = { gumiho: ['plague', 'gasmask'] };
+/** whether it is a mask over the whole face */
+export const masks = (face: number): boolean => typeof TUCKED[FACES[face]?.id ?? ''] === 'number';
+/** the cord that ties a hat under the chin (a turn, a height, how far off the head): it runs behind a mask */
+export const CORDS: Record<string, (th: number, e: number, r: number) => boolean> = {
+  shogun: (th, e, r) => (r < 1.16 && e < 0.28 && Math.abs(th) < 1.08) || (e < -0.38 && Math.abs(th) < 0.65),
+};
+/** a hat over what is on the face: its name (its wardrobe name, or that of one found in the game), its model when it is one, and itself as it is worn on the head bone */
+export interface HatOver {
+  id: string;
+  model?: string;
+  hat: () => THREE.Object3D | null;
+}
+/** how much room a hat leaves under it, once it has been felt out (the last few) */
+const rooms = new Map<string, Room>();
+/** how a thing on the face lies with a hat on: on top of it, in its opening, or tucked in under it */
+function withHat(id: string, over?: HatOver | null): { on?: THREE.Matrix4; under?: (geo: THREE.BufferGeometry) => THREE.BufferGeometry; key: string; few?: boolean; late?: string } {
+  if (!over) return { key: '' };
+  const key = `:${over.id}`, top = OVER[over.id]?.[id], hole = id in MASKS && !OUT[over.id]?.includes(id) ? WINDOWS[over.id] : undefined;
+  if (top) return { on: onTop(top), key };
+  if (hole) return { under: inWindow(hole, MASKS[id]), key };
+  const how = TUCKED[id];
+  if (!how) return { key: '' };
+  if (over.model && !wearReady(over.model)) return { key: '', late: over.model };
+  const under = (geo: THREE.BufferGeometry) => {
+    let room = rooms.get(over.id);
+    if (!room) {
+      if (rooms.size > 15) rooms.delete(rooms.keys().next().value!);
+      rooms.set(over.id, (room = roomUnder(over.hat()!)));
+    }
+    return typeof how === 'number' ? tucked(room, 'mask', how)(geo) : tucked(room, how)(geo);
+  };
+  return { under, key, few: true };
 }
 
 /** how a thing on the back is carried: by two straps, by a belt across it when it is long, by nothing (wings, capes, tails) */
@@ -1449,12 +1493,12 @@ function behindHead(geo: THREE.BufferGeometry) {
 }
 
 /** A thing that is a model of its own. Until its file has come it is an empty group, which then fills by itself. */
-function modelled(slot: Exclude<WearSlot, 'outfit'>, def: Wearable, color: number, sunk: 0 | 1 | 2 = 0, outfit?: Suit | null, hat = ''): THREE.Group | null {
+function modelled(slot: Exclude<WearSlot, 'outfit'>, def: Wearable, color: number, sunk: 0 | 1 | 2 = 0, outfit?: Suit | null, hat?: HatOver | null, cord?: (typeof CORDS)[string]): THREE.Group | null {
   const id = wearId(slot, def.id);
   const colors = def.colors[color] ?? def.colors[0];
-  const strap = STRAPS[id], { on, under, key } = withHat(slot === 'face' ? def.id : '', hat);
+  const strap = STRAPS[id], { on, under, key, few, late } = cord ? { on: undefined, under: (geo: THREE.BufferGeometry) => untied(geo, cord), key: ':untied', few: false, late: undefined } : withHat(slot === 'face' ? def.id : '', hat);
   const whole = () =>
-    made(`${id}:${color}${strap ? `:${sunk}` : ''}${key}`, () => {
+    (few ? madeLately : made)(`${id}:${color}${strap ? `:${sunk}` : ''}${key}`, () => {
       const g = wearModel(id, def.colors[0], colors, def.model, on ? (geo) => geo.clone().applyMatrix4(on) : under);
       const more = EXTRAS[id];
       if (!g || (!more && !strap)) return g;
@@ -1469,12 +1513,12 @@ function modelled(slot: Exclude<WearSlot, 'outfit'>, def: Wearable, color: numbe
       return g;
     });
   const put = () => (outfit === undefined ? whole() : carried(def, colors, whole(), outfit));
-  if (wearReady(id)) return put();
-  const g = new THREE.Group();
-  void loadWear(id).then((ok) => {
-    const w = ok ? put() : null;
-    if (w) g.add(...w.children);
-  });
+  if (wearReady(id) && !late) return put();
+  const g = new THREE.Group(), fill = (w: THREE.Group | null) => w && g.clear().add(...w.children);
+  if (wearReady(id)) fill(put());
+  else void loadWear(id).then((ok) => ok && fill(put()));
+  // (the hat over it is still to come: it goes in under that once it is there)
+  if (late) void Promise.all([loadWear(id), loadWear(late)]).then((ok) => ok.every(Boolean) && fill(modelled(slot, def, color, sunk, outfit, hat)));
   return g;
 }
 
@@ -1486,10 +1530,10 @@ export function comingFor(l: { hat: number; face: number; neck: number; pack: nu
   return ids.length ? Promise.all(ids.map(loadWear)) : null;
 }
 
-/** a wardrobe hat for the head bone */
-export function hatOf(i: number, color: number): THREE.Group | null {
+/** a wardrobe hat for the head bone; masked: with a mask over the whole face under it */
+export function hatOf(i: number, color: number, masked = false): THREE.Group | null {
   const def = HATS[i];
-  if (def?.model) return modelled('hat', def, color);
+  if (def?.model) return modelled('hat', def, color, 0, undefined, undefined, masked ? CORDS[def.id] : undefined);
   const make = def && HAT_MAKERS[def.id], other = def && (HEAD_THINGS[def.id] ?? HEAD_HATS[def.id]);
   if (!make && !other) return null;
   return made(`hat:${i}:${color}`, () => {
@@ -1503,8 +1547,8 @@ export function hatOf(i: number, color: number): THREE.Group | null {
   });
 }
 
-/** something on the face for the head bone; hair: the hair's colour (beards); sunk: how its strap goes round the back (see FACE_MAKERS); hat: the wardrobe hat over it */
-export function faceOf(i: number, color: number, hair: string, sunk: 0 | 1 | 2 = 0, hat = ''): THREE.Group | null {
+/** something on the face for the head bone; hair: the hair's colour (beards); sunk: how its strap goes round the back (see FACE_MAKERS); hat: what is worn over it */
+export function faceOf(i: number, color: number, hair: string, sunk: 0 | 1 | 2 = 0, hat?: HatOver | null): THREE.Group | null {
   const def = FACES[i];
   if (def?.model) return modelled('face', def, color, sunk, undefined, hat);
   const make = def && (FACE_MAKERS[def.id] ?? FACE_THINGS[def.id]);

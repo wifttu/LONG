@@ -425,8 +425,8 @@ describe('the shapes of the wardrobe', async () => {
     }
   });
 
-  it('the helmets and hoods end at the chin: shoulders, arms and hands show under them', () => {
-    for (const id of ['astronaut', 'aviator', 'diver', 'gumiho', 'ninja']) {
+  it('the helmets and hoods end at the chin: shoulders, arms and hands show under them; the towel is wound round the head over the eyes', () => {
+    for (const [id, low] of [['astronaut', 0], ['aviator', 0], ['diver', 0], ['gumiho', 0], ['ninja', 0], ['towel', 0.19]] as const) {
       const file = readFileSync(`public/assets/models/wear_hat_${id}.glb`);
       const gltf = JSON.parse(file.subarray(20, 20 + file.readUInt32LE(12)).toString('utf8')) as {
         nodes: { mesh?: number; scale?: number[]; translation?: number[] }[]; meshes: { primitives: { attributes: { POSITION: number } }[] }[]; accessors: { min: number[]; componentType: number; normalized?: boolean }[];
@@ -434,7 +434,7 @@ describe('the shapes of the wardrobe', async () => {
       const node = gltf.nodes.find((n) => n.mesh !== undefined)!, a = gltf.accessors[gltf.meshes[node.mesh!].primitives[0].attributes.POSITION];
       const unit = a.normalized ? (a.componentType === 5122 ? 32767 : 127) : 1;
       // (over the head's bone, which is at the neck)
-      expect((a.min[1] / unit) * (node.scale?.[1] ?? 1) + (node.translation?.[1] ?? 0), id).toBeGreaterThan(-0.005);
+      expect((a.min[1] / unit) * (node.scale?.[1] ?? 1) + (node.translation?.[1] ?? 0), id).toBeGreaterThan(low - 0.005);
     }
   });
 
@@ -466,7 +466,7 @@ describe('the shapes of the wardrobe', async () => {
         const i = at('face', id);
         expect(i, id).toBeGreaterThan(0);
         // (the models are not loaded here; they go out in the same way)
-        if (!FACES[i].model) expect(box(faceOf(i, 0, '#5a3a24', 0, hat)!).max.z, id).toBeGreaterThan(box(faceOf(i, 0, '#5a3a24')!).max.z + 0.015);
+        if (!FACES[i].model) expect(box(faceOf(i, 0, '#5a3a24', 0, { id: hat, hat: () => null })!).max.z, id).toBeGreaterThan(box(faceOf(i, 0, '#5a3a24')!).max.z + 0.015);
       }
     }
   });

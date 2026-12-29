@@ -25,6 +25,8 @@ export interface InkOpts {
   low?: [free: number, covered: number];
   /** a model with a round part that has shallow dips (the ball it lies in: its middle, and how far it goes each way): an edge there with more of the thing up to `within` behind it, standing out past it by less than `rise`, has no line of its own (it would run beside the outline of what is behind) */
   dips?: { middle: [number, number, number]; size: [number, number, number]; within: number; rise: number };
+  /** a hat with pleats, frills or folds (on a head: its middle, and how far it goes each way): where more of the hat is up to `within` behind an edge, as seen past it, that edge has no line of its own (there would be one on each of them) */
+  folds?: { middle: [number, number, number]; size: [number, number, number]; within: number };
   /** the way up from the surface the thing lies on: on its way out the line keeps to that surface; seen aslant it would go under what is beside it */
   lies?: [number, number, number];
   /** edges sharper than this get a strip (radians; Infinity: none) */
@@ -135,7 +137,8 @@ class Lines {
    * A strip along the edge from p to q (each with its way out, and the way the two sides of the edge look there).
    * It shows where one side is seen and the other is turned away: 'sharp': as soon as the two sides are clearly apart
    * (thin at first), 'whole': always (one strip goes on where the last one ends). Or wherever the first side is seen,
-   * whatever the other does: 'rim': always, 'soft': thinner where it is seen edge on.
+   * whatever the other does: 'rim': always, 'soft': thinner where it is seen edge on. 'side': where the first side is
+   * seen and the other is turned away.
    */
   strip(p: Edge, q: Edge, back: number, kind: keyof typeof STRIP) {
     const i = this.n;
@@ -157,7 +160,7 @@ class Lines {
   }
 }
 /** what the outer row of a strip has in olA.w (its inner row: 1), by when it shows */
-const STRIP = { sharp: -1, whole: -0.8, rim: -0.6, soft: -0.4 };
+const STRIP = { sharp: -1, whole: -0.8, rim: -0.6, soft: -0.4, side: -0.3 };
 interface Edge {
   at: THREE.Vector3;
   out: THREE.Vector3;
@@ -381,35 +384,88 @@ export function evenEnd(geo: THREE.BufferGeometry): THREE.BufferGeometry {
   return g;
 }
 
+/** Whether one of the shape's faces is on a way (of length 1) from a place, nearer than `far`. The faces are looked up by the small cells of space they are in. */
+function meetsIn({ P, F }: Shape): (from: THREE.Vector3, way: THREE.Vector3, far: number) => boolean {
+  const SIZE = 0.02;
+  const lo = [Infinity, Infinity, Infinity];
+  const hi = [-Infinity, -Infinity, -Infinity];
+  for (let i = 0; i < P.length; i++) {
+    lo[i % 3] = Math.min(lo[i % 3], P[i]);
+    hi[i % 3] = Math.max(hi[i % 3], P[i]);
+  }
+  const [nx, ny, nz] = lo.map((v, k) => Math.max(1, Math.floor((hi[k] - v) / SIZE) + 1));
+  const cell = (v: number, k: number) => Math.floor((v - lo[k]) / SIZE);
+  // the faces of all cells one after another, and where each cell's begin
+  const at = new Uint32Array(nx * ny * nz + 1);
+  const each = (f: number, go: (c: number) => void) => {
+    const box = [0, 1, 2].map((k) => {
+      const [a, b, c] = [P[F[f] * 3 + k], P[F[f + 1] * 3 + k], P[F[f + 2] * 3 + k]];
+      return [cell(Math.min(a, b, c), k), cell(Math.max(a, b, c), k)];
+    });
+    for (let x = box[0][0]; x <= box[0][1]; x++) for (let y = box[1][0]; y <= box[1][1]; y++) for (let z = box[2][0]; z <= box[2][1]; z++) go((x * ny + y) * nz + z);
+  };
+  for (let f = 0; f < F.length; f += 3) each(f, (c) => at[c + 1]++);
+  for (let c = 0; c < at.length - 1; c++) at[c + 1] += at[c];
+  const faces = new Uint32Array(at[at.length - 1]);
+  const next = at.slice();
+  for (let f = 0; f < F.length; f += 3) each(f, (c) => (faces[next[c]++] = f));
+
+  // (plain numbers: this is done millions of times for one hat)
+  const on = (f: number, o: THREE.Vector3, d: THREE.Vector3, far: number) => {
+    const a = F[f] * 3, b = F[f + 1] * 3, c = F[f + 2] * 3;
+    const ax = P[a], ay = P[a + 1], az = P[a + 2];
+    const ux = P[b] - ax, uy = P[b + 1] - ay, uz = P[b + 2] - az;
+    const vx = P[c] - ax, vy = P[c + 1] - ay, vz = P[c + 2] - az;
+    const px = d.y * vz - d.z * vy, py = d.z * vx - d.x * vz, pz = d.x * vy - d.y * vx;
+    const det = ux * px + uy * py + uz * pz;
+    if (!det) return false;
+    const tx = o.x - ax, ty = o.y - ay, tz = o.z - az;
+    const u = (tx * px + ty * py + tz * pz) / det;
+    if (u < 0 || u > 1) return false;
+    const qx = ty * uz - tz * uy, qy = tz * ux - tx * uz, qz = tx * uy - ty * ux;
+    const v = (d.x * qx + d.y * qy + d.z * qz) / det;
+    if (v < 0 || u + v > 1) return false;
+    const t = (vx * qx + vy * qy + vz * qz) / det;
+    return t >= 0 && t < far;
+  };
+  // (a face can be in several cells: it is tried once)
+  const tried = new Uint32Array(F.length / 3);
+  let turn = 0;
+  return (o, d, far) => {
+    let [x, y, z] = [cell(o.x, 0), cell(o.y, 1), cell(o.z, 2)];
+    const [sx, sy, sz] = [Math.sign(d.x), Math.sign(d.y), Math.sign(d.z)];
+    // how far on the next cell each way begins, and how much further on the one after that
+    const [wx, wy, wz] = [SIZE / Math.abs(d.x), SIZE / Math.abs(d.y), SIZE / Math.abs(d.z)];
+    const to = (v: number, s: number, k: number, c: number, w: number) => (s ? (s > 0 ? c + 1 - (v - lo[k]) / SIZE : (v - lo[k]) / SIZE - c) * w : Infinity);
+    let [tx, ty, tz] = [to(o.x, sx, 0, x, wx), to(o.y, sy, 1, y, wy), to(o.z, sz, 2, z, wz)];
+    turn++;
+    for (;;) {
+      if (x >= 0 && x < nx && y >= 0 && y < ny && z >= 0 && z < nz) {
+        const c = (x * ny + y) * nz + z;
+        for (let i = at[c]; i < at[c + 1]; i++) {
+          const f = faces[i];
+          if (tried[f / 3] === turn) continue;
+          tried[f / 3] = turn;
+          if (on(f, o, d, far)) return true;
+        }
+      }
+      if (Math.min(tx, ty, tz) >= far) return false;
+      if (tx <= ty && tx <= tz) x += sx, tx += wx;
+      else if (ty <= tz) y += sy, ty += wy;
+      else z += sz, tz += wz;
+    }
+  };
+}
+
 /**
  * For a hat whose line is `low` nearer than its place where it is open below: how far behind its place the line of each
  * edge there is (`side`: just above the open end, undefined further up; `end`: along it). On its outside, with nothing
  * of the hat itself close behind, and nothing of it in front that near (the line would come out through that): `low`.
  */
-function lowOn(s: Shape, [low, covered]: [number, number], hem: { a: number; b: number }[]): { middle: THREE.Vector3; side: (a: number, b: number, n: THREE.Vector3) => number | undefined; end: (p: THREE.Vector3, q: THREE.Vector3, g: THREE.Vector3, f: THREE.Vector3) => number } {
+function lowOn(s: Shape, meets: ReturnType<typeof meetsIn>, [low, covered]: [number, number], hem: { a: number; b: number }[]): { middle: THREE.Vector3; side: (a: number, b: number, n: THREE.Vector3) => number | undefined; end: (p: THREE.Vector3, q: THREE.Vector3, g: THREE.Vector3, f: THREE.Vector3) => number } {
   const [NEAR, FREE, OFF] = [0.05, 0.06, 0.003];
   const ends = [...new Set(hem.flatMap((e) => [e.a, e.b]))].map(s.point);
   const middle = new THREE.Box3().setFromPoints(ends).getCenter(new THREE.Vector3());
-  // the faces by the cells of space they are in
-  const cells = new Map<string, THREE.Vector3[][]>();
-  const each = (box: THREE.Box3, f: (cell: string) => void) => {
-    const [a, b] = [box.min, box.max].map((v) => v.clone().divideScalar(FREE).floor());
-    for (let x = a.x; x <= b.x; x++) for (let y = a.y; y <= b.y; y++) for (let z = a.z; z <= b.z; z++) f(`${x},${y},${z}`);
-  };
-  for (let f = 0; f < s.F.length; f += 3) {
-    const tri = [0, 1, 2].map((c) => s.point(s.F[f + c]));
-    each(new THREE.Box3().setFromPoints(tri), (c) => (cells.get(c) ?? cells.set(c, []).get(c)!).push(tri));
-  }
-  const ray = new THREE.Ray();
-  const hit = new THREE.Vector3();
-  const free = (from: THREE.Vector3, way: THREE.Vector3, far: number) => {
-    ray.set(from, way);
-    let yes = true;
-    each(new THREE.Box3().setFromPoints([from, ray.at(far, new THREE.Vector3())]), (c) => {
-      if (yes) yes = !cells.get(c)?.some(([u, v, w]) => ray.intersectTriangle(u, v, w, false, hit) && hit.distanceTo(from) < far);
-    });
-    return yes;
-  };
   const near = Array.from({ length: s.W }, (_, w) => {
     const p = s.point(w);
     return ends.some((q) => q.distanceToSquared(p) < NEAR * NEAR);
@@ -427,12 +483,12 @@ function lowOn(s: Shape, [low, covered]: [number, number], hem: { a: number; b: 
       if (n.x * (from.x - middle.x) + n.z * (from.z - middle.z) < -0.5 * Math.hypot(from.x - middle.x, from.z - middle.z)) return covered;
       if (on.dot(middle.clone().sub(from)) < 0) on.negate();
       from.addScaledVector(n, OFF);
-      return free(from, on, FREE) && free(from, on.negate(), front) ? low : covered;
+      return meets(from, on, FREE) || meets(from, on.negate(), front) ? covered : low;
     },
     end(p, q, g, f) {
       const from = p.clone().add(q).multiplyScalar(0.5).addScaledVector(g, OFF).addScaledVector(f, OFF);
       const out = from.clone().sub(middle).setY(0).normalize();
-      return [-0.6, 0, 0.6].every((turn) => free(from, out.clone().applyAxisAngle(THREE.Object3D.DEFAULT_UP, turn), front)) ? low : covered;
+      return [-0.6, 0, 0.6].some((turn) => meets(from, out.clone().applyAxisAngle(THREE.Object3D.DEFAULT_UP, turn), front)) ? covered : low;
     },
   };
 }
@@ -483,6 +539,35 @@ function dipsOn(s: Shape, { middle, size, within, rise }: NonNullable<InkOpts['d
   };
 }
 
+/**
+ * For a hat with `folds`: what is close behind an edge for someone who sees the face with the way out `f` there, but
+ * not the one with `g`: more of the hat ('fold'), or the head, with nothing of the hat in front that near ('rim').
+ */
+function foldsOn(s: Shape, meets: ReturnType<typeof meetsIn>, { middle, size, within }: NonNullable<InkOpts['folds']>, front: number): (a: number, b: number, f: THREE.Vector3, g: THREE.Vector3) => 'fold' | 'rim' | undefined {
+  const RIM = 0.06;
+  // how far it is to the head (what is behind that is not seen)
+  const [m, r] = [middle, size].map((v) => new THREE.Vector3(...v));
+  const head = (from: THREE.Vector3, way: THREE.Vector3) => {
+    const p = from.clone().sub(m).divide(r);
+    const d = way.clone().divide(r);
+    const [k, l] = [p.dot(d) / d.lengthSq(), (p.lengthSq() - 1) / d.lengthSq()];
+    return k < 0 && k * k > l ? Math.max(0, -k - Math.sqrt(k * k - l)) : Infinity;
+  };
+  const [along, from] = [new THREE.Vector3(), new THREE.Vector3()];
+  return (a, b, f, g) => {
+    along.fromArray(s.P, b * 3).sub(from.fromArray(s.P, a * 3)).normalize();
+    // past the edge: on from the face that is seen, or down along the one that is not, or between them
+    const ends = [f, g].map((n) => {
+      const on = new THREE.Vector3().crossVectors(along, n).normalize();
+      return on.dot(g) - on.dot(f) < 0 ? on.negate() : on;
+    });
+    from.add(new THREE.Vector3().fromArray(s.P, b * 3)).multiplyScalar(0.5).addScaledVector(f, 0.0015).addScaledVector(g, 0.0015);
+    const ways = [0.5, 0.15, 0.85].map((t) => ends[0].clone().lerp(ends[1], t).normalize());
+    if (ways.some((way) => meets(from, way, Math.min(within, head(from, way))))) return 'fold';
+    return ways.some((way) => head(from, way) < RIM) && !meets(from, ways[0].negate(), front) ? 'rim' : undefined;
+  };
+}
+
 /** The shape that draws a thing's line: its hull with one way out per corner, and strips along its edges. */
 export function inkLine(geo: THREE.BufferGeometry, o: InkOpts = geo.userData.ink ?? {}): THREE.BufferGeometry {
   if (o.like) return inkLine(o.like, { ...o.like.userData.ink, ...o, like: undefined });
@@ -506,7 +591,9 @@ export function inkLine(geo: THREE.BufferGeometry, o: InkOpts = geo.userData.ink
   }
   const out = new Lines(o.most, o.lies);
   const hem = o.low === undefined ? null : openEnd(s);
-  const low = hem && lowOn(s, o.low!, hem);
+  const meets = hem || o.folds ? meetsIn(s) : null;
+  const low = hem && lowOn(s, meets!, o.low!, hem);
+  const foldsOf = o.folds && foldsOn(s, meets!, o.folds, Math.abs(o.low?.[0] ?? edge) * 1.5);
 
   if (!o.whole) {
     // from each corner to the middle of the thing (straight in from it: seen aslant, the outline of something flat is not as deep as its middle)
@@ -574,6 +661,13 @@ export function inkLine(geo: THREE.BufferGeometry, o: InkOpts = geo.userData.ink
       k.f.normalize();
       k.g.normalize();
     }
+    // (with folds: where the end lies in more of the hat for a good way, and not just at a scrap of its lining)
+    const folded = new Set(ends.filter((e) => foldsOf?.(e.a, e.b, e.f, e.g) === 'fold'));
+    for (const from of [...folded]) {
+      const row = [from];
+      for (const e of row) for (const next of folded) if (!row.includes(next) && [next.a, next.b].some((w) => w === e.a || w === e.b)) row.push(next);
+      if (row.reduce((sum, e) => sum + b.point(e.a).distanceTo(b.point(e.b)), 0) < 0.07) for (const e of row) folded.delete(e);
+    }
     const corners = new Map<number, [Edge, number][]>();
     for (const e of ends) {
       const [p, q] = [e.a, e.b].map((w): Edge => {
@@ -581,7 +675,7 @@ export function inkLine(geo: THREE.BufferGeometry, o: InkOpts = geo.userData.ink
         const way = o.within ? g.clone().negate() : g;
         return { at: b.point(w), out: off(full ? way : at[w].g, f), f, g: way };
       });
-      const deep = low ? low.end(p.at, q.at, e.g, e.f) : edge;
+      const deep = !low ? edge : folded.has(e) ? o.folds!.within : low.end(p.at, q.at, e.g, e.f);
       out.strip(p, q, deep, full ? 'rim' : 'soft');
       if (full) for (const [w, k] of [[e.a, p], [e.b, q]] as const) corners.set(w, [...(corners.get(w) ?? []), [k, deep]]);
     }
@@ -619,7 +713,15 @@ export function inkLine(geo: THREE.BufferGeometry, o: InkOpts = geo.userData.ink
       for (const w of [e.a, e.b]) deep[w] = Math.max(deep[w], far);
     }
   }
-  for (const e of bent) {
+  // (what is behind each edge, from either side; one with folds all round it goes with them, or bits of the line would stay)
+  const behind = o.folds ? bent.map((e) => { ways(e); const is = foldsOf!(e.a, e.b, f, g); return [is, foldsOf!(e.a, e.b, g, f)]; }) : null;
+  if (behind) {
+    const [folds, all] = [new Uint16Array(W), new Uint16Array(W)];
+    bent.forEach((e, i) => { for (const w of [e.a, e.b]) { all[w]++; if (behind[i].includes('fold')) folds[w]++; } });
+    const among = (w: number) => folds[w] >= all[w] * 0.6;
+    bent.forEach((e, i) => { if (among(e.a) && among(e.b)) behind[i] = behind[i].map((is) => is ?? 'fold'); });
+  }
+  bent.forEach((e, i) => {
     const { a, b } = e;
     // (the lower side of a hat's open end has its line in any case)
     const end = low?.side(a, b, ways(e));
@@ -630,7 +732,12 @@ export function inkLine(geo: THREE.BufferGeometry, o: InkOpts = geo.userData.ink
     q.at.fromArray(P, b * 3);
     p.out.fromArray(N, a * 3);
     q.out.fromArray(N, b * 3);
-    out.strip(p, q, back, o.whole ? 'whole' : 'sharp');
-  }
+    const [here, there] = behind?.[i].map((is) => (is === 'fold' ? Math.max(back, o.folds!.within) : is === 'rim' ? (o.low?.[0] ?? back) : back)) ?? [back, back];
+    if (here === there) out.strip(p, q, here, o.whole ? 'whole' : 'sharp');
+    else {
+      out.strip(p, q, here, 'side');
+      out.strip({ ...p, f: g, g: f }, { ...q, f: g, g: f }, there, 'side');
+    }
+  });
   return out.done();
 }

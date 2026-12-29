@@ -1,0 +1,59 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><base href="/"><style>html,body{margin:0;background:#fbf1da}</style></head>
+<body><script type="module">
+// Counts how much of a thing on the face is drawn over a hat (a mask's ears, horns or forehead coming out through it): every
+// hat is drawn from a few sides without and with it, each in one colour. ?hats=ids &faces=ids (all when not given)
+// &part=0/3 (every third hat) &views=yaw,pitch yaw,pitch … &n=144 (pixels). window.out: hat, thing, for each side [its pixels, those over the hat].
+import * as THREE from 'three';
+import { makeChibiRig } from '/src/client/three/chibi.ts';
+import { DEFAULT_LOOK, encodeLook } from '/src/shared/data/looks.ts';
+import { HATS, FACES } from '/src/shared/data/wardrobe.ts';
+import { animateRig } from '/src/client/three/rig.ts';
+import { wear } from '/src/client/three/wear.ts';
+import { loadOneModel } from '/src/client/three/models.ts';
+const q = new URLSearchParams(location.search), N = Number(q.get('n') || 144);
+const list = (k, all) => (q.get(k) ? q.get(k).split(',').map((x) => (/^\d+$/.test(x) ? +x : all.findIndex((d) => d.id === x))) : all.map((_, i) => i).slice(1));
+let hats = list('hats', HATS); const faces = list('faces', FACES);
+const [part, of] = (q.get('part') || '0/1').split('/').map(Number); hats = hats.filter((_, i) => i % of === part);
+const views = (q.get('views') || '0,0.08 0.6,0.08 0.3,0.38 -0.9,0.2').split(' ').map((v) => v.split(',').map(Number));
+const r = new THREE.WebGLRenderer({ antialias: false, preserveDrawingBuffer: true }); r.setPixelRatio(1); r.outputColorSpace = THREE.LinearSRGBColorSpace; r.setClearColor(0, 1);
+const W = 0.8, dist = 4.6, scene = new THREE.Scene(), cam = new THREE.PerspectiveCamera((2 * Math.atan(W / 2 / dist) * 180) / Math.PI, 1, 0.05, 20), MID = 0.8;
+r.setSize(N * views.length, N, false); r.setScissorTest(true);
+const gl = r.getContext(), buf = new Uint8Array(N * views.length * N * 4);
+const flat = (c) => new THREE.MeshBasicMaterial({ color: c, side: THREE.DoubleSide });
+const M = { hat: flat(0x00ff00), face: flat(0xff0000), body: flat(0x0000ff), none: new THREE.MeshBasicMaterial({ visible: false }) };
+// what is drawn in which colour: the hat, the thing on the face, all the rest (no lines, nothing that flies about)
+const isLine = (m) => m.type === 'MeshBasicMaterial' && !m.vertexColors && !m.map;
+const paint = (rig, parts, face) => {
+  const whose = new Map();
+  parts.forEach((p, i) => p.traverse((x) => whose.set(x, i === 0 ? M.hat : face && i === 1 ? M.face : null)));
+  rig.root.traverse((x) => {
+    if (x.isSprite || x.isPoints) x.visible = false;
+    if (!x.isMesh) return;
+    const m = whose.has(x) ? whose.get(x) : M.body;
+    x.material = !m || isLine(x.material) ? M.none : m;
+  });
+};
+const shoot = () => { views.forEach(([yaw, pitch], k) => { r.setViewport(k * N, 0, N, N); r.setScissor(k * N, 0, N, N); cam.position.set(Math.sin(yaw) * Math.cos(pitch) * dist, MID + Math.sin(pitch) * dist, Math.cos(yaw) * Math.cos(pitch) * dist); cam.lookAt(0, MID, 0); r.render(scene, cam); }); gl.readPixels(0, 0, N * views.length, N, gl.RGBA, gl.UNSIGNED_BYTE, buf); return buf.slice(); };
+for (const [slot, l, all] of [['hat', hats, HATS], ['face', faces, FACES]]) await Promise.all(l.filter((i) => all[i].model).map((i) => loadOneModel(`wear_${slot}_${all[i].id}`, '/assets/models/')));
+const out = {}, at0 = performance.now(), total = N * views.length;
+for (const h of hats) {
+  const rig = makeChibiRig(encodeLook({ ...DEFAULT_LOOK, hat: h }), 1, 'low');
+  let on = wear(rig, '|', undefined, true);
+  for (let i = 0; i < 3; i++) animateRig(rig, { speed: 0, walk: 1.5, run: 3.5, sprint: 6, t: 0.4 + i / 30 }, 1 / 30);
+  scene.add(rig.root);
+  // the same figure with one thing on its face after another
+  const look = rig.chibi.look;
+  const drawn = (f) => { look.face = f; on = wear(rig, '|', on, true); paint(rig, on.parts, f > 0); rig.root.updateMatrixWorld(true); return shoot(); };
+  const A = drawn(0);
+  for (const f of faces) {
+    const B = drawn(f), n = views.map(() => [0, 0]);
+    for (let i = 0; i < B.length; i += 4) if (B[i] > 128) { const v = n[(((i >> 2) % total) / N) | 0]; v[0]++; if (A[i + 1] > 128) v[1]++; }
+    (out[HATS[h].id] ??= {})[FACES[f].id] = n;
+  }
+  scene.remove(rig.root);
+}
+window.out = out;
+window.took = performance.now() - at0;
+document.title = 'done';
+</script></body></html>

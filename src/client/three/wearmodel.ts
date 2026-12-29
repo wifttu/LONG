@@ -17,6 +17,9 @@ const DIPS: Record<string, InkOpts['dips']> = {
   hat_salmon: { middle: [0, 0.25, 0], size: [0.32, 0.1, 0.32], within: 0.1, rise: 0.06 },
 };
 
+/** hats with pleats, frills, folds or grains (each would have a line of its own) */
+const FOLDS: Record<string, InkOpts['folds']> = Object.fromEntries(Object.entries({ bonnet: 0.08, bow: 0.08, bucket: 0.08, coral: 0.08, cupcake: 0.12, maple: 0.08, sushi: 0.08, towel: 0.08 }).map(([id, within]) => [`hat_${id}`, { middle: [0, 0.23, 0], size: [0.24, 0.215, 0.225], within }]));
+
 const shapes = new WeakMap<THREE.BufferGeometry, THREE.BufferGeometry>();
 function shapeOf(id: string, geo: THREE.BufferGeometry): THREE.BufferGeometry {
   if (!id.startsWith('hat_')) return geo;
@@ -37,17 +40,23 @@ const others = (id: string, from: readonly string[]): string[] => {
   return (wearNote(id).tones ?? []).filter((t) => !f.some((c) => kin(labOf(t), c)));
 };
 
+/** each model in each of its colourings (a mask is made anew for each hat it goes under, but not painted anew) */
+const paints = new Map<string, THREE.MeshToonMaterial>();
+
 /** The model (id: what the store calls it, hat_octopus) in one of its colourings; null when it is not loaded. from: the colours in its picture, to: what they become, keep: what stays (when not given: all its other colours, and those of the same kind named in stay); laid: its shape laid on in another way. */
 export function wearModel(id: string, from: readonly string[], to: readonly string[], { keep, stay = [] }: { keep?: readonly string[]; stay?: readonly string[] } = {}, laid?: (geo: THREE.BufferGeometry) => THREE.BufferGeometry): THREE.Group | null {
   if (!wearReady(id)) return null;
   const m = getModel(`wear_${id}`)!;
   const map = (m.material as THREE.MeshToonMaterial).map;
   if (!map) return null;
-  const geo = laid ? laid(m.geometry) : shapeOf(id, m.geometry);
-  const mesh = new THREE.Mesh(geo, toon({ map: from === to ? map : repainted(map, from, to, keep ?? [...others(id, from), ...stay], !keep) }, 0.2));
+  const shape = shapeOf(id, m.geometry), geo = laid ? laid(shape) : shape;
+  const key = `${id}:${to}`;
+  let paint = paints.get(key);
+  if (!paint) paints.set(key, (paint = toon({ map: from === to ? map : repainted(map, from, to, keep ?? [...others(id, from), ...stay], !keep) }, 0.2)));
+  const mesh = new THREE.Mesh(geo, paint);
   mesh.castShadow = true;
   // (such a model's skin is bumpy: its ways out are evened out, and small dents have no line; a hat is open below, and there it ends in a line too)
-  mesh.add(outline(geo, { whole: true, even: 3, ...(id.startsWith('hat_') ? { edge: 0.016, border: geo, low: [-0.02, 0.0125], dips: DIPS[id] } : { edge: id.startsWith('pack_') ? 0.006 : 0.01 }) }));
+  mesh.add(outline(geo, { whole: true, even: 3, ...(id.startsWith('hat_') ? { edge: 0.016, folds: FOLDS[id], border: geo, low: [-0.02, 0.0125], dips: DIPS[id] } : { edge: id.startsWith('pack_') ? 0.006 : 0.01 }) }));
   const g = new THREE.Group();
   g.add(mesh);
   return g;
